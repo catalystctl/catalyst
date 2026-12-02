@@ -1127,6 +1127,11 @@ function ServerDetailsPage() {
   // Console pins its own scroll region. Files fills the tab area as a column so
   // only the inner list scrolls; the wrapper keeps overflow-y-auto as a
   // fallback for viewports too short for the file list's minimum height.
+  //
+  // `data-page-scroll` marks this as the server page's own scroll region: the
+  // tab area is width-capped inside the shell's column, so a wheel over the
+  // blank space beside it has no scroller under the pointer and the shell
+  // relays the event here (issue #399).
   const tabScrollClass =
     !isPluginTab && activeTab === 'console'
       ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
@@ -1256,7 +1261,7 @@ function ServerDetailsPage() {
           </div>
         }
       >
-        <div className={`${tabScrollClass} ${shortViewportTabClass}`}>
+        <div className={`${tabScrollClass} ${shortViewportTabClass}`} data-page-scroll>
 
 
           <Suspense fallback={<TabSkeleton />}>

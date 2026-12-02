@@ -18,6 +18,7 @@ import EulaPrompt from '../servers/EulaPrompt';
 import UploadProgressIndicator from '../files/UploadProgressIndicator';
 import DownloadProgressIndicator from '../files/DownloadProgressIndicator';
 import { showsDemoChrome } from '../../demo/isDemo';
+import { usePaneWheelScroll } from '../../hooks/usePaneWheelScroll';
 
 // The palette pulls in cmdk, search data and animation code. Keep it out of
 // the shell's critical path; the first Cmd/Ctrl+K or search-button click
@@ -38,11 +39,13 @@ function AppLayout() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches);
   const sidebarRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const wasDrawerOpen = useRef(false);
 
   useCmdK(() => setIsSearchOpen(true));
+  usePaneWheelScroll(paneRef);
 
   useEffect(() => setIsMobileSidebarOpen(false), [pathname]);
   useEffect(() => {
@@ -203,46 +206,62 @@ function AppLayout() {
       </div>
 
       <main
+        ref={paneRef}
         inert={isMobile && isMobileSidebarOpen}
         id="main-content"
         className={cn(
-          'relative flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4 pt-[calc(3rem+env(safe-area-inset-top))] lg:px-6',
+          'relative flex min-h-0 flex-1 flex-col overflow-hidden pb-4 pt-[calc(3rem+env(safe-area-inset-top))]',
           isServerWorkspace ? 'pb-3 lg:pb-3 lg:pt-3' : 'lg:pb-6 lg:pt-4',
+          isServerWorkspace ? 'gap-2' : 'gap-3',
         )}
       >
+        {/* The marquee sits outside the page scroller: it stays put while the
+            page scrolls. Its padding is applied around the width cap, not to
+            it, so the fixed chrome lines up with the page column. */}
+        <div className="shrink-0 px-4 lg:px-6">
+          <div
+            className={cn(
+              'mx-auto flex w-full max-w-[1600px] flex-col',
+              isServerWorkspace ? 'gap-2' : 'gap-3',
+            )}
+          >
+            {/* Marquee — the cabinet gesture: wayfinding, fleet health, search */}
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 pb-2">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <span className="deck-hatch hidden h-4 w-1 shrink-0 lg:block" aria-hidden />
+                <Breadcrumbs />
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <DataFreshness />
+                <FleetHeartbeat />
+                <button
+                  type="button"
+                  onClick={() => setIsSearchOpen(true)}
+                  className="hidden h-7 min-w-48 shrink-0 items-center gap-2 rounded-sm border border-border/70 bg-card px-3 text-mini text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 lg:flex"
+                  aria-label={t('shell.openSearch', { shortcut })}
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span className="flex-1 text-left">{t('shell.searchButton')}</span>
+                  <kbd className="hidden rounded-sm border border-border/70 bg-surface-2/80 px-1.5 py-0.5 font-mono text-micro text-muted-foreground sm:inline-block">
+                    {shortcut}
+                  </kbd>
+                </button>
+              </div>
+            </header>
+            {/* In the shell flow, directly under the marquee: a fixed flyout here
+                overlapped the marquee/search and clipped page primary actions. */}
+            <UpdateNotification />
+          </div>
+        </div>
+        {/* The page scroller spans the whole pane, gutters included — a wheel
+            over the blank space beside the column used to land on the
+            overflow-hidden pane and scroll nothing (issue #399). The reading
+            width is capped inside it, so content stays 1600px wide. */}
         <div
-          className={cn(
-            'mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col',
-            isServerWorkspace ? 'gap-2' : 'gap-3',
-          )}
+          data-page-scroll
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 lg:px-6"
         >
-          {/* Marquee — the cabinet gesture: wayfinding, fleet health, search */}
-          <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 pb-2">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <span className="deck-hatch hidden h-4 w-1 shrink-0 lg:block" aria-hidden />
-              <Breadcrumbs />
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <DataFreshness />
-              <FleetHeartbeat />
-              <button
-                type="button"
-                onClick={() => setIsSearchOpen(true)}
-                className="hidden h-7 min-w-48 shrink-0 items-center gap-2 rounded-sm border border-border/70 bg-card px-3 text-mini text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 lg:flex"
-                aria-label={t('shell.openSearch', { shortcut })}
-              >
-                <Search className="h-3.5 w-3.5" />
-                <span className="flex-1 text-left">{t('shell.searchButton')}</span>
-                <kbd className="hidden rounded-sm border border-border/70 bg-surface-2/80 px-1.5 py-0.5 font-mono text-micro text-muted-foreground sm:inline-block">
-                  {shortcut}
-                </kbd>
-              </button>
-            </div>
-          </header>
-          {/* In the shell flow, directly under the marquee: a fixed flyout here
-              overlapped the marquee/search and clipped page primary actions. */}
-          <UpdateNotification />
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="mx-auto flex h-full w-full max-w-[1600px] flex-col">
             <Outlet />
           </div>
         </div>
