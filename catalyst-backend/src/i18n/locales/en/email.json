@@ -14,6 +14,9 @@
     "expires": "This invite expires on {{date}}.",
     "footer": "If you did not expect this email, you can ignore it.",
     "heading": "You have a new server invite",
+    "linkFallback": "If the button does not work, copy this link into your browser:",
+    "logoAlt": "{{panelName}} logo",
+    "poweredBy": "Powered by Catalyst",
     "subject": "You're invited to {{serverName}} on {{panelName}}",
     "text": "{{panelName}} invite: You have been invited to access {{serverName}}. Accept: {{url}}. Expires: {{date}}"
   },
