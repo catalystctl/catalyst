@@ -56,9 +56,17 @@ RUN pnpm run build
 #
 # `pnpm deploy --prod --legacy` builds a self-contained deploy directory with
 # a working node_modules tree (symlinks resolve inside the deploy dir).
+#
+# pnpm 10's legacy deploy disables lockfile reads when nodeLinker=hoisted:
+#   useLockfile = opts.nodeLinker !== "hoisted"
+# The workspace uses the hoisted linker, so the deploy used to resolve the
+# manifest ranges again and could ship newer patch releases than pnpm-lock.yaml
+# (issue #380). Override the linker for this command only so the deploy uses
+# the frozen lockfile while the rest of the workspace stays hoisted.
 # ---------------------------------------------------------------------------
 WORKDIR /app
-RUN CI=true pnpm --filter catalyst-backend deploy --prod --legacy /app/deploy
+RUN CI=true pnpm --filter catalyst-backend deploy --prod --legacy \
+    --config.node-linker=isolated /app/deploy
 
 # Use the compiled dist (and not the TypeScript sources pnpm deploy copies).
 RUN rm -rf /app/deploy/dist /app/deploy/src \
@@ -84,6 +92,15 @@ RUN set -eu; \
     mkdir -p "$(dirname "${CLIENT_PKG}")/.prisma" /app/deploy/node_modules/.prisma; \
     cp -aL "${ENGINE_DIR}/." "$(dirname "${CLIENT_PKG}")/.prisma/client/"; \
     cp -aL "${ENGINE_DIR}/." /app/deploy/node_modules/.prisma/client/
+
+# Fail the image build if any installed production package differs from the
+# backend's locked production graph. The check is repeated in the final stage
+# so the exact node_modules shipped to users is verified before publishing.
+RUN node /app/catalyst-backend/scripts/verify-locked-dependencies.mjs \
+    --lockfile /app/pnpm-lock.yaml \
+    --modules /app/deploy/node_modules \
+    --manifest /app/deploy/package.json \
+    --importer catalyst-backend
 
 # Verify the deploy tree can resolve the packages that issue #206 crashed on,
 # plus the Prisma CLI used by docker-entrypoint.sh for migrate deploy.
@@ -121,6 +138,17 @@ COPY --from=builder /app/deploy/node_modules ./node_modules
 COPY --from=builder /app/deploy/dist ./dist
 COPY --from=builder /app/deploy/prisma ./prisma
 COPY --from=builder /app/catalyst-backend/tsconfig.json ./tsconfig.json
+
+# Verify the exact runtime tree, not just the builder's staging directory.
+# These files are only build inputs and are removed in the same layer.
+COPY pnpm-lock.yaml /tmp/pnpm-lock.yaml
+COPY --from=builder /app/catalyst-backend/scripts/verify-locked-dependencies.mjs /tmp/verify-locked-dependencies.mjs
+RUN node /tmp/verify-locked-dependencies.mjs \
+    --lockfile /tmp/pnpm-lock.yaml \
+    --modules /app/node_modules \
+    --manifest /app/package.json \
+    --importer catalyst-backend \
+ && rm -f /tmp/pnpm-lock.yaml /tmp/verify-locked-dependencies.mjs
 
 # Copy deploy script
 COPY scripts/deploy-agent.sh /scripts/deploy-agent.sh
