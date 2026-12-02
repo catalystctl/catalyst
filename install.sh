@@ -9,15 +9,35 @@ umask 077
 
 # Pinned release metadata for verified installs (see "Versioned install" note
 # in the Installation guide on docs.catalystctl.com). Release artifacts
-# publish install.sh + .sha256; always verify before executing.
+# publish install.sh + .sha256 + install-manifest.json; always verify before
+# executing.
 #   INSTALL_VERSION — git ref the catalyst-docker tree is downloaded from
 #                     ("main" tracks the branch; a release tag like v1.60.1
-#                     pins the stack files to that release).
+#                     pins the stack files and panel images to that release).
+#                     Release-published install.sh rewrites the default below
+#                     to its own tag, so a downloaded v1.60.1 installer is
+#                     pinned to v1.60.1 without any extra environment.
 #   INSTALL_SHA256  — expected SHA-256 of install.sh itself. When set, the
 #                     script verifies its own checksum at startup and aborts
 #                     on mismatch (accepts the raw hex or the content of the
 #                     published install.sh.sha256 file).
-INSTALL_VERSION="${INSTALL_VERSION:-main}"
+#
+# This exact line is rewritten by .github/workflows/auto-version.yml when the
+# release asset is published. Keep it in sync with that sed expression.
+INSTALL_VERSION_DEFAULT="main"
+if [[ -n "${INSTALL_VERSION:-}" ]]; then
+    INSTALL_VERSION_EXPLICIT=true
+else
+    INSTALL_VERSION_EXPLICIT=false
+fi
+INSTALL_VERSION="${INSTALL_VERSION:-$INSTALL_VERSION_DEFAULT}"
+# True when the caller explicitly chose a release/branch (env override or a
+# release-published installer). Used to carry that selection into update.sh.
+if [[ "$INSTALL_VERSION_EXPLICIT" == "true" || "$INSTALL_VERSION_DEFAULT" != "main" ]]; then
+    INSTALL_RELEASE_SELECTED=true
+else
+    INSTALL_RELEASE_SELECTED=false
+fi
 INSTALL_SHA256="${INSTALL_SHA256:-}"
 
 # Full fingerprint of Docker's official release key (Docker Release CE deb).
@@ -37,6 +57,12 @@ MODE="${MODE:-install}"
 # Ordered "KEY=VALUE" .env overrides from --env-file / --set (later wins).
 USER_SETS=()
 ENV_FILE=""
+# Set by resolve_release_manifest for a pinned install. These are immutable
+# multi-arch index references (repo@sha256:...), never mutable tags.
+PINNED_BACKEND_IMAGE=""
+PINNED_FRONTEND_IMAGE=""
+RELEASE_MANIFEST_FILE=""
+RELEASE_MANIFEST_NAME="install-manifest.json"
 
 # ── Parse arguments ──────────────────────────────────────────────────────────
 usage() {
@@ -58,8 +84,9 @@ usage() {
     echo "  PUBLIC_URL=       Panel URL (e.g. http://192.168.1.100:8080)"
     echo "  APP_NAME=         Panel name (default: Catalyst)"
     echo "  REMOVE_VOLUMES=1  With --uninstall -y, also delete compose volumes"
-    echo "  INSTALL_VERSION=  Git ref for the stack files (default: main; a release"
-    echo "                    tag like v1.60.1 pins catalyst-docker to that release)"
+    echo "  INSTALL_VERSION=  Git ref for the stack files + panel images (default:"
+    echo "                    main, or the release tag in a release-published"
+    echo "                    install.sh; a tag like v1.60.1 pins both)"
     echo "  INSTALL_SHA256=   Expected SHA-256 of install.sh itself — the script"
     echo "                    verifies its own checksum and aborts on mismatch"
 }
@@ -651,6 +678,117 @@ env_get() {
     grep "^${key}=" "$env_file" 2>/dev/null | head -n1 | cut -d= -f2- || true
 }
 
+# Read a flat "key": "value" pair from the release manifest. The manifest is
+# deliberately flat so install/update need no jq on the host.
+manifest_get() {
+    local file="$1" key="$2"
+    sed -n "s/^[[:space:]]*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$file" | head -n 1
+}
+
+# True for an immutable image reference (repository@sha256:<64 hex>). Tags,
+# including release tags, are mutable; a digest is not.
+is_digest_image_ref() {
+    [[ "${1:-}" =~ ^[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]
+}
+
+# Resolve an image tag to its immutable registry digest (repository@sha256:...).
+# Used only for releases published before install-manifest.json existed; the
+# manifest remains the preferred, attested source of truth.
+resolve_image_digest() {
+    local image="$1" tag="$2" token digest
+    token="$(curl -fsSL --max-time 30 \
+        "https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull" 2>/dev/null \
+        | sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    [[ -n "$token" ]] || return 1
+
+    digest="$(curl -fsSLI --max-time 30 \
+        -H "Authorization: Bearer ${token}" \
+        -H "Accept: application/vnd.oci.image.index.v1+json" \
+        -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+        "https://ghcr.io/v2/${image}/manifests/${tag}" 2>/dev/null \
+        | awk 'tolower($1) == "docker-content-digest:" {gsub(/\r/, ""); print $2; exit}')"
+    is_digest_image_ref "ghcr.io/${image}@${digest}" || return 1
+    printf '%s' "ghcr.io/${image}@${digest}"
+}
+
+# Write a local manifest when a pre-manifest release had to be resolved through
+# the registry. update.sh reads the same flat shape as a published manifest.
+write_local_manifest() {
+    local file="$1"
+    cat > "$file" <<EOF
+{
+  "schema_version": 1,
+  "version": "${INSTALL_VERSION#v}",
+  "tag": "${INSTALL_VERSION}",
+  "github_repository": "${REPO}",
+  "stack_ref": "${INSTALL_VERSION}",
+  "backend_ref": "${PINNED_BACKEND_IMAGE}",
+  "frontend_ref": "${PINNED_FRONTEND_IMAGE}"
+}
+EOF
+}
+
+# Resolve the manifest for a pinned release. Sets PINNED_BACKEND_IMAGE /
+# PINNED_FRONTEND_IMAGE to immutable index references. A versioned install must
+# never fall back to a mutable tag: that would reintroduce the reproducibility
+# bug this manifest exists to fix. The optional argument is a manifest URL
+# override (used by the offline regression test).
+# shellcheck disable=SC2120
+resolve_release_manifest() {
+    local manifest_url="${1:-https://github.com/${REPO}/releases/download/${INSTALL_VERSION}/${RELEASE_MANIFEST_NAME}}"
+    local manifest_file="${WORK_DIR}/${RELEASE_MANIFEST_NAME}"
+    local have_manifest=false
+
+    info "Fetching release manifest for ${INSTALL_VERSION}..."
+    if curl -fsSL "$manifest_url" -o "$manifest_file" 2>/dev/null; then
+        have_manifest=true
+    else
+        # Releases published before the manifest existed can still be pinned:
+        # resolve their version tags to immutable digests now. This keeps old
+        # versioned installs reproducible without silently using a movable tag.
+        warn "No ${RELEASE_MANIFEST_NAME} published for ${INSTALL_VERSION}"
+        info "Resolving ${INSTALL_VERSION} image tags to immutable digests..."
+        local owner="${REPO%%/*}"
+        local backend_ref frontend_ref
+        backend_ref="$(resolve_image_digest "${owner}/catalyst-backend" "$INSTALL_VERSION")" || true
+        frontend_ref="$(resolve_image_digest "${owner}/catalyst-frontend" "$INSTALL_VERSION")" || true
+        if ! is_digest_image_ref "$backend_ref" || ! is_digest_image_ref "$frontend_ref"; then
+            err "Could not resolve immutable image digests for ${INSTALL_VERSION}"
+            info "Expected a release manifest at: ${manifest_url}"
+            info "Use INSTALL_VERSION=main to track the branch, or choose a release"
+            info "that publishes ${RELEASE_MANIFEST_NAME}."
+            exit 1
+        fi
+        PINNED_BACKEND_IMAGE="$backend_ref"
+        PINNED_FRONTEND_IMAGE="$frontend_ref"
+        write_local_manifest "$manifest_file"
+        ok "Resolved ${INSTALL_VERSION} images from registry digests"
+    fi
+
+    if $have_manifest; then
+        local manifest_tag backend_ref frontend_ref
+        manifest_tag="$(manifest_get "$manifest_file" tag)"
+        backend_ref="$(manifest_get "$manifest_file" backend_ref)"
+        frontend_ref="$(manifest_get "$manifest_file" frontend_ref)"
+
+        if [[ -n "$manifest_tag" && "$manifest_tag" != "$INSTALL_VERSION" ]]; then
+            err "Install manifest is for ${manifest_tag}, not ${INSTALL_VERSION}"
+            exit 1
+        fi
+        if ! is_digest_image_ref "$backend_ref" || ! is_digest_image_ref "$frontend_ref"; then
+            err "Install manifest is missing digest-pinned backend/frontend images"
+            info "Expected backend_ref/frontend_ref as repository@sha256:<64 hex>"
+            exit 1
+        fi
+
+        PINNED_BACKEND_IMAGE="$backend_ref"
+        PINNED_FRONTEND_IMAGE="$frontend_ref"
+        ok "Release manifest: backend ${backend_ref##*@}, frontend ${frontend_ref##*@}"
+    fi
+
+    RELEASE_MANIFEST_FILE="$manifest_file"
+}
+
 # True when value is empty or still a CHANGE_ME* placeholder.
 is_placeholder_secret() {
     local val="${1:-}"
@@ -1064,12 +1202,23 @@ phase_download() {
     fi
 
     local archive_url="https://github.com/${REPO}/archive/${ref_spec}.tar.gz"
+    local pinned=false
+    [[ "$INSTALL_VERSION" != "$BRANCH" ]] && pinned=true
     WORK_DIR=$(mktemp -d /tmp/catalyst-install.XXXXXX)
 
     if $DRY_RUN; then
         info "[dry-run] Would download from ${archive_url}"
+        if $pinned; then
+            info "[dry-run] Would resolve ${INSTALL_VERSION} image digests from ${RELEASE_MANIFEST_NAME}"
+        fi
         DEST="${PWD}/${TARGET_DIR}"
         return 0
+    fi
+
+    # Resolve the immutable image digests before downloading the stack so a
+    # release that cannot be pinned fails before touching the target directory.
+    if $pinned; then
+        resolve_release_manifest
     fi
 
     info "Fetching from ${REPO} (${ref_name})..."
@@ -1459,6 +1608,44 @@ phase_configure() {
     sed -i '/^# CATALYST_SETUP_INCOMPLETE=/d' "${DEST}/.env" 2>/dev/null || true
 }
 
+# ── Phase 6b: Pin panel images to the selected release ───────────────────────
+# A versioned install records the release's immutable image references in .env
+# (compose reads CATALYST_*_IMAGE) and keeps the manifest next to the stack so
+# update.sh stays on the same release. A branch install clears stale pins so
+# `docker compose pull` follows the branch's images again.
+phase_pin_release() {
+    if [[ "$INSTALL_VERSION" == "$BRANCH" ]]; then
+        if $DRY_RUN; then
+            info "[dry-run] Would track ${BRANCH} images (no digest pins)"
+            return 0
+        fi
+        [[ -f "${DEST}/.env" ]] || return 0
+        env_set "${DEST}/.env" CATALYST_BACKEND_IMAGE ""
+        env_set "${DEST}/.env" CATALYST_FRONTEND_IMAGE ""
+        env_set "${DEST}/.env" CATALYST_INSTALL_VERSION ""
+        rm -f "${DEST}/.install-manifest.json"
+        return 0
+    fi
+
+    if $DRY_RUN; then
+        info "[dry-run] Would pin panel images to ${INSTALL_VERSION} digests"
+        return 0
+    fi
+    if [[ ! -f "${DEST}/.env" ]]; then
+        warn "No .env found — skipping image pinning"
+        return 0
+    fi
+
+    env_set "${DEST}/.env" CATALYST_BACKEND_IMAGE "$PINNED_BACKEND_IMAGE"
+    env_set "${DEST}/.env" CATALYST_FRONTEND_IMAGE "$PINNED_FRONTEND_IMAGE"
+    env_set "${DEST}/.env" CATALYST_INSTALL_VERSION "$INSTALL_VERSION"
+    if [[ -n "$RELEASE_MANIFEST_FILE" && -f "$RELEASE_MANIFEST_FILE" ]]; then
+        cp "$RELEASE_MANIFEST_FILE" "${DEST}/.install-manifest.json"
+        chmod 600 "${DEST}/.install-manifest.json" 2>/dev/null || true
+    fi
+    ok "Pinned panel images to ${INSTALL_VERSION} (immutable index digests)"
+}
+
 # ── Phase 7: Uninstall ────────────────────────────────────────────────────────
 phase_uninstall() {
     step "Uninstalling Catalyst"
@@ -1606,9 +1793,18 @@ phase_update() {
         exit 1
     fi
 
-    if [[ ! -f "${dest}/update.sh" ]]; then
-        warn "update.sh not present (older install) — fetching it from upstream"
-        local url="https://raw.githubusercontent.com/${REPO}/${INSTALL_VERSION}/${TARGET_DIR}/update.sh"
+    # Refresh update.sh when the caller selected a release/branch: an older
+    # installed updater may not understand the --version/--branch flags we are
+    # about to pass, and the release's own updater is the one that knows how to
+    # keep that release pinned.
+    if [[ ! -f "${dest}/update.sh" || "$INSTALL_RELEASE_SELECTED" == "true" ]]; then
+        local fetch_ref="$INSTALL_VERSION"
+        if [[ -f "${dest}/update.sh" ]]; then
+            info "Refreshing update.sh from ${fetch_ref}"
+        else
+            warn "update.sh not present (older install) — fetching it from upstream"
+        fi
+        local url="https://raw.githubusercontent.com/${REPO}/${fetch_ref}/${TARGET_DIR}/update.sh"
         curl -fsSL "$url" -o "${dest}/update.sh" || {
             err "Could not download update.sh — check your internet connection"
             exit 1
@@ -1620,10 +1816,25 @@ phase_update() {
     info "Updating stack files in ${dest} (.env is preserved)"
     # --dry-run passes through to update.sh (which supports its own dry-run);
     # without this, `install.sh --update --dry-run` would update for real.
+    local -a update_args=()
     if $DRY_RUN; then
-        bash "${dest}/update.sh" --dry-run
-    else
+        update_args+=(--dry-run)
+    fi
+    # A release-published installer (or an explicit INSTALL_VERSION) is an
+    # explicit release selection: carry it into the updater so a vX.Y.Z
+    # installer updates to vX.Y.Z. A source checkout defaults to main and
+    # leaves the installed release alone — update.sh reads its state file.
+    if [[ "$INSTALL_RELEASE_SELECTED" == "true" ]]; then
+        if [[ "$INSTALL_VERSION" == "$BRANCH" ]]; then
+            update_args+=(--branch "$BRANCH")
+        else
+            update_args+=(--version "$INSTALL_VERSION")
+        fi
+    fi
+    if [[ ${#update_args[@]} -eq 0 ]]; then
         bash "${dest}/update.sh"
+    else
+        bash "${dest}/update.sh" "${update_args[@]}"
     fi
     local rc=$?
     if [[ $rc -ne 0 ]]; then
@@ -1658,6 +1869,7 @@ main() {
     phase_preflight
     phase_download
     phase_configure
+    phase_pin_release
     print_summary
 
     log "Install completed successfully"

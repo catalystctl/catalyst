@@ -108,7 +108,10 @@ services:
   # Backend
   # ===========================================================================
   backend:
-    image: ghcr.io/catalystctl/catalyst-backend:latest
+    # Versioned installs set CATALYST_BACKEND_IMAGE to the release's immutable
+    # multi-arch index digest (repo@sha256:...); branch installs leave it empty
+    # and follow :latest.
+    image: ${CATALYST_BACKEND_IMAGE:-ghcr.io/catalystctl/catalyst-backend:latest}
     container_name: catalyst-backend
     restart: unless-stopped
     depends_on:
@@ -290,7 +293,10 @@ services:
   # the backend healthcheck, so they cannot drift apart.
   # ===========================================================================
   frontend:
-    image: ghcr.io/catalystctl/catalyst-frontend:latest
+    # Versioned installs set CATALYST_FRONTEND_IMAGE to the release's immutable
+    # multi-arch index digest (repo@sha256:...); branch installs leave it empty
+    # and follow :latest.
+    image: ${CATALYST_FRONTEND_IMAGE:-ghcr.io/catalystctl/catalyst-frontend:latest}
     container_name: catalyst-frontend
     restart: unless-stopped
     depends_on:

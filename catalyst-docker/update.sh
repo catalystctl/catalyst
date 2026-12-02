@@ -3,19 +3,23 @@
 # Catalyst — catalyst-docker updater
 #
 # Brings the local compose stack files up to date with the upstream repo:
-#   - Downloads the latest catalyst-docker/ tree (same source as install.sh)
+#   - Downloads the selected release's (or branch's) catalyst-docker/ tree
 #   - Backs up the current directory before touching anything
 #   - Replaces stack files (compose, nginx, caddy, traefik, diagnose.sh, ...)
 #   - Preserves .env and docker-compose.override.yml untouched
 #   - Appends new .env variables from .env.example (existing values kept)
 #   - Applies known file renames (e.g. nginx/default.conf → .template)
+#   - Keeps a versioned install on its release: the tag recorded by install.sh
+#     is reused unless --version or --branch explicitly selects another source
 #
-# Images are NOT updated here — run `docker compose pull && docker compose up -d`
-# afterwards (this script prints the exact command).
+# Image references for a pinned release are updated to the release manifest's
+# immutable index digests. The images themselves are NOT pulled here — run
+# `docker compose pull && docker compose up -d` afterwards.
 #
 # Usage:
-#   bash update.sh                              # update from the default branch
+#   bash update.sh                              # update from the selected release/branch
 #   bash update.sh --dry-run                    # show what would change
+#   bash update.sh --version v1.92.0            # switch to a pinned release
 #   bash update.sh --branch develop             # update from another branch
 #   bash update.sh --from /path/to/repo         # update from a local tree
 #   bash update.sh --compose-dir ~/catalyst-docker  # target another install
@@ -29,7 +33,18 @@ set -euo pipefail
 # ── Config ────────────────────────────────────────────────────────────────────
 REPO="catalystctl/catalyst"
 BRANCH="main"
+BRANCH_EXPLICIT=false
+REQUESTED_VERSION=""
 TARGET_DIR="catalyst-docker"
+RELEASE_MANIFEST_NAME="install-manifest.json"
+
+# Resolved below: which ref to fetch and whether image pins are set/cleared.
+UPDATE_REF="$BRANCH"
+UPDATE_PINNED=false
+PIN_MODE="clear"   # set = write release digests, clear = follow branch images,
+                   # keep = leave .env pins alone (local --from updates)
+PINNED_BACKEND_IMAGE=""
+PINNED_FRONTEND_IMAGE=""
 
 # Old path → new path. Applied after the update: if the old file still exists
 # (install predates the rename) it is removed and the fact is reported.
@@ -41,6 +56,7 @@ RENAMES=(
 PRESERVE=(
     ".env"
     "docker-compose.override.yml"
+    ".install-manifest.json"
 )
 
 # ── UI helpers (match install.sh style) ──────────────────────────────────────
@@ -51,8 +67,164 @@ else
 fi
 step() { echo -e "\n${CYN}▸ $*${RST}"; }
 ok()   { echo -e "  ${GRN}✓${RST} $*"; }
+info() { echo -e "  ${DIM}ℹ${RST} $*"; }
 warn() { echo -e "  ${YLW}⚠${RST} $*"; }
 err()  { echo -e "  ${RED}✗${RST} $*" >&2; }
+
+# Read a KEY=value from an env file (value may contain '=').
+env_get() {
+    local env_file="$1" key="$2"
+    grep "^${key}=" "$env_file" 2>/dev/null | head -n1 | cut -d= -f2- || true
+}
+
+# Set KEY=value in an env file without sed replacement pitfalls.
+env_set() {
+    local env_file="$1" key="$2" value="${3:-}" tmp
+    touch "$env_file"
+    tmp="$(mktemp)"
+    ENV_SET_KEY="$key" ENV_SET_VAL="$value" awk '
+        BEGIN { done = 0 }
+        {
+            stripped = $0
+            sub(/^[ \t]+/, "", stripped)
+            if (stripped ~ "^#?[ \t]*" ENVIRON["ENV_SET_KEY"] "=") {
+                if (done == 0) {
+                    print ENVIRON["ENV_SET_KEY"] "=" ENVIRON["ENV_SET_VAL"]
+                    done = 1
+                }
+                next
+            }
+            print
+        }
+        END { if (done == 0) print ENVIRON["ENV_SET_KEY"] "=" ENVIRON["ENV_SET_VAL"] }
+    ' "$env_file" > "$tmp"
+    cat "$tmp" > "$env_file"
+    rm -f "$tmp"
+    chmod 600 "$env_file" 2>/dev/null || true
+}
+
+# Read a flat "key": "value" pair from the release manifest (no jq on host).
+manifest_get() {
+    local file="$1" key="$2"
+    sed -n "s/^[[:space:]]*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$file" | head -n 1
+}
+
+# True for an immutable image reference (repository@sha256:<64 hex>).
+is_digest_image_ref() {
+    [[ "${1:-}" =~ ^[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]
+}
+
+# Resolve an image tag to its immutable registry digest (repository@sha256:...).
+# Used only for releases published before install-manifest.json existed.
+resolve_image_digest() {
+    local image="$1" tag="$2" token digest
+    token="$(curl -fsSL --max-time 30 \
+        "https://ghcr.io/token?service=ghcr.io&scope=repository:${image}:pull" 2>/dev/null \
+        | sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    [[ -n "$token" ]] || return 1
+
+    digest="$(curl -fsSLI --max-time 30 \
+        -H "Authorization: Bearer ${token}" \
+        -H "Accept: application/vnd.oci.image.index.v1+json" \
+        -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+        "https://ghcr.io/v2/${image}/manifests/${tag}" 2>/dev/null \
+        | awk 'tolower($1) == "docker-content-digest:" {gsub(/\r/, ""); print $2; exit}')"
+    is_digest_image_ref "ghcr.io/${image}@${digest}" || return 1
+    printf '%s' "ghcr.io/${image}@${digest}"
+}
+
+# Write a local manifest when a pre-manifest release had to be resolved through
+# the registry, so the next update stays on the same immutable references.
+write_local_manifest() {
+    local file="$1"
+    cat > "$file" <<EOF
+{
+  "schema_version": 1,
+  "version": "${UPDATE_REF#v}",
+  "tag": "${UPDATE_REF}",
+  "github_repository": "${REPO}",
+  "stack_ref": "${UPDATE_REF}",
+  "backend_ref": "${PINNED_BACKEND_IMAGE}",
+  "frontend_ref": "${PINNED_FRONTEND_IMAGE}"
+}
+EOF
+}
+
+# Decide which upstream ref to follow. Explicit --version/--branch wins;
+# otherwise keep the release this install was pinned to. A plain --from update
+# leaves the existing image pins alone.
+resolve_update_source() {
+    UPDATE_REF="$BRANCH"
+    UPDATE_PINNED=false
+    PIN_MODE="clear"
+
+    if [[ -n "$REQUESTED_VERSION" ]]; then
+        UPDATE_REF="$REQUESTED_VERSION"
+        UPDATE_PINNED=true
+        PIN_MODE="set"
+    elif $BRANCH_EXPLICIT; then
+        UPDATE_REF="$BRANCH"
+        PIN_MODE="clear"
+    else
+        local stored=""
+        if [[ -f "$COMPOSE_DIR/.install-manifest.json" ]]; then
+            stored="$(manifest_get "$COMPOSE_DIR/.install-manifest.json" tag)"
+        fi
+        if [[ -z "$stored" && -f "$COMPOSE_DIR/.env" ]]; then
+            stored="$(env_get "$COMPOSE_DIR/.env" CATALYST_INSTALL_VERSION)"
+        fi
+        if [[ -n "$stored" && "$stored" != "main" ]]; then
+            UPDATE_REF="$stored"
+            UPDATE_PINNED=true
+            PIN_MODE="set"
+        fi
+    fi
+
+    if [[ -n "$FROM_DIR" && -z "$REQUESTED_VERSION" ]] && ! $BRANCH_EXPLICIT; then
+        PIN_MODE="keep"
+    fi
+}
+
+# Fetch and validate the release manifest for a pinned update.
+resolve_pinned_manifest() {
+    local url="https://github.com/${REPO}/releases/download/${UPDATE_REF}/${RELEASE_MANIFEST_NAME}"
+    local file="${WORK_DIR}/${RELEASE_MANIFEST_NAME}"
+
+    step "Fetching release manifest for ${UPDATE_REF}"
+    if curl -fsSL --max-time 30 "$url" -o "$file" 2>/dev/null; then
+        local manifest_tag backend_ref frontend_ref
+        manifest_tag="$(manifest_get "$file" tag)"
+        backend_ref="$(manifest_get "$file" backend_ref)"
+        frontend_ref="$(manifest_get "$file" frontend_ref)"
+        if [[ -n "$manifest_tag" && "$manifest_tag" != "$UPDATE_REF" ]]; then
+            err "Install manifest is for ${manifest_tag}, not ${UPDATE_REF}"
+            exit 1
+        fi
+        if ! is_digest_image_ref "$backend_ref" || ! is_digest_image_ref "$frontend_ref"; then
+            err "Install manifest is missing digest-pinned backend/frontend images"
+            exit 1
+        fi
+        PINNED_BACKEND_IMAGE="$backend_ref"
+        PINNED_FRONTEND_IMAGE="$frontend_ref"
+        ok "Release manifest: backend ${backend_ref##*@}, frontend ${frontend_ref##*@}"
+    else
+        # Pre-manifest release: resolve its version tags to immutable digests.
+        warn "No ${RELEASE_MANIFEST_NAME} published for ${UPDATE_REF}"
+        info "Resolving ${UPDATE_REF} image tags to immutable digests..."
+        local owner="${REPO%%/*}" backend_ref frontend_ref
+        backend_ref="$(resolve_image_digest "${owner}/catalyst-backend" "$UPDATE_REF")" || true
+        frontend_ref="$(resolve_image_digest "${owner}/catalyst-frontend" "$UPDATE_REF")" || true
+        if ! is_digest_image_ref "$backend_ref" || ! is_digest_image_ref "$frontend_ref"; then
+            err "Could not resolve immutable image digests for ${UPDATE_REF}"
+            err "Expected a release manifest at: ${url}"
+            exit 1
+        fi
+        PINNED_BACKEND_IMAGE="$backend_ref"
+        PINNED_FRONTEND_IMAGE="$frontend_ref"
+        write_local_manifest "$file"
+        ok "Resolved ${UPDATE_REF} images from registry digests"
+    fi
+}
 
 usage() {
     sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
@@ -69,7 +241,8 @@ while [[ $# -gt 0 ]]; do
         -h|--help)     usage ;;
         --dry-run)     DRY_RUN=true; shift ;;
         --from)        FROM_DIR="${2:?--from needs a directory}"; shift 2 ;;
-        --branch)      BRANCH="${2:?--branch needs a value}"; shift 2 ;;
+        --branch)      BRANCH="${2:?--branch needs a value}"; BRANCH_EXPLICIT=true; shift 2 ;;
+        --version)     REQUESTED_VERSION="${2:?--version needs a value}"; shift 2 ;;
         --compose-dir) UPDATE_COMPOSE_DIR="${2:?--compose-dir needs a directory}"; shift 2 ;;
         --restore)     MODE="restore"; RESTORE_DIR="${2:?--restore needs a backup directory}"; shift 2 ;;
         *)             err "Unknown option: $1"; usage ;;
@@ -113,6 +286,14 @@ done
 WORK_DIR="$(mktemp -d /tmp/catalyst-update.XXXXXX)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+# ── Resolve the source: selected release (pinned) or branch ──────────────────
+resolve_update_source
+if $UPDATE_PINNED; then
+    step "Update source: release ${UPDATE_REF} (pinned)"
+else
+    step "Update source: branch ${BRANCH}"
+fi
+
 # ── Get the new tree (GitHub tarball or local --from directory) ──────────────
 if [[ -n "$FROM_DIR" ]]; then
     step "Using local tree: $FROM_DIR"
@@ -127,23 +308,47 @@ if [[ -n "$FROM_DIR" ]]; then
     cp -a "$NEW_TREE" "$WORK_DIR/new"
     ok "Loaded"
 else
-    step "Fetching latest stack files from ${REPO} (${BRANCH})"
-    ARCHIVE_URL="https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
+    if $UPDATE_PINNED; then
+        ARCHIVE_URL="https://github.com/${REPO}/archive/refs/tags/${UPDATE_REF}.tar.gz"
+    else
+        ARCHIVE_URL="https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
+    fi
     if ! curl -fsSL --max-time 120 "$ARCHIVE_URL" -o "$WORK_DIR/src.tar.gz"; then
         err "Download failed — check your internet connection"
         exit 1
     fi
     ok "Downloaded"
-    # Strip the top-level "catalyst-<branch>/" path component; keep only catalyst-docker/
-    tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
-        "${REPO#*/}-${BRANCH}/${TARGET_DIR}/"
+
+    # GitHub strips the leading "v" from a tag archive's top-level folder
+    # (v1.85.2 → catalyst-1.85.2/); branch archives keep the branch name.
+    if $UPDATE_PINNED; then
+        archive_root="${REPO#*/}-${UPDATE_REF#v}"
+    else
+        archive_root="${REPO#*/}-${BRANCH}"
+    fi
+    if ! tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
+        "${archive_root}/${TARGET_DIR}/" 2>/dev/null; then
+        # Fall back to whatever top-level folder the archive actually has.
+        archive_root="$(tar -tzf "$WORK_DIR/src.tar.gz" 2>/dev/null | sed -n '1{s|/.*||;p;q}' || true)"
+        if [[ -n "$archive_root" ]]; then
+            info "Archive root is '${archive_root}' — retrying extraction"
+            tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
+                "${archive_root}/${TARGET_DIR}/" 2>/dev/null || true
+        fi
+    fi
     [[ -d "$WORK_DIR/$TARGET_DIR" ]] || { err "Extraction failed — $TARGET_DIR not in archive"; exit 1; }
     mv "$WORK_DIR/$TARGET_DIR" "$WORK_DIR/new"
     ok "Extracted"
 
-    UPSTREAM_REV="$(curl -fsSL --max-time 10 "https://api.github.com/repos/${REPO}/commits/${BRANCH}" 2>/dev/null \
+    UPSTREAM_REV="$(curl -fsSL --max-time 10 "https://api.github.com/repos/${REPO}/commits/${UPDATE_REF}" 2>/dev/null \
         | grep -m1 '"sha"' | cut -d'"' -f4 | cut -c1-7 || true)"
     [[ -n "$UPSTREAM_REV" ]] && ok "Upstream revision: ${UPSTREAM_REV}" || true
+fi
+
+# Resolve the immutable image digests after the tree is in place so --from can
+# also pin when --version is explicit.
+if [[ "$PIN_MODE" == "set" ]]; then
+    resolve_pinned_manifest
 fi
 
 # ── Compute the change list (new tree vs current, excluding preserved files) ─
@@ -192,7 +397,21 @@ while IFS= read -r LINE; do
     esac
 done <<< "$CHANGES"
 
-if [[ ${#CHANGED_LIST[@]} -eq 0 && ${#ADDED_LIST[@]} -eq 0 && ${#REMOVED_LIST[@]} -eq 0 ]]; then
+# Image pins are part of the update even when no stack file changed.
+PINS_CHANGED=false
+if [[ "$PIN_MODE" == "set" ]]; then
+    if [[ "$(env_get "$COMPOSE_DIR/.env" CATALYST_BACKEND_IMAGE)" != "$PINNED_BACKEND_IMAGE" ]]; then PINS_CHANGED=true; fi
+    if [[ "$(env_get "$COMPOSE_DIR/.env" CATALYST_FRONTEND_IMAGE)" != "$PINNED_FRONTEND_IMAGE" ]]; then PINS_CHANGED=true; fi
+    if [[ "$(env_get "$COMPOSE_DIR/.env" CATALYST_INSTALL_VERSION)" != "$UPDATE_REF" ]]; then PINS_CHANGED=true; fi
+    if [[ ! -f "$COMPOSE_DIR/.install-manifest.json" ]]; then PINS_CHANGED=true; fi
+elif [[ "$PIN_MODE" == "clear" ]]; then
+    if [[ -n "$(env_get "$COMPOSE_DIR/.env" CATALYST_BACKEND_IMAGE)" ]]; then PINS_CHANGED=true; fi
+    if [[ -n "$(env_get "$COMPOSE_DIR/.env" CATALYST_FRONTEND_IMAGE)" ]]; then PINS_CHANGED=true; fi
+    if [[ -n "$(env_get "$COMPOSE_DIR/.env" CATALYST_INSTALL_VERSION)" ]]; then PINS_CHANGED=true; fi
+    if [[ -f "$COMPOSE_DIR/.install-manifest.json" ]]; then PINS_CHANGED=true; fi
+fi
+
+if [[ ${#CHANGED_LIST[@]} -eq 0 && ${#ADDED_LIST[@]} -eq 0 && ${#REMOVED_LIST[@]} -eq 0 ]] && ! $PINS_CHANGED; then
     ok "Already up to date — nothing to do"
     exit 0
 fi
@@ -210,6 +429,13 @@ if [[ ${#REMOVED_LIST[@]} -gt 0 ]]; then
     printf '    %s\n' "${REMOVED_LIST[@]}"
 fi
 echo -e "  ${DIM}Never touched: ${PRESERVE[*]}${RST}"
+if $PINS_CHANGED; then
+    if [[ "$PIN_MODE" == "set" ]]; then
+        echo -e "  ${DIM}Image pins:${RST} ${PINNED_BACKEND_IMAGE##*@} / ${PINNED_FRONTEND_IMAGE##*@}"
+    else
+        echo -e "  ${DIM}Image pins:${RST} cleared (branch images)"
+    fi
+fi
 
 if $DRY_RUN; then
     ok "Dry run — nothing was changed"
@@ -316,6 +542,30 @@ if [[ -f "$LOCAL_ENV" ]]; then
             printf '\n# Required since the security hardening — redis starts with --requirepass\nREDIS_PASSWORD=%s\n' "$REDIS_VALUE" >> "$LOCAL_ENV"
         fi
         ok "Generated REDIS_PASSWORD (Redis auth is now required; Redis data does not store the password)"
+    fi
+fi
+
+# ── Apply release image pins ─────────────────────────────────────────────────
+if $PINS_CHANGED; then
+    if [[ "$PIN_MODE" == "set" ]]; then
+        step "Pinning panel images"
+        LOCAL_ENV="$COMPOSE_DIR/.env"
+        touch "$LOCAL_ENV"
+        env_set "$LOCAL_ENV" CATALYST_BACKEND_IMAGE "$PINNED_BACKEND_IMAGE"
+        env_set "$LOCAL_ENV" CATALYST_FRONTEND_IMAGE "$PINNED_FRONTEND_IMAGE"
+        env_set "$LOCAL_ENV" CATALYST_INSTALL_VERSION "$UPDATE_REF"
+        cp "$WORK_DIR/$RELEASE_MANIFEST_NAME" "$COMPOSE_DIR/.install-manifest.json"
+        chmod 600 "$COMPOSE_DIR/.install-manifest.json" 2>/dev/null || true
+        ok "Pinned panel images to ${UPDATE_REF} (immutable index digests)"
+    elif [[ "$PIN_MODE" == "clear" ]]; then
+        LOCAL_ENV="$COMPOSE_DIR/.env"
+        if [[ -f "$LOCAL_ENV" ]]; then
+            env_set "$LOCAL_ENV" CATALYST_BACKEND_IMAGE ""
+            env_set "$LOCAL_ENV" CATALYST_FRONTEND_IMAGE ""
+            env_set "$LOCAL_ENV" CATALYST_INSTALL_VERSION ""
+        fi
+        rm -f "$COMPOSE_DIR/.install-manifest.json"
+        ok "Tracking branch images (no digest pins)"
     fi
 fi
 

@@ -386,6 +386,12 @@ run from the directory *above* this one.
 appends any new `.env` variables from `.env.example` with their defaults
 (your existing values are never modified).
 
+A versioned install stays on its release: `update.sh` reads the recorded
+`.install-manifest.json` and re-pins the same immutable image digests instead
+of following `main`/`latest`. To move to another release, run
+`bash update.sh --version vX.Y.Z` (or download that release's `install.sh`).
+`bash update.sh --branch main` switches back to branch images.
+
 ### Step 2: Update images
 
 Pull the latest pre-built images and restart:

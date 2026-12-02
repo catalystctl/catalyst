@@ -29,6 +29,8 @@ VERSION=v1.85.0  # replace with the release you want
 curl -fsSL -o install.sh "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh"
 curl -fsSL -o install.sh.sha256 "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh.sha256"
 sha256sum -c install.sh.sha256 && bash install.sh
+# The release installer pins the stack and both panel images to that
+# release's immutable digests — no INSTALL_VERSION needed.
 cd catalyst-docker
 nano .env          # Set PUBLIC_URL at minimum
 docker compose up -d

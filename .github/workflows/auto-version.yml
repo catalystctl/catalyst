@@ -655,6 +655,18 @@ jobs:
         with:
           ref: v${{ needs.version.outputs.new_version }}
 
+      - name: Pin install.sh default to this release
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          # The repository copy tracks main. The release asset must default to
+          # its own tag so downloading vX.Y.Z/install.sh installs vX.Y.Z
+          # without INSTALL_VERSION having to be supplied.
+          sed -i "s/^INSTALL_VERSION_DEFAULT=\"main\"$/INSTALL_VERSION_DEFAULT=\"v${VERSION}\"/" install.sh
+          grep -q "^INSTALL_VERSION_DEFAULT=\"v${VERSION}\"$" install.sh
+          bash -n install.sh
+
       - name: Generate install.sh checksum
         run: |
           sha256sum install.sh > /tmp/install.sh.sha256
@@ -672,6 +684,86 @@ jobs:
           files: |
             install.sh
             /tmp/install.sh.sha256
+          draft: true # see agent-release: uploads must not publish the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Release-specific install manifest: the immutable multi-arch INDEX digests of
+  # both panel images. install.sh downloads this for a versioned install and
+  # writes repo@sha256:... references into .env, so a release keeps resolving
+  # the exact bits that were built, smoke-tested and attested even after
+  # :latest moves on.
+  publish-install-manifest:
+    name: Publish Install Manifest
+    needs: [version, merge-images]
+    if: needs.version.outputs.bump != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: read
+      id-token: write
+      attestations: write # SLSA provenance via attest-build-provenance
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.new_version }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve panel index digests
+        id: digests
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          for image in backend frontend; do
+            ref="${REGISTRY}/${OWNER}/catalyst-${image}:v${VERSION}"
+            digest="$(docker buildx imagetools inspect "$ref" \
+              --format '{{json .Manifest}}' | jq -r '.digest')"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "ERROR: could not resolve an index digest for ${ref} (got '${digest}')" >&2
+              exit 1
+            fi
+            echo "${image}_digest=${digest}" >> "$GITHUB_OUTPUT"
+            echo "${image}: ${digest}"
+          done
+
+      - name: Build install manifest
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          bash scripts/release/build-install-manifest.sh \
+            --version "$VERSION" \
+            --backend-digest "${{ steps.digests.outputs.backend_digest }}" \
+            --frontend-digest "${{ steps.digests.outputs.frontend_digest }}" \
+            --registry "$REGISTRY" \
+            --owner "$OWNER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --output /tmp/install-manifest.json
+          cat /tmp/install-manifest.json
+
+      - name: Attest install manifest provenance (SLSA/Sigstore)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: /tmp/install-manifest.json
+
+      - name: Upload install manifest as release asset
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: v${{ needs.version.outputs.new_version }}
+          files: /tmp/install-manifest.json
           draft: true # see agent-release: uploads must not publish the release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1153,8 +1245,9 @@ jobs:
 
   # ══════════════════════════════════════════════════════════════════════════════
   # Publish the draft release created by the release-notes job. Runs only after
-  # the agent binaries, the MCP bundle, both container images are live, AND smoke
-  # tests pass. Until this flips the draft to published, `releases/latest` keeps
+  # the agent binaries, the MCP bundle, the install manifest, both container
+  # images are live, AND smoke tests pass. Until this flips the draft to
+  # published, `releases/latest` keeps
   # serving the previous version, so panels don't notify (and can't pull) an
   # update whose artifacts don't exist yet. If any build job fails this is
   # skipped and the release stays a draft — announce nothing rather than a broken
@@ -1165,7 +1258,7 @@ jobs:
   # ══════════════════════════════════════════════════════════════════════════════
   publish-release:
     name: Publish GitHub Release
-    needs: [version, agent-release, publish-install-script, mcp-release, merge-images, smoke-test-images, release-notes]
+    needs: [version, agent-release, publish-install-script, publish-install-manifest, mcp-release, merge-images, smoke-test-images, release-notes]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     permissions:
