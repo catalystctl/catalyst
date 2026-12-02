@@ -68,6 +68,20 @@ export default [
     },
   },
   {
+    // Dependency direction: services are domain code and must not reach back
+    // into the HTTP route layer. Shared operations belong in lib/ (or another
+    // service), with routes importing them — not the other way around.
+    files: ['src/services/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          group: ['**/routes/**'],
+          message: 'Services must not import from the HTTP route layer. Move the shared operation into lib/ or a service module and import it from there.',
+        }],
+      }],
+    },
+  },
+  {
     files: ['**/*.test.ts'],
     rules: {
       'no-console': 'off',

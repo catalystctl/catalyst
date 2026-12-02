@@ -1,7 +1,6 @@
 import { prisma } from '../../db.js';
 import type { FastifyReply } from "fastify";
 import { describeError } from '../../utils/describe-error.js';
-import { randomBytes } from "crypto";
 import { decryptBackupConfig, redactBackupConfig } from "../../services/backup-credentials";
 import { normalizeRequestPath } from "../../lib/path-validation.js";
 // SECURITY NOTE: decryptBackupConfig MUST always be followed by redactBackupConfig
@@ -10,7 +9,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { captureSystemError } from "../../services/error-logger";
-import { normalizeHostIp, shouldUseIpam } from "../../utils/ipam";
+import { normalizeHostIp } from "../../utils/ipam";
 import { hasGrant, hasNodeAccess } from "../../lib/permissions";
 import { READ_PERMISSIONS, expandPermissionAliases } from "../../lib/permission-vocabulary.js";
 import { decideServerAccess } from "../../lib/server-access";
@@ -20,82 +19,13 @@ import { ErrorCodes } from "../../shared-types";
 
 
 export const INVITE_EXPIRY_DAYS = 7;
-export const DEFAULT_PERMISSION_PRESETS = {
-  readOnly: [
-    "server.read",
-    "alert.read",
-    "console.read",
-    "file.read",
-    "database.read",
-  ],
-  power: [
-    "server.read",
-    "server.start",
-    "server.stop",
-    "server.kill",
-    "server.install",
-    "server.reinstall",
-    "server.rebuild",
-    "alert.read",
-    "alert.create",
-    "alert.update",
-    "console.read",
-    "console.write",
-    "file.read",
-    "file.write",
-    "database.read",
-    "database.create",
-    "database.rotate",
-    "database.delete",
-    "backup.read",
-    "backup.create",
-    "backup.restore",
-    "backup.delete",
-    "backup.download",
-  ],
-  full: [
-    "server.read",
-    "server.start",
-    "server.stop",
-    "server.kill",
-    "server.install",
-    "server.reinstall",
-    "server.rebuild",
-    "server.update",
-    "server.network",
-    "server.storage",
-    "server.archive",
-    "server.migrate",
-    "server.transfer",
-    "server.schedule",
-    "server.clone",
-    "mods.manage",
-    "plugins.manage",
-    "alert.read",
-    "alert.create",
-    "alert.update",
-    "alert.delete",
-    "console.read",
-    "console.write",
-    "file.read",
-    "file.write",
-    "database.read",
-    "database.create",
-    "database.rotate",
-    "database.delete",
-    "backup.read",
-    "backup.create",
-    "backup.restore",
-    "backup.delete",
-    "backup.download",
-    "server.delete",
-  ],
-};
 
-/** Permissions granted to the server owner on create/clone/ownership transfer. */
-export const OWNER_SERVER_PERMISSIONS = [
-  ...DEFAULT_PERMISSION_PRESETS.full,
-] as const;
+// Owner permission presets live in lib/server-lifecycle.ts so the clone
+// service can grant them without importing this HTTP module.
+export {
+  DEFAULT_PERMISSION_PRESETS,
+  OWNER_SERVER_PERMISSIONS,
+} from "../../lib/server-lifecycle.js";
 
 
 
@@ -103,7 +33,6 @@ export const OWNER_SERVER_PERMISSIONS = [
 // start paths (cron tasks, crash restart, start-after-backup, node-reconnect
 // replay) can share one implementation instead of re-deriving a subset.
 import {
-  MAX_PORT,
   parsePortValue,
   parseStoredPortBindings,
   patchTemplateForRuntime,
@@ -146,8 +75,6 @@ export const normalizePortBindings = (value: unknown, primaryPort: number) => {
   return Object.fromEntries(bindings) as Record<number, number>;
 };
 
-export const WILDCARD_HOST = "*";
-
 /**
  * Agent rejection text for a server whose node denies networkMode "host"
  * (containerd.allow_host_network). The power route maps this to
@@ -171,119 +98,17 @@ export const isCpuAffinityUnavailableAgentError = (message: string): boolean =>
 export const isInvalidCpuAffinityAgentError = (message: string): boolean =>
   /invalid_cpu_affinity:/i.test(message);
 
-export const collectUsedHostPortsByIp = (
-  servers: Array<{
-    id: string;
-    primaryPort?: number | null;
-    primaryIp?: string | null;
-    portBindings?: unknown;
-    networkMode?: string | null;
-  }>,
-  excludeId?: string,
-  /**
-   * Host-network servers are normally skipped: server creation never checks
-   * host ports because the host network namespace is shared with the node, and
-   * the create route guards host mode separately. Callers that DO need to know
-   * which host ports are taken (clone port-block shifting) pass `includeHost`.
-   */
-  options?: { includeHost?: boolean },
-) => {
-  const includeHost = options?.includeHost === true;
-  const used = new Map<string, Set<number>>();
-  // Track network modes that use shared IP pools so we can catch conflicts
-  // even when primaryIp is null but servers share the same network.
-  const networkModePorts = new Map<string, Set<number>>();
-  for (const server of servers) {
-    if (excludeId && server.id === excludeId) {
-      continue;
-    }
-    if (shouldUseIpam(server.networkMode ?? undefined)) {
-      continue;
-    }
-    if (server.networkMode === "host" && !includeHost) {
-      continue;
-    }
-    const bindings = parseStoredPortBindings(server.portBindings);
-    const hostPorts = Object.values(bindings);
-    const ports =
-      hostPorts.length > 0
-        ? hostPorts
-        : parsePortValue(server.primaryPort ?? undefined)
-          ? [parsePortValue(server.primaryPort ?? undefined) as number]
-          : [];
-    if (ports.length === 0) {
-      continue;
-    }
-    // Always record by explicit IP or wildcard
-    const hostKey = server.primaryIp || WILDCARD_HOST;
-    const bucket = used.get(hostKey) ?? new Set<number>();
-    ports.forEach((port) => bucket.add(port));
-    used.set(hostKey, bucket);
-    // Also record by network mode for shared-network conflict detection.
-    // When multiple servers use the same custom network without explicit IPs,
-    // they share the same CNI IP pool and ports can collide.
-    if (!server.primaryIp && server.networkMode) {
-      const netKey = `network:${server.networkMode}`;
-      const netBucket = networkModePorts.get(netKey) ?? new Set<number>();
-      ports.forEach((port) => netBucket.add(port));
-      networkModePorts.set(netKey, netBucket);
-    }
-  }
-  // Merge network-mode buckets into the wildcard bucket so that
-  // findPortConflict will detect cross-network collisions.
-  const wildcard = used.get(WILDCARD_HOST) ?? new Set<number>();
-  for (const ports of networkModePorts.values()) {
-    for (const port of ports) {
-      wildcard.add(port);
-    }
-  }
-  used.set(WILDCARD_HOST, wildcard);
-  return used;
-};
+// Port allocation helpers live in lib/server-ports.ts so the clone service can
+// use them without importing this HTTP module.
+export {
+  WILDCARD_HOST,
+  collectUsedHostPortsByIp,
+  findAvailableHostPort,
+  findPortConflict,
+} from "../../lib/server-ports.js";
 
-export const findPortConflict = (
-  usage: Map<string, Set<number>>,
-  hostIp: string | null,
-  ports: number[]
-) => {
-  if (!ports.length) return null;
-  const key = hostIp || WILDCARD_HOST;
-  if (key === WILDCARD_HOST) {
-    for (const port of ports) {
-      for (const bucket of usage.values()) {
-        if (bucket.has(port)) {
-          return port;
-        }
-      }
-    }
-    return null;
-  }
-  const hostBucket = usage.get(key);
-  const wildcardBucket = usage.get(WILDCARD_HOST);
-  return (
-    ports.find((port) => hostBucket?.has(port) || wildcardBucket?.has(port)) ?? null
-  );
-};
-
-/**
- * Find the next free host port at or after `startPort`, scanning down from 1024
- * as a fallback. Shared by create/clone/transfer port assignment.
- */
-export const findAvailableHostPort = (
-  usedPorts: Map<string, Set<number>>,
-  hostIp: string | null,
-  startPort: number,
-  maxPort = 65535,
-): number => {
-  for (let port = startPort; port <= maxPort; port++) {
-    if (!findPortConflict(usedPorts, hostIp, [port])) return port;
-  }
-  for (let port = 1024; port < startPort; port++) {
-    if (!findPortConflict(usedPorts, hostIp, [port])) return port;
-  }
-  throw new Error('No available host port found on this node');
-};
-
+// Response-shaping helper: resolves the host-side primary port for the
+// connection payload. Kept in the route layer because only HTTP responses use it.
 export const resolvePrimaryHostPort = (server: any) => {
   const primaryPort = parsePortValue(server?.primaryPort ?? undefined);
   if (!primaryPort) return null;
@@ -1655,36 +1480,15 @@ export const ensureDatabasePermission = async (
   return false;
 };
 
-export const generateSafeIdentifier = (prefix: string, length = 10) => {
-  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
-  // Generate unbiased random values by using rejection sampling
-  // Get enough bytes to fill the length with proper rejection sampling
-  const randomBytesNeeded = Math.ceil(length * 256 / 252); // 252 = largest multiple of 36 <= 255
-  const bytes = randomBytes(randomBytesNeeded);
-  let id = "";
-  let byteIndex = 0;
-  while (id.length < length && byteIndex < bytes.length) {
-    const value = bytes[byteIndex++];
-    // Use rejection sampling: only use values 0-251 (evenly divisible by 36)
-    // This removes the bias from using modulo on 0-255
-    if (value < 252) {
-      id += alphabet[value % 36];
-    }
-  }
-  // Fallback: if we somehow didn't get enough valid bytes, pad with random chars
-  while (id.length < length) {
-    const byte = randomBytes(1)[0];
-    if (byte < 252) {
-      id += alphabet[byte % 36];
-    }
-  }
-  return `${prefix}${id}`;
-};
+// Database identifier helpers live in lib/server-lifecycle.ts so the clone
+// service can provision credentials without importing this HTTP module.
+export {
+  generateSafeIdentifier,
+  isValidDatabaseIdentifier,
+} from "../../lib/server-lifecycle.js";
 
-export const isValidDatabaseIdentifier = (value: string) => {
-  return /^[a-z][a-z0-9_]+$/.test(value) && value.length >= 3 && value.length <= 32;
-};
-
+// Request-input normalization for the database routes; kept in the route layer
+// because it exists to sanitize a user-supplied name before validation.
 export const toDatabaseIdentifier = (value: string) => {
   // Limit input length to prevent ReDoS attacks
   const sanitized = value.slice(0, 100);
@@ -1742,77 +1546,9 @@ export {
 export { resolveModrinthGameVersion } from "../../services/modrinth-version-resolver.js";
 
 
-/**
- * Evaluate a template-variable rule against a value (Laravel rule semantics,
- * which imported Pterodactyl eggs rely on). Returns an error message or null.
- *
- * `between:min,max` follows Laravel: numeric range for numeric/integer rules,
- * string-length range otherwise (e.g. MC_VERSION "1.21.1" with
- * required|string|between:3,15 is valid, not a numeric range).
- */
-export const validateVariableRule = (
-    value: string,
-    rule: string,
-    allRules: string[] = []
-  ): string | null => {
-    const [name, ...rest] = rule.split(":");
-    const param = rest.join(":");
-    switch (name) {
-      case "between": {
-        const [minStr, maxStr] = param.split(",");
-        const min = Number(minStr);
-        const max = Number(maxStr);
-        if (Number.isNaN(min) || Number.isNaN(max) || min > max) {
-          return null; // malformed rule — leave enforcement to other rules
-        }
-        const isNumericRule = allRules.includes("numeric") || allRules.includes("integer");
-        if (isNumericRule) {
-          const num = Number(value);
-          if (Number.isNaN(num) || num < min || num > max) {
-            return `Must be between ${min} and ${max}`;
-          }
-          return null;
-        }
-        const length = value.length;
-        if (length < min || length > max) {
-          return `Must be between ${min} and ${max} characters`;
-        }
-        return null;
-      }
-      case "regex": {
-        // SECURITY: regex rules run on user-supplied values synchronously on
-        // the event loop. Cap value and pattern length to bound worst-case
-        // backtracking cost, and reject obviously dangerous constructs.
-        if (value.length > 4096) {
-          return `Invalid format`;
-        }
-        // Ptero eggs wrap patterns in /.../ delimiters; strip them.
-        let pattern = param;
-        if (pattern.length >= 2 && pattern.startsWith("/") && pattern.endsWith("/")) {
-          pattern = pattern.slice(1, -1);
-        }
-        if (pattern.length > 256 || /(\+|\*)\)[+*{]|\(\?[=:!]/.test(pattern)) {
-          return `Invalid rule configuration`;
-        }
-        try {
-          const re = new RegExp(pattern);
-          if (!re.test(value)) {
-            return `Invalid format`;
-          }
-        } catch {
-          return `Invalid rule configuration`;
-        }
-        return null;
-      }
-      case "in": {
-        const allowed = param.split(",");
-        if (!allowed.includes(value)) {
-          return `Must be one of: ${allowed.join(", ")}`;
-        }
-        return null;
-      }
-      default:
-        return null;
-    }
-  };
+// Template-variable rule evaluation lives in lib/server-lifecycle.ts so the
+// clone service can validate the resolved environment without importing this
+// HTTP module.
+export { validateVariableRule } from "../../lib/server-lifecycle.js";
+
 export { validateAndNormalizePath, validateAndNormalizePaths, normalizeRequestPath, validateServerId } from "../../lib/path-validation.js";

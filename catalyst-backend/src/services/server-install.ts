@@ -7,13 +7,13 @@
  */
 
 import {
-  injectPterodactylCompatibilityVars,
-  normalizeHostIp,
   parseStoredPortBindings,
   patchTemplateForRuntime,
   resolveTemplateImage,
   syncPortEnvironmentVariables,
-} from '../routes/servers/_helpers.js';
+} from '../lib/template-runtime.js';
+import { normalizeHostIp } from '../utils/ipam.js';
+import { injectPterodactylCompatibilityVars } from '../utils/pterodactyl-env.js';
 import {
   resolveStoredServerEnvironment,
   type ServerEnvironmentExecutionTrust,

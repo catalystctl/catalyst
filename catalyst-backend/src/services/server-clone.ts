@@ -16,27 +16,30 @@ import { prisma } from '../db.js';
 import { getRedis } from '../lib/redis.js';
 import { cacheKey } from '../lib/cache-keys.js';
 import {
-  DatabaseProvisioningError,
-  allocateIpForServer,
-  collectUsedHostPortsByIp,
-  dropDatabase,
-  findAvailableHostPort,
-  findPortConflict,
   generateSafeIdentifier,
   isValidDatabaseIdentifier,
-  normalizeHostIp,
   OWNER_SERVER_PERMISSIONS,
+  validateVariableRule,
+} from '../lib/server-lifecycle.js';
+import {
+  collectUsedHostPortsByIp,
+  findAvailableHostPort,
+  findPortConflict,
+  WILDCARD_HOST,
+} from '../lib/server-ports.js';
+import {
   parsePortValue,
   parseStoredPortBindings,
-  provisionDatabase,
   resolveTemplateImage,
-  ServerState,
-  shouldUseIpam,
-  uuidv4,
-  validateVariableRule,
-  WILDCARD_HOST,
-} from '../routes/servers/_helpers.js';
-import { ErrorCodes } from '../shared-types';
+} from '../lib/template-runtime.js';
+import { allocateIpForServer, normalizeHostIp, shouldUseIpam } from '../utils/ipam.js';
+import {
+  DatabaseProvisioningError,
+  dropDatabase,
+  provisionDatabase,
+} from './mysql.js';
+import { v4 as uuidv4 } from 'uuid';
+import { ErrorCodes, ServerState } from '../shared-types';
 import {
   isCpuSubset,
   normalizeCpuAffinity,
