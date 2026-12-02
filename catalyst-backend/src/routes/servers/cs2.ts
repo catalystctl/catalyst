@@ -208,9 +208,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
       const { serverId } = request.params as { serverId: string };
       const userId = (request as unknown as { user: { userId: string } }).user.userId;
       const server = await ensureAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const gate = ensureCs2FrameworkEnabled(server, reply);
-      if (!gate) return;
+      if (!gate) return reply;
       if (!isCs2Template(server.template)) {
         // Non-CS2 servers that explicitly enable cs2 frameworks via modManager are allowed; already gated.
       }
@@ -246,9 +246,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
       const fw = CS2_FRAMEWORKS[fid];
       if (!fw) return apiError(reply, 404, ErrorCodes.FRAMEWORK_NOT_FOUND, "Unknown framework");
       const server = await ensureAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const gate = ensureCs2FrameworkEnabled(server, reply);
-      if (!gate) return;
+      if (!gate) return reply;
       const p = Math.max(1, Number(page || 1));
       const pp = Math.min(20, Math.max(1, Number(perPage || 10)));
       try {
@@ -284,9 +284,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
       if (!fw) return apiError(reply, 404, ErrorCodes.FRAMEWORK_NOT_FOUND, "Unknown framework");
       if (!tag || !String(tag).trim()) return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "tag is required");
       const server = await ensureAccess(serverId, userId, "mods.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const gate = ensureCs2FrameworkEnabled(server, reply);
-      if (!gate) return;
+      if (!gate) return reply;
 
       let installed: Set<Cs2FrameworkId>;
       try {
@@ -314,8 +314,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
             if (!depTag) continue;
             const depAsset = await resolveGitHubAsset(depFw.repo, depTag, depFw.assetPattern, depFw.assetExclude);
             // Download + decompress dep inline
-            await installFrameworkArchive(server, depAsset.downloadUrl, depAsset.filename, fileTunnel, reply);
-            if (reply.sent) return;
+            const depInstalled = await installFrameworkArchive(server, depAsset.downloadUrl, depAsset.filename, fileTunnel, reply);
+            if (!depInstalled) return reply;
+            if (reply.sent) return reply;
           } catch {
             // continue even if dep install fails — main install will still attempt
           }
@@ -331,7 +332,7 @@ export async function serverCs2Routes(app: FastifyInstance) {
       }
 
       const installedOk = await installFrameworkArchive(server, asset.downloadUrl, asset.filename, fileTunnel, reply);
-      if (!installedOk) return; // reply already sent inside helper on failure
+      if (!installedOk) return reply; // reply already sent inside helper on failure
       try {
         await createAuditLog(userId, {
           action: "cs2.framework.install",
@@ -388,9 +389,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
       const fw = CS2_FRAMEWORKS[fid];
       if (!fw) return apiError(reply, 404, ErrorCodes.FRAMEWORK_NOT_FOUND, "Unknown framework");
       const server = await ensureAccess(serverId, userId, "mods.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const gate = ensureCs2FrameworkEnabled(server, reply);
-      if (!gate) return;
+      if (!gate) return reply;
 
       const paths: string[] = [];
       if (fid === "metamod") paths.push("/game/csgo/addons/metamod", "/game/csgo/addons/metamod.vdf", "/game/csgo/addons/metamod_x64.vdf");
@@ -465,9 +466,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
       const { serverId } = request.params as { serverId: string };
       const userId = (request as unknown as { user: { userId: string } }).user.userId;
       const server = await ensureAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const gate = ensureCs2FrameworkEnabled(server, reply);
-      if (!gate) return;
+      if (!gate) return reply;
       try {
         const base = validateAndNormalizePath("/game/csgo/addons/counterstrikesharp/plugins", server.uuid);
         const res = await fileTunnel.queueRequest(server.nodeId, "list", server.uuid, base);
@@ -498,9 +499,9 @@ export async function serverCs2Routes(app: FastifyInstance) {
       const userId = (request as unknown as { user: { userId: string } }).user.userId;
       if (!filename || !String(filename).trim()) return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "filename is required");
       const server = await ensureAccess(serverId, userId, "plugins.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const gate = ensureCs2FrameworkEnabled(server, reply);
-      if (!gate) return;
+      if (!gate) return reply;
       const safe = String(filename).trim().replace(/[^a-zA-Z0-9._-]/g, "_");
       // Allow plugin directory names that were sanitized on install; also support raw folder names
       const targetName = safe || String(filename).trim();

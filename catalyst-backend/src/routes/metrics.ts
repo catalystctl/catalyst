@@ -279,7 +279,7 @@ export async function metricsRoutes(app: FastifyInstance) {
       const responseStr = JSON.stringify(serialize({ success: true, data: payload }));
       metricsHistoryCache.set(cacheKey, responseStr);
       reply.header("content-type", "application/json; charset=utf-8");
-      reply.send(responseStr);
+      return reply.send(responseStr);
     }
   );
 
@@ -406,7 +406,7 @@ export async function metricsRoutes(app: FastifyInstance) {
       const responseStr = JSON.stringify(serialize({ success: true, data }));
       serverStatsCache.set(serverId, responseStr);
       reply.header("content-type", "application/json; charset=utf-8");
-      reply.send(responseStr);
+      return reply.send(responseStr);
     }
   );
 
@@ -519,7 +519,7 @@ export async function metricsRoutes(app: FastifyInstance) {
           }
         : null;
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: {
           latest,

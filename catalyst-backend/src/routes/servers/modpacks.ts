@@ -318,7 +318,7 @@ export async function serverModpackRoutes(app: FastifyInstance) {
         if (!pre) {
           // Drain the upload so the socket is not left mid-stream.
           upload.file.resume();
-          return;
+          return reply;
         }
 
         let maxBytes = 0;
@@ -359,8 +359,7 @@ export async function serverModpackRoutes(app: FastifyInstance) {
         }
 
         magic = await readMagic(stagedPath);
-        await runInstall(pre, { stagedPath, size, filename, magic });
-        return;
+        return runInstall(pre, { stagedPath, size, filename, magic });
       }
 
       const body = (request.body ?? {}) as { url?: unknown; filename?: unknown; path?: unknown };
@@ -372,7 +371,7 @@ export async function serverModpackRoutes(app: FastifyInstance) {
           : undefined;
 
       const pre = await preflight(request, reply, rawTargetPath);
-      if (!pre) return;
+      if (!pre) return reply;
 
       if (!url) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "A modpack URL or file upload is required");
@@ -465,7 +464,7 @@ export async function serverModpackRoutes(app: FastifyInstance) {
 
       // Read-class: polling progress must not require a write grant.
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
 
       const job = jobs.get(jobId);
       if (!job || job.serverId !== serverId) {

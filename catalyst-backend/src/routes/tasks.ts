@@ -218,7 +218,7 @@ export async function taskRoutes(app: FastifyInstance) {
         'You do not have permission to schedule tasks for this server',
         request.user,
       );
-      if (!canSchedule) return;
+      if (!canSchedule) return reply;
 
       {
         const serverRow = await prisma.server.findUnique({ where: { id: serverId }, select: { nodeId: true } });
@@ -280,6 +280,8 @@ export async function taskRoutes(app: FastifyInstance) {
       if (wsGatewayTaskCreated?.routeToClients) {
         void wsGatewayTaskCreated.routeToClients(serverId, taskCreatedEvent).catch(() => {});
       }
+
+      return reply;
     }
   );
 
@@ -297,7 +299,7 @@ export async function taskRoutes(app: FastifyInstance) {
       // Use standardized pagination helper (page/limit pattern with max 100)
       const { pageNumber, pageSize, skip, paginated } = parsePaginationParams(page, limit);
 
-      if (!(await ensureServerAccess(serverId, user.userId, 'server.read', reply, request.user))) return;
+      if (!(await ensureServerAccess(serverId, user.userId, 'server.read', reply, request.user))) return reply;
 
       const taskQuery = {
         where: { serverId },
@@ -309,7 +311,7 @@ export async function taskRoutes(app: FastifyInstance) {
         paginated ? prisma.scheduledTask.count({ where: { serverId } }) : Promise.resolve(0),
       ]);
 
-      reply.send(serialize({
+      return reply.send(serialize({
         tasks,
         ...(paginated
           ? { pagination: buildPaginationMeta(pageNumber, pageSize, total) }
@@ -326,7 +328,7 @@ export async function taskRoutes(app: FastifyInstance) {
       const user = request.user;
       const { serverId, taskId } = request.params as { serverId: string; taskId: string };
 
-      if (!(await ensureServerAccess(serverId, user.userId, 'server.read', reply, request.user))) return;
+      if (!(await ensureServerAccess(serverId, user.userId, 'server.read', reply, request.user))) return reply;
 
       const task = await prisma.scheduledTask.findFirst({
         where: {
@@ -339,7 +341,7 @@ export async function taskRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.TASK_NOT_FOUND, 'Task not found');
       }
 
-      reply.send(serialize({ task }));
+      return reply.send(serialize({ task }));
     }
   );
 
@@ -366,7 +368,7 @@ export async function taskRoutes(app: FastifyInstance) {
         'You do not have permission to modify tasks for this server',
         request.user,
       );
-      if (!canSchedule) return;
+      if (!canSchedule) return reply;
       // Re-check the effective action's capability: the new action when the
       // body changes it, otherwise the stored one (guards payload injection
       // into an existing command/power/backup task, not just action flips).
@@ -478,6 +480,8 @@ export async function taskRoutes(app: FastifyInstance) {
       if (wsGatewayTaskUpdated?.routeToClients) {
         void wsGatewayTaskUpdated.routeToClients(serverId, taskUpdatedEvent).catch(() => {});
       }
+
+      return reply;
     }
   );
 
@@ -496,7 +500,7 @@ export async function taskRoutes(app: FastifyInstance) {
         'You do not have permission to delete tasks for this server',
         request.user,
       );
-      if (!canSchedule) return;
+      if (!canSchedule) return reply;
 
       // SECURITY: scope the delete to this server (see update handler note).
       const deleted = await prisma.scheduledTask.deleteMany({
@@ -533,6 +537,8 @@ export async function taskRoutes(app: FastifyInstance) {
       if (wsGatewayTaskDeleted?.routeToClients) {
         void wsGatewayTaskDeleted.routeToClients(serverId, taskDeletedEvent).catch(() => {});
       }
+
+      return reply;
     }
   );
 
@@ -551,7 +557,7 @@ export async function taskRoutes(app: FastifyInstance) {
         'You do not have permission to execute tasks for this server',
         request.user,
       );
-      if (!canSchedule) return;
+      if (!canSchedule) return reply;
 
       // Get task
       const task = await prisma.scheduledTask.findFirst({
@@ -578,9 +584,9 @@ export async function taskRoutes(app: FastifyInstance) {
       const scheduler = (app as any).taskScheduler;
       if (scheduler) {
         await scheduler.executeTask(task);
-        reply.send({ success: true, message: 'Task executed' });
+        return reply.send({ success: true, message: 'Task executed' });
       } else {
-        apiError(reply, 500, ErrorCodes.TASK_SCHEDULER_UNAVAILABLE, 'Task scheduler not available');
+        return apiError(reply, 500, ErrorCodes.TASK_SCHEDULER_UNAVAILABLE, 'Task scheduler not available');
       }
     }
   );

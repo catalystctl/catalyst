@@ -58,7 +58,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * List Catalyst nodes available as migration targets (online only)
    */
   app.get("/api/admin/migration/catalyst-nodes", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return;
+    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
 
     try {
       const nodes = await prisma.node.findMany({
@@ -102,9 +102,9 @@ export async function migrationRoutes(app: FastifyInstance) {
         };
       });
 
-      reply.send(serialize(nodesWithUsage));
+      return reply.send(serialize(nodesWithUsage));
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 
@@ -113,20 +113,20 @@ export async function migrationRoutes(app: FastifyInstance) {
    * Test Pterodactyl connection
    */
   app.post("/api/admin/migration/test", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply))) return;
+    if (!(requireAdmin(request, reply))) return reply;
 
     const body = request.body as any;
     const { url, key, clientApiKey } = body;
 
     if (!url || !key) {
-      apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Panel URL and API key are required");
-      return;
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Panel URL and API key are required");
+
     }
 
     try {
       const service = getMigrationService(logger);
       const result = await service.testConnection(url, key, clientApiKey);
-      reply.send(serialize(result));
+      return reply.send(serialize(result));
     } catch (err: any) {
       captureSystemError({
         level: 'error',
@@ -136,7 +136,7 @@ export async function migrationRoutes(app: FastifyInstance) {
         metadata: { context: 'migration_test' },
       }).catch(() => {});
       logger.error({ err }, "Migration test failed");
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message || "Connection test failed");
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message || "Connection test failed");
     }
   });
 
@@ -154,20 +154,20 @@ export async function migrationRoutes(app: FastifyInstance) {
    *     Required for "server" scope. Maps individual Ptero servers to Catalyst nodes.
    */
   app.post("/api/admin/migration/start", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply))) return;
+    if (!(requireAdmin(request, reply))) return reply;
 
     const body = request.body as any;
     const { url, key, clientApiKey, scope, nodeMappings, serverMappings } = body;
 
     if (!url || !key) {
-      apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Panel URL and API key are required");
-      return;
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Panel URL and API key are required");
+
     }
 
     const migrationScope = scope || "full";
     if (!["full", "node", "server"].includes(migrationScope)) {
-      apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "scope must be full, node, or server");
-      return;
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "scope must be full, node, or server");
+
     }
 
     const mappings = nodeMappings || {};
@@ -176,14 +176,14 @@ export async function migrationRoutes(app: FastifyInstance) {
     // Validate mappings based on scope
     if (migrationScope === "full" || migrationScope === "node") {
       if (Object.keys(mappings).length === 0) {
-        apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "nodeMappings is required — map each Pterodactyl node to a Catalyst node");
-        return;
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "nodeMappings is required — map each Pterodactyl node to a Catalyst node");
+
       }
     }
     if (migrationScope === "server") {
       if (Object.keys(srvMappings).length === 0) {
-        apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "serverMappings is required — map each Pterodactyl server to a Catalyst node");
-        return;
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "serverMappings is required — map each Pterodactyl server to a Catalyst node");
+
       }
     }
 
@@ -199,18 +199,18 @@ export async function migrationRoutes(app: FastifyInstance) {
 
     const offlineTargets = targetNodes.filter((n) => !n.isOnline);
     if (offlineTargets.length > 0) {
-      reply.status(400).send({
+      return reply.status(400).send({
         error: "Target Catalyst nodes must be online before migration",
         code: ErrorCodes.MIGRATION_TARGET_NODES_OFFLINE,
         offlineNodes: offlineTargets.map((n) => ({ id: n.id, name: n.name })),
       });
-      return;
+
     }
 
     const missingIds = [...allTargetNodeIds].filter((id) => !targetNodes.some((n) => n.id === id));
     if (missingIds.length > 0) {
-      apiError(reply, 400, ErrorCodes.MIGRATION_TARGET_NODES_NOT_FOUND, "One or more target Catalyst nodes do not exist");
-      return;
+      return apiError(reply, 400, ErrorCodes.MIGRATION_TARGET_NODES_NOT_FOUND, "One or more target Catalyst nodes do not exist");
+
     }
 
     try {
@@ -219,12 +219,12 @@ export async function migrationRoutes(app: FastifyInstance) {
         where: { status: { in: ["pending", "running", "validating"] } },
       });
       if (activeJob) {
-        reply.status(409).send({
+        return reply.status(409).send({
           error: "A migration is already in progress",
           code: ErrorCodes.MIGRATION_IN_PROGRESS,
           jobId: activeJob.id,
         });
-        return;
+
       }
 
       // Re-check under the assumption that a concurrent creator may have
@@ -233,12 +233,12 @@ export async function migrationRoutes(app: FastifyInstance) {
         where: { status: { in: ["pending", "running", "validating"] } },
       });
       if (recheck) {
-        reply.status(409).send({
+        return reply.status(409).send({
           error: "A migration is already in progress",
           code: ErrorCodes.MIGRATION_IN_PROGRESS,
           jobId: recheck.id,
         });
-        return;
+
       }
 
       // Create migration job with a bypass token for file-tunnel size limits
@@ -247,8 +247,8 @@ export async function migrationRoutes(app: FastifyInstance) {
       // the job could not be stored, so fail fast with 400 instead of 500.
       const { encryptSecretValue, isCredentialEncryptionConfigured } = await import("../services/backup-credentials.js");
       if (!isCredentialEncryptionConfigured()) {
-        apiError(reply, 400, ErrorCodes.CREDENTIAL_ENCRYPTION_KEY_MISSING, "Migration credentials cannot be stored: BACKUP_CREDENTIALS_ENCRYPTION_KEY is not configured");
-        return;
+        return apiError(reply, 400, ErrorCodes.CREDENTIAL_ENCRYPTION_KEY_MISSING, "Migration credentials cannot be stored: BACKUP_CREDENTIALS_ENCRYPTION_KEY is not configured");
+
       }
       // Encrypt source API key at rest; always redact in list/status API
       // responses (see MigrationService redaction).
@@ -288,12 +288,12 @@ export async function migrationRoutes(app: FastifyInstance) {
       });
       if (rivals.length > 1 && rivals[0].id !== job.id) {
         await prisma.migrationJob.delete({ where: { id: job.id } }).catch(() => {});
-        reply.status(409).send({
+        return reply.status(409).send({
           error: "A migration is already in progress",
           code: ErrorCodes.MIGRATION_IN_PROGRESS,
           jobId: rivals[0].id,
         });
-        return;
+
       }
 
       // Notify admin SSE subscribers immediately so Migration UI updates without poll.
@@ -349,7 +349,7 @@ export async function migrationRoutes(app: FastifyInstance) {
         }
       });
 
-      reply.send({ jobId: job.id });
+      return reply.send({ jobId: job.id });
     } catch (err: any) {
       logger.error({ err }, "Failed to start migration");
       captureSystemError({
@@ -359,7 +359,7 @@ export async function migrationRoutes(app: FastifyInstance) {
         stack: err.stack,
         metadata: { route: '/api/admin/migration' },
       }).catch(() => {});
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message || "Failed to start migration");
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message || "Failed to start migration");
     }
   });
 
@@ -368,14 +368,14 @@ export async function migrationRoutes(app: FastifyInstance) {
    * List all migration jobs
    */
   app.get("/api/admin/migration", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return;
+    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
 
     try {
       const service = getMigrationService(logger);
       const jobs = await service.listMigrations();
-      reply.send(serialize(jobs));
+      return reply.send(serialize(jobs));
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 
@@ -384,7 +384,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * Get migration job status
    */
   app.get("/api/admin/migration/:jobId", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return;
+    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
 
     const { jobId } = request.params as any;
 
@@ -392,12 +392,12 @@ export async function migrationRoutes(app: FastifyInstance) {
       const service = getMigrationService(logger);
       const job = await service.getMigrationStatus(jobId);
       if (!job) {
-        apiError(reply, 404, ErrorCodes.MIGRATION_NOT_FOUND, "Migration job not found");
-        return;
+        return apiError(reply, 404, ErrorCodes.MIGRATION_NOT_FOUND, "Migration job not found");
+
       }
-      reply.send(serialize(job));
+      return reply.send(serialize(job));
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 
@@ -405,16 +405,16 @@ export async function migrationRoutes(app: FastifyInstance) {
    * POST /api/admin/migration/:jobId/pause
    */
   app.post("/api/admin/migration/:jobId/pause", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply))) return;
+    if (!(requireAdmin(request, reply))) return reply;
 
     const { jobId } = request.params as any;
 
     try {
       const service = getMigrationService(logger);
       await service.pauseMigration(jobId);
-      reply.send({ success: true });
+      return reply.send({ success: true });
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 
@@ -422,16 +422,16 @@ export async function migrationRoutes(app: FastifyInstance) {
    * POST /api/admin/migration/:jobId/resume
    */
   app.post("/api/admin/migration/:jobId/resume", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply))) return;
+    if (!(requireAdmin(request, reply))) return reply;
 
     const { jobId } = request.params as any;
 
     try {
       const service = getMigrationService(logger);
       await service.resumeMigration(jobId);
-      reply.send({ success: true });
+      return reply.send({ success: true });
     } catch (err: any) {
-      apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
     }
   });
 
@@ -439,16 +439,16 @@ export async function migrationRoutes(app: FastifyInstance) {
    * POST /api/admin/migration/:jobId/cancel
    */
   app.post("/api/admin/migration/:jobId/cancel", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply))) return;
+    if (!(requireAdmin(request, reply))) return reply;
 
     const { jobId } = request.params as any;
 
     try {
       const service = getMigrationService(logger);
       await service.cancelMigration(jobId);
-      reply.send({ success: true });
+      return reply.send({ success: true });
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 
@@ -457,7 +457,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * Get steps for a migration job
    */
   app.get("/api/admin/migration/:jobId/steps", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return;
+    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
 
     const { jobId } = request.params as any;
     const query = request.query as any;
@@ -480,14 +480,14 @@ export async function migrationRoutes(app: FastifyInstance) {
         prisma.migrationStep.count({ where }),
       ]);
 
-      reply.send(serialize({
+      return reply.send(serialize({
         steps,
         total,
         page,
         totalPages: Math.ceil(total / limit),
       }));
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 
@@ -496,7 +496,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * Retry a failed step
    */
   app.post("/api/admin/migration/:jobId/retry/:stepId", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply))) return;
+    if (!(requireAdmin(request, reply))) return reply;
 
     const { jobId, stepId } = request.params as any;
 
@@ -506,20 +506,20 @@ export async function migrationRoutes(app: FastifyInstance) {
       });
 
       if (!step || step.jobId !== jobId) {
-        apiError(reply, 404, ErrorCodes.MIGRATION_STEP_NOT_FOUND, "Step not found");
-        return;
+        return apiError(reply, 404, ErrorCodes.MIGRATION_STEP_NOT_FOUND, "Step not found");
+
       }
 
       if (step.status !== "failed") {
-        apiError(reply, 400, ErrorCodes.MIGRATION_STEP_NOT_RETRYABLE, "Only failed steps can be retried");
-        return;
+        return apiError(reply, 400, ErrorCodes.MIGRATION_STEP_NOT_RETRYABLE, "Only failed steps can be retried");
+
       }
 
       const service = getMigrationService(logger);
       await service.retryStep(jobId, stepId);
-      reply.send({ success: true });
+      return reply.send({ success: true });
     } catch (err: any) {
-      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
     }
   });
 }

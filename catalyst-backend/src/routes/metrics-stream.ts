@@ -56,12 +56,12 @@ export function metricsStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       const { serverId } = request.params;
       const userId = (request as any).user?.userId as string | undefined;
       if (!userId) {
-        apiError(reply, 401, ErrorCodes.AUTH_REQUIRED, 'Unauthorized');
-        return;
+        return apiError(reply, 401, ErrorCodes.AUTH_REQUIRED, 'Unauthorized');
+
       }
       const { ensureServerAccess } = await import('./servers/_helpers.js');
       const accessServer = await ensureServerAccess(serverId, userId, 'server.read', reply, (request as any).user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       // Verify access to this server
       const server = await prisma.server.findUnique({
@@ -70,8 +70,8 @@ export function metricsStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       });
 
       if (!server) {
-        apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
-        return;
+        return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
+
       }
 
       const sse = openSseStream(request, reply);

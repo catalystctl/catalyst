@@ -27,7 +27,7 @@ export async function nestRoutes(app: FastifyInstance) {
     "/",
     { onRequest: [app.authenticate], schema: { summary: "List nests", description: "List nests with template counts.", tags: ["Nests"], response: { 200: { type: "object", properties: { success: { type: "boolean" }, data: { type: "array", items: { type: "object", additionalProperties: true } } } } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!ensureAnyPermission(request, reply, ["template.read"])) return;
+      if (!ensureAnyPermission(request, reply, ["template.read"])) return reply;
 
       const nests = await prisma.nest.findMany({
         orderBy: { name: "asc" },
@@ -43,7 +43,7 @@ export async function nestRoutes(app: FastifyInstance) {
         templateCount: nest._count.templates,
       }));
 
-      reply.send({ success: true, data });
+      return reply.send({ success: true, data });
     }
   );
 
@@ -52,7 +52,7 @@ export async function nestRoutes(app: FastifyInstance) {
     "/:nestId",
     { onRequest: [app.authenticate], schema: { summary: "Get a nest", description: "Get a nest and its templates.", tags: ["Nests"], params: { type: "object", required: ["nestId"], properties: { nestId: { type: "string" } } }, response: { 200: { type: "object", properties: { success: { type: "boolean" }, data: { type: "object", additionalProperties: true } } } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!ensureAnyPermission(request, reply, ["template.read"])) return;
+      if (!ensureAnyPermission(request, reply, ["template.read"])) return reply;
 
       const { nestId } = request.params as { nestId: string };
 
@@ -69,7 +69,7 @@ export async function nestRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.NEST_NOT_FOUND, "Nest not found");
       }
 
-      reply.send(serialize({ success: true, data: nest }));
+      return reply.send(serialize({ success: true, data: nest }));
     }
   );
 
@@ -78,7 +78,7 @@ export async function nestRoutes(app: FastifyInstance) {
     "/",
     { onRequest: [app.authenticate], schema: { summary: "Create a nest", description: "Create a template nest.", tags: ["Nests"], body: {}, response: { 201: { type: "object", properties: { success: { type: "boolean" }, data: { type: "object", additionalProperties: true } } } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!ensureAnyPermission(request, reply, ["template.create"])) return;
+      if (!ensureAnyPermission(request, reply, ["template.create"])) return reply;
 
       const { name, description, icon, author } = request.body as {
         name: string;
@@ -121,6 +121,8 @@ export async function nestRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -129,7 +131,7 @@ export async function nestRoutes(app: FastifyInstance) {
     "/:nestId",
     { onRequest: [app.authenticate], schema: { summary: "Update a nest", description: "Update a template nest.", tags: ["Nests"], params: { type: "object", required: ["nestId"], properties: { nestId: { type: "string" } } }, body: { type: "object", properties: { name: { type: "string" }, description: { type: "string" }, icon: { type: "string" }, author: { type: "string" } } }, response: { 200: { type: "object", properties: { success: { type: "boolean" }, data: { type: "object", additionalProperties: true } } } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!ensureAnyPermission(request, reply, ["template.update"])) return;
+      if (!ensureAnyPermission(request, reply, ["template.update"])) return reply;
 
       const { nestId } = request.params as { nestId: string };
       const { name, description, icon, author } = request.body as {
@@ -179,6 +181,8 @@ export async function nestRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -187,7 +191,7 @@ export async function nestRoutes(app: FastifyInstance) {
     "/:nestId",
     { onRequest: [app.authenticate], schema: { summary: "Delete a nest", description: "Delete a nest and detach its templates.", tags: ["Nests"], params: { type: "object", required: ["nestId"], properties: { nestId: { type: "string" } } }, response: { 200: { type: "object", properties: { success: { type: "boolean" } } } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!ensureAnyPermission(request, reply, ["template.delete"])) return;
+      if (!ensureAnyPermission(request, reply, ["template.delete"])) return reply;
 
       const { nestId } = request.params as { nestId: string };
 
@@ -226,7 +230,7 @@ export async function nestRoutes(app: FastifyInstance) {
         });
       }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 }

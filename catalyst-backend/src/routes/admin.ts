@@ -179,7 +179,7 @@ export async function adminRoutes(app: FastifyInstance) {
         prisma.server.count({ where: { status: 'running' } }),
       ]);
 
-      reply.send({
+      return reply.send({
         users: userCount,
         servers: serverCount,
         nodes: nodeCount,
@@ -309,7 +309,7 @@ export async function adminRoutes(app: FastifyInstance) {
       const responseStr = JSON.stringify(payload);
       adminUsersCache.set(usersCacheKey, responseStr);
       reply.header('content-type', 'application/json; charset=utf-8');
-      reply.send(responseStr);
+      return reply.send(responseStr);
     }
   );
 
@@ -2365,7 +2365,7 @@ export async function adminRoutes(app: FastifyInstance) {
       ]);
 
       // Expose details under both `details` and `metadata` so FE/clients never miss payload.
-      reply.send({
+      return reply.send({
         logs: logs.map((log) => ({
           ...log,
           details: log.details ?? null,
@@ -2452,8 +2452,8 @@ export async function adminRoutes(app: FastifyInstance) {
       }
 
       if (format === 'json') {
-        reply.type('application/json').send({ logs });
-        return;
+        return reply.type('application/json').send({ logs });
+
       }
 
       const rows = ['id,timestamp,action,resource,resourceId,userId,username,email,details'];
@@ -2473,7 +2473,7 @@ export async function adminRoutes(app: FastifyInstance) {
           ].join(','),
         );
       }
-      reply.type('text/csv').send(rows.join('\n'));
+      return reply.type('text/csv').send(rows.join('\n'));
     }
   );
 
@@ -2542,7 +2542,7 @@ export async function adminRoutes(app: FastifyInstance) {
         prisma.systemError.count({ where }),
       ]);
 
-      reply.send({
+      return reply.send({
         errors,
         pagination: {
           page: pagination.page,
@@ -2612,13 +2612,13 @@ export async function adminRoutes(app: FastifyInstance) {
       });
 
       if (format === 'json') {
-        reply.send({
+        return reply.send({
           exportedAt: new Date().toISOString(),
           count: errors.length,
           filters: { level, component, nodeId, resolved, from, to },
           errors,
         });
-        return;
+
       }
 
       const fence = (value: string) => value.replace(/```/g, "'''");
@@ -2659,7 +2659,7 @@ export async function adminRoutes(app: FastifyInstance) {
         lines.push(`---`);
         lines.push(``);
       }
-      reply.type('text/markdown').send(lines.join('\n'));
+      return reply.type('text/markdown').send(lines.join('\n'));
     }
   );
 
@@ -2856,7 +2856,7 @@ export async function adminRoutes(app: FastifyInstance) {
         });
       }
 
-      reply.send({ success: true, error: updated });
+      return reply.send({ success: true, error: updated });
     }
   );
 
@@ -2918,7 +2918,7 @@ export async function adminRoutes(app: FastifyInstance) {
         });
       }
 
-      reply.send({ success: true, resolvedCount: result.count });
+      return reply.send({ success: true, resolvedCount: result.count });
     }
   );
 
@@ -2933,7 +2933,7 @@ export async function adminRoutes(app: FastifyInstance) {
       }
 
       const settings = await getSecuritySettings();
-      reply.send(serialize({ success: true, data: settings }));
+      return reply.send(serialize({ success: true, data: settings }));
     }
   );
 
@@ -3082,7 +3082,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.broadcastToAgents?.({ type: 'file_upload_limit', maxUploadBytes });
         wsGateway?.pushToAdminSubscribers('security_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -3097,7 +3097,7 @@ export async function adminRoutes(app: FastifyInstance) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
 
-      reply.send(serialize({ success: true, data: await getMcpSettings() }));
+      return reply.send(serialize({ success: true, data: await getMcpSettings() }));
     }
   );
 
@@ -3138,7 +3138,7 @@ export async function adminRoutes(app: FastifyInstance) {
         const wsGateway = (app as any).wsGateway;
         wsGateway?.pushToAdminSubscribers('mcp_settings_updated', { updatedBy: user.userId, enabled });
       } catch { /* ignore — WS push is best-effort */ }
-      reply.send(serialize({ success: true, data: settings }));
+      return reply.send(serialize({ success: true, data: settings }));
     }
   );
 
@@ -3152,7 +3152,7 @@ export async function adminRoutes(app: FastifyInstance) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
 
-      reply.send(serialize({ success: true, data: await getLocalizationSettings() }));
+      return reply.send(serialize({ success: true, data: await getLocalizationSettings() }));
     }
   );
 
@@ -3195,7 +3195,7 @@ export async function adminRoutes(app: FastifyInstance) {
         });
       } catch { /* WS push is best-effort */ }
 
-      reply.send({ success: true, data: { defaultLocale: requested } });
+      return reply.send({ success: true, data: { defaultLocale: requested } });
     }
   );
 
@@ -3270,7 +3270,7 @@ export async function adminRoutes(app: FastifyInstance) {
         }
       })();
 
-      reply.send({
+      return reply.send({
         status: dbHealthy && offlineNodes === 0 ? 'healthy' : 'degraded',
         database: dbHealthy ? 'connected' : 'disconnected',
         nodes: {
@@ -3366,7 +3366,7 @@ export async function adminRoutes(app: FastifyInstance) {
         };
       });
 
-      reply.send({ success: true, data });
+      return reply.send({ success: true, data });
     }
   );
 
@@ -3480,6 +3480,8 @@ export async function adminRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -3587,6 +3589,8 @@ export async function adminRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -3661,6 +3665,8 @@ export async function adminRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -3680,7 +3686,7 @@ export async function adminRoutes(app: FastifyInstance) {
         include: { _count: { select: { databases: true } } },
       });
 
-      reply.send(serialize({ success: true, data: hosts }));
+      return reply.send(serialize({ success: true, data: hosts }));
     }
   );
 
@@ -3768,7 +3774,7 @@ export async function adminRoutes(app: FastifyInstance) {
           });
         }
 
-        reply.status(201).send({ success: true, data: created });
+        return reply.status(201).send({ success: true, data: created });
       } catch (error: any) {
         return apiError(reply, 409, ErrorCodes.ADMIN_DATABASE_HOST_NAME_TAKEN, 'Database host name already exists');
       }
@@ -3872,7 +3878,7 @@ export async function adminRoutes(app: FastifyInstance) {
           });
         }
 
-        reply.send(serialize({ success: true, data: updated }));
+        return reply.send(serialize({ success: true, data: updated }));
       } catch (error: any) {
         return apiError(reply, 409, ErrorCodes.ADMIN_DATABASE_HOST_NAME_TAKEN, 'Database host name already exists');
       }
@@ -3922,6 +3928,8 @@ export async function adminRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -4104,7 +4112,7 @@ export async function adminRoutes(app: FastifyInstance) {
       }
       const settings = await getSmtpSettings();
       // Never return the plaintext SMTP password — send a mask sentinel instead.
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: {
           ...settings,
@@ -4203,7 +4211,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('smtp_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -4217,7 +4225,7 @@ export async function adminRoutes(app: FastifyInstance) {
       const settings = await getModManagerSettings();
       const mask = (v: string | null | undefined) =>
         !v ? null : { configured: true, last4: v.slice(-4), length: v.length };
-      reply.send(serialize({ success: true, data: { curseforgeApiKey: mask(settings.curseforgeApiKey), modrinthApiKey: mask(settings.modrinthApiKey) } }));
+      return reply.send(serialize({ success: true, data: { curseforgeApiKey: mask(settings.curseforgeApiKey), modrinthApiKey: mask(settings.modrinthApiKey) } }));
     }
   );
 
@@ -4258,7 +4266,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('system_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -4271,7 +4279,7 @@ export async function adminRoutes(app: FastifyInstance) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
       const settings = await getBackupSecondarySettings();
-      reply.send(serialize({ success: true, data: settings }));
+      return reply.send(serialize({ success: true, data: settings }));
     }
   );
 
@@ -4341,7 +4349,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('system_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      reply.send(serialize({ success: true, data: next }));
+      return reply.send(serialize({ success: true, data: next }));
     }
   );
 
@@ -4385,7 +4393,7 @@ export async function adminRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send(serialize({ success: true, data }));
+      return reply.send(serialize({ success: true, data }));
     }
   );
 
@@ -4507,7 +4515,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('theme_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      reply.send(serialize({ success: true, data: settings }));
+      return reply.send(serialize({ success: true, data: settings }));
     }
   );
 
@@ -4552,7 +4560,7 @@ export async function adminRoutes(app: FastifyInstance) {
         prisma.authLockout.count({ where }),
       ]);
 
-      reply.send({
+      return reply.send({
         lockouts,
         pagination: {
           page: pagination.page,
@@ -4601,7 +4609,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('auth_lockout_cleared', { lockoutId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -4639,7 +4647,7 @@ export async function adminRoutes(app: FastifyInstance) {
         };
       }
 
-      reply.send(serialize({ success: true, data: result }));
+      return reply.send(serialize({ success: true, data: result }));
     }
   );
 
@@ -4729,7 +4737,7 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('oidc_settings_updated', { updatedBy: request.user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      reply.send(serialize({ success: true, message: 'OIDC configuration updated. Restart required for changes to take full effect.' }));
+      return reply.send(serialize({ success: true, message: 'OIDC configuration updated. Restart required for changes to take full effect.' }));
     }
   );
 
@@ -4739,7 +4747,7 @@ export async function adminRoutes(app: FastifyInstance) {
     { preHandler: authenticate, config: { keyScopeExemptReason: 'operational constant (upload size ceiling) for the file-manager UI; non-sensitive, any authenticated user' }},
     async (_request: FastifyRequest, reply: FastifyReply) => {
       const settings = await getSecuritySettings();
-      reply.send({
+      return reply.send({
         success: true,
         data: { maxUploadMb: settings.fileTunnelMaxUploadMb },
       });

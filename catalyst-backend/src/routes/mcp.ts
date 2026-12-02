@@ -165,7 +165,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const identity = await authenticateMcp(request, reply);
-      if (!identity) return;
+      if (!identity) return reply;
       const settings = await getMcpSettings();
 
       let body: unknown = request.body;
@@ -209,12 +209,12 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const identity = await authenticateMcp(request, reply);
-      if (!identity) return;
+      if (!identity) return reply;
 
       const perKey = sseStreamsByKey.get(identity.keyHash) ?? 0;
       if (perKey >= MAX_SSE_STREAMS_PER_KEY || sseStreamsTotal >= MAX_SSE_STREAMS_GLOBAL) {
-        apiError(reply, 503, ErrorCodes.RATE_LIMITED, "Too many open MCP streams. Close idle clients and retry.");
-        return;
+        return apiError(reply, 503, ErrorCodes.RATE_LIMITED, "Too many open MCP streams. Close idle clients and retry.");
+
       }
       sseStreamsByKey.set(identity.keyHash, perKey + 1);
       sseStreamsTotal += 1;
@@ -247,7 +247,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
   // ── DELETE /api/mcp — no sessions exist in stateless mode ───────────────
   app.delete("/mcp", { schema: { summary: 'Close an MCP session', tags: ['MCP'], response: { 401: { type: 'object', additionalProperties: true }, 404: { type: 'object', additionalProperties: true } } } }, async (request: FastifyRequest, reply: FastifyReply) => {
     const identity = await authenticateMcp(request, reply);
-    if (!identity) return;
-    apiError(reply, 404, ErrorCodes.NOT_FOUND, "Not Found");
+    if (!identity) return reply;
+    return apiError(reply, 404, ErrorCodes.NOT_FOUND, "Not Found");
   });
 }

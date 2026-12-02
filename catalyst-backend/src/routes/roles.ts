@@ -294,7 +294,7 @@ export async function roleRoutes(
     '/',
     { onRequest: [authenticate] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPermission(request, 'role.read', reply)) return;
+      if (!checkPermission(request, 'role.read', reply)) return reply;
 
       const roles = await prisma.role.findMany({
         orderBy: { name: 'asc' },
@@ -305,7 +305,7 @@ export async function roleRoutes(
         },
       });
 
-      reply.send({
+      return reply.send({
         success: true,
         data: roles.map((role) => ({
           id: role.id,
@@ -327,7 +327,7 @@ export async function roleRoutes(
     '/:roleId',
     { onRequest: [authenticate] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPermission(request, 'role.read', reply)) return;
+      if (!checkPermission(request, 'role.read', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
       const query = request.query as { relationPage?: number | string; relationLimit?: number | string };
@@ -405,7 +405,7 @@ export async function roleRoutes(
               }
             : { mode: 'none' as const, permissions: [] };
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: {
           id: role.id,
@@ -442,7 +442,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
 
-      if (!checkPermission(request, 'role.create', reply)) return;
+      if (!checkPermission(request, 'role.create', reply)) return reply;
 
       const { name, description, permissions } = request.body as {
         name: string;
@@ -497,7 +497,7 @@ export async function roleRoutes(
         } catch (err) {
           // Clean up a half-created role on scope validation failure
           await prisma.role.delete({ where: { id: role.id } }).catch(() => {});
-          if (respondScopeError(reply, err)) return;
+          if (respondScopeError(reply, err)) return reply;
           throw err;
         }
       }
@@ -535,6 +535,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
   app.put(
@@ -543,7 +545,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
 
-      if (!checkPermission(request, 'role.update', reply)) return;
+      if (!checkPermission(request, 'role.update', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
       const { name, description, permissions, scope } = request.body as {
@@ -627,7 +629,7 @@ export async function roleRoutes(
           await applyRoleScope(roleId, scope, editorPerms);
           scopeChanged = true;
         } catch (err) {
-          if (respondScopeError(reply, err)) return;
+          if (respondScopeError(reply, err)) return reply;
           throw err;
         }
       }
@@ -666,6 +668,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
   app.delete(
@@ -674,7 +678,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
 
-      if (!checkPermission(request, 'role.delete', reply)) return;
+      if (!checkPermission(request, 'role.delete', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
 
@@ -732,6 +736,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
   app.post(
@@ -740,7 +746,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
 
-      if (!checkPermission(request, 'role.update', reply)) return;
+      if (!checkPermission(request, 'role.update', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
       const { permission } = request.body as { permission: string };
@@ -820,6 +826,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -831,7 +839,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
 
-      if (!checkPermission(request, 'role.update', reply)) return;
+      if (!checkPermission(request, 'role.update', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
       // Get the wildcard param which contains our permission
@@ -923,6 +931,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -933,7 +943,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const currentUserId = request.user.userId;
 
-      if (!checkPermission(request, 'user.set_roles', reply)) return;
+      if (!checkPermission(request, 'user.set_roles', reply)) return reply;
 
       const { roleId, userId } = request.params as { roleId: string; userId: string };
 
@@ -1050,6 +1060,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -1060,7 +1072,7 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       const currentUserId = request.user.userId;
 
-      if (!checkPermission(request, 'user.set_roles', reply)) return;
+      if (!checkPermission(request, 'user.set_roles', reply)) return reply;
 
       const { roleId, userId } = request.params as { roleId: string; userId: string };
 
@@ -1136,6 +1148,8 @@ export async function roleRoutes(
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -1144,7 +1158,7 @@ export async function roleRoutes(
     '/users/:userId/roles',
     { onRequest: [authenticate] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPermission(request, 'user.read', reply)) return;
+      if (!checkPermission(request, 'user.read', reply)) return reply;
 
       const { userId } = request.params as { userId: string };
 
@@ -1172,7 +1186,7 @@ export async function roleRoutes(
       // Also return aggregated permissions from all roles
       const permissions = await getUserPermissions(prisma, userId);
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: {
           user: {
@@ -1206,7 +1220,7 @@ export async function roleRoutes(
       // tokens enabled plugins declare — otherwise they are unassignable.
       const pluginCategory = buildPluginPermissionCategory(pluginLoader);
 
-      reply.send({
+      return reply.send({
         success: true,
         data: pluginCategory ? [...PERMISSION_CATEGORIES, pluginCategory] : PERMISSION_CATEGORIES,
       });
@@ -1218,9 +1232,9 @@ export async function roleRoutes(
     '/presets',
     { onRequest: [authenticate] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPermission(request, 'role.read', reply)) return;
+      if (!checkPermission(request, 'role.read', reply)) return reply;
 
-      reply.send({
+      return reply.send({
         success: true,
         data: Object.entries(PERMISSION_PRESETS).map(([key, preset]) => ({
           key,
@@ -1235,7 +1249,7 @@ export async function roleRoutes(
     '/:roleId/nodes',
     { onRequest: [authenticate] },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPermission(request, 'node.read', reply)) return;
+      if (!checkPermission(request, 'node.read', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
 
@@ -1327,7 +1341,7 @@ export async function roleRoutes(
         expiresAt: a.expiresAt,
       }));
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: nodes,
         hasWildcard: false,
@@ -1344,7 +1358,7 @@ export async function roleRoutes(
 
       // Users can view their own accessible nodes
       if (currentUserId !== (request.params as any).userId) {
-        if (!checkPermission(request, 'node.read', reply)) return;
+        if (!checkPermission(request, 'node.read', reply)) return reply;
       }
 
       const { userId } = request.params as { userId: string };
@@ -1515,7 +1529,7 @@ export async function roleRoutes(
         };
       });
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: nodesWithAssignments,
         hasWildcard: false,

@@ -188,7 +188,7 @@ export async function authRoutes(app: FastifyInstance) {
           console.error('Failed to send welcome email:', emailErr);
         }
 
-        reply.send({
+        return reply.send({
           success: true,
           data: {
             userId: user.id,
@@ -312,7 +312,7 @@ export async function authRoutes(app: FastifyInstance) {
           },
         });
 
-        reply.send({
+        return reply.send({
           success: true,
           data: {
             userId: user.id,
@@ -403,7 +403,7 @@ export async function authRoutes(app: FastifyInstance) {
       }));
       meCache.set(meCacheKey, meStr);
       reply.header('content-type', 'application/json; charset=utf-8');
-      reply.send(meStr);
+      return reply.send(meStr);
     }
   );
 
@@ -427,7 +427,7 @@ export async function authRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.AUTH_USER_NOT_FOUND, "User not found");
       }
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           id: userRecord.id, email: userRecord.email, username: userRecord.username,
@@ -473,10 +473,10 @@ export async function authRoutes(app: FastifyInstance) {
           headers: getHeaders(request),
           body: { accountId },
         });
-        reply.send(serialize({ success: true, data: response }));
+        return reply.send(serialize({ success: true, data: response }));
       } catch (err: any) {
         request.log.error({ err }, 'Failed to unlink SSO account');
-        reply.status(500).send({
+        return reply.status(500).send({
           success: false,
           error: err?.message || 'Failed to unlink SSO account',
           code: ErrorCodes.INTERNAL_ERROR,
@@ -552,7 +552,7 @@ export async function authRoutes(app: FastifyInstance) {
         } catch { /* best-effort */ }
 
         // Response shape unchanged: only the editable profile fields.
-        reply.send(serialize({
+        return reply.send(serialize({
           success: true,
           data: {
             id: user.id,
@@ -595,7 +595,7 @@ export async function authRoutes(app: FastifyInstance) {
       try {
         invalidateAuthSessionCache();
       } catch { /* best-effort */ }
-      reply.send(serialize({ success: true }));
+      return reply.send(serialize({ success: true }));
     }
   );
 
@@ -643,7 +643,7 @@ export async function authRoutes(app: FastifyInstance) {
       try {
         invalidateAuthSessionCache();
       } catch { /* best-effort */ }
-      reply.send(serialize({ success: true, data: { image: dataUri } }));
+      return reply.send(serialize({ success: true, data: { image: dataUri } }));
     }
   );
 
@@ -659,7 +659,7 @@ export async function authRoutes(app: FastifyInstance) {
       try {
         invalidateAuthSessionCache();
       } catch { /* best-effort */ }
-      reply.send(serialize({ success: true, message: 'Avatar removed' }));
+      return reply.send(serialize({ success: true, message: 'Avatar removed' }));
     }
   );
 
@@ -679,7 +679,7 @@ export async function authRoutes(app: FastifyInstance) {
         }),
         prisma.auditLog.count({ where: { userId: request.user.userId } }),
       ]);
-      reply.send(serialize({ success: true, data: { logs, total } }));
+      return reply.send(serialize({ success: true, data: { logs, total } }));
     }
   );
 
@@ -750,7 +750,7 @@ export async function authRoutes(app: FastifyInstance) {
         },
         orderBy: { createdAt: 'desc' },
       });
-      reply.send(serialize({ success: true, data: keys }));
+      return reply.send(serialize({ success: true, data: keys }));
     }
   );
 
@@ -777,7 +777,7 @@ export async function authRoutes(app: FastifyInstance) {
       }
 
       // Always return success to prevent email enumeration
-      reply.send({ success: true, message: "If an account exists, a reset link has been sent" });
+      return reply.send({ success: true, message: "If an account exists, a reset link has been sent" });
     }
   );
 
@@ -797,10 +797,10 @@ export async function authRoutes(app: FastifyInstance) {
           where: { value: token, expiresAt: { gt: new Date() }, identifier: { startsWith: 'reset-password' } },
         });
         await new Promise((r) => setTimeout(r, 100 + Math.floor(Math.random() * 100)));
-        reply.send({ success: Boolean(verification), valid: Boolean(verification), ...(verification ? {} : { error: "Invalid or expired token", code: ErrorCodes.AUTH_INVALID_RESET_TOKEN }) });
+        return reply.send({ success: Boolean(verification), valid: Boolean(verification), ...(verification ? {} : { error: "Invalid or expired token", code: ErrorCodes.AUTH_INVALID_RESET_TOKEN }) });
       } catch {
         await new Promise((r) => setTimeout(r, 100 + Math.floor(Math.random() * 100)));
-        reply.send({ success: false, valid: false, error: "Invalid or expired token", code: ErrorCodes.AUTH_INVALID_RESET_TOKEN });
+        return reply.send({ success: false, valid: false, error: "Invalid or expired token", code: ErrorCodes.AUTH_INVALID_RESET_TOKEN });
       }
     }
   );
@@ -925,7 +925,7 @@ export async function authRoutes(app: FastifyInstance) {
       cookieNames.forEach(name => {
         reply.header('set-cookie', `${name}=; Max-Age=0; Path=/; SameSite=Strict; HttpOnly${secureAttr}`);
       });
-      reply.send({ success: true, message: "Account deleted" });
+      return reply.send({ success: true, message: "Account deleted" });
     }
   );
 }

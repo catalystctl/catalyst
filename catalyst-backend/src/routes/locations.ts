@@ -25,7 +25,7 @@ export async function locationRoutes(app: FastifyInstance) {
 		"/",
 		{ onRequest: [app.authenticate], schema: { summary: "List locations", description: "List locations with node counts.", tags: ["Locations"], response: { 200: { type: "object", properties: { success: { type: "boolean" }, data: { type: "array", items: { type: "object", additionalProperties: true } } } } } } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensureAnyPermission(request, reply, ["location.read"])) return;
+			if (!ensureAnyPermission(request, reply, ["location.read"])) return reply;
 
 			const locations = await prisma.location.findMany({
 				orderBy: { name: "asc" },
@@ -41,7 +41,7 @@ export async function locationRoutes(app: FastifyInstance) {
 				nodeCount: location._count.nodes,
 			}));
 
-			reply.send({ success: true, data });
+			return reply.send({ success: true, data });
 		},
 	);
 
@@ -52,7 +52,7 @@ export async function locationRoutes(app: FastifyInstance) {
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			// location.read is the catalog read; admin bits pass via hasGrant.
 			// Node secrets stay node.read-gated (the nodes routes omit them).
-			if (!ensureAnyPermission(request, reply, ["location.read"])) return;
+			if (!ensureAnyPermission(request, reply, ["location.read"])) return reply;
 
 			const { locationId } = request.params as { locationId: string };
 
@@ -70,7 +70,7 @@ export async function locationRoutes(app: FastifyInstance) {
 				return apiError(reply, 404, ErrorCodes.LOCATION_NOT_FOUND, "Location not found");
 			}
 
-			reply.send(serialize({ success: true, data: location }));
+			return reply.send(serialize({ success: true, data: location }));
 		},
 	);
 
@@ -80,7 +80,7 @@ export async function locationRoutes(app: FastifyInstance) {
 		{ onRequest: [app.authenticate], schema: { summary: "Create a location", description: "Create a location.", tags: ["Locations"], body: {}, response: { 201: { type: "object", properties: { success: { type: "boolean" }, data: { type: "object", additionalProperties: true } } } } } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensureAnyPermission(request, reply, ["location.create"]))
-				return;
+				return reply;
 
 			const { name, description } = request.body as {
 				name: string;
@@ -119,6 +119,8 @@ export async function locationRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -128,7 +130,7 @@ export async function locationRoutes(app: FastifyInstance) {
 		{ onRequest: [app.authenticate], schema: { summary: "Update a location", description: "Update a location.", tags: ["Locations"], params: { type: "object", required: ["locationId"], properties: { locationId: { type: "string" } } }, body: { type: "object", properties: { name: { type: "string" }, description: { type: "string" } } }, response: { 200: { type: "object", properties: { success: { type: "boolean" }, data: { type: "object", additionalProperties: true } } } } } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensureAnyPermission(request, reply, ["location.update"]))
-				return;
+				return reply;
 
 			const { locationId } = request.params as { locationId: string };
 			const { name, description } = request.body as {
@@ -175,6 +177,8 @@ export async function locationRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -184,7 +188,7 @@ export async function locationRoutes(app: FastifyInstance) {
 		{ onRequest: [app.authenticate], schema: { summary: "Delete a location", description: "Delete a location.", tags: ["Locations"], params: { type: "object", required: ["locationId"], properties: { locationId: { type: "string" } } }, response: { 200: { type: "object", properties: { success: { type: "boolean" } } } } } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensureAnyPermission(request, reply, ["location.delete"]))
-				return;
+				return reply;
 
 			const { locationId } = request.params as { locationId: string };
 
@@ -224,7 +228,7 @@ export async function locationRoutes(app: FastifyInstance) {
 				});
 			}
 
-			reply.send({ success: true });
+			return reply.send({ success: true });
 		},
 	);
 }

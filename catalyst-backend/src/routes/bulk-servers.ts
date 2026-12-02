@@ -64,7 +64,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 100 servers per bulk operation');
       }
 
-      if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return;
+      if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return reply;
 
       const webhookService = (app as any).webhookService as import('../services/webhook-service').WebhookService | undefined;
       const scheduler = (app as any).taskScheduler;
@@ -213,7 +213,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: result,
         summary: {
@@ -246,7 +246,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 100 servers per bulk operation');
       }
 
-      if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return;
+      if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return reply;
 
       const scheduler = (app as any).taskScheduler;
       const result: BulkResult = { success: [], failed: [] };
@@ -376,7 +376,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: result,
         summary: {
@@ -411,7 +411,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 100 servers per bulk operation');
       }
 
-      if (!(ensureBulkPermission(request, reply, ['server.delete']))) return;
+      if (!(ensureBulkPermission(request, reply, ['server.delete']))) return reply;
 
       const webhookService = (app as any).webhookService as import('../services/webhook-service').WebhookService | undefined;
       const gateway = (app as any).wsGateway;
@@ -567,7 +567,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         data: result,
         summary: {
@@ -670,7 +670,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return server;
       });
 
-      reply.send(serialize({ success: true, data }));
+      return reply.send(serialize({ success: true, data }));
     }
   );
 }

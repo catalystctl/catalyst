@@ -143,13 +143,13 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
           headers: fromNodeHeaders(request.headers as ReqHeaders),
         });
         if (!session) {
-          apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-          return;
+          return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
+
         }
         userId = session.user.id;
       } catch {
-        apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-        return;
+        return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
+
       }
 
       let serverNodeId: string | undefined;
@@ -167,13 +167,13 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         });
 
         if (!server) {
-          apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
-          return;
+          return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
+
         }
 
         if (!userId) {
-          apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-          return;
+          return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
+
         }
 
         const { resolveUserPermissions } = await import('../lib/permissions-catalog.js');
@@ -190,8 +190,8 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         });
 
         if (!decision.allowed) {
-          apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
-          return;
+          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
+
         }
         serverNodeId = server.nodeId;
       } else {
@@ -206,8 +206,8 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         // feed (contract item 1). Revocation is handled by the gateway's
         // 60s unfiltered-feed re-auth sweeper.
         if (!userId) {
-          apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-          return;
+          return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
+
         }
 
         const { resolveUserPermissions } = await import('../lib/permissions-catalog.js');
@@ -258,22 +258,22 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
       // Per-worker cap (registry is process-local).
       const MAX_SSE_EVENTS_PER_SERVER = 100;
       if (!isGlobal && wsGateway.getSseEventSubscriberCount(serverId) >= MAX_SSE_EVENTS_PER_SERVER) {
-        apiError(
+        return apiError(
           reply,
           503,
           ErrorCodes.SSE_SUBSCRIBER_LIMIT_REACHED,
           'Too many event subscribers. Please try again later.',
         );
-        return;
+
       }
       if (isGlobal && wsGateway.getGlobalSseSubscriberCount() >= MAX_GLOBAL_SSE_SUBSCRIBERS) {
-        apiError(
+        return apiError(
           reply,
           503,
           ErrorCodes.SSE_SUBSCRIBER_LIMIT_REACHED,
           'Too many event subscribers. Please try again later.',
         );
-        return;
+
       }
 
       // Hijack so Fastify keeps the socket open after this handler returns.

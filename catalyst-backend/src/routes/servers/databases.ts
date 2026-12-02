@@ -51,7 +51,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
               select: { id: true, name: true, host: true, port: true },
             })
           : [];
-      reply.send({ success: true, data: hosts });
+      return reply.send({ success: true, data: hosts });
     }
   );
 
@@ -71,7 +71,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         request.user,
       );
       if (!canAccess) {
-        return;
+        return reply;
       }
 
       const databases = await prisma.serverDatabase.findMany({
@@ -90,7 +90,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
       });
 
       // List never returns plaintext passwords — only create/rotate do (once).
-      reply.send({
+      return reply.send({
         success: true,
         data: databases.map((db) => ({
           id: db.id,
@@ -125,7 +125,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         request.user,
       );
       if (!canAccess) {
-        return;
+        return reply;
       }
 
       if (!hostId) {
@@ -262,7 +262,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
           void wsGatewayDbCreated.routeToClients(serverId, dbCreatedEvent).catch(() => {});
         }
 
-        reply.status(201).send({
+        return reply.status(201).send({
           success: true,
           data: {
             id: database.id,
@@ -306,7 +306,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         request.user,
       );
       if (!canAccess) {
-        return;
+        return reply;
       }
 
       const database = await prisma.serverDatabase.findFirst({
@@ -380,7 +380,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         void wsGatewayDbRotated.routeToClients(serverId, dbRotatedEvent).catch(() => {});
       }
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           id: updated.id,
@@ -418,7 +418,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         request.user,
       );
       if (!canAccess) {
-        return;
+        return reply;
       }
 
       const database = await prisma.serverDatabase.findFirst({
@@ -478,7 +478,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         void wsGatewayDbDeleted.routeToClients(serverId, dbDeletedEvent).catch(() => {});
       }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 

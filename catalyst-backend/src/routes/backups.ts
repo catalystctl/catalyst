@@ -150,7 +150,7 @@ export async function backupRoutes(app: FastifyInstance) {
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const accessServer = await ensureBackupAccess(serverId, request.user.userId, reply, "backup.read", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       const target = await prisma.server.findUnique({
         where: { id: serverId },
@@ -178,7 +178,7 @@ export async function backupRoutes(app: FastifyInstance) {
       const { name, compressed, pinned, secondaryDrive } = request.body as { name?: string; compressed?: boolean; pinned?: boolean; secondaryDrive?: boolean };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.create", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       // Pinning bypasses the retention limit, so it needs its own explicit
       // grant on top of backup.create.
@@ -235,7 +235,7 @@ export async function backupRoutes(app: FastifyInstance) {
         return apiError(reply, result.statusCode, result.code ?? ErrorCodes.BACKUP_CREATE_FAILED, result.error);
       }
 
-      reply.send(serialize({
+      return reply.send(serialize({
         success: true,
         message: "Backup creation started",
         backupName: result.backupName,
@@ -256,7 +256,7 @@ export async function backupRoutes(app: FastifyInstance) {
       };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.read", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       const parsedLimit = parseInt(limit);
       const parsedPage = parseInt(page);
@@ -323,7 +323,7 @@ export async function backupRoutes(app: FastifyInstance) {
         }),
       );
 
-      reply.send(serialize({
+      return reply.send(serialize({
         backups: normalizedBackups,
         total,
         page: pageNum,
@@ -344,7 +344,7 @@ export async function backupRoutes(app: FastifyInstance) {
       };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.read", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       const backup = await prisma.backup.findFirst({
         where: {
@@ -372,7 +372,7 @@ export async function backupRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send(backup);
+      return reply.send(backup);
     }
   );
 
@@ -387,7 +387,7 @@ export async function backupRoutes(app: FastifyInstance) {
       };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.restore", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
@@ -533,6 +533,8 @@ export async function backupRoutes(app: FastifyInstance) {
           timestamp: Date.now(),
         }).catch(() => {});
       }
+
+      return reply;
     }
   );
 
@@ -547,7 +549,7 @@ export async function backupRoutes(app: FastifyInstance) {
       };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.delete", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       const backup = await prisma.backup.findFirst({
         where: {
@@ -605,6 +607,8 @@ export async function backupRoutes(app: FastifyInstance) {
           timestamp: Date.now(),
         }).catch(() => {});
       }
+
+      return reply;
     }
   );
 
@@ -620,7 +624,7 @@ export async function backupRoutes(app: FastifyInstance) {
       const { pinned } = request.body as { pinned?: boolean };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.read", request.user);
-      if (!accessServer) return;
+      if (!accessServer) return reply;
 
       if (typeof pinned !== "boolean") {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "pinned must be a boolean");
@@ -644,7 +648,7 @@ export async function backupRoutes(app: FastifyInstance) {
         data: { pinned },
       });
 
-      reply.send(serialize(updated));
+      return reply.send(serialize(updated));
     }
   );
 
@@ -661,7 +665,7 @@ export async function backupRoutes(app: FastifyInstance) {
       // backup.read must not stream the archive. ensureBackupAccess already
       // wrote the 403 when this fails; do not fall through to another check.
       const downloadServer = await ensureBackupAccess(serverId, userId, reply, "backup.download", request.user);
-      if (!downloadServer) return;
+      if (!downloadServer) return reply;
 
       const backup = await prisma.backup.findFirst({
         where: {
@@ -829,15 +833,16 @@ export async function backupRoutes(app: FastifyInstance) {
         );
         if (bytesWritten === 0) {
           stream.end();
-          return;
+          return reply;
         }
         stream.end();
-        return;
+        return reply;
       } catch (error: any) {
         finalize(error);
         if (bytesWritten === 0 && !reply.raw.headersSent) {
           return apiError(reply, 500, ErrorCodes.BACKUP_DOWNLOAD_FAILED, error?.message || "Failed to download backup");
         }
+        return reply;
       }
     }
   );

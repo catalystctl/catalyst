@@ -924,6 +924,8 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         createdBy: userId,
         timestamp: new Date().toISOString(),
       });
+
+      return reply;
     }
   );
 
@@ -1356,6 +1358,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         createdGateway.pushToGlobalSubscribers('server_created', createdEvent);
       }
       routeLifecycleToClients(createdGateway, cloneServerId, createdEvent);
+      return reply;
     }
   );
 
@@ -1477,6 +1480,8 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         targetNode: { id: targetNode.id, name: targetNode.name, serverDataDir: targetNode.serverDataDir ?? null },
         gateway,
       });
+
+      return reply;
     }
   );
 
@@ -1863,7 +1868,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         : null;
 
       const { access, ...serverData } = server;
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           ...withConnectionInfo(serverData as any),
@@ -1903,7 +1908,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Name and description are settings too: server.update, not any grant.
@@ -1990,7 +1995,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         reply,
         request.user,
       );
-      if (!canUpdate) return;
+      if (!canUpdate) return reply;
 
       // Deliberately REACHABLE where the gate above is not: node managers pass
       // via the node_manage branch, but every field family still demands an
@@ -2400,6 +2405,8 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         updatedBy: userId,
         timestamp: new Date().toISOString(),
       });
+
+      return reply;
     }
   );
 
@@ -2422,7 +2429,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Key-scope ceiling: the owner path below bypasses the DB checks, so a
@@ -2552,7 +2559,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
 
       // Disk allocation changed — evict list payloads everywhere.
       clearServerListCache();
-      reply.send({ success: true, message: "Resize initiated" });
+      return reply.send({ success: true, message: "Resize initiated" });
     }
   );
 
@@ -2739,6 +2746,8 @@ export async function serverCoreRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
 

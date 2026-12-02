@@ -92,7 +92,7 @@ export async function serverVariablesRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Key-scope ceiling: environment variables shape container startup, so

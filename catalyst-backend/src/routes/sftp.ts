@@ -154,7 +154,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 				? await getPermanentSftpToken(userId, serverId)
 				: null;
 
-			reply.send({
+			return reply.send({
 				success: true,
 				data: {
 					enabled,
@@ -239,7 +239,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 
 			const result = rotateSftpToken(userId, serverId, ttlMs);
 
-			reply.send({
+			return reply.send({
 				success: true,
 				data: {
 					sftpPassword: result.token,
@@ -322,7 +322,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 			}
 
 			const minted = await generatePermanentSftpToken(userId, serverId);
-			reply.send({ success: true, data: minted });
+			return reply.send({ success: true, data: minted });
 		},
 	);
 
@@ -442,7 +442,7 @@ export async function sftpRoutes(app: FastifyInstance) {
                 }),
             ];
 
-			reply.send({ success: true, data: enriched });
+			return reply.send({ success: true, data: enriched });
 		},
 	);
 
@@ -504,7 +504,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 					.send({ error: "No active token found, or not authorized" });
 			}
 
-			reply.send({ success: true });
+			return reply.send({ success: true });
 		},
 	);
 
@@ -543,7 +543,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 			}
 
 			const count = await revokeAllSftpTokensForServer(serverId);
-			reply.send({ success: true, data: { revoked: count } });
+			return reply.send({ success: true, data: { revoked: count } });
 		},
 	);
 }

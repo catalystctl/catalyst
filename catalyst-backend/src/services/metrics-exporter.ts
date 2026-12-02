@@ -89,10 +89,10 @@ export function registerMetricsEndpoint(app: FastifyInstance): void {
 	app.get("/metrics", { logLevel: "warn" }, async (_request, reply) => {
 		const exporter = getMetrics();
 		if (!exporter) {
-			reply.status(503).send({ error: "Metrics not initialized" });
-			return;
+			return reply.status(503).send({ error: "Metrics not initialized" });
+
 		}
 		const metrics = await exporter.getMetrics();
-		reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics);
+		return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics);
 	});
 }

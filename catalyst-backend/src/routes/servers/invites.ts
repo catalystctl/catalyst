@@ -70,7 +70,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         },
       });
 
-      reply.send({ success: true, data: permissions, presets: DEFAULT_PERMISSION_PRESETS });
+      return reply.send({ success: true, data: permissions, presets: DEFAULT_PERMISSION_PRESETS });
     }
   );
 
@@ -106,7 +106,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       const canManage = await canManageSubusers(userId, server, request.user);
       const data = invites.map(({ token, ...meta }) => (canManage ? { ...meta, token } : meta));
 
-      reply.send({ success: true, data });
+      return reply.send({ success: true, data });
     }
   );
 
@@ -234,7 +234,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
 
       emitServerUpdated(serverId, userId, 'invite_created', { nodeId: server.nodeId });
 
-      reply.status(201).send({
+      return reply.status(201).send({
         success: true,
         data: invite,
         inviteUrl,
@@ -373,7 +373,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
 
       emitServerUpdated(serverId, userId, 'invite_cancelled', { nodeId: server.nodeId });
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -466,10 +466,10 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
 
       const invite = await acceptInviteForUser({ userId, token, reply });
       if (!invite) {
-        return;
+        return reply;
       }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -561,7 +561,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
 
       const accepted = await acceptInviteForUser({ userId: signUpUser.id, token, reply, invite });
       if (!accepted) {
-        return;
+        return reply;
       }
 
       // Mirror the admin user-create broadcast (routes/admin.ts) so admin
@@ -602,7 +602,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       // so no session exists yet — the client must not fake one.
       const mailConfigured = await isMailConfigured();
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           userId: signUpUser.id,
@@ -653,7 +653,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         select: { id: true },
       });
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           email: invite.email,
@@ -748,6 +748,8 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       // delivery reach the affected subuser directly — admin-only pushed left
       // their permission view ≥5 min stale.
       emitServerUpdated(serverId, userId, 'access_updated', { targetUserId, nodeId: server.nodeId });
+
+      return reply;
     }
   );
 
@@ -801,6 +803,8 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       // Broadcast server_updated event (access removed) — same scope widening
       // as the grant above so the revoked user stops seeing a live surface.
       emitServerUpdated(serverId, userId, 'access_removed', { targetUserId, nodeId: server.nodeId });
+
+      return reply;
     }
   );
 

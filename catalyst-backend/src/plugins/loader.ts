@@ -668,15 +668,14 @@ export class PluginLoader {
             try {
               await runMiddleware(mw.handler, request, reply);
             } catch (err: any) {
-              reply.status(500).send({
+              return reply.status(500).send({
                 success: false,
                 error: 'Middleware error',
                 details: err.message,
               });
-              return;
             }
             // If middleware already sent a reply, stop processing
-            if (reply.sent) return;
+            if (reply.sent) return reply;
           }
 
           // Check if plugin is enabled

@@ -330,7 +330,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/auto-update",
 		{ schema: { summary: "Manage automatic updates", description: "Manage automatic updates.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.update")) return;
+			if (!ensurePermission(request, reply, "node.update")) return reply;
 
 			const { nodeIds, enabled } = (request.body ?? {}) as {
 				nodeIds?: unknown;
@@ -402,7 +402,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				/* non-fatal */
 			}
 
-			reply.send({ success: true, data: { updated: result.count, enabled } });
+			return reply.send({ success: true, data: { updated: result.count, enabled } });
 		},
 	);
 
@@ -411,7 +411,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/",
 		{ schema: { summary: "Create a node", description: "Create a node.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.create")) return;
+			if (!ensurePermission(request, reply, "node.create")) return reply;
 			const {
 				name,
 				description,
@@ -615,6 +615,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -623,7 +625,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/",
 		{ schema: { summary: "List nodes", description: "List nodes.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 
 			const userId = request.user.userId;
 
@@ -676,7 +678,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			nodeListCache.set(cacheKey, responseStr);
 			reply.header("X-Cache", "MISS");
 			reply.header("content-type", "application/json; charset=utf-8");
-			reply.send(responseStr);
+			return reply.send(responseStr);
 		},
 	);
 
@@ -685,7 +687,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId",
 		{ schema: { summary: "Get node details", description: "Get node details.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const { page, limit } = request.query as { page?: number | string; limit?: number | string };
 			// Use standardized pagination helper (page/limit pattern with max 100)
@@ -716,7 +718,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				return apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, "Node not found");
 			}
 			const total = paginated ? await prisma.server.count({ where: { nodeId } }) : 0;
-			reply.send(serialize({
+			return reply.send(serialize({
 				success: true,
 				data: node,
 				...(paginated
@@ -731,7 +733,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/deployment-token",
 		{ schema: { summary: "Generate a deployment token", description: "Generate a deployment token.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.server_manage")) return;
+			if (!ensurePermission(request, reply, "node.server_manage")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// SECURITY: the deployment flow provisions an agent API key for this
@@ -815,7 +817,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Failed to create agent API key");
 			}
 
-			reply.send({
+			return reply.send({
 				success: true,
 				data: {
 					deploymentToken: deploymentToken.token,
@@ -832,7 +834,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/api-key",
 		{ schema: { summary: "Manage the node API key", description: "Manage the node API key.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			if (!(await hasNodeScope(request, nodeId, "read"))) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
@@ -866,7 +868,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				},
 			});
 
-			reply.send({
+			return reply.send({
 				success: true,
 				data: {
 					exists: !!existingKey,
@@ -893,7 +895,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/api-key",
 		{ schema: { summary: "Manage the node API key", description: "Manage the node API key.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.server_manage")) return;
+			if (!ensurePermission(request, reply, "node.server_manage")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const { regenerate } = (request.body as { regenerate?: boolean }) || {};
 
@@ -1012,7 +1014,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 					/* WS push is best-effort */
 				}
 
-				reply.send({
+				return reply.send({
 					success: true,
 					data: {
 						apiKey,
@@ -1039,7 +1041,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId",
 		{ schema: { summary: "Update node configuration", description: "Update node configuration.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.update")) return;
+			if (!ensurePermission(request, reply, "node.update")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			if (!(await hasNodeScope(request, nodeId, "write"))) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
@@ -1174,6 +1176,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -1182,7 +1186,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/stats",
 		{ schema: { summary: "View node statistics", description: "View node statistics.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.view_stats")) return;
+			if (!ensurePermission(request, reply, "node.view_stats")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// node.view_stats holders need node access; admin bits read stats
@@ -1249,7 +1253,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				orderBy: { timestamp: "desc" },
 			});
 
-			reply.send({
+			return reply.send({
 				success: true,
 				data: {
 					nodeId,
@@ -1443,7 +1447,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				/* WS push is best-effort */
 			}
 
-			reply.send({ success: true });
+			return reply.send({ success: true });
 		},
 	);
 
@@ -1452,7 +1456,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId",
 		{ schema: { summary: "Delete node", description: "Delete node.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.delete")) return;
+			if (!ensurePermission(request, reply, "node.delete")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			if (!(await hasNodeScope(request, nodeId, "write"))) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
@@ -1528,6 +1532,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -1536,7 +1542,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/ip-pools",
 		{ schema: { summary: "List IP pools", description: "List IP pools.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Admin bits see every node; everyone else needs node access.
@@ -1571,7 +1577,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				};
 			});
 
-			reply.send(serialize({ success: true, data }));
+			return reply.send(serialize({ success: true, data }));
 		},
 	);
 
@@ -1580,7 +1586,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/ip-availability",
 		{ schema: { summary: "Check IP availability", description: "Check IP availability.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Admin bits see every node; everyone else needs node access.
@@ -1613,7 +1619,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				return apiError(reply, 404, ErrorCodes.NODE_IP_POOL_NOT_FOUND, "No IP pool configured for this network");
 			}
 
-			reply.send(serialize({ success: true, data: available }));
+			return reply.send(serialize({ success: true, data: available }));
 		},
 	);
 
@@ -1622,7 +1628,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, ["node.read", "node.manage_allocation"])) return;
+			if (!ensurePermission(request, reply, ["node.read", "node.manage_allocation"])) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Read route: node.read holders (and admin bits) may list
@@ -1700,7 +1706,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				prisma.nodeAllocation.count({ where }),
 			]);
 
-			reply.send(serialize({ success: true, data: allocations, pagination: buildPaginationMeta(pageNumber, pageSize, total) }));
+			return reply.send(serialize({ success: true, data: allocations, pagination: buildPaginationMeta(pageNumber, pageSize, total) }));
 		},
 	);
 
@@ -1708,7 +1714,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return;
+			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const userId = request.user.userId;
 
@@ -1774,7 +1780,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations/:allocationId",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId', 'allocationId'], properties: { nodeId: { type: "string" }, allocationId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return;
+			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId, allocationId } = request.params as {
 				nodeId: string;
 				allocationId: string;
@@ -1808,7 +1814,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			pushNodeUpdated(app, nodeId, userId, "allocation_updated");
 			pushAllocationEvent(app, "allocation_updated", nodeId, [allocationId]);
 
-			reply.send(serialize({ success: true, data: updated }));
+			return reply.send(serialize({ success: true, data: updated }));
 		},
 	);
 
@@ -1816,7 +1822,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations/:allocationId",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId', 'allocationId'], properties: { nodeId: { type: "string" }, allocationId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return;
+			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId, allocationId } = request.params as {
 				nodeId: string;
 				allocationId: string;
@@ -1840,7 +1846,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			await prisma.nodeAllocation.delete({ where: { id: allocationId } });
 			pushNodeUpdated(app, nodeId, userId, "allocation_deleted");
 			pushAllocationEvent(app, "allocation_deleted", nodeId, [allocationId]);
-			reply.send({ success: true });
+			return reply.send({ success: true });
 		},
 	);
 
@@ -1848,7 +1854,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations/bulk-delete",
 		{ schema: { summary: "Delete allocations in bulk", description: "Delete allocations in bulk.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return;
+			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const userId = request.user.userId;
 
@@ -1892,7 +1898,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				pushAllocationEvent(app, "allocation_deleted", nodeId, deletableIds);
 			}
 
-			reply.send({
+			return reply.send({
 				success: true,
 				data: { deleted: deletableIds.length, skippedAssigned, notFound },
 			});
@@ -1908,7 +1914,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/assignments",
 		{ schema: { summary: "List assignments", description: "List assignments.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, ["node.read", "node.assign"])) return;
+			if (!ensurePermission(request, reply, ["node.read", "node.assign"])) return reply;
 
 			const { nodeId } = request.params as { nodeId: string };
 
@@ -1928,7 +1934,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			}
 
 			const assignments = await getNodeAssignments(prisma, nodeId);
-			reply.send(serialize({ success: true, data: assignments }));
+			return reply.send(serialize({ success: true, data: assignments }));
 		},
 	);
 
@@ -1937,7 +1943,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/assign",
 		{ schema: { summary: "Assign a resource", description: "Assign a resource.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.assign")) return;
+			if (!ensurePermission(request, reply, "node.assign")) return reply;
 
 			const { nodeId } = request.params as { nodeId: string };
 			const { targetType, targetId, expiresAt } = request.body as {
@@ -2057,6 +2063,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -2065,7 +2073,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/assignments/:assignmentId",
 		{ schema: { summary: "List assignments", description: "List assignments.", tags: ["Nodes"], params: { type: "object", required: ['nodeId', 'assignmentId'], properties: { nodeId: { type: "string" }, assignmentId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.assign")) return;
+			if (!ensurePermission(request, reply, "node.assign")) return reply;
 
 			const { nodeId, assignmentId } = request.params as {
 				nodeId: string;
@@ -2099,7 +2107,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 					reply,
 				))
 			) {
-				return;
+				return reply;
 			}
 
 			// Delete the assignment
@@ -2135,6 +2143,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -2157,7 +2167,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			onRequest: [app.authenticate],
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.assign")) return;
+			if (!ensurePermission(request, reply, "node.assign")) return reply;
 
 			const { nodeId, assignmentId } = request.params as {
 				nodeId: string;
@@ -2191,7 +2201,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 					reply,
 				))
 			) {
-				return;
+				return reply;
 			}
 
 			// null (or an omitted field) clears the expiry.
@@ -2250,6 +2260,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -2262,7 +2274,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			const userId = request.user.userId;
 
 			// Check if user has node.read permission
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 
 			// admin.read+ reads every node; others see their assignments only.
 			const isAdminReader = hasGrant(
@@ -2293,7 +2305,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				orderBy: { name: "asc" },
 			});
 
-			reply.send(
+			return reply.send(
 				serialize({
 					success: true,
 					data: nodes,
@@ -2312,7 +2324,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/unregistered-containers",
 		{ schema: { summary: "List unregistered containers", description: "List unregistered containers.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Container discovery is read-only node visibility.
@@ -2356,7 +2368,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 					discoveredAt: c.discoveredAt,
 				}));
 
-			reply.send({ success: true, data: unregistered });
+			return reply.send({ success: true, data: unregistered });
 		},
 	);
 
@@ -2365,7 +2377,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/unregistered-containers/:containerId/suggest-template",
 		{ schema: { summary: "Suggest a template", description: "Suggest a template.", tags: ["Nodes"], params: { type: "object", required: ['nodeId', 'containerId'], properties: { nodeId: { type: "string" }, containerId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId, containerId } = request.params as { nodeId: string; containerId: string };
 
 			// Template matching is read-only node visibility.
@@ -2492,7 +2504,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				.sort((a, b) => b.score - a.score)
 				.slice(0, 5); // Top 5 matches
 
-			reply.send({ success: true, data: results });
+			return reply.send({ success: true, data: results });
 		},
 	);
 
@@ -2723,6 +2735,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -2735,7 +2749,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/assign-wildcard",
 		{ schema: { summary: "Assign wildcard access", description: "Assign wildcard access.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.assign")) return;
+			if (!ensurePermission(request, reply, "node.assign")) return reply;
 
 			const { targetType, targetId, expiresAt } = request.body as {
 				targetType: "user" | "role";
@@ -2758,7 +2772,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			}
 			// Hierarchy: admin-tier targets are '*'-only.
 			if (!(await assertCanAffectAssignmentTarget(request, targetType, targetId, reply))) {
-				return;
+				return reply;
 			}
 
 			// Validate targetType
@@ -2856,6 +2870,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -2864,7 +2880,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/assign-wildcard/:targetType/:targetId",
 		{ schema: { summary: "Assign wildcard access", description: "Assign wildcard access.", tags: ["Nodes"], params: { type: "object", required: ['targetType', 'targetId'], properties: { targetType: { type: "string" }, targetId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.assign")) return;
+			if (!ensurePermission(request, reply, "node.assign")) return reply;
 
 			const { targetType, targetId } = request.params as {
 				targetType: "user" | "role";
@@ -2887,7 +2903,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				}
 			}
 			if (!(await assertCanAffectAssignmentTarget(request, targetType, targetId, reply))) {
-				return;
+				return reply;
 			}
 
 			// Find the wildcard assignment
@@ -2935,6 +2951,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -2945,7 +2963,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/status",
 		{ schema: { summary: "View status", description: "View status.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Agent visibility is node-scoped: admin bits or node access.
@@ -3032,7 +3050,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				}
 			}
 
-			reply.send({ success: true, data });
+			return reply.send({ success: true, data });
 		},
 	);
 
@@ -3041,7 +3059,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/logs",
 		{ schema: { summary: "View agent logs", description: "View agent logs.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const { lines } = request.query as { lines?: string };
 
@@ -3089,7 +3107,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			config: { rateLimit: false },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Agent visibility is node-scoped: admin bits or node access.
@@ -3218,7 +3236,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/restart",
 		{ schema: { summary: "Restart the agent", description: "Restart the agent.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.agent_control")) return;
+			if (!ensurePermission(request, reply, "node.agent_control")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Agent control is node-scoped: write-admin or node access.
@@ -3261,7 +3279,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				},
 			});
 
-			reply.send({ success: true, data: { sent: true } });
+			return reply.send({ success: true, data: { sent: true } });
 		},
 	);
 
@@ -3270,7 +3288,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/update",
 		{ schema: { summary: "Trigger a node agent update", description: "Trigger a node agent update.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.agent_control")) return;
+			if (!ensurePermission(request, reply, "node.agent_control")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const { targetVersion } = request.body as { targetVersion?: string };
 
@@ -3346,7 +3364,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				},
 			});
 
-			reply.send({ success: true, data: { sent: true } });
+			return reply.send({ success: true, data: { sent: true } });
 		},
 	);
 
@@ -3355,7 +3373,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/update-status",
 		{ schema: { summary: "View update status", description: "View update status.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Agent visibility is node-scoped: admin bits or node access.
@@ -3414,7 +3432,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/ping",
 		{ schema: { summary: "Ping the agent", description: "Ping the agent.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Agent visibility is node-scoped: admin bits or node access.
@@ -3450,7 +3468,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				// fall through
 			}
 
-			apiError(reply, 504, ErrorCodes.NODE_AGENT_UNREACHABLE, "Agent did not respond to ping");
+			return apiError(reply, 504, ErrorCodes.NODE_AGENT_UNREACHABLE, "Agent did not respond to ping");
 		},
 	);
 
@@ -3459,7 +3477,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/config",
 		{ schema: { summary: "Manage agent configuration", description: "Manage agent configuration.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return;
+			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
 			// Agent config is node-scoped read visibility (admin.read or node
@@ -3494,7 +3512,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				// Agent might not support this yet
 			}
 
-			apiError(reply, 503, ErrorCodes.NODE_AGENT_UNREACHABLE, "Failed to retrieve agent config");
+			return apiError(reply, 503, ErrorCodes.NODE_AGENT_UNREACHABLE, "Failed to retrieve agent config");
 		},
 	);
 
@@ -3503,7 +3521,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/agent/config",
 		{ schema: { summary: "Manage agent configuration", description: "Manage agent configuration.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.agent_control")) return;
+			if (!ensurePermission(request, reply, "node.agent_control")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const { content, allowUnsafe } = request.body as {
 				content: string;
@@ -3576,7 +3594,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				// fall through
 			}
 
-			apiError(reply, 503, ErrorCodes.NODE_AGENT_UNREACHABLE, "Failed to update agent config");
+			return apiError(reply, 503, ErrorCodes.NODE_AGENT_UNREACHABLE, "Failed to update agent config");
 		},
 	);
 
@@ -3587,7 +3605,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 		"/:nodeId/host-network",
 		{ schema: { summary: "View host networking", description: "View host networking.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.agent_control")) return;
+			if (!ensurePermission(request, reply, "node.agent_control")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const body = request.body as { enabled?: unknown } | undefined;
 
@@ -3653,7 +3671,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				// Older agents do not know this command.
 			}
 
-			apiError(reply, 503, ErrorCodes.NODE_AGENT_UNREACHABLE, "Agent did not respond to the host-network update");
+			return apiError(reply, 503, ErrorCodes.NODE_AGENT_UNREACHABLE, "Agent did not respond to the host-network update");
 		},
 	);
 }

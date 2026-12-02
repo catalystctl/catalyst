@@ -48,8 +48,8 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       const userId = request.user?.userId;
 
       if (!userId) {
-        apiError(reply, 401, ErrorCodes.AUTH_REQUIRED, 'Unauthorized');
-        return;
+        return apiError(reply, 401, ErrorCodes.AUTH_REQUIRED, 'Unauthorized');
+
       }
 
       // Check server access with proper permission checks
@@ -61,8 +61,8 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       });
 
       if (!server) {
-        apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
-        return;
+        return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
+
       }
 
       const access = server.access.find((a) => a.userId === userId);
@@ -84,23 +84,23 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
         (rolePerms.includes('node.server_manage') || rolePerms.includes('node.update'));
 
       if (!isOwner && !hasConsoleRead && !isAdmin && !hasNodeAccessResult && !hasRoleConsoleRead) {
-        apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
-        return;
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
+
       }
 
       // API-key scope ceiling: the key itself must hold console.read even
       // when its owner has console access (sessions carry no apiKeyId).
       if (!enforceKeyScope(request.user, 'console.read')) {
-        apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
-        return;
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
+
       }
 
       // Cap check before hijacking so we can still send a JSON 503.
       // Per-worker cap (registry is process-local).
       const MAX_SSE_CONSOLE_PER_SERVER = 50;
       if (wsGateway.getSseSubscriberCount(serverId) >= MAX_SSE_CONSOLE_PER_SERVER) {
-        apiError(reply, 503, ErrorCodes.CONSOLE_VIEWER_LIMIT_REACHED, 'Too many console viewers. Please try again later.');
-        return;
+        return apiError(reply, 503, ErrorCodes.CONSOLE_VIEWER_LIMIT_REACHED, 'Too many console viewers. Please try again later.');
+
       }
 
       const sse = openSseStream(request, reply);
@@ -181,14 +181,14 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       const userId = request.user?.userId;
 
       if (!command || typeof command !== 'string' || !command.trim()) {
-        apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Command is required');
-        return;
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Command is required');
+
       }
 
       const trimmed = command.trim();
       if (trimmed.length > 4096) {
-        apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Command exceeds maximum length (4096 characters)');
-        return;
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Command exceeds maximum length (4096 characters)');
+
       }
 
       const server = await prisma.server.findUnique({
@@ -199,8 +199,8 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       });
 
       if (!server) {
-        apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
-        return;
+        return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
+
       }
 
       // Console write is a write channel: admin requires admin.write
@@ -228,20 +228,20 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
         hasRoleConsoleWrite;
 
       if (!hasWritePermission) {
-        apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
-        return;
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
+
       }
 
       // API-key scope ceiling for the write channel: the key itself must
       // hold console.write even when its owner does.
       if (!enforceKeyScope(request.user, 'console.write')) {
-        apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
-        return;
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
+
       }
 
       if (server.suspendedAt) {
-        apiError(reply, 403, ErrorCodes.SERVER_SUSPENDED, 'Server is suspended');
-        return;
+        return apiError(reply, 403, ErrorCodes.SERVER_SUSPENDED, 'Server is suspended');
+
       }
 
       // Forward the command to the agent via the WebSocket gateway
@@ -262,7 +262,7 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
           stack: err.stack,
           metadata: { serverId, userId },
         }).catch(() => {});
-        apiError(reply, 500, ErrorCodes.AGENT_COMMAND_FAILED, describeError(err) || 'Failed to send command');
+        return apiError(reply, 500, ErrorCodes.AGENT_COMMAND_FAILED, describeError(err) || 'Failed to send command');
       }
     },
   );

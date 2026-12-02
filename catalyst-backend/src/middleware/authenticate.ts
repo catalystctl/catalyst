@@ -102,8 +102,8 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 					const verification = await verifyApiKeyService(token);
 
 					if (!verification?.valid || !verification?.key || !verification?.user) {
-						reply.status(401).send({ error: "Invalid API key" });
-						return;
+						return reply.status(401).send({ error: "Invalid API key" });
+
 					}
 
 					// Reject banned or locked accounts before accepting API key auth
@@ -112,12 +112,12 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 						select: { banned: true, lockedUntil: true },
 					});
 					if (account?.banned) {
-						reply.status(403).send({ error: "Account is banned", code: "ACCOUNT_BANNED" });
-						return;
+						return reply.status(403).send({ error: "Account is banned", code: "ACCOUNT_BANNED" });
+
 					}
 					if (account?.lockedUntil && new Date(account.lockedUntil) > new Date()) {
-						reply.status(403).send({ error: "Account is locked", code: "ACCOUNT_LOCKED" });
-						return;
+						return reply.status(403).send({ error: "Account is locked", code: "ACCOUNT_LOCKED" });
+
 					}
 
 					// Attach user info and resolved permissions from the API key
@@ -133,11 +133,11 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 					if (verification.key.allPermissions) {
 						// allPermissions keys inherit live user perms only.
 						if (!hasWildcard && currentUserPermissions.length === 0) {
-							reply.status(403).send({
+							return reply.status(403).send({
 								error:
 									"API key permissions revoked - user no longer has required permissions",
 							});
-							return;
+
 						}
 						permissions = currentUserPermissions;
 					} else {
@@ -149,11 +149,11 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 									!currentUserPermissions.includes("*"),
 							);
 							if (stalePermissions.length > 0) {
-								reply.status(403).send({
+								return reply.status(403).send({
 									error:
 										"API key permissions revoked - user no longer has required permissions",
 								});
-								return;
+
 							}
 						}
 					}
@@ -167,7 +167,7 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 					};
 					// Key-scope ceiling for statically-declared routes. Also runs in the
 					// global preHandler hook; both checks are idempotent.
-					if (!enforceRouteKeyScope(request, reply)) return;
+					if (!enforceRouteKeyScope(request, reply)) return reply;
 					return; // API key auth successful
 				} catch (error: any) {
 					captureSystemError({
@@ -178,8 +178,8 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 						metadata: { context: 'api_key_auth' },
 					}).catch(() => {});
 					logger.error(error, "API key authentication error");
-					reply.status(401).send({ error: "Invalid or expired API key" });
-					return;
+					return reply.status(401).send({ error: "Invalid or expired API key" });
+
 				}
 			}
 		}
@@ -204,8 +204,8 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 				),
 			});
 			if (!session) {
-				reply.status(401).send({ error: "Unauthorized" });
-				return;
+				return reply.status(401).send({ error: "Unauthorized" });
+
 			}
 
 			// Reject banned or locked accounts on the main session auth path
@@ -214,12 +214,12 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 				select: { banned: true, lockedUntil: true },
 			});
 			if (account?.banned) {
-				reply.status(403).send({ error: "Account is banned", code: "ACCOUNT_BANNED" });
-				return;
+				return reply.status(403).send({ error: "Account is banned", code: "ACCOUNT_BANNED" });
+
 			}
 			if (account?.lockedUntil && new Date(account.lockedUntil) > new Date()) {
-				reply.status(403).send({ error: "Account is locked", code: "ACCOUNT_LOCKED" });
-				return;
+				return reply.status(403).send({ error: "Account is locked", code: "ACCOUNT_LOCKED" });
+
 			}
 
 			// Resolve permissions from roles for session auth too
@@ -240,8 +240,8 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 				cacheSessionUser(sessionToken, { ...request.user });
 			}
 		} catch {
-			reply.status(401).send({ error: "Unauthorized" });
-			return;
+			return reply.status(401).send({ error: "Unauthorized" });
+
 		}
 	};
 

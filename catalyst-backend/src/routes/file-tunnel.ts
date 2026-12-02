@@ -83,11 +83,11 @@ export function fileTunnelRoutes(
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const nodeId = await authenticateAgent(request, reply);
-      if (!nodeId) return;
+      if (!nodeId) return reply;
 
       try {
         const requests = await fileTunnel.pollRequests(nodeId);
-        reply.send({ requests });
+        return reply.send({ requests });
       } catch (error) {
         captureSystemError({
           level: 'error',
@@ -97,7 +97,7 @@ export function fileTunnelRoutes(
           metadata: { nodeId, context: 'file_tunnel_poll' },
         }).catch(() => {});
         log.error({ err: error, nodeId }, "Poll error");
-        apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal error");
+        return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal error");
       }
     }
   );
@@ -124,7 +124,7 @@ export function fileTunnelRoutes(
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const nodeId = await authenticateAgent(request, reply);
-      if (!nodeId) return;
+      if (!nodeId) return reply;
 
       const { requestId } = request.params as { requestId: string };
       const body = request.body as FileTunnelResponse;
@@ -141,7 +141,7 @@ export function fileTunnelRoutes(
         return apiError(reply, 404, ErrorCodes.FILE_TUNNEL_REQUEST_NOT_FOUND, "Unknown or expired request");
       }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -180,7 +180,7 @@ export function fileTunnelRoutes(
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const nodeId = await authenticateAgent(request, reply);
-      if (!nodeId) return;
+      if (!nodeId) return reply;
 
       const { requestId } = request.params as { requestId: string };
       const success = request.headers["x-tunnel-success"] !== "false";
@@ -205,7 +205,7 @@ export function fileTunnelRoutes(
         return apiError(reply, 404, ErrorCodes.FILE_TUNNEL_REQUEST_NOT_FOUND, "Unknown or expired request");
       }
 
-       reply.send({ success: true });
+       return reply.send({ success: true });
     }
   );
 
@@ -231,7 +231,7 @@ export function fileTunnelRoutes(
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const nodeId = await authenticateAgent(request, reply);
-      if (!nodeId) return;
+      if (!nodeId) return reply;
 
       const { requestId } = request.params as { requestId: string };
       const upload = fileTunnel.getUploadStream(requestId, nodeId);

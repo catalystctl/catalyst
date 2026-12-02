@@ -105,7 +105,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
         };
       });
 
-      reply.send(
+      return reply.send(
         serialize({
           success: true,
           data,

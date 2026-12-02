@@ -75,7 +75,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       const canUpdate = await ensureServerAccess(
@@ -85,7 +85,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         reply,
         request.user,
       );
-      if (!canUpdate) return;
+      if (!canUpdate) return reply;
 
       // Update server
       const updated = await prisma.server.update({
@@ -99,7 +99,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const wsGateway = app.wsGateway;
       emitServerUpdated(wsGateway, id, request.user.userId, 'restart_policy_updated');
 
-      reply.send({
+      return reply.send({
         success: true,
         restartPolicy: updated.restartPolicy,
         maxCrashCount: updated.maxCrashCount,
@@ -123,7 +123,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       const canUpdate = await ensureServerAccess(
@@ -133,7 +133,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         reply,
         request.user,
       );
-      if (!canUpdate) return;
+      if (!canUpdate) return reply;
 
       await prisma.server.update({
         where: { id },
@@ -146,7 +146,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const wsGateway = app.wsGateway;
       emitServerUpdated(wsGateway, id, request.user.userId, 'crash_count_reset');
 
-      reply.send({ success: true, message: "Crash count reset" });
+      return reply.send({ success: true, message: "Crash count reset" });
     }
   );
 
@@ -222,7 +222,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // SECURITY: backup settings include storage destination and S3/SFTP
@@ -237,7 +237,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         reply,
         request.user,
       );
-      if (!canUpdate) return;
+      if (!canUpdate) return reply;
 
       // SECURITY: the backup space allocation is a server resource, gated by
       // server.update in PUT /servers/:id. Without the same check here a
@@ -254,7 +254,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
           reply,
           request.user,
         );
-        if (!canChangeAllocation) return;
+        if (!canChangeAllocation) return reply;
       }
 
       // The panel shows masked secrets ("********") and sends them back on the
@@ -343,8 +343,8 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
           decision.reason === "server_access" ||
           decision.reason === "role_permission"
         ) {
-          apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Storage/credential changes require admin or node-manage access");
-          return;
+          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Storage/credential changes require admin or node-manage access");
+
         }
       }
 
@@ -380,7 +380,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const wsGateway = app.wsGateway;
       emitServerUpdated(wsGateway, id, request.user.userId, 'backup_settings_updated');
 
-      reply.send({
+      return reply.send({
         success: true,
         backupStorageMode: updated.backupStorageMode,
         backupRetentionCount: updated.backupRetentionCount,
@@ -416,7 +416,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
 
@@ -718,6 +718,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         // scope before; owners need it on the global + per-server streams.
         const wsGatewayTransfer = (app as any).wsGateway;
         emitServerUpdated(wsGatewayTransfer, id, request.user.userId, 'node_transferred');
+        return reply;
       } catch (error: any) {
         // Rollback on error
         await prisma.server.update({
@@ -792,7 +793,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         take,
       });
 
-      reply.send({ success: true, data: users });
+      return reply.send({ success: true, data: users });
     }
   );
 
@@ -922,7 +923,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       if (!(ensureArchivePermission(request, reply))) {
-        return;
+        return reply;
       }
 
       const server = await prisma.server.findUnique({
@@ -992,7 +993,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       if (!(ensureArchivePermission(request, reply))) {
-        return;
+        return reply;
       }
 
       const server = await prisma.server.findUnique({

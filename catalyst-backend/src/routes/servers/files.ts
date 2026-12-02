@@ -126,11 +126,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.read", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       const normalizedPath = validateAndNormalizePath(requestedPath, server.uuid, userId);
@@ -143,7 +143,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
           return apiError(reply, status, ErrorCodes.FILE_OPERATION_FAILED, errMsg);
         }
 
-        reply.send({
+        return reply.send({
           success: true,
           data: {
             path: normalizedPath,
@@ -174,11 +174,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.read", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       const normalizedPath = validateAndNormalizePath(requestedPath, server.uuid, userId);
@@ -218,11 +218,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       const upload = await request.file();
@@ -284,7 +284,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
           return apiError(reply, 400, ErrorCodes.FILE_OPERATION_FAILED, result.error || "Failed to upload file");
         }
         notifyFileChange(server.id, server.status, 'upload', filePath);
-        reply.send({ success: true });
+        return reply.send({ success: true });
       } catch (error: any) {
         if (error?.message?.includes("timed out") || error?.message?.includes("Too many pending") || error?.message?.includes("queue full")) {
           return replyTunnelError(reply, error);
@@ -308,7 +308,9 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       bodyLimit: uploadBodyLimit,
       preParsing: async (request: FastifyRequest, reply: FastifyReply) => {
         const { maxBytes, maxMb } = await resolveFileContentLimit();
-        rejectOversizedFileWrite(request, reply, maxBytes, maxMb);
+        if (rejectOversizedFileWrite(request, reply, maxBytes, maxMb)) {
+          return reply;
+        }
         return undefined;
       },
       config: { rateLimit: { max: fileRateLimitMax, timeWindow: fileRateLimitWindowMs } },
@@ -329,16 +331,16 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       // Backstop for chunked uploads that sent no Content-Length.
       const { maxBytes, maxMb } = await resolveFileContentLimit();
       if (enforceFileWriteContentLimit(content, reply, maxBytes, maxMb)) {
-        return;
+        return reply;
       }
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       const normalizedPath = validateAndNormalizePath(requestedPath, server.uuid, userId);
@@ -355,7 +357,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
           return apiError(reply, 400, ErrorCodes.FILE_OPERATION_FAILED, result.error || "Failed to create item");
         }
         notifyFileChange(server.id, server.status, 'create', normalizedPath);
-        reply.send({ success: true });
+        return reply.send({ success: true });
       } catch (error: any) {
         // Prefer shared tunnel mapping; keep route-specific fallback message.
         if (error?.message?.includes("timed out") || error?.message?.includes("Too many pending") || error?.message?.includes("queue full")) {
@@ -388,11 +390,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       try {
@@ -406,7 +408,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
           return apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, result.error || "Failed to compress files");
         }
         notifyFileChange(server.id, server.status, 'compress', normalizedArchive);
-        reply.send({ success: true, data: { archivePath: normalizedArchive } });
+        return reply.send({ success: true, data: { archivePath: normalizedArchive } });
       } catch (error: any) {
         if (error?.message?.includes("timed out") || error?.message?.includes("Too many pending") || error?.message?.includes("queue full")) {
           return replyTunnelError(reply, error);
@@ -414,7 +416,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         if (error?.message?.includes("Path traversal") || error?.message?.includes("Invalid path")) {
           return apiError(reply, 400, ErrorCodes.SERVER_NETWORK_IP_INVALID, error.message);
         }
-        apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, error?.message || "Failed to compress files");
+        return apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, error?.message || "Failed to compress files");
       }
     }
   );
@@ -440,11 +442,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       try {
@@ -458,7 +460,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
           return apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, result.error || "Failed to decompress archive");
         }
         notifyFileChange(server.id, server.status, 'decompress', normalizedArchive);
-        reply.send({ success: true });
+        return reply.send({ success: true });
       } catch (error: any) {
         if (error?.message?.includes("timed out") || error?.message?.includes("Too many pending") || error?.message?.includes("queue full")) {
           return replyTunnelError(reply, error);
@@ -466,7 +468,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         if (error?.message?.includes("Path traversal") || error?.message?.includes("Invalid path")) {
           return apiError(reply, 400, ErrorCodes.SERVER_NETWORK_IP_INVALID, error.message);
         }
-        apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, error?.message || "Failed to decompress archive");
+        return apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, error?.message || "Failed to decompress archive");
       }
     }
   );
@@ -489,11 +491,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.read", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       try {
@@ -506,7 +508,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
           return apiError(reply, status, ErrorCodes.FILE_OPERATION_FAILED, errMsg);
         }
 
-        reply.send({ success: true, data: result.data });
+        return reply.send({ success: true, data: result.data });
       } catch (error: any) {
         captureSystemError({
           level: 'warn',
@@ -519,7 +521,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         if (error?.message?.includes("timed out") || error?.message?.includes("Too many pending") || error?.message?.includes("queue full")) {
           return replyTunnelError(reply, error);
         }
-        apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, error?.message || "Failed to read archive contents");
+        return apiError(reply, 500, ErrorCodes.FILE_OPERATION_FAILED, error?.message || "Failed to read archive contents");
       }
     }
   );
@@ -535,7 +537,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "console.read", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       // Get logs from database (no agent/file-tunnel involved)
@@ -580,7 +582,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       // cursor path is already ASC.
       const orderedLogs = sinceDate ? logs : logs.reverse();
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           logs: orderedLogs.map(log => ({
@@ -607,7 +609,9 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       bodyLimit: uploadBodyLimit,
       preParsing: async (request: FastifyRequest, reply: FastifyReply) => {
         const { maxBytes, maxMb } = await resolveFileContentLimit();
-        rejectOversizedFileWrite(request, reply, maxBytes, maxMb);
+        if (rejectOversizedFileWrite(request, reply, maxBytes, maxMb)) {
+          return reply;
+        }
         return undefined;
       },
       config: { rateLimit: { max: fileRateLimitMax, timeWindow: fileRateLimitWindowMs } },
@@ -624,16 +628,16 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       // Backstop for chunked uploads that sent no Content-Length.
       const { maxBytes, maxMb } = await resolveFileContentLimit();
       if (enforceFileWriteContentLimit(content, reply, maxBytes, maxMb)) {
-        return;
+        return reply;
       }
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       let normalizedPath: string;
@@ -671,7 +675,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         details: { path: normalizedPath },
       });
 
-      reply.send({ success: true, message: "File saved" });
+      return reply.send({ success: true, message: "File saved" });
     }
   );
 
@@ -693,11 +697,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       const normalizedPath = validateAndNormalizePath(requestedPath, server.uuid, userId);
@@ -741,7 +745,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         details: { path: normalizedPath, mode: parsedMode },
       });
 
-      reply.send({ success: true, message: "Permissions updated" });
+      return reply.send({ success: true, message: "Permissions updated" });
     }
   );
 
@@ -760,11 +764,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       const normalizedPath = validateAndNormalizePath(requestedPath, server.uuid, userId);
@@ -795,7 +799,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         details: { path: normalizedPath },
       });
 
-      reply.send({ success: true, message: "File deleted" });
+      return reply.send({ success: true, message: "File deleted" });
     }
   );
 
@@ -817,11 +821,11 @@ export async function serverFilesRoutes(app: FastifyInstance) {
 
       const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
-        return;
+        return reply;
       }
 
       let normalizedFrom: string;
@@ -860,7 +864,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         details: { from: normalizedFrom, to: normalizedTo },
       });
 
-      reply.send({ success: true, message: "Renamed successfully" });
+      return reply.send({ success: true, message: "Renamed successfully" });
     }
   );
 

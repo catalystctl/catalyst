@@ -166,16 +166,16 @@ export function registerPluginRouteDispatcher(
 
       if (!matched) {
         if (authenticate) {
-          await authenticate(request, reply);
-          if (reply.sent) return;
+          const authResult = await authenticate(request, reply);
+          if (authResult === reply || reply.sent) return reply;
         }
         return reply.status(404).send({ success: false, error: 'Plugin route not found' });
       }
 
       if (authMode === 'required') {
         if (authenticate) {
-          await authenticate(request, reply);
-          if (reply.sent) return;
+          const authResult = await authenticate(request, reply);
+          if (authResult === reply || reply.sent) return reply;
         }
       } else if (authMode === 'optional' && resolveUser) {
         const user = await resolveUser(request);

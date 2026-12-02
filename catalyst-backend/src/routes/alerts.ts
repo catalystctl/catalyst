@@ -205,7 +205,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
       }
 
@@ -242,7 +242,10 @@ export async function alertRoutes(app: FastifyInstance) {
       const wsGateway = (app as any).wsGateway;
       if (wsGateway?.pushToAdminSubscribers) {
         wsGateway.pushToAdminSubscribers('alert_rule_created', { type: 'alert_rule_created', rule, createdBy: user.userId, timestamp: new Date().toISOString() });
-      }    }
+      }
+
+      return reply;
+    }
   );
 
   // List alert rules
@@ -279,7 +282,7 @@ export async function alertRoutes(app: FastifyInstance) {
       const visible = rules.map((rule: any) =>
         canReveal || rule.userId === user.userId ? rule : { ...rule, actions: redactRuleActions(rule.actions) },
       );
-      reply.send(serialize({ rules: visible }));
+      return reply.send(serialize({ rules: visible }));
     }
   );
 
@@ -305,7 +308,7 @@ export async function alertRoutes(app: FastifyInstance) {
 
       // Rule actions embed webhook secrets — owner/write-admin only.
       const canReveal = isAdminUser(request, 'admin.write') || rule.userId === user.userId;
-      reply.send(serialize({ rule: canReveal ? rule : { ...rule, actions: redactRuleActions(rule.actions) } }));
+      return reply.send(serialize({ rule: canReveal ? rule : { ...rule, actions: redactRuleActions(rule.actions) } }));
     }
   );
 
@@ -345,7 +348,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
       }
 
@@ -378,6 +381,8 @@ export async function alertRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+
+      return reply;
     }
   );
   app.delete(
@@ -408,7 +413,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
       }
 
@@ -419,6 +424,8 @@ export async function alertRoutes(app: FastifyInstance) {
       if (wsGateway?.pushToAdminSubscribers) {
         wsGateway.pushToAdminSubscribers('alert_rule_deleted', { type: 'alert_rule_deleted', ruleId: existing.id, deletedBy: user.userId, timestamp: new Date().toISOString() });
       }
+
+      return reply;
     }
   );
 
@@ -449,7 +456,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
       } else if (!isAdmin && alert.userId !== user.userId) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
@@ -469,7 +476,7 @@ export async function alertRoutes(app: FastifyInstance) {
         ? deliveries
         : deliveries.map((d: any) => ({ ...d, target: redactTarget(d?.target) }));
       // Always use serialize() for consistent BigInt handling and response format
-      reply.send(serialize({
+      return reply.send(serialize({
         deliveries: visible,
         ...(paginated
           ? { pagination: buildPaginationMeta(pageNumber, pageSize, total) }
@@ -515,7 +522,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
         // alert.read holders (and the server owner) see every alert on the
         // server, not just their own (audit alerts.md fix #2).
@@ -567,7 +574,7 @@ export async function alertRoutes(app: FastifyInstance) {
         prisma.alert.count({ where }),
       ]);
 
-      reply.send({
+      return reply.send({
         // Delivery targets carry webhook secrets — alert owner and
         // write-admin only (audit alerts.md fix #3).
         alerts: alerts.map((alert: any) =>
@@ -623,7 +630,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
       } else if (!isAdmin && alert.userId !== user.userId) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
@@ -632,7 +639,7 @@ export async function alertRoutes(app: FastifyInstance) {
       // Delivery targets carry webhook secrets — alert owner and
       // write-admin only (audit alerts.md fix #3).
       const visible = redactAlertDeliveries(alert, isAdminUser(request, 'admin.write') || alert.userId === user.userId);
-      reply.send(serialize({ alert: visible }));
+      return reply.send(serialize({ alert: visible }));
     }
   );
 
@@ -664,7 +671,7 @@ export async function alertRoutes(app: FastifyInstance) {
           actor: request.user,
         });
         if (!server) {
-          return;
+          return reply;
         }
       }
 
@@ -694,7 +701,7 @@ export async function alertRoutes(app: FastifyInstance) {
         pushOwnerVisibleAlertEvent(wsGatewayFallback, updated, true);
       }
 
-      reply.send({ success: true, message: 'Alert resolved' });
+      return reply.send({ success: true, message: 'Alert resolved' });
     }
   );
 
@@ -734,7 +741,7 @@ export async function alertRoutes(app: FastifyInstance) {
           })),
         );
         if (accessChecks.some((server) => !server)) {
-          return;
+          return reply;
         }
       }
 
@@ -767,7 +774,7 @@ export async function alertRoutes(app: FastifyInstance) {
         pushOwnerVisibleAlertEvent(wsGateway, alert, true);
       }
 
-      reply.send({ success: true, message: `${alertIds.length} alerts resolved` });
+      return reply.send({ success: true, message: `${alertIds.length} alerts resolved` });
     }
   );
 
@@ -795,7 +802,7 @@ export async function alertRoutes(app: FastifyInstance) {
         }),
       ]);
 
-      reply.send({
+      return reply.send({
         total,
         unresolved,
         bySeverity: Object.fromEntries(bySeverity.map((s) => [s.severity, s._count])),

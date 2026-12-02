@@ -246,7 +246,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.read');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const { forceRefresh } = request.query as { forceRefresh?: string };
       const result = await browseMarketplaces(app.log, { forceRefresh: forceRefresh === 'true', prisma });
       const installedVersions = new Map(
@@ -275,7 +275,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.read');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const sources = await listMarketplaceSources(prisma);
       return { success: true, data: sources };
     },
@@ -298,7 +298,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const parsed = AddMarketplaceSourceSchema.safeParse(request.body);
       if (!parsed.success) {
@@ -346,7 +346,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { id } = request.params as { id: string };
       const parsed = UpdateMarketplaceSourceSchema.safeParse(request.body);
@@ -388,7 +388,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { id } = request.params as { id: string };
       if (id === 'official' || id.startsWith('env:')) {
@@ -437,7 +437,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const parsed = InstallPluginSchema.safeParse(request.body);
       if (!parsed.success) {
@@ -501,7 +501,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { name } = request.params as { name: string };
       if (!isValidPluginName(name)) {
@@ -725,7 +725,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     async (request, reply) => {
       // Plugin detail (capabilities, consent, licensing) is admin.read-tier
       // (TARGET-VOCABULARY §2.1).
-      if (!ensureAdmin(request, reply, 'admin.read')) return;
+      if (!ensureAdmin(request, reply, 'admin.read')) return reply;
       const { name } = request.params as { name: string };
       const registry = pluginLoader.getRegistry();
       const plugin = registry.get(name);
@@ -793,7 +793,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { name } = request.params as { name: string };
       const parsed = EnablePluginSchema.safeParse(request.body);
@@ -884,7 +884,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const { name } = request.params as { name: string };
       if (!isValidPluginName(name)) {
         return reply.status(400).send({
@@ -930,7 +930,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { name } = request.params as { name: string };
       if (!isValidPluginName(name)) {
@@ -1025,7 +1025,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     },
     async (request, reply) => {
       const isAdmin = ensureAdmin(request, reply, 'admin.write');
-      if (!isAdmin) return;
+      if (!isAdmin) return reply;
       const { name } = request.params as { name: string };
       const parsed = UpdatePluginConfigSchema.safeParse(request.body);
       if (!parsed.success) {
@@ -1083,7 +1083,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
     async (request, reply) => {
       // Frontend manifests are admin.read-tier (TARGET-VOCABULARY §2.1) —
       // the redaction below stays as defense-in-depth.
-      if (!ensureAdmin(request, reply, 'admin.read')) return;
+      if (!ensureAdmin(request, reply, 'admin.read')) return reply;
       const { name } = request.params as { name: string };
       const registry = pluginLoader.getRegistry();
       const plugin = registry.get(name);

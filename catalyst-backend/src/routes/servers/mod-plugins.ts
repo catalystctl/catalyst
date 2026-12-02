@@ -65,9 +65,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
       const providerEntry = resolveModManagerProvider(modManager, provider, game);
       if (!providerEntry) {
         return apiError(reply, 400, ErrorCodes.MOD_PROVIDER_NOT_ENABLED, "Provider or game not enabled for this template");
@@ -137,9 +137,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
       const providerEntry = resolveModManagerProvider(modManager, provider, game);
       if (!providerEntry) {
         return apiError(reply, 400, ErrorCodes.MOD_PROVIDER_NOT_ENABLED, "Provider or game not enabled for this template");
@@ -276,9 +276,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
       const providerEntry = resolveModManagerProvider(modManager, provider, game);
       if (!providerEntry) {
         return apiError(reply, 400, ErrorCodes.MOD_PROVIDER_NOT_ENABLED, "Provider or game not enabled for this template");
@@ -335,9 +335,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
       const providerEntry = resolveModManagerProvider(modManager, provider, game);
       if (!providerEntry) {
         return apiError(reply, 400, ErrorCodes.MOD_PROVIDER_NOT_ENABLED, "Provider or game not enabled for this template");
@@ -400,9 +400,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "mods.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
       const providerEntry = resolveModManagerProvider(modManager, provider, game);
       if (!providerEntry) {
         return apiError(reply, 400, ErrorCodes.MOD_PROVIDER_NOT_ENABLED, "Provider or game not enabled for this template");
@@ -531,8 +531,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
             timestamp: Date.now(),
           });
         }
+        return reply;
       } catch (error: any) {
-        apiError(reply, 400, ErrorCodes.MOD_INSTALL_FAILED, error?.message || "Failed to install asset");
+        return apiError(reply, 400, ErrorCodes.MOD_INSTALL_FAILED, error?.message || "Failed to install asset");
       }
     }
   );
@@ -555,9 +556,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
 
       // Game-version tags describe Minecraft releases, which are provider-agnostic.
       // Resolve them from Modrinth's tag API regardless of the selected provider so
@@ -618,9 +619,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
       const allowedProviders = pluginManager.providers.map((entry) =>
         entry === "spiget" ? "spigot" : entry
       );
@@ -740,9 +741,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
       const allowedProviders = pluginManager.providers.map((entry) =>
         entry === "spiget" ? "spigot" : entry
       );
@@ -804,9 +805,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "plugins.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
       const allowedProviders = pluginManager.providers.map((entry) =>
         entry === "spiget" ? "spigot" : entry
       );
@@ -974,8 +975,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
             timestamp: Date.now(),
           });
         }
+        return reply;
       } catch (error: any) {
-        apiError(reply, 400, ErrorCodes.MOD_INSTALL_FAILED, error?.message || "Failed to install asset");
+        return apiError(reply, 400, ErrorCodes.MOD_INSTALL_FAILED, error?.message || "Failed to install asset");
       }
     }
   );
@@ -993,9 +995,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
 
       const targetValue = normalizeTargetValue(target) ?? "mods";
       const normalizedBase = resolveTemplatePath(modManager.paths?.[targetValue], targetValue);
@@ -1024,9 +1026,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
                 updateCheckedAt: meta?.updateCheckedAt?.toISOString() ?? null,
               };
           });
-        reply.send({ success: true, data: files });
+        return reply.send({ success: true, data: files });
       } catch {
-        reply.send({ success: true, data: [] });
+        return reply.send({ success: true, data: [] });
       }
     }
   );
@@ -1042,9 +1044,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
 
       const normalizedBase = resolveTemplatePath(pluginManager.paths?.plugins, "plugins");
       try {
@@ -1072,9 +1074,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
                 updateCheckedAt: meta?.updateCheckedAt?.toISOString() ?? null,
               };
           });
-        reply.send({ success: true, data: files });
+        return reply.send({ success: true, data: files });
       } catch {
-        reply.send({ success: true, data: [] });
+        return reply.send({ success: true, data: [] });
       }
     }
   );
@@ -1096,9 +1098,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "mods.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
 
       const targetValue = normalizeTargetValue(target) ?? "mods";
       const normalizedBase = resolveTemplatePath(modManager.paths?.[targetValue], targetValue);
@@ -1138,8 +1140,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
             timestamp: Date.now(),
           });
         }
+        return reply;
       } catch (error: any) {
-        apiError(reply, 400, ErrorCodes.MOD_UNINSTALL_FAILED, error?.message || "Failed to uninstall mod");
+        return apiError(reply, 400, ErrorCodes.MOD_UNINSTALL_FAILED, error?.message || "Failed to uninstall mod");
       }
     }
   );
@@ -1161,9 +1164,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "plugins.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
 
       const normalizedBase = resolveTemplatePath(pluginManager.paths?.plugins, "plugins");
       const safeName = sanitizeFilename(filename);
@@ -1200,8 +1203,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
             timestamp: Date.now(),
           });
         }
+        return reply;
       } catch (error: any) {
-        apiError(reply, 400, ErrorCodes.MOD_UNINSTALL_FAILED, error?.message || "Failed to uninstall plugin");
+        return apiError(reply, 400, ErrorCodes.MOD_UNINSTALL_FAILED, error?.message || "Failed to uninstall plugin");
       }
     }
   );
@@ -1218,9 +1222,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
 
       const records = await prisma.installedMod.findMany({
         where: { serverId, type: { in: ["mod", "datapack", "modpack"] } },
@@ -1319,7 +1323,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send({ success: true, data: { checked: records.length, updatesAvailable } });
+      return reply.send({ success: true, data: { checked: records.length, updatesAvailable } });
     }
   );
 
@@ -1335,9 +1339,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       const server = await ensureServerAccess(serverId, userId, "server.read", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
 
       const records = await prisma.installedMod.findMany({
         where: { serverId, type: "plugin" },
@@ -1426,7 +1430,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
         }
       }
 
-      reply.send({ success: true, data: { checked: records.length, updatesAvailable } });
+      return reply.send({ success: true, data: { checked: records.length, updatesAvailable } });
     }
   );
 
@@ -1447,9 +1451,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "mods.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const modManager = ensureModManagerEnabled(server, reply);
-      if (!modManager) return;
+      if (!modManager) return reply;
 
       let settings: any;
       try {
@@ -1568,6 +1572,8 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           timestamp: Date.now(),
         });
       }
+
+      return reply;
     }
   );
 
@@ -1588,9 +1594,9 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       }
 
       const server = await ensureServerAccess(serverId, userId, "plugins.manage", reply, request.user);
-      if (!server) return;
+      if (!server) return reply;
       const pluginManager = ensurePluginManagerEnabled(server, reply);
-      if (!pluginManager) return;
+      if (!pluginManager) return reply;
 
       let settings: any;
       try {
@@ -1699,7 +1705,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
         });
       }
 
-      reply.send({ success: true, data: results });
+      return reply.send({ success: true, data: results });
     }
   );
 

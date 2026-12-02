@@ -117,7 +117,7 @@ export async function templateRoutes(app: FastifyInstance) {
 			}
 
 			const has = ensurePermission(request, reply, "template.read");
-			if (!has) return;
+			if (!has) return reply;
 
 			const p = (async () => {
 				const where = nestId ? { nestId } : {};
@@ -171,7 +171,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				reply,
 				"template.read",
 			);
-			if (!has) return;
+			if (!has) return reply;
 			const { templateId } = request.params as { templateId: string };
 
 			const template = await prisma.serverTemplate.findUnique({
@@ -187,7 +187,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				return apiError(reply, 404, ErrorCodes.TEMPLATE_NOT_FOUND, "Template not found");
 			}
 
-			reply.send(serialize({ success: true, data: template }));
+			return reply.send(serialize({ success: true, data: template }));
 		},
 	);
 
@@ -201,7 +201,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				reply,
 				"template.create",
 			);
-			if (!has) return;
+			if (!has) return reply;
 			const {
 				name,
 				description,
@@ -312,6 +312,8 @@ export async function templateRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -325,7 +327,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				reply,
 				"template.update",
 			);
-			if (!has) return;
+			if (!has) return reply;
 			const { templateId } = request.params as { templateId: string };
 			const { images, defaultImage } = request.body as {
 				images?: Array<{ name: string; label?: string; image: string }>;
@@ -450,6 +452,8 @@ export async function templateRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -463,7 +467,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				reply,
 				"template.delete",
 			);
-			if (!has) return;
+			if (!has) return reply;
 			const { templateId } = request.params as { templateId: string };
 
 			// Check if template is in use
@@ -488,6 +492,8 @@ export async function templateRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -501,7 +507,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				reply,
 				"template.create",
 			);
-			if (!has) return;
+			if (!has) return reply;
 
 			const egg = request.body as Record<string, any>;
 			const { nestId } = request.body as { nestId?: string };
@@ -605,6 +611,8 @@ export async function templateRoutes(app: FastifyInstance) {
 					timestamp: new Date().toISOString(),
 				});
 			}
+
+			return reply;
 		},
 	);
 
@@ -618,7 +626,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				reply,
 				"template.create",
 			);
-			if (!has) return;
+			if (!has) return reply;
 
 			const { nestId, repoUrl } = request.body as {
 				nestId?: string;
@@ -851,7 +859,7 @@ export async function templateRoutes(app: FastifyInstance) {
 					data: result,
 				});
 			}
-			reply.send({ success: true, data: result });
+			return reply.send({ success: true, data: result });
 		} finally {
 			batchImportInFlight = false;
 		}

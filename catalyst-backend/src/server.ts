@@ -29,7 +29,6 @@ import { applyRemoteCacheInvalidate, onCacheInvalidate } from "./lib/cache-bus";
 import { subscribeCacheInvalidations } from "./lib/event-bus";
 import { cachedConfig } from "./lib/config-cache";
 import { createAuthenticate, enforceRouteKeyScope } from "./middleware/authenticate";
-import { guardDuplicateUndefinedSend } from "./lib/reply-send-guard";
 import { hasGrant } from "./lib/permissions";
 import { closeRedis, getRedis, getRedisStats } from "./lib/redis";
 import { authRoutes } from "./routes/auth";
@@ -474,14 +473,7 @@ const authenticate = createAuthenticate({ logger });
 // are covered by the tail-check inside authenticate itself; both
 // checks are idempotent.
 app.addHook("preHandler", async (request: FastifyRequest, reply: FastifyReply) => {
-	enforceRouteKeyScope(request, reply);
-});
-// An async handler that calls reply.send() itself makes Fastify send again with
-// `undefined` once the handler resolves. For stream payloads (compressed JSON,
-// file downloads) that second send wins and empties the body — see
-// lib/reply-send-guard.ts and issue #317.
-app.addHook("onRequest", async (_request: FastifyRequest, reply: FastifyReply) => {
-	guardDuplicateUndefinedSend(reply);
+	if (!enforceRouteKeyScope(request, reply)) return reply;
 });
 (app as any).wsGateway = wsGateway;
 (app as any).fileTunnel = fileTunnel;
@@ -997,7 +989,7 @@ await app.register(settingsRoutes, { prefix: "/api/settings" });
 					reply.header(key, value);
 				});
 				const text = await response.text();
-				reply.send(text || null);
+				return reply.send(text || null);
 			},
 		});
 		await app.register(nodeRoutes, { prefix: "/api/nodes" });
@@ -1315,7 +1307,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 				deployToken.node,
 			);
 
-			reply.type("text/plain").send(script);
+			return reply.type("text/plain").send(script);
 		});
 
 		// ── Agent SFTP token validation (internal — agent-authenticated) ──
@@ -1561,7 +1553,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			});
 
 			reply.header("Cache-Control", "no-store");
-			reply.send({
+			return reply.send({
 				success: true,
 				data,
 			});

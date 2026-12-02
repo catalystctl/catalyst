@@ -51,7 +51,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // decideServerAccess contract (owner | ServerAccess | node+node.update | admin.write/*)
@@ -99,7 +99,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         });
       }
 
-      reply.send({ success: true, data: allocations });
+      return reply.send({ success: true, data: allocations });
     }
   );
 
@@ -126,7 +126,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // API keys act within their own scope; server.network is the allocation
@@ -335,7 +335,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         void wsGateway.routeToClients(serverId, allocationAddedEvent).catch(() => {});
       }
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           containerPort: parsedContainerPort,
@@ -370,7 +370,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // API keys act within their own scope; server.network is the allocation
@@ -477,7 +477,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         void wsGateway.routeToClients(serverId, allocationRemovedEvent).catch(() => {});
       }
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -500,7 +500,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // API keys act within their own scope; server.network is the allocation
@@ -565,7 +565,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         void wsGateway.routeToClients(serverId, primaryChangedEvent).catch(() => {});
       }
 
-      reply.send({
+      return reply.send({
         success: true,
         data: {
           primaryPort: updated.primaryPort,

@@ -291,12 +291,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.install"]))) {
-        return;
+        return reply;
       }
 
       // Validate state transition
@@ -370,7 +370,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       });
 
       // 202: accepted for async processing; completion via server_state_update
-      reply.status(202).send({
+      return reply.status(202).send({
         success: true,
         accepted: true,
         async: true,
@@ -399,12 +399,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.reinstall"]))) {
-        return;
+        return reply;
       }
 
       // Validate state transition
@@ -478,7 +478,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
         state: "installing",
       });
 
-      reply.status(202).send({
+      return reply.status(202).send({
         success: true,
         accepted: true,
         async: true,
@@ -508,12 +508,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Install and reinstall both land in `installing`; either permission can cancel.
       if (!(await ensurePowerAccess(request, reply, server, ["server.install", "server.reinstall"]))) {
-        return;
+        return reply;
       }
 
       if (server.status !== ServerState.INSTALLING) {
@@ -580,7 +580,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
         }),
       });
 
-      reply.send({
+      return reply.send({
         success: true,
         message: agentNotified
           ? "Install cancelled; installer kill sent to agent"
@@ -610,7 +610,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       // EULA is part of install/start lifecycle — treat as server.start capability.
       const server = await ensureServerAccess(serverId, userId, "server.start", reply, request.user);
       if (!server) {
-        return;
+        return reply;
       }
 
       // ensureServerAccess already checked suspension, but re-load node for sendToAgent
@@ -652,7 +652,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
         },
       });
 
-      reply.send({ success: true });
+      return reply.send({ success: true });
     }
   );
 
@@ -676,12 +676,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.rebuild"]))) {
-        return;
+        return reply;
       }
 
       // Rebuild can work from STOPPED, RUNNING, ERROR, CRASHED states
@@ -749,7 +749,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       });
 
       // 202: accepted for async processing; completion via server_state_update
-      reply.status(202).send({
+      return reply.status(202).send({
         success: true,
         accepted: true,
         async: true,
@@ -779,12 +779,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.start"]))) {
-        return;
+        return reply;
       }
 
       // Validate state transition
@@ -948,12 +948,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.stop"]))) {
-        return;
+        return reply;
       }
 
       // Validate state transition
@@ -1084,13 +1084,13 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Force-kill is its own capability (server.kill); legacy server.stop
       // grants stay valid via the hasGrant alias window.
       if (!(await ensurePowerAccess(request, reply, server, ["server.kill"]))) {
-        return;
+        return reply;
       }
 
       const currentState = server.status as ServerState;
@@ -1217,12 +1217,12 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       }
 
       if (!ensureNotSuspended(server, reply)) {
-        return;
+        return reply;
       }
 
       // Check permissions - restart requires BOTH server.start AND server.stop
       if (!(await ensurePowerAccess(request, reply, server, ["server.start", "server.stop"], true))) {
-        return;
+        return reply;
       }
 
       // Validate state
@@ -1361,7 +1361,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       const { reason, stopServer } = request.body as { reason?: string; stopServer?: boolean };
 
       if (!(ensureSuspendPermission(request, reply))) {
-        return;
+        return reply;
       }
 
       const server = await prisma.server.findUnique({
@@ -1536,7 +1536,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
 
       if (!(ensureSuspendPermission(request, reply))) {
-        return;
+        return reply;
       }
 
       const server = await prisma.server.findUnique({

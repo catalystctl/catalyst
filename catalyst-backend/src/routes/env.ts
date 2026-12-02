@@ -47,13 +47,13 @@ export async function envRoutes(app: FastifyInstance): Promise<void> {
 	};
 
 	app.get("/", { schema: { summary: "Get environment settings overview", tags: ["Admin", "Environment"], response: { 200: { type: "object", additionalProperties: true } } }, preHandler: authenticate }, async (request, reply) => {
-		if (!requireRead(request, reply)) return;
+		if (!requireRead(request, reply)) return reply;
 		const overview = await getEnvOverview();
 		return reply.send({ success: true, data: overview });
 	});
 
 	app.get("/restart-status", { schema: { summary: "Get panel restart status", tags: ["Admin", "Environment"], response: { 200: { type: "object", additionalProperties: true } } }, preHandler: authenticate }, async (request, reply) => {
-		if (!requireRead(request, reply)) return;
+		if (!requireRead(request, reply)) return reply;
 		const status = await getEnvRestartStatus();
 		return reply.send({
 			success: true,
@@ -62,7 +62,7 @@ export async function envRoutes(app: FastifyInstance): Promise<void> {
 	});
 
 	app.put("/", { schema: { summary: "Update environment overrides", tags: ["Admin", "Environment"], body: { type: "object", required: ["values"], properties: { values: { type: "object", additionalProperties: { type: ["string", "null"] } } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true } } }, preHandler: authenticate }, async (request, reply) => {
-		if (!requireWrite(request, reply)) return;
+		if (!requireWrite(request, reply)) return reply;
 		const body = request.body as { values?: Record<string, string | null> } | undefined;
 		const values = body?.values;
 		if (!values || typeof values !== "object" || Array.isArray(values)) {
@@ -101,7 +101,7 @@ export async function envRoutes(app: FastifyInstance): Promise<void> {
 	});
 
 	app.delete("/:key", { schema: { summary: "Reset an environment override", tags: ["Admin", "Environment"], params: { type: "object", required: ["key"], properties: { key: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true } } }, preHandler: authenticate }, async (request, reply) => {
-		if (!requireWrite(request, reply)) return;
+		if (!requireWrite(request, reply)) return reply;
 		const { key } = request.params as { key: string };
 		try {
 			const overview = await resetEnvSetting(key);
@@ -135,7 +135,7 @@ export async function envRoutes(app: FastifyInstance): Promise<void> {
 	});
 
 	app.post("/restart", { schema: { summary: "Schedule a panel restart", tags: ["Admin", "Environment"], response: { 200: { type: "object", additionalProperties: true } } }, preHandler: authenticate }, async (request, reply) => {
-		if (!requireWrite(request, reply)) return;
+		if (!requireWrite(request, reply)) return reply;
 		const strategy = panelRestartStrategy();
 		await createAuditLog((request as any).user.userId, {
 			request,
