@@ -127,7 +127,7 @@ export const serversApi = {
   reinstall: async (id: string, opts?: { pullLatestImage?: boolean }) => {
     const data = await apiClient.post<ApiResponse<void>>(
       `/api/servers/${id}/reinstall`,
-      opts?.pullLatestImage ? { pullLatestImage: true } : undefined,
+      opts?.pullLatestImage ? { pullLatestImage: true } : {},
     );
     return data;
   },
@@ -393,7 +393,7 @@ export const serversApi = {
   rebuild: async (id: string, opts?: { pullLatestImage?: boolean }) => {
     const data = await apiClient.post<ApiResponse<void>>(
       `/api/servers/${id}/rebuild`,
-      opts?.pullLatestImage ? { pullLatestImage: true } : undefined,
+      opts?.pullLatestImage ? { pullLatestImage: true } : {},
     );
     return data;
   },
