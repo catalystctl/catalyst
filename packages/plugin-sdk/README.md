@@ -82,6 +82,37 @@ context.registerRoute({
 });
 ```
 
+### Middleware and route hooks
+
+`registerMiddleware()` installs plugin-wide middleware: it runs for every route
+the plugin registers, before the route handler.
+
+```typescript
+context.registerMiddleware((request, reply, done) => {
+  request.pluginStartedAt = Date.now();
+  done();
+});
+```
+
+Route-scoped middleware is **not supported**. Calling
+`registerMiddleware(handler, { scope: 'route' })` throws instead of silently
+registering a callback that never runs. For route-specific behavior, attach
+`onRequest` or `preHandler` hooks directly to `registerRoute()`:
+
+```typescript
+context.registerRoute({
+  method: 'GET',
+  url: '/reports',
+  preHandler: async (request, reply) => {
+    // Runs after host authentication and before the handler.
+  },
+  handler: async () => ({ success: true }),
+});
+```
+
+Both hooks accept a single function or an array. Host authentication always
+runs first; a hook that sends a response stops the chain.
+
 ### Typed context
 
 ```typescript

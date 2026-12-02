@@ -137,6 +137,11 @@ export function createTypedContext<
     },
 
     registerMiddleware(handler: PluginMiddlewareHandler, options?: { scope?: 'global' | 'route' }): void {
+      if (options?.scope === 'route') {
+        throw new Error(
+          'Route-scoped middleware is not supported. Use registerRoute() with onRequest/preHandler hooks for route-specific behavior.',
+        );
+      }
       raw.registerMiddleware(handler, options);
     },
 

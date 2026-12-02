@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 
 vi.mock('../../services/error-logger', () => ({
   captureSystemError: vi.fn(async () => {}),
@@ -12,17 +12,27 @@ import {
 } from '../runtime/request-gate';
 
 function makeReply() {
-  const state: { statusCode: number | null; body: any } = { statusCode: null, body: null };
+  const state: {
+    statusCode: number | null;
+    body: any;
+    sendCount: number;
+    sentStatusCode: number | null;
+  } = { statusCode: null, body: null, sendCount: 0, sentStatusCode: null };
   const reply: any = {
     state,
+    statusCode: 200,
+    sent: false,
     status(code: number) {
       state.statusCode = code;
-      return {
-        send(body: any) {
-          state.body = body;
-          return body;
-        },
-      };
+      reply.statusCode = code;
+      return reply;
+    },
+    send(body: any) {
+      state.body = body;
+      state.sendCount += 1;
+      state.sentStatusCode = reply.statusCode;
+      reply.sent = true;
+      return reply;
     },
   };
   return reply;
@@ -115,5 +125,114 @@ describe('request-gate heap pressure', () => {
     await gated({ url: '/x' } as any, reply);
     expect(reply.state.statusCode).toBe(503);
     expect(reply.state.body?.error).toMatch(/disabled or unloaded/);
+  });
+});
+
+describe('request-gate timeout lifecycle', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('clears the timeout when the handler completes before the deadline', async () => {
+    vi.useFakeTimers();
+    const name = `early-${Date.now()}-${Math.random()}`;
+    const gated = createGatedHandler(
+      {
+        pluginName: name,
+        requestTimeoutMs: 5000,
+        memoryLimitMb: 1024,
+        maxConcurrentRequests: 10,
+      },
+      async () => ({ success: true }),
+    );
+    setPluginGateEnabled(name, true);
+
+    await expect(gated({ url: '/x' } as any, makeReply())).resolves.toEqual({ success: true });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the concurrency slot until a timed-out handler settles', async () => {
+    vi.useFakeTimers();
+    const name = `timeout-slot-${Date.now()}-${Math.random()}`;
+    let calls = 0;
+    let release!: (value: any) => void;
+    const blocker = new Promise<any>((resolve) => {
+      release = resolve;
+    });
+    const gated = createGatedHandler(
+      {
+        pluginName: name,
+        requestTimeoutMs: 1000,
+        memoryLimitMb: 1024,
+        maxConcurrentRequests: 1,
+      },
+      () => {
+        calls += 1;
+        return calls === 1 ? blocker : Promise.resolve({ success: true });
+      },
+    );
+    setPluginGateEnabled(name, true);
+
+    const firstReply = makeReply();
+    const first = gated({ url: '/a' } as any, firstReply);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(first).resolves.toBe(firstReply);
+    expect(firstReply.state.statusCode).toBe(504);
+
+    // The 504 has been sent, but the handler is still running. The next
+    // request must therefore still see the single slot as occupied.
+    const secondReply = makeReply();
+    await gated({ url: '/b' } as any, secondReply);
+    expect(secondReply.state.statusCode).toBe(503);
+    expect(calls).toBe(1);
+
+    release({ success: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const thirdReply = makeReply();
+    await expect(gated({ url: '/c' } as any, thirdReply)).resolves.toEqual({ success: true });
+    expect(calls).toBe(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not let a late handler result mutate the timed-out response', async () => {
+    vi.useFakeTimers();
+    const name = `late-${Date.now()}-${Math.random()}`;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const gated = createGatedHandler(
+      {
+        pluginName: name,
+        requestTimeoutMs: 1000,
+        memoryLimitMb: 1024,
+        maxConcurrentRequests: 10,
+      },
+      async (_request, reply) => {
+        await pending;
+        reply.status(200).send({ late: true });
+        return { late: true };
+      },
+    );
+    setPluginGateEnabled(name, true);
+
+    const reply = makeReply();
+    const first = gated({ url: '/x' } as any, reply);
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+
+    expect(reply.state.statusCode).toBe(504);
+    expect(reply.state.sendCount).toBe(1);
+
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(reply.state.statusCode).toBe(504);
+    expect(reply.state.sendCount).toBe(1);
+    expect(reply.state.body).toEqual({
+      success: false,
+      error: 'Plugin request timed out after 1000ms',
+    });
   });
 });

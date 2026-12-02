@@ -62,6 +62,8 @@ export interface PluginCollectionOptions {
 }
 
 export type PluginRouteHandler = (request: any, reply: any) => Promise<any> | any;
+/** Route-scoped hook executed by the host dispatcher after authentication. */
+export type PluginRouteHook = (request: any, reply: any) => Promise<unknown> | unknown;
 export type PluginMiddlewareHandler = (request: any, reply: any, done: (err?: Error) => void) => Promise<void> | void;
 export type PluginWebSocketHandler = (data: any, clientId?: string) => Promise<void> | void;
 export type PluginTaskHandler = () => Promise<void> | void;
@@ -159,6 +161,13 @@ export interface PluginRouteOptions {
   method: string | string[];
   url: string;
   handler: PluginRouteHandler;
+  /**
+   * Route-scoped hooks. Use these instead of `registerMiddleware(..., {
+   * scope: 'route' })`, which the host rejects. Hooks run after host auth
+   * and before the route handler; a hook may be a single function or array.
+   */
+  onRequest?: PluginRouteHook | PluginRouteHook[];
+  preHandler?: PluginRouteHook | PluginRouteHook[];
   config?: {
     auth?: 'required' | 'optional' | 'public';
     /** Optional per-caller authorization gates enforced by the host dispatcher. */
@@ -179,6 +188,11 @@ export interface PluginBackendContext {
   logger: LoggerLike;
   wsGateway: any;
   registerRoute(options: PluginRouteOptions): void;
+  /**
+   * Register middleware for every route owned by this plugin.
+   * `scope: 'route'` is unsupported and throws at registration; use
+   * `registerRoute({ onRequest/preHandler })` for route-specific hooks.
+   */
   registerMiddleware(handler: any, options?: { scope?: 'global' | 'route' }): void;
   onWebSocketMessage(type: string, handler: PluginWebSocketHandler): void;
   sendWebSocketMessage(target: string, message: any): void;
@@ -271,6 +285,10 @@ export interface TypedPluginContext<Config extends Record<string, unknown> = Rec
   deleteStorage(key: string): Promise<void>;
   db: ScopedPluginDB;
   registerRoute(options: PluginRouteOptions): void;
+  /**
+   * Register plugin-wide middleware. `scope: 'route'` is unsupported; use
+   * `registerRoute({ onRequest/preHandler })` for route-specific hooks.
+   */
   registerMiddleware(handler: PluginMiddlewareHandler, options?: { scope?: 'global' | 'route' }): void;
   onWebSocketMessage(type: string, handler: PluginWebSocketHandler): void;
   sendWebSocketMessage(target: string, message: unknown): void;

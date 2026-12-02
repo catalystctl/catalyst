@@ -215,7 +215,8 @@ export type PluginMiddlewareHandler = (
 
 /**
  * Internal middleware entry storing handler and scope.
- * Uses Function type for runtime backward compatibility with both old and new middleware.
+ * Only `global` is supported; the union is retained so old plugin payloads
+ * still type-check and receive an explicit runtime error.
  */
 export interface PluginMiddlewareEntry {
   handler: (...args: any[]) => any;
@@ -296,7 +297,8 @@ export interface PluginBackendContext {
   // Route registration
   registerRoute(options: RouteOptions): void;
 
-  // Middleware registration - accepts both old and new style handlers
+  // Register middleware for every plugin route. `scope: 'route'` is rejected;
+  // use registerRoute({ onRequest/preHandler }) for route-specific hooks.
   registerMiddleware(handler: any, options?: { scope?: 'global' | 'route' }): void;
 
   // WebSocket hooks

@@ -556,6 +556,14 @@ class PluginCollectionImpl implements PluginCollectionAPI {
   }
 }
 
+/** Read a usable HTTP status from a Fastify reply, falling back when absent. */
+function responseStatusCode(reply: FastifyReply, fallback: number): number {
+  const statusCode = Number((reply as any)?.statusCode);
+  return Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
+    ? statusCode
+    : fallback;
+}
+
 /**
  * Fire-and-forget audit trail recording for plugin actions.
  * Records plugin activity without blocking or failing the main operation.
@@ -859,16 +867,24 @@ export function createPluginContext(
           ];
         }
       }
-      // Wrap handler with audit trail
+      // Wrap handler with audit trail. Audit the actual HTTP outcome, not just
+      // whether the handler threw: plugins commonly return handled 4xx/5xx
+      // replies instead of throwing.
       const originalHandler = routeOptions.handler;
       routeOptions.handler = async (request: FastifyRequest, reply: FastifyReply) => {
         const start = Date.now();
+        let statusCode = 200;
         let success = true;
         let errorMessage: string | undefined;
         try {
           const result = await (originalHandler as Function)(request, reply);
+          statusCode = responseStatusCode(reply, 200);
+          success = statusCode < 400;
+          if (!success) errorMessage = `HTTP ${statusCode}`;
           return result;
         } catch (err: any) {
+          const responseStatus = responseStatusCode(reply, 500);
+          statusCode = responseStatus >= 400 ? responseStatus : 500;
           success = false;
           errorMessage = describeError(err);
           throw err;
@@ -876,6 +892,7 @@ export function createPluginContext(
           recordAudit(prisma, manifest.name, 'route.accessed', {
             route: prefixedPath,
             method: options.method,
+            statusCode,
             userId: (request as any).user?.userId || (request as any).user?.id,
             ipAddress: (request as any).ip,
           }, {
@@ -893,6 +910,16 @@ export function createPluginContext(
 
     registerMiddleware(handler: any, options?: { scope?: 'global' | 'route' }) {
       const scope = options?.scope || 'global';
+      if (scope === 'route') {
+        throw new Error(
+          'Route-scoped middleware is not supported. Use registerRoute() with onRequest/preHandler hooks for route-specific behavior.',
+        );
+      }
+      if (scope !== 'global') {
+        throw new Error(
+          `Unsupported middleware scope "${String(scope)}". Only "global" is supported.`,
+        );
+      }
       middlewares.push({ handler, scope });
       pluginLogger.info({ scope }, 'Registered middleware');
     },

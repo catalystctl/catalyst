@@ -306,7 +306,14 @@ export function createMockContext(manifest: PluginManifest, config?: Record<stri
     logger: createMockLogger(),
     wsGateway: { registerPluginWsHandler: () => {}, unregisterPluginWsHandlers: () => {} },
     registerRoute: (options) => routes.push(options),
-    registerMiddleware: (handler, options) => middlewares.push({ handler, scope: options?.scope ?? 'global' }),
+    registerMiddleware: (handler, options) => {
+      if (options?.scope === 'route') {
+        throw new Error(
+          'Route-scoped middleware is not supported. Use registerRoute() with onRequest/preHandler hooks for route-specific behavior.',
+        );
+      }
+      middlewares.push({ handler, scope: options?.scope ?? 'global' });
+    },
     onWebSocketMessage: () => {},
     sendWebSocketMessage: () => {},
     scheduleTask: () => {},
