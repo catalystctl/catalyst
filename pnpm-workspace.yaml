@@ -67,7 +67,11 @@ overrides:
   # via postcss/css-tree (build + test tooling only).
   'source-map-js@<1.2.2': '>=1.2.2 <2'
   vitest@>=2.1.0 <4.1.11: '>=4.1.11 <5'
-  ws: 8.21.3
+  # ws: GHSA-37g9-w4hg-h9qr (high) — unbounded automatic pong replies let an
+  # established peer exhaust memory; patched in 8.23.0. The panel registers
+  # @fastify/websocket with default auto-pong handling, and its max incoming
+  # payload does not bound queued replies. Keep the 8.x line.
+  ws: 8.23.1
 # extract-zip 2.0.1 is the newest release and has no patched version; both
 # advisories cover symlink entries in archives. packaging.ts rejects
 # non-regular entries before extraction writes them, and a .catpkg never
