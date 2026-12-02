@@ -3,12 +3,15 @@ import os from "os";
 import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	buildComposeHelperArgs,
+	composeFileListFromOverride,
 	composeFilesFromLabels,
 	composePathFromLabels,
 	formatDockerUpdateError,
 	getComposePath,
 	getUpdateState,
 	performUpdate,
+	resolveComposeContext,
 } from "../services/auto-updater";
 
 const originalEnv = {
@@ -89,7 +92,100 @@ describe("getComposePath", () => {
 		const compose = path.join(dir, "docker-compose.yml");
 		fs.writeFileSync(compose, "services: {}\n");
 		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = compose;
-		expect(getComposePath()).toBe(compose);
+		// labels: null keeps the test off the docker CLI: the resolver would
+		// otherwise prefer the running project's labels (see #382 below).
+		expect(getComposePath({ labels: null })).toBe(compose);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+});
+
+describe("compose context resolution (#382)", () => {
+	/** A deployed project: base + TLS + self-update overlay in one directory. */
+	function makeProject() {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "catalyst-project-"));
+		const files = [
+			path.join(dir, "docker-compose.yml"),
+			path.join(dir, "docker-compose.caddy.yml"),
+			path.join(dir, "docker-compose.auto-update.yml"),
+		];
+		for (const file of files) fs.writeFileSync(file, "services: {}\n");
+		const labels = {
+			"com.docker.compose.project": "catalyst",
+			"com.docker.compose.project.working_dir": dir,
+			"com.docker.compose.project.config_files": files.join(","),
+		};
+		return { dir, files, labels };
+	}
+
+	it("uses the active project's overlays instead of the installer's base path", () => {
+		const { dir, files, labels } = makeProject();
+		// install.sh writes the base file only.
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = files[0];
+
+		const context = resolveComposeContext({ labels });
+		expect(context).not.toBeNull();
+		expect(context!.composeFiles).toEqual(files);
+		expect(context!.composePath).toBe(files[0]);
+		expect(context!.composeDir).toBe(dir);
+		expect(context!.projectName).toBe("catalyst");
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("keeps the label order for both pull and apply", () => {
+		const { dir, files, labels } = makeProject();
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = files[0];
+		const context = resolveComposeContext({ labels })!;
+
+		const pull = buildComposeHelperArgs(context, ["pull"]);
+		const apply = buildComposeHelperArgs(context, ["up", "-d"], { detached: true });
+
+		for (const argv of [pull, apply]) {
+			const fileFlags = argv.flatMap((arg, i) => (arg === "-f" ? [argv[i + 1]] : []));
+			expect(fileFlags).toEqual(files);
+			expect(argv.join(" ")).toContain(`--project-directory ${dir}`);
+			expect(argv.join(" ")).toContain("--project-name catalyst");
+		}
+		expect(apply).toContain("catalyst-apply-update");
+		expect(apply).toContain("-d");
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("treats an explicit multi-file override as an ordered list", () => {
+		const { dir, files } = makeProject();
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = files.join(",");
+
+		const context = resolveComposeContext({ labels: null });
+		expect(context!.composeFiles).toEqual(files);
+		expect(context!.composeDir).toBe(dir);
+		// No labels means no known project name; compose derives it from the dir.
+		expect(context!.projectName).toBeNull();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("falls back to the single installer path when no labels are available", () => {
+		const { dir, files } = makeProject();
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = files[0];
+
+		const context = resolveComposeContext({ labels: null });
+		expect(context!.composeFiles).toEqual([files[0]]);
+		expect(context!.composeDir).toBe(dir);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("splits a comma-separated override and drops files that do not exist", () => {
+		const { dir, files } = makeProject();
+		const missing = path.join(dir, "docker-compose.missing.yml");
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = `${files[0]},${missing},${files[2]}`;
+
+		expect(composeFileListFromOverride(` ${files[0]} , ${files[2]} , `)).toEqual([
+			files[0],
+			files[2],
+		]);
+		expect(composeFileListFromOverride(undefined)).toEqual([]);
+		expect(resolveComposeContext({ labels: null })!.composeFiles).toEqual([
+			files[0],
+			files[2],
+		]);
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 });

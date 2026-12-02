@@ -2579,7 +2579,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:213",
+          "source": "src/routes/update.ts:226",
           "errorCodes": [
             "PERMISSION_DENIED"
           ]
@@ -3280,7 +3280,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1199"
+          "source": "src/server.ts:1204"
         }
       }
     },
@@ -3361,7 +3361,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1071"
+          "source": "src/server.ts:1076"
         }
       }
     },
@@ -3441,7 +3441,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1153"
+          "source": "src/server.ts:1158"
         }
       }
     },
@@ -3595,7 +3595,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1321"
+          "source": "src/server.ts:1326"
         }
       }
     },
@@ -3651,7 +3651,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1051"
+          "source": "src/server.ts:1056"
         }
       }
     },
@@ -4533,7 +4533,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1569"
+          "source": "src/server.ts:1574"
         }
       }
     },
@@ -5014,7 +5014,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1657"
+          "source": "src/server.ts:1662"
         }
       }
     },
@@ -5240,7 +5240,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1228"
+          "source": "src/server.ts:1233"
         }
       }
     },
@@ -5257,7 +5257,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:843"
+          "source": "src/server.ts:848"
         }
       }
     },
@@ -8497,7 +8497,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1471"
+          "source": "src/server.ts:1476"
         }
       }
     },
@@ -17819,7 +17819,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1582"
+          "source": "src/server.ts:1587"
         }
       }
     },
@@ -18212,7 +18212,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1511"
+          "source": "src/server.ts:1516"
         }
       }
     },
@@ -18272,7 +18272,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1484",
+          "source": "src/server.ts:1489",
           "errorCodes": [
             "PERMISSION_DENIED"
           ]
@@ -18296,7 +18296,8 @@
                 },
                 "example": {
                   "status": "ok",
-                  "redis": "ok"
+                  "redis": "ok",
+                  "version": "1.92.0"
                 }
               }
             }
@@ -18316,7 +18317,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:842"
+          "source": "src/server.ts:847"
         }
       }
     }
@@ -19430,7 +19431,8 @@
         "type": "object",
         "required": [
           "status",
-          "redis"
+          "redis",
+          "version"
         ],
         "properties": {
           "status": {
@@ -19439,6 +19441,10 @@
           },
           "redis": {
             "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "Running panel version; the update dialog verifies the restarted backend against the requested release."
           }
         },
         "additionalProperties": false

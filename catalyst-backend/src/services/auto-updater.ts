@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { randomUUID } from "crypto";
 import { spawn, spawnSync } from "child_process";
 import fetch from "node-fetch";
 import { captureSystemError } from "./error-logger";
@@ -134,51 +135,255 @@ function emitPanelUpdateAvailable(currentVersion: string, latestVersion: string 
 }
 
 /**
- * Marker written when a docker update enters the `restarting` phase. The
- * sibling `docker compose up -d` helper recreates this very container, so the
- * dying process cannot report completion — the NEW process reads this file at
- * boot and, once it is genuinely serving, announces `completed` to admin SSE
- * subscribers. Without it the progress modal never learned the update had
- * finished and the "update available" flyout stayed stale until a manual
- * page refresh.
+ * Durable record of a panel self-update attempt.
  *
- * It lives in the panel's own state directory, NOT in the shared temp
- * directory. `/tmp/<predictable-name>` is a symlink target for any local user
- * (CWE-377): a native install running the backend with elevated rights would
- * follow an attacker-planted link and write wherever it pointed. `/var/lib/
- * catalyst` is the panel's own root — writable by the backend user, not
- * writable by others, and (in the compose stack only its subdirectories are
- * volumes) still ephemeral per container, which is exactly what the marker
- * wants to be: it describes the previous process's update, not history.
+ * `docker compose up -d` recreates this very container, so the dying process
+ * cannot report the outcome: a NEW process boots and has to decide whether the
+ * requested release is actually running (#393). `update-attempt.json` is
+ * written by the process that starts the update (id, from/to version, phase);
+ * `update-result.json` is the verdict the next process writes at boot —
+ * `completed` only when the running version matches the requested release,
+ * `unconfirmed` otherwise.
+ *
+ * Both files live in the panel state directory. The default Compose stack
+ * mounts it as the dedicated `catalyst-panel-data` volume, so it survives
+ * container recreation; a marker directly under `/var/lib/catalyst` did not
+ * (only the servers/backups/plugins subdirectories are volumes), which is why
+ * the old boot hook could never report completion.
+ *
+ * It is NOT the shared temp directory: `/tmp/<predictable-name>` is a symlink
+ * target for any local user (CWE-377). The panel's own state root is writable
+ * by the backend user only.
  */
-const UPDATE_STATE_DIR = process.env.CATALYST_STATE_DIR || "/var/lib/catalyst";
-const UPDATE_IN_FLIGHT_MARKER = path.join(UPDATE_STATE_DIR, "update-in-flight");
+export interface UpdateAttempt {
+	attemptId: string;
+	/** Version that was running when the update was requested. */
+	fromVersion: string;
+	/** Release the update was requested for (null when it could not be resolved). */
+	targetVersion: string | null;
+	startedAt: string;
+	phase: "pulling" | "restarting";
+}
 
-function markUpdateInFlight(): void {
+export interface UpdateResult {
+	status: "completed" | "unconfirmed";
+	attemptId: string | null;
+	targetVersion: string | null;
+	/** Version the new process is actually running. */
+	runningVersion: string;
+	at: string;
+	reason?: "version-mismatch" | "target-unknown" | "no-attempt";
+}
+
+/** `UpdateState` plus the durable attempt/result the UI verifies against. */
+export interface UpdateStateSnapshot extends UpdateState {
+	attempt: UpdateAttempt | null;
+	result: UpdateResult | null;
+}
+
+export function updateStateDir(): string {
+	return process.env.CATALYST_STATE_DIR || "/var/lib/catalyst/panel";
+}
+
+function updateAttemptPath(): string {
+	return path.join(updateStateDir(), "update-attempt.json");
+}
+
+function updateResultPath(): string {
+	return path.join(updateStateDir(), "update-result.json");
+}
+
+function ensureUpdateStateDir(): string | null {
 	try {
-		fs.mkdirSync(UPDATE_STATE_DIR, { recursive: true, mode: 0o700 });
-		// `wx` is O_CREAT|O_EXCL: an existing path (or a symlink placed there) is
-		// never followed or truncated. Only the marker's existence matters, so a
-		// leftover file failing the write is harmless — boot clears it.
-		fs.writeFileSync(UPDATE_IN_FLIGHT_MARKER, new Date().toISOString(), {
+		fs.mkdirSync(updateStateDir(), { recursive: true, mode: 0o700 });
+		return updateStateDir();
+	} catch {
+		return null;
+	}
+}
+
+/** Write JSON through an exclusive temp file + rename (never follows a symlink target). */
+function writeJsonAtomic(target: string, value: unknown): boolean {
+	const dir = ensureUpdateStateDir();
+	if (!dir) return false;
+	const tmp = path.join(
+		dir,
+		`.${path.basename(target)}.${process.pid}.${Date.now()}.${Math.random()
+			.toString(36)
+			.slice(2, 8)}.tmp`,
+	);
+	try {
+		fs.writeFileSync(tmp, JSON.stringify(value, null, 2), {
 			flag: "wx",
 			mode: 0o600,
 		});
+		fs.renameSync(tmp, target);
+		return true;
+	} catch {
+		try {
+			fs.rmSync(tmp, { force: true });
+		} catch {
+			/* best-effort */
+		}
+		return false;
+	}
+}
+
+function readJson<T>(file: string): T | null {
+	try {
+		return JSON.parse(fs.readFileSync(file, "utf-8")) as T;
+	} catch {
+		return null;
+	}
+}
+
+export function readUpdateAttempt(): UpdateAttempt | null {
+	return readJson<UpdateAttempt>(updateAttemptPath());
+}
+
+export function readUpdateResult(): UpdateResult | null {
+	return readJson<UpdateResult>(updateResultPath());
+}
+
+function normalizeReleaseVersion(
+	version: string | null | undefined,
+): string | null {
+	if (!version) return null;
+	const normalized = version.trim().replace(/^v/i, "");
+	return /^\d+\.\d+(\.\d+)?$/.test(normalized) ? normalized : null;
+}
+
+/** True when `running` is the requested release or newer. */
+function releaseAtLeast(running: string, target: string): boolean {
+	const runningParts = running.split(".").map(Number);
+	const targetParts = target.split(".").map(Number);
+	const length = Math.max(runningParts.length, targetParts.length);
+	for (let i = 0; i < length; i++) {
+		const r = runningParts[i] ?? 0;
+		const t = targetParts[i] ?? 0;
+		if (r > t) return true;
+		if (r < t) return false;
+	}
+	return true;
+}
+
+/**
+ * Does the version this process is running prove the attempt landed?
+ *
+ * A known target must be met (or exceeded). Without one, only a version
+ * CHANGE proves the container actually swapped — an old instance that is still
+ * healthy reports its old version and must stay unconfirmed (#393).
+ */
+export function updateConfirmsRelease(
+	attempt: Pick<UpdateAttempt, "targetVersion" | "fromVersion">,
+	runningVersion: string,
+): boolean {
+	const running = normalizeReleaseVersion(runningVersion);
+	if (!running) return false;
+	const target = normalizeReleaseVersion(attempt.targetVersion);
+	if (target) return releaseAtLeast(running, target);
+	const from = normalizeReleaseVersion(attempt.fromVersion);
+	return Boolean(from) && running !== from;
+}
+
+/**
+ * Start a fresh attempt. Clears the previous result so a completed update from
+ * an earlier run can never confirm this one.
+ */
+function beginUpdateAttempt(
+	targetVersion: string | null,
+): UpdateAttempt | null {
+	const attempt: UpdateAttempt = {
+		attemptId: randomUUID(),
+		fromVersion: getCurrentVersion(),
+		targetVersion: normalizeReleaseVersion(targetVersion),
+		startedAt: new Date().toISOString(),
+		phase: "pulling",
+	};
+	try {
+		fs.rmSync(updateResultPath(), { force: true });
+	} catch {
+		/* best-effort */
+	}
+	return writeJsonAtomic(updateAttemptPath(), attempt) ? attempt : null;
+}
+
+function clearUpdateAttempt(): void {
+	try {
+		fs.rmSync(updateAttemptPath(), { force: true });
 	} catch {
 		/* best-effort */
 	}
 }
 
 /**
- * Called once the new process is up (after listen). If the previous process
- * died mid-update (marker present), emit the terminal `completed` event and
- * clear the marker. Best-effort throughout — never blocks or breaks boot.
+ * Record that the `restarting` phase has begun — the compose helper is about
+ * to recreate this container. The NEW process reads the attempt at boot.
+ */
+function markUpdateInFlight(): void {
+	const existing = readUpdateAttempt();
+	if (!existing) {
+		writeJsonAtomic(updateAttemptPath(), {
+			attemptId: randomUUID(),
+			fromVersion: getCurrentVersion(),
+			targetVersion: null,
+			startedAt: new Date().toISOString(),
+			phase: "restarting",
+		} satisfies UpdateAttempt);
+		return;
+	}
+	writeJsonAtomic(updateAttemptPath(), {
+		...existing,
+		phase: "restarting",
+	} satisfies UpdateAttempt);
+}
+
+/**
+ * Called once the new process is up (after listen). Reconciles a previous
+ * process's attempt: writes the durable result, clears the attempt, and only
+ * announces `completed` when the running version is the requested release.
+ * Best-effort throughout — never blocks or breaks boot.
  */
 export function emitUpdateCompletedFromBoot(): void {
 	try {
-		if (!fs.existsSync(UPDATE_IN_FLIGHT_MARKER)) return;
-		fs.rmSync(UPDATE_IN_FLIGHT_MARKER, { force: true });
-		emitPanelUpdateState("completed", "Panel update complete.");
+		const attempt = readUpdateAttempt();
+		if (!attempt) return;
+
+		const runningVersion = getCurrentVersion();
+		const confirmed = updateConfirmsRelease(attempt, runningVersion);
+		const result: UpdateResult = {
+			status: confirmed ? "completed" : "unconfirmed",
+			attemptId: attempt.attemptId,
+			targetVersion: attempt.targetVersion,
+			runningVersion,
+			at: new Date().toISOString(),
+			...(confirmed
+				? {}
+				: {
+						reason: attempt.targetVersion
+							? ("version-mismatch" as const)
+							: ("target-unknown" as const),
+					}),
+		};
+		writeJsonAtomic(updateResultPath(), result);
+		clearUpdateAttempt();
+
+		if (confirmed) {
+			emitPanelUpdateState(
+				"completed",
+				`Panel update complete — now running v${runningVersion}.`,
+			);
+			return;
+		}
+		// A healthy OLD instance is exactly the failure #393 reports: the
+		// container came back but the requested release is not running. Say so
+		// instead of announcing a completion that did not happen.
+		emitPanelUpdateState(
+			"failed",
+			attempt.targetVersion
+				? `Panel restarted but is still running v${runningVersion}; v${attempt.targetVersion} was requested.`
+				: `Panel restarted but the installed release could not be confirmed (running v${runningVersion}).`,
+		);
 	} catch {
 		/* best-effort */
 	}
@@ -199,15 +404,21 @@ function setUpdateState(state: UpdateState["state"], message?: string | null) {
 		logs: [...updateLogs],
 	};
 	// P1-31: mirror every lifecycle transition to admin SSE subscribers.
-	// `restarting` also writes the in-flight marker the NEXT process reads at
-	// boot to announce `completed` (this process is about to be killed).
+	// `restarting` also records the attempt the NEXT process reads at boot to
+	// verify the release and announce `completed` (this process is about to be
+	// killed).
 	if (state === "restarting") markUpdateInFlight();
 	const event = UPDATE_STATE_EVENT[state];
 	if (event) emitPanelUpdateState(event, message ?? null);
 }
 
-export function getUpdateState(): UpdateState {
-	return { ...updateState, logs: [...updateLogs] };
+export function getUpdateState(): UpdateStateSnapshot {
+	return {
+		...updateState,
+		logs: [...updateLogs],
+		attempt: readUpdateAttempt(),
+		result: readUpdateResult(),
+	};
 }
 
 let cachedStatus: UpdateStatus = {
@@ -340,8 +551,21 @@ export function isDocker(): boolean {
 	}
 }
 
-export function getComposePath(): string {
-	return resolveComposeContext()?.composePath ?? "/app/docker-compose.yml";
+export function getComposePath(
+	options: { labels?: Record<string, string> | null } = {},
+): string {
+	return resolveComposeContext(options)?.composePath ?? "/app/docker-compose.yml";
+}
+
+export interface ComposeContext {
+	/** First (base) file — what operators mean by "the compose file". */
+	composePath: string;
+	/** Project working directory: relative paths inside the files resolve here. */
+	composeDir: string;
+	/** Every `-f` file in ACTIVE order (base first, overlays after). */
+	composeFiles: string[];
+	/** Active Compose project name, when the engine labels expose it. */
+	projectName: string | null;
 }
 
 export function composePathFromLabels(
@@ -363,6 +587,37 @@ export function composeFilesFromLabels(
 	}
 	const dir = labels["com.docker.compose.project.working_dir"];
 	return dir ? [path.join(dir, "docker-compose.yml")] : [];
+}
+
+/**
+ * Parse a compose file override into an ORDERED list.
+ *
+ * `AUTO_UPDATE_DOCKER_COMPOSE_PATH` historically held a single base file (the
+ * installer still writes that). An operator who deploys overlays by hand can
+ * list them comma-separated, base first: `docker compose` is order-sensitive,
+ * so the list is used verbatim as the argument list.
+ */
+export function composeFileListFromOverride(
+	raw: string | null | undefined,
+): string[] {
+	if (!raw) return [];
+	return raw
+		.split(/[,\n]/)
+		.map((file) => file.trim())
+		.filter(Boolean);
+}
+
+/** Resolve to absolute paths, drop duplicates and files that do not exist. */
+function uniqueExisting(files: string[]): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const file of files) {
+		const resolved = path.resolve(file);
+		if (seen.has(resolved) || !fs.existsSync(resolved)) continue;
+		seen.add(resolved);
+		out.push(resolved);
+	}
+	return out;
 }
 
 export function formatDockerUpdateError(error: unknown): string {
@@ -449,100 +704,147 @@ function inspectSelfLabels(): Record<string, string> | null {
 	}
 }
 
-function resolveComposeContext(): {
-	composePath: string;
-	composeDir: string;
-	composeFiles: string[];
-} | null {
-	const envPath = process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH;
-	if (envPath && fs.existsSync(envPath)) {
+/**
+ * Resolve which compose project the self-update helper should drive.
+ *
+ * Precedence:
+ *  1. An explicit MULTI-file override is an ordered `-f` list, used verbatim.
+ *  2. The ACTIVE project's Compose labels — every file the running stack was
+ *     started with, in `-f` order, plus its working directory and project
+ *     name. The installer only records the base file, so the old code's
+ *     `envPath` shortcut silently dropped the TLS/self-update overlays and
+ *     `compose up -d` recreated services without them (#382).
+ *  3. The single installer-recorded base file, then the image-baked defaults.
+ */
+export function resolveComposeContext(
+	options: {
+		/** Compose labels of the running container; `null` skips the docker probe. */
+		labels?: Record<string, string> | null;
+	} = {},
+): ComposeContext | null {
+	const envFiles = composeFileListFromOverride(
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH,
+	);
+	const envExisting = uniqueExisting(envFiles);
+	const labels =
+		options.labels === undefined ? inspectSelfLabels() : options.labels;
+	const labeledFiles = uniqueExisting(composeFilesFromLabels(labels));
+	const labeledDir =
+		labels?.["com.docker.compose.project.working_dir"] || null;
+	const labeledProject = labels?.["com.docker.compose.project"] || null;
+
+	// #382: treat an explicit multi-file override as the ordered list it is.
+	if (envExisting.length > 1) {
 		return {
-			composePath: envPath,
-			composeDir: path.dirname(envPath),
-			composeFiles: [envPath],
+			composePath: envExisting[0],
+			composeDir: labeledDir || path.dirname(envExisting[0]),
+			composeFiles: envExisting,
+			projectName: labeledProject,
 		};
 	}
 
-	const candidates = [
+	// The active project is the authority: it preserves the working directory,
+	// the project name and the overlay order the operator actually deployed.
+	if (labeledFiles.length > 0) {
+		return {
+			composePath: labeledFiles[0],
+			composeDir: labeledDir || path.dirname(labeledFiles[0]),
+			composeFiles: labeledFiles,
+			projectName: labeledProject,
+		};
+	}
+
+	// Single explicit file (installer default), then image-baked defaults.
+	const existing = uniqueExisting([
+		...(envExisting.length === 1 ? envExisting : []),
 		"/app/docker-compose.yml",
 		path.resolve(process.cwd(), "..", "catalyst-docker", "docker-compose.yml"),
 		path.resolve(process.cwd(), "docker-compose.yml"),
-	];
-	for (const candidate of candidates) {
-		if (fs.existsSync(candidate)) {
-			return {
-				composePath: candidate,
-				composeDir: path.dirname(candidate),
-				composeFiles: [candidate],
-			};
-		}
-	}
-
-	const labels = inspectSelfLabels();
-	const labeledFiles = composeFilesFromLabels(labels);
-	if (labeledFiles[0]) {
-		const composeDir =
-			labels?.["com.docker.compose.project.working_dir"] ||
-			path.dirname(labeledFiles[0]);
+	]);
+	if (existing[0]) {
 		return {
-			composePath: labeledFiles[0],
-			composeDir,
-			composeFiles: labeledFiles,
+			composePath: existing[0],
+			composeDir: path.dirname(existing[0]),
+			composeFiles: [existing[0]],
+			projectName: null,
 		};
 	}
 
-	if (envPath) {
+	// Keep the historical behaviour for a configured path that does not exist
+	// yet: report it so the failure names the operator's setting.
+	if (envFiles[0]) {
 		return {
-			composePath: envPath,
-			composeDir: path.dirname(envPath),
-			composeFiles: [envPath],
+			composePath: path.resolve(envFiles[0]),
+			composeDir: path.dirname(path.resolve(envFiles[0])),
+			composeFiles: [path.resolve(envFiles[0])],
+			projectName: null,
 		};
 	}
 	return null;
 }
 
+/**
+ * Build the `docker run … docker:cli compose …` argv for the helper.
+ *
+ * Every active file is passed as its own `-f`, in order; the project name is
+ * pinned so the helper updates the SAME project instead of deriving a new one
+ * from the directory name.
+ */
+export function buildComposeHelperArgs(
+	context: ComposeContext,
+	args: string[],
+	options: { detached?: boolean } = {},
+): string[] {
+	const fileArgs = context.composeFiles.flatMap((file) => ["-f", file]);
+	// Mount each directory that holds a compose file: overlays may live beside
+	// the base file, and the helper must see the same host paths.
+	const mounts = [
+		context.composeDir,
+		...context.composeFiles.map((file) => path.dirname(file)),
+	];
+	const mountArgs = [...new Set(mounts)].flatMap((dir) => ["-v", `${dir}:${dir}`]);
+	return [
+		"run",
+		...(options.detached ? ["-d"] : []),
+		"--rm",
+		...(options.detached ? ["--name", "catalyst-apply-update"] : []),
+		"-v",
+		"/var/run/docker.sock:/var/run/docker.sock",
+		...mountArgs,
+		"-w",
+		context.composeDir,
+		"docker:cli",
+		"compose",
+		...fileArgs,
+		...(context.projectName
+			? ["--project-name", context.projectName]
+			: []),
+		"--project-directory",
+		context.composeDir,
+		...args,
+	];
+}
+
 function spawnComposeHelper(
-	context: { composePath: string; composeDir: string; composeFiles: string[] },
+	context: ComposeContext,
 	args: string[],
 	options: { detached?: boolean } = {},
 ) {
-	const fileArgs = context.composeFiles.flatMap((file) => ["-f", file]);
-	const nameArgs = options.detached
-		? ["--name", "catalyst-apply-update"]
-		: [];
-	return spawn(
-		dockerBin(),
-		[
-			"run",
-			...(options.detached ? ["-d"] : []),
-			"--rm",
-			...nameArgs,
-			"-v",
-			"/var/run/docker.sock:/var/run/docker.sock",
-			"-v",
-			`${context.composeDir}:${context.composeDir}`,
-			"-w",
-			context.composeDir,
-			"docker:cli",
-			"compose",
-			...fileArgs,
-			"--project-directory",
-			context.composeDir,
-			...args,
-		],
-		{
-			stdio: "pipe",
-			detached: options.detached === true,
-			env: process.env,
-		},
-	);
+	return spawn(dockerBin(), buildComposeHelperArgs(context, args, options), {
+		stdio: "pipe",
+		detached: options.detached === true,
+		env: process.env,
+	});
 }
 
-export async function performUpdate(logger?: {
-	info?: (obj: unknown, msg?: string) => void;
-	error?: (obj: unknown, msg?: string) => void;
-	warn?: (msg: string) => void;
-}): Promise<{
+export async function performUpdate(
+	logger?: {
+		info?: (obj: unknown, msg?: string) => void;
+		error?: (obj: unknown, msg?: string) => void;
+		warn?: (msg: string) => void;
+	},
+	options: { targetVersion?: string | null } = {},
+): Promise<{
 	success: boolean;
 	message: string;
 }> {
@@ -576,15 +878,30 @@ export async function performUpdate(logger?: {
 			appendUpdateLog(`Update failed: ${message}`);
 			return { success: false, message };
 		}
-		const { composePath } = context;
+		const { composePath, composeFiles } = context;
+		const targetVersion = normalizeReleaseVersion(
+			options.targetVersion ?? cachedStatus.latestVersion,
+		);
+		// Durable attempt: the next process compares its running version with
+		// `targetVersion` before it reports completion (#393).
+		const attempt = beginUpdateAttempt(targetVersion);
 
-		logger?.info?.({ composePath }, "Initiating Docker-based auto-update");
+		logger?.info?.(
+			{ composePath, composeFiles, targetVersion },
+			"Initiating Docker-based auto-update",
+		);
 		setUpdateState(
 			"pulling",
 			"Downloading the latest Catalyst images (this can take a few minutes)…",
 		);
 		appendUpdateLog(`Panel update started (${new Date().toISOString()})`);
-		appendUpdateLog(`Compose file: ${composePath}`);
+		appendUpdateLog(`Compose files (active order): ${composeFiles.join(", ")}`);
+		appendUpdateLog(
+			`Target release: ${targetVersion ?? "unknown (completion will require a version change)"}`,
+		);
+		appendUpdateLog(
+			`Attempt: ${attempt?.attemptId ?? "not recorded (state dir not writable)"}`,
+		);
 		appendUpdateLog("$ docker compose pull");
 
 		try {
@@ -664,6 +981,9 @@ export async function performUpdate(logger?: {
 			};
 		} catch (error: unknown) {
 			const message = formatDockerUpdateError(error);
+			// Nothing was applied, so a later restart must not treat this as an
+			// update that is still in flight.
+			clearUpdateAttempt();
 			if (logger?.error) {
 				logger.error({ err: error }, "Docker update failed");
 			}
@@ -711,7 +1031,7 @@ async function runUpdateCheck(logger?: any): Promise<UpdateStatus> {
 		);
 	}
 	if (status.updateAvailable && status.autoUpdateAutoTrigger) {
-		performUpdate(logger).then((result) => {
+		performUpdate(logger, { targetVersion: status.latestVersion }).then((result) => {
 			if (logger) {
 				logger.info({ result }, "Auto-update triggered");
 			}

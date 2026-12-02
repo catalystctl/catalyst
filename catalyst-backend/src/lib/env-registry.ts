@@ -318,9 +318,9 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 
 	// ── Storage ───────────────────────────────────────────────────────────
 	base("CATALYST_STATE_DIR", "storage", "path", {
-		default: "/var/lib/catalyst",
+		default: "/var/lib/catalyst/panel",
 		description:
-			"Private directory for panel state that must survive a process restart (the panel self-update in-flight marker). Must not be a shared temp directory.",
+			"Private directory for panel state that must survive a process restart and, in the compose stack, container recreation (the panel self-update attempt/result files). Mount it as a volume; it must not be a shared temp directory.",
 	}),
 	base("SERVER_DATA_DIR", "storage", "path", {
 		default: "/var/lib/catalyst/servers",

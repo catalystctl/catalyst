@@ -159,7 +159,11 @@
       "restartingNotice": "Containers are restarting. This page will reload automatically as soon as the panel is back (checking every few seconds).",
       "started": "Started {{time}}",
       "starting": "Starting update — opening log stream…",
-      "title": "Panel update"
+      "title": "Panel update",
+      "unconfirmed": {
+        "description": "The panel is answering, but it reports version {{version}} instead of the release that was requested. The old version may still be running.",
+        "title": "Update not confirmed"
+      }
     },
     "standalone": "Standalone",
     "standaloneNotice": "Auto-update is only available when running in Docker. Please update Catalyst manually.",

@@ -161,7 +161,7 @@ const RESPONSE_CONTRACTS: Record<string, OpenApiSchema> = {
   PaginatedEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { type: 'object', properties: { page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, totalPages: { type: 'integer' } }, additionalProperties: true } }, additionalProperties: false },
   MetricsEnvelope: { type: 'object', properties: { success: { type: 'boolean', const: true }, data: { type: ['object', 'array'], additionalProperties: true } }, additionalProperties: true },
   Settings: { type: 'object', properties: { locale: { type: 'string' }, defaultLocale: { type: 'string' }, theme: { type: 'object', additionalProperties: true } }, additionalProperties: true },
-  Health: { type: 'object', required: ['status', 'redis'], properties: { status: { type: 'string', const: 'ok' }, redis: { type: 'string' } }, additionalProperties: false },
+  Health: { type: 'object', required: ['status', 'redis', 'version'], properties: { status: { type: 'string', const: 'ok' }, redis: { type: 'string' }, version: { type: 'string', description: 'Running panel version; the update dialog verifies the restarted backend against the requested release.' } }, additionalProperties: false },
   HealthUnhealthy: { type: 'object', required: ['status'], properties: { status: { type: 'string', const: 'unhealthy' } }, additionalProperties: false },
 };
 
@@ -205,7 +205,7 @@ const EXAMPLES: Record<string, Record<string, unknown>> = {
 /** Response examples, keyed by response-contract schema name. */
 const RESPONSE_EXAMPLES: Record<string, unknown> = {
   MessageSuccess: { success: true, message: 'Done.' },
-  Health: { status: 'ok', redis: 'ok' },
+  Health: { status: 'ok', redis: 'ok', version: '1.92.0' },
   HealthUnhealthy: { status: 'unhealthy' },
   PaginatedEnvelope: { success: true, data: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } },
 };

@@ -806,6 +806,10 @@ async function bootstrap() {
 				return {
 					status: "ok",
 					redis: redis.configured ? redis.status : "disabled",
+					// The panel update dialog verifies the RESTARTED backend
+					// against the release it requested (#393); a liveness-only
+					// answer cannot distinguish the new instance from the old.
+					version: getCurrentVersion(),
 				};
 			}
 			try {
@@ -826,6 +830,7 @@ async function bootstrap() {
 			return {
 				status: "ok",
 				redis: redis.configured ? redis.status : "disabled",
+				version: getCurrentVersion(),
 			};
 		};
 		const healthConfig = {
@@ -834,7 +839,7 @@ async function bootstrap() {
 				summary: "Check panel liveness",
 				tags: ["Health"],
 				response: {
-					200: { type: "object", required: ["status", "redis"], properties: { status: { type: "string", const: "ok" }, redis: { type: "string" } } },
+					200: { type: "object", required: ["status", "redis", "version"], properties: { status: { type: "string", const: "ok" }, redis: { type: "string" }, version: { type: "string" } } },
 					503: { type: "object", required: ["status"], properties: { status: { type: "string", const: "unhealthy" } } },
 				},
 			},

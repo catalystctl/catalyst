@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@/csync';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowUpCircle,
   Check,
   CheckCircle2,
@@ -37,6 +38,8 @@ const RESTART_GRACE_MS = 15_000;
 const RESTART_PROBE_MS = 3_000;
 /** How long the success state stays before the page reloads. */
 const SUCCESS_LINGER_MS = 2_500;
+/** A durable result older than this cannot describe the update in view. */
+const RESULT_MAX_AGE_MS = 2 * 60_000;
 
 export function consumePostUpdateReloadToast(): boolean {
   try {
@@ -48,12 +51,46 @@ export function consumePostUpdateReloadToast(): boolean {
   }
 }
 
+/** Strip a leading `v`; reject anything that is not 2/3-part numeric semver. */
+function normalizePanelVersion(version: unknown): string | null {
+  if (typeof version !== 'string') return null;
+  const normalized = version.trim().replace(/^v/i, '');
+  return /^\d+\.\d+(\.\d+)?$/.test(normalized) ? normalized : null;
+}
+
+/** True when `running` is the requested release or newer. */
+function releaseAtLeast(running: string, target: string): boolean {
+  const runningParts = running.split('.').map(Number);
+  const targetParts = target.split('.').map(Number);
+  const length = Math.max(runningParts.length, targetParts.length);
+  for (let i = 0; i < length; i += 1) {
+    const r = runningParts[i] ?? 0;
+    const t = targetParts[i] ?? 0;
+    if (r > t) return true;
+    if (r < t) return false;
+  }
+  return true;
+}
+
+interface RestartWatch {
+  /** The backend confirmed the requested release is running. */
+  confirmed: boolean;
+  /** A healthy panel answered, but reports this older version. */
+  reportedVersion: string | null;
+}
+
 /**
  * After the backend swaps containers the old process (and this page's
  * queries) are gone — the state endpoint can no longer report completion.
- * Instead, once `restarting` has held for RESTART_GRACE_MS, probe the
- * public /health endpoint until the panel answers;
- * the first response means the new version is up. Reload shortly after.
+ * Instead, once `restarting` has held for RESTART_GRACE_MS, probe the public
+ * /health endpoint until it answers with a version at least the one the
+ * update requested.
+ *
+ * A 200 from `/health` is NOT enough (#393): the old container can still be
+ * healthy, and nginx's SPA fallback used to answer an unproxied /health with
+ * index.html + 200. 'completed' now requires JSON from the panel whose
+ * version confirms the requested release — or the durable result the
+ * restarted backend writes (handled by the caller).
  *
  * The watch is STICKY: the new backend boots with in-memory state `idle`, so
  * the modal's 2s poll can flip `restarting → idle` before the grace period
@@ -61,39 +98,68 @@ export function consumePostUpdateReloadToast(): boolean {
  * page never reloaded (the popup stayed until a manual refresh). Once
  * `restarting` is seen, watching continues regardless of later phase flips.
  */
-function usePanelRestartWatch(active: boolean) {
-  const [panelBack, setPanelBack] = useState(false);
+function usePanelRestartWatch(
+  open: boolean,
+  active: boolean,
+  targetVersion: string | null,
+): RestartWatch {
+  const [confirmed, setConfirmed] = useState(false);
+  const [reportedVersion, setReportedVersion] = useState<string | null>(null);
   const everActiveRef = useRef(false);
   if (active) everActiveRef.current = true;
   const watching = active || everActiveRef.current;
+  // A dismissed modal must not reopen with the previous attempt's verdict.
+  useEffect(() => {
+    if (open) return;
+    setConfirmed(false);
+    setReportedVersion(null);
+  }, [open]);
   useEffect(() => {
     if (!watching) return;
     let probeTimer: number | undefined;
     let cancelled = false;
-    const graceTimeout = window.setTimeout(() => {
-      const probe = () => {
-        fetch('/health', { credentials: 'include' })
-          .then((res) => {
-            if (!cancelled && res.ok) {
-              setPanelBack(true);
-            } else if (!cancelled) {
-              probeTimer = window.setTimeout(probe, RESTART_PROBE_MS);
-            }
-          })
-          .catch(() => {
-            if (!cancelled) probeTimer = window.setTimeout(probe, RESTART_PROBE_MS);
-          });
-      };
-      probe();
-    }, RESTART_GRACE_MS);
+
+    const probe = async () => {
+      try {
+        const res = await fetch('/health', {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (cancelled) return;
+        // An HTML document is the SPA fallback, not a live backend.
+        const contentType = res.headers.get('content-type') ?? '';
+        const isJson = contentType.toLowerCase().includes('application/json');
+        const body = res.ok && isJson
+          ? ((await res.json()) as { status?: unknown; version?: unknown })
+          : null;
+        const version = normalizePanelVersion(body?.version);
+        if (body?.status === 'ok' && version && targetVersion) {
+          if (cancelled) return;
+          // A healthy OLD instance is not a completed update: only the
+          // requested release (or newer) confirms it. Without a known target
+          // nothing can be confirmed here — the durable result decides.
+          if (releaseAtLeast(version, targetVersion)) {
+            setConfirmed(true);
+            return;
+          }
+          setReportedVersion(version);
+        }
+      } catch {
+        /* panel still down */
+      }
+      if (!cancelled) probeTimer = window.setTimeout(probe, RESTART_PROBE_MS);
+    };
+
+    const graceTimeout = window.setTimeout(probe, RESTART_GRACE_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(graceTimeout);
       if (probeTimer) window.clearTimeout(probeTimer);
     };
     // `watching` (not `active`) is intentional: see the stickiness note above.
-  }, [watching]);
-  return panelBack;
+  }, [watching, targetVersion]);
+  return { confirmed, reportedVersion };
 }
 
 function PhaseStep({
@@ -225,13 +291,60 @@ export default function UpdateProgressModal({
 
   const phase = state?.state ?? 'idle';
   const restarting = phase === 'restarting';
-  const healthPanelBack = usePanelRestartWatch(open && restarting);
-  // The new backend announces completion at boot (emitUpdateCompletedFromBoot
-  // → SSE panel_update_state 'completed' → this cache patch). Either signal
-  // — the /health probe or the explicit event — counts as "panel back".
-  const panelBack = healthPanelBack || phase === 'completed';
+
+  // The backend's attempt record is durable, but the restarted process
+  // consumes it at boot. Remember the FIRST one seen: the modal needs its id
+  // and target release to verify what the new backend reports (#393).
+  const [attempt, setAttempt] = useState<{ id: string; targetVersion: string | null } | null>(null);
+  const openedAtRef = useRef(Date.now());
   const reloadScheduledRef = useRef(false);
   const prevPhaseRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!open) return;
+    if (!state?.attempt) return;
+    setAttempt((prev) =>
+      prev ?? {
+        id: state.attempt!.attemptId,
+        targetVersion: state.attempt!.targetVersion ?? null,
+      },
+    );
+  }, [open, state?.attempt]);
+
+  // A durable `completed` result is the restarted backend's own verdict. It
+  // must belong to THIS attempt (or, after a page reload, be the result of an
+  // update that finished during this session) — a stale result from an
+  // earlier update can never confirm a new one.
+  const attemptId = attempt?.id ?? null;
+  const result = state?.result ?? null;
+  const resultAt = result ? Date.parse(result.at) : Number.NaN;
+  const resultIsRecent = Number.isNaN(resultAt)
+    ? false
+    : resultAt >= openedAtRef.current - RESULT_MAX_AGE_MS;
+  const resultIsForThisAttempt =
+    resultIsRecent &&
+    !state?.attempt &&
+    (attemptId ? result?.attemptId === attemptId : true);
+  const resultConfirms = result?.status === 'completed' && resultIsForThisAttempt;
+  const resultUnconfirmed = result?.status === 'unconfirmed' && resultIsForThisAttempt;
+  const targetVersion =
+    attempt?.targetVersion ?? (resultConfirms ? (result?.targetVersion ?? null) : null);
+  const { confirmed: healthConfirms, reportedVersion } = usePanelRestartWatch(
+    open,
+    open && restarting,
+    targetVersion,
+  );
+  // Three backend-confirmed signals: the /health probe reporting the requested
+  // release, the durable result for this attempt, or the boot SSE `completed`
+  // event (which the backend only emits after the same version check).
+  const panelBack = healthConfirms || resultConfirms || phase === 'completed';
+
+  // The panel is answering but did not confirm the release — show which
+  // version it reports instead of pretending the update finished.
+  const unconfirmedVersion = panelBack
+    ? null
+    : resultUnconfirmed
+      ? result?.runningVersion ?? null
+      : reportedVersion;
 
   // Keep the last known logs so the terminal does not go blank when the
   // backend goes down for the restart (polls fail) or resets after reboot.
@@ -244,6 +357,8 @@ export default function UpdateProgressModal({
       setStickyLogs([]);
       reloadScheduledRef.current = false;
       prevPhaseRef.current = undefined;
+      setAttempt(null);
+      openedAtRef.current = Date.now();
     }
   }, [open]);
 
@@ -287,9 +402,13 @@ export default function UpdateProgressModal({
     phase === 'restarting' ? 'active' : phase === 'failed' ? 'pending' : 'pending';
 
   // `completed` means the new backend is up — the update is no longer running.
-  const starting = phase === 'idle' && !panelBack;
+  // An unconfirmed durable verdict ends the wait too: the update is not going
+  // to finish, so the admin must be able to dismiss the dialog.
+  const starting = phase === 'idle' && !panelBack && !resultUnconfirmed;
   const running = phase === 'pulling' || phase === 'restarting' || starting;
-  const closeBlocked = running && !panelBack;
+  // Once the panel is verifiably answering with the WRONG release the wait is
+  // over (nothing more will happen), so the admin can dismiss the dialog.
+  const closeBlocked = running && !panelBack && !unconfirmedVersion;
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && closeBlocked) return; onClose(); }}>
@@ -346,6 +465,18 @@ export default function UpdateProgressModal({
                     <div className="font-medium">{t('update.progress.failed')}</div>
                     <div className="mt-0.5 break-words">
                       {state?.message || t('update.progress.failedDescription')}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {unconfirmedVersion && (
+                <div className="flex items-start gap-2 rounded-sm border border-warning/20 bg-warning/5 px-3 py-1.5 text-mini text-warning">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div>
+                    <div className="font-medium">{t('update.progress.unconfirmed.title')}</div>
+                    <div className="mt-0.5 break-words">
+                      {t('update.progress.unconfirmed.description', { version: unconfirmedVersion })}
                     </div>
                   </div>
                 </div>

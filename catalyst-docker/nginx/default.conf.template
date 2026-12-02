@@ -320,6 +320,25 @@ server {
         proxy_http_version 1.1;
     }
 
+    # Liveness probe used by the panel's update dialog (and external monitors).
+    # It MUST be proxied: without an explicit location, nginx's SPA fallback
+    # answered /health with index.html and HTTP 200, so a DOWN backend looked
+    # alive and the update dialog reported success while the old panel was
+    # still running (#393). The JSON body also carries the running version,
+    # which the dialog checks against the release it requested.
+    location = /health {
+        proxy_pass http://backend:${BACKEND_UPSTREAM_PORT};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+        proxy_set_header Connection "";
+
+        proxy_http_version 1.1;
+        proxy_buffering on;
+        add_header Cache-Control "no-store" always;
+    }
+
     # SPA fallback — serve index.html for all unmatched routes
     location / {
         try_files $uri $uri/ /index.html;

@@ -193,7 +193,20 @@ export async function updateRoutes(app: FastifyInstance) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Update trigger permission required');
 			}
 
-			const result = await performUpdate(app.log);
+			let status = getUpdateStatus();
+			// The attempt records the release it is applying, and the next
+			// process compares against it before reporting completion. Refresh
+			// the check first when the cached status has no release yet.
+			if (!status.latestVersion) {
+				try {
+					status = await checkForUpdate(app.log);
+				} catch {
+					/* keep the cached status */
+				}
+			}
+			const result = await performUpdate(app.log, {
+				targetVersion: status.latestVersion,
+			});
 			if (result.success) {
 				return reply.send({
 					success: true,

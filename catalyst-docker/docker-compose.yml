@@ -189,6 +189,11 @@ services:
       # Data directories
       SERVER_DATA_DIR: /var/lib/catalyst/servers
       BACKUP_DIR: /var/lib/catalyst/backups
+      # Panel state that must survive container recreation — specifically the
+      # panel self-update attempt/result files the next process reads to
+      # verify a release actually landed (#393). Mounted as a named volume
+      # below; the default /var/lib/catalyst root is NOT persistent.
+      CATALYST_STATE_DIR: /var/lib/catalyst/panel
       BACKUP_STORAGE_MODE: ${BACKUP_STORAGE_MODE:-local}
       BACKUP_STREAM_DIR: /tmp/catalyst-backup-stream
       BACKUP_TRANSFER_DIR: /tmp/catalyst-backup-transfer
@@ -258,6 +263,10 @@ services:
       - catalyst-server-data:/var/lib/catalyst/servers
       - catalyst-backup-data:/var/lib/catalyst/backups
       - catalyst-plugin-data:/var/lib/catalyst/plugins
+      # Self-update attempt/result files. Without this volume a recreated
+      # backend container starts with an empty state dir and can never verify
+      # that the requested release is the one now running (#393).
+      - catalyst-panel-data:/var/lib/catalyst/panel
       # SECURITY (audit S1-7): /var/run/docker.sock is deliberately NOT mounted
       # here. The socket is equivalent to host root, so any code-execution
       # primitive in this web-facing backend (a plugin, an admin API bug, an
@@ -336,4 +345,6 @@ volumes:
   catalyst-backup-data:
     driver: local
   catalyst-plugin-data:
+    driver: local
+  catalyst-panel-data:
     driver: local

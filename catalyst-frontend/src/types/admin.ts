@@ -440,12 +440,37 @@ export interface UpdateSettingsResponse {
   };
 }
 
+export interface UpdateAttempt {
+  attemptId: string;
+  /** Version that was running when the update was requested. */
+  fromVersion: string;
+  /** Release the update was requested for (null when it could not be resolved). */
+  targetVersion: string | null;
+  startedAt: string;
+  phase: 'pulling' | 'restarting';
+}
+
+export interface UpdateResult {
+  /** `completed` only when the restarted panel runs the requested release. */
+  status: 'completed' | 'unconfirmed';
+  attemptId: string | null;
+  targetVersion: string | null;
+  /** Version the restarted backend is actually running. */
+  runningVersion: string;
+  at: string;
+  reason?: 'version-mismatch' | 'target-unknown' | 'no-attempt';
+}
+
 export interface UpdateStateResponse {
   state: 'idle' | 'pulling' | 'restarting' | 'failed' | 'completed';
   message: string | null;
   startedAt: string | null;
   updatedAt: string | null;
   logs?: string[];
+  /** Durable record of the attempt in flight (survives container recreation). */
+  attempt?: UpdateAttempt | null;
+  /** Durable verdict written by the restarted backend. */
+  result?: UpdateResult | null;
 }
 
 // ── Environment variables (Admin > Environment) ────────────────────────

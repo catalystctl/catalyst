@@ -67,43 +67,47 @@ describe('panel update state stream contract', () => {
     expect(performUpdateBody).not.toContain('"completed"');
   });
 
-  it('restarting writes the in-flight marker for the next process', () => {
+  it('restarting records the durable attempt the next process reads', () => {
     const setUpdateStateBody = SOURCE.match(
       /function setUpdateState\([\s\S]*?\n\}/,
     )?.[0];
     expect(setUpdateStateBody).toBeDefined();
     expect(setUpdateStateBody).toContain('markUpdateInFlight()');
     expect(SOURCE).toContain('markUpdateInFlight');
-    expect(SOURCE).toContain('UPDATE_IN_FLIGHT_MARKER');
+    expect(SOURCE).toContain('updateAttemptPath');
   });
 
-  it('boot reports completion only when the previous process died mid-update', () => {
+  it('boot reports completion only after verifying the requested release', () => {
     const bootFn = SOURCE.match(
       /export function emitUpdateCompletedFromBoot[\s\S]*?\n\}/,
     )?.[0];
     expect(bootFn).toBeDefined();
-    // Reads AND clears the marker, then emits the terminal event.
-    expect(bootFn).toContain('existsSync');
-    expect(bootFn).toContain('rmSync');
-    expect(bootFn).toContain('emitPanelUpdateState("completed"');
+    // Reads the attempt, checks the running version, writes a durable result
+    // and clears the attempt — a bare marker would confirm any healthy boot.
+    expect(bootFn).toContain('readUpdateAttempt');
+    expect(bootFn).toContain('updateConfirmsRelease');
+    expect(bootFn).toContain('writeJsonAtomic(updateResultPath()');
+    expect(bootFn).toContain('clearUpdateAttempt');
+    expect(bootFn).toMatch(/emitPanelUpdateState\(\s*"completed"/);
+    // An unconfirmed boot must not announce completion.
+    expect(bootFn).toContain('"unconfirmed"');
   });
 
   it('server.ts calls emitUpdateCompletedFromBoot after boot', () => {
     expect(SERVER_SOURCE).toContain('emitUpdateCompletedFromBoot');
   });
 
-  it('marker lives in the panel state dir, not a shared temp directory', () => {
+  it('attempt/result files live in the panel state dir, not a temp directory', () => {
     // A predictable name under /tmp is a symlink target for any other local
     // user (CWE-377, CodeQL js/insecure-temporary-file): the writer would
     // follow a planted link. The panel's own state root is writable by the
-    // backend user only, and in the compose stack only its subdirectories are
-    // volumes — so the marker still does not survive container recreation,
-    // which is what it wants: it describes the previous process's update.
-    expect(SOURCE).toContain('process.env.CATALYST_STATE_DIR || "/var/lib/catalyst"');
-    expect(SOURCE).toContain('"update-in-flight"');
-    expect(SOURCE).not.toContain('/tmp/catalyst-update-in-flight');
-    // O_CREAT|O_EXCL: an existing path (or a symlink) is never truncated through.
-    expect(SOURCE).toMatch(/writeFileSync\(\s*UPDATE_IN_FLIGHT_MARKER,[\s\S]{0,160}flag: "wx"/);
+    // backend user only, and the compose stack mounts it as a named volume so
+    // the attempt survives container recreation (#393).
+    expect(SOURCE).toContain('process.env.CATALYST_STATE_DIR || "/var/lib/catalyst/panel"');
+    expect(SOURCE).toContain('"update-attempt.json"');
+    expect(SOURCE).toContain('"update-result.json"');
+    expect(SOURCE).not.toContain('/tmp/catalyst-update');
+    expect(SOURCE).toMatch(/flag: "wx"/);
   });
 
   it('marker is only written on the restarting transition, never at import', () => {

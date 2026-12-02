@@ -28,6 +28,9 @@ if [ "$(id -u)" = "0" ] && [ -S "${DOCKER_SOCKET_PATH:-/var/run/docker.sock}" ];
     # unreachable unless parents are traversable by user catalyst. Walk from the
     # container user's data roots only, so we do not open / or /root.
     compose_path="${AUTO_UPDATE_DOCKER_COMPOSE_PATH:-}"
+    # The setting may hold an ordered list (base + overlays); the first file's
+    # directory is the project working directory that needs traversal.
+    compose_path="${compose_path%%,*}"
     if [ -n "$compose_path" ]; then
         dir=$(dirname "$compose_path")
         case "$dir" in
@@ -49,6 +52,7 @@ fi
 mkdir -p /var/lib/catalyst/servers \
          /var/lib/catalyst/backups \
          /var/lib/catalyst/plugins \
+         /var/lib/catalyst/panel \
          /tmp/catalyst-backup-stream \
          /tmp/catalyst-backup-transfer
 if [ "$(id -u)" = "0" ]; then

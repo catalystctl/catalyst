@@ -163,7 +163,11 @@
       "restartingNotice": "Les conteneurs redémarrent. Cette page se rechargera automatiquement dès que le panneau sera de nouveau en ligne (vérification toutes les quelques secondes).",
       "started": "Démarré {{time}}",
       "starting": "Démarrage de la mise à jour — ouverture du flux de journaux…",
-      "title": "Mise à jour du panneau"
+      "title": "Mise à jour du panneau",
+      "unconfirmed": {
+        "description": "Le panneau répond, mais il indique la version {{version}} au lieu de la version demandée. L’ancienne version est peut-être toujours en cours d’exécution.",
+        "title": "Mise à jour non confirmée"
+      }
     },
     "standalone": "Autonome",
     "standaloneNotice": "La mise à jour automatique n’est disponible que lorsque Catalyst tourne dans Docker. Veuillez mettre à jour Catalyst manuellement.",

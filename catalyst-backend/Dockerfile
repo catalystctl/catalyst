@@ -164,6 +164,7 @@ RUN chmod +x /docker-entrypoint.sh
 RUN mkdir -p /var/lib/catalyst/servers \
              /var/lib/catalyst/backups \
              /var/lib/catalyst/plugins \
+             /var/lib/catalyst/panel \
              /tmp/catalyst-backup-stream \
              /tmp/catalyst-backup-transfer && \
     chown -R catalyst:catalyst /var/lib/catalyst /tmp/catalyst-backup-stream /tmp/catalyst-backup-transfer

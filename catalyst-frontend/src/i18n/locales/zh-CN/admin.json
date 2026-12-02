@@ -155,7 +155,11 @@
       "restartingNotice": "容器正在重启。面板恢复后本页会自动重新加载（每隔几秒检查一次）。",
       "started": "开始于 {{time}}",
       "starting": "正在启动更新——打开日志流…",
-      "title": "面板更新"
+      "title": "面板更新",
+      "unconfirmed": {
+        "description": "面板已有响应，但报告的版本是 {{version}}，而非所请求的发行版。旧版本可能仍在运行。",
+        "title": "更新未确认"
+      }
     },
     "standalone": "独立运行",
     "standaloneNotice": "自动更新仅在 Docker 中运行时可用。请手动更新 Catalyst。",

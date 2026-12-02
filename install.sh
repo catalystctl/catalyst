@@ -1549,7 +1549,16 @@ phase_configure() {
         chmod 600 "$STAGING_ENV" 2>/dev/null || true
     fi
     if grep -q "^AUTO_UPDATE_DOCKER_COMPOSE_PATH=\|^# *AUTO_UPDATE_DOCKER_COMPOSE_PATH=" "$STAGING_ENV"; then
-        env_set "$STAGING_ENV" AUTO_UPDATE_DOCKER_COMPOSE_PATH "${COMPOSE_DIR}/docker-compose.yml"
+        # Keep an operator's explicit ORDERED list (base + overlays) intact:
+        # the panel applies every file in order, and the installer only knows
+        # the base file. The running project's Compose labels win anyway.
+        local existing_compose_path
+        existing_compose_path="$(grep '^AUTO_UPDATE_DOCKER_COMPOSE_PATH=' "$STAGING_ENV" | tail -1 | cut -d= -f2-)"
+        if [[ "$existing_compose_path" == *,* ]]; then
+            ok "Keeping AUTO_UPDATE_DOCKER_COMPOSE_PATH=${existing_compose_path}"
+        else
+            env_set "$STAGING_ENV" AUTO_UPDATE_DOCKER_COMPOSE_PATH "${COMPOSE_DIR}/docker-compose.yml"
+        fi
     else
         printf '%s=%s\n' "AUTO_UPDATE_DOCKER_COMPOSE_PATH" "${COMPOSE_DIR}/docker-compose.yml" >> "$STAGING_ENV"
         chmod 600 "$STAGING_ENV" 2>/dev/null || true
