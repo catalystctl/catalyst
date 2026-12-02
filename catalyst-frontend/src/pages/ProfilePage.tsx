@@ -21,6 +21,7 @@ import i18n from '@/i18n';
 import { formatDate, formatTimeSince } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import {
  Dialog,
@@ -131,6 +132,11 @@ export default function ProfilePage() {
  const [tfaPw, setTfaPw] = useState('');
  const [tfaModalOpen, setTfaModalOpen] = useState(false);
  const [tfaSetup, setTfaSetup] = useState<{ qrCode?: string; secret?: string; otpAuthUrl?: string; backupCodes?: string[] } | null>(null);
+ // Enrollment is pending until the server verifies a code from the
+ // authenticator: `enable` only returns the QR material.
+ const [tfaCode, setTfaCode] = useState('');
+ const [tfaVerifyError, setTfaVerifyError] = useState<string | null>(null);
+ const [tfaEnrolled, setTfaEnrolled] = useState(false);
 
  const [pkName, setPkName] = useState('');
  const { data: passkeys = [], refetch: refetchPasskeys } = useQuery({
@@ -178,12 +184,32 @@ export default function ProfilePage() {
  mutationFn: () => profileApi.enableTwoFactor({ password: tfaPw }),
  onSuccess: (data: any) => {
  const p = data?.data ?? data;
+ // Do NOT report success here: better-auth has only staged the secret.
+ // The account is still unenrolled until verifyTwoFactorSetup succeeds.
  setTfaSetup({ qrCode: p?.qrCode || p?.qr || p?.qrImage, secret: p?.secret, otpAuthUrl: p?.totpURI || p?.otpAuthUrl || p?.otpauthUrl, backupCodes: p?.backupCodes || [] });
- setTfaModalOpen(true); notifySuccess(t('toasts.twoFactorEnabled')); setTfaPw('');
+ setTfaCode(''); setTfaVerifyError(null); setTfaEnrolled(false);
+ setTfaModalOpen(true); setTfaPw('');
  },
- onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
  onError: (e: any) => notifyError(e),
  });
+ const verifyTfaMutation = useMutation({
+ mutationFn: () => profileApi.verifyTwoFactorSetup({ code: tfaCode }),
+ onSuccess: () => {
+ setTfaEnrolled(true);
+ setTfaCode(''); setTfaVerifyError(null);
+ notifySuccess(t('toasts.twoFactorEnabled'));
+ useAuthStore.getState().refresh().catch(() => {});
+ queryClient.invalidateQueries({ queryKey: qk.profile() });
+ queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() });
+ },
+ // An invalid or expired code leaves the account unenrolled; keep the dialog
+ // on the setup step so the user can retry or cancel.
+ onError: () => { setTfaVerifyError(t('twoFactor.invalidCode')); },
+ });
+ const closeTfaModal = () => {
+ setTfaModalOpen(false); setTfaSetup(null);
+ setTfaCode(''); setTfaVerifyError(null); setTfaEnrolled(false);
+ };
  const disableTfaMutation = useMutation({
  mutationFn: () => profileApi.disableTwoFactor({ password: tfaPw }),
  onSuccess: () => { notifySuccess(t('toasts.twoFactorDisabled')); setTfaPw(''); },
@@ -598,22 +624,22 @@ export default function ProfilePage() {
  {/* Danger Zone */}
  <DangerZone />
 
- {/* 2FA QR Modal */}
+ {/* 2FA setup modal — staged enrollment. The account is NOT enrolled until
+     the authenticator code is verified server-side; only then do we show the
+     recovery codes and report success (GitHub #398). */}
  <Dialog
  open={tfaModalOpen}
  onOpenChange={(next) => {
- if (!next) {
- setTfaModalOpen(false);
- setTfaSetup(null);
- }
+ if (!next) closeTfaModal();
  }}
  >
  <DialogContent size="md">
  <DialogHeader icon={<ShieldCheck className="h-4 w-4" />} iconClassName="border-success/20 bg-success/10 text-success">
- <DialogTitle>{t('twoFactor.setupTitle')}</DialogTitle>
- <DialogDescription>{t('twoFactor.setupDescription')}</DialogDescription>
+ <DialogTitle>{tfaEnrolled ? t('twoFactor.enrolledTitle') : t('twoFactor.setupTitle')}</DialogTitle>
+ <DialogDescription>{tfaEnrolled ? t('twoFactor.enrolledDescription') : t('twoFactor.setupDescription')}</DialogDescription>
  </DialogHeader>
  <DialogBody>
+ {!tfaEnrolled && (<>
  {qrValue && <div className="mb-4 flex justify-center"><img src={qrValue} alt={t('twoFactor.qrAlt')} className="rounded-sm border border-border/50 bg-surface-0 p-3" /></div>}
  {tfaSetup?.otpAuthUrl && <a href={tfaSetup.otpAuthUrl} target="_blank" rel="noopener noreferrer" className="mb-3 flex items-center gap-1 text-mini font-medium text-primary hover:text-primary/80"><ExternalLink className="h-3.5 w-3.5" /> {t('twoFactor.openInApp')}</a>}
  {tfaSetup?.secret && (
@@ -623,7 +649,23 @@ export default function ProfilePage() {
  <button onClick={() => { navigator.clipboard.writeText(tfaSetup?.secret ?? ''); notifySuccess(t('common:actions.copied')); }} className="mx-auto mt-2 flex h-7 items-center gap-1 rounded-sm px-2 text-micro text-muted-foreground hover:text-foreground"><Copy className="h-3.5 w-3.5" /> {t('common:actions.copy')}</button>
  </div>
  )}
- {(tfaSetup?.backupCodes?.length ?? 0) > 0 && (
+ <div className="space-y-1.5">
+ <Label htmlFor="tfa-setup-code">{t('twoFactor.codeLabel')}</Label>
+ <Input
+ id="tfa-setup-code"
+ name="one-time-code"
+ type="text"
+ inputMode="numeric"
+ autoComplete="one-time-code"
+ value={tfaCode}
+ onChange={(e) => { setTfaCode(e.target.value); if (tfaVerifyError) setTfaVerifyError(null); }}
+ placeholder="123456"
+ className="h-8 rounded-sm text-mini"
+ />
+ {tfaVerifyError && <p role="alert" className="text-mini font-medium text-danger">{tfaVerifyError}</p>}
+ </div>
+ </>)}
+ {tfaEnrolled && (tfaSetup?.backupCodes?.length ?? 0) > 0 && (
  <div className="mb-3 rounded-sm border border-warning/30 bg-warning/5 px-3 py-2">
  <div className="mb-2 flex items-center gap-1.5 text-mini font-semibold text-warning"><AlertTriangle className="h-3.5 w-3.5" /> {t('twoFactor.backupCodesWarning')}</div>
  <div className="grid grid-cols-2 gap-1.5">{tfaSetup!.backupCodes!.map((code) => <code key={code} className="rounded-sm border border-border/50 px-2 py-1 text-center font-mono text-micro tabular-nums">{code}</code>)}</div>
@@ -631,7 +673,14 @@ export default function ProfilePage() {
  )}
  </DialogBody>
  <DialogFooter className="min-w-0 flex-wrap">
- <Button size="sm" className="h-8 px-3 text-mini" onClick={() => { setTfaModalOpen(false); setTfaSetup(null); }}>{t('done')}</Button>
+ {tfaEnrolled ? (
+ <Button size="sm" className="h-8 px-3 text-mini" onClick={closeTfaModal}>{t('done')}</Button>
+ ) : (<>
+ <Button variant="outline" size="sm" className="h-8 px-3 text-mini" onClick={closeTfaModal} disabled={verifyTfaMutation.isPending}>{t('common:actions.cancel')}</Button>
+ <Button size="sm" className="h-8 px-3 text-mini" onClick={() => verifyTfaMutation.mutate()} disabled={!tfaCode.trim() || verifyTfaMutation.isPending}>
+ {verifyTfaMutation.isPending ? <><Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />{t('twoFactor.verifying')}</> : t('twoFactor.verifyEnable')}
+ </Button>
+ </>)}
  </DialogFooter>
  </DialogContent>
  </Dialog>

@@ -254,17 +254,23 @@
   },
   "twoFactor": {
     "backupCodesWarning": "备份代码——请立即保存",
+    "codeLabel": "验证码",
     "confirmPlaceholder": "确认密码",
     "disabledDescription": "为账号增加一层安全保护",
     "enable": "启用两步验证",
     "enabledDescription": "TOTP 已启用",
+    "enrolledDescription": "此账号已启用两步验证。",
+    "enrolledTitle": "两步验证已启用",
+    "invalidCode": "验证码无效。请检查您的验证器应用后重试。",
     "manualKey": "手动密钥",
     "newCodes": "新备份代码",
     "openInApp": "在应用中打开",
     "qrAlt": "二维码",
     "setupDescription": "使用验证器应用扫描二维码。",
     "setupTitle": "设置验证器",
-    "title": "两步验证"
+    "title": "两步验证",
+    "verifyEnable": "验证并启用",
+    "verifying": "正在验证…"
   },
   "unnamed": "未命名",
   "unnamedKey": "未命名密钥"

@@ -263,17 +263,23 @@
   },
   "twoFactor": {
     "backupCodesWarning": "Backup Codes — Save These Now",
+    "codeLabel": "Verification code",
     "confirmPlaceholder": "Confirm password",
     "disabledDescription": "Add an extra layer of security",
     "enable": "Enable 2FA",
     "enabledDescription": "TOTP is enabled",
+    "enrolledDescription": "Two-factor authentication is active for this account.",
+    "enrolledTitle": "Two-factor authentication enabled",
+    "invalidCode": "That code was not accepted. Check your authenticator app and try again.",
     "manualKey": "Manual Key",
     "newCodes": "New Codes",
     "openInApp": "Open in app",
     "qrAlt": "QR",
     "setupDescription": "Scan the QR code with your authenticator app.",
     "setupTitle": "Set up authenticator",
-    "title": "Two-Factor Authentication"
+    "title": "Two-Factor Authentication",
+    "verifyEnable": "Verify and enable",
+    "verifying": "Verifying…"
   },
   "unnamed": "Unnamed",
   "unnamedKey": "Unnamed Key"

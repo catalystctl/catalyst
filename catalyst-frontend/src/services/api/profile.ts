@@ -140,6 +140,21 @@ export const profileApi = {
     }
     return res.data;
   },
+
+  // Completes TOTP enrollment: the server only activates the second factor
+  // (user.twoFactorEnabled + twoFactor.verified) once it has verified a code
+  // from the authenticator.  `enable` alone returns the QR material and leaves
+  // enrollment pending, so callers must not report success before this.
+  async verifyTwoFactorSetup(payload: { code: string }) {
+    if (isDemoMode) throw new Error('Two-factor changes are disabled in the demo.');
+    const res = await authClient.twoFactor.verifyTotp({ code: payload.code.trim() });
+    if (res.error) {
+      const e = res.error as { message?: string; status?: number | string; code?: string };
+      const detail = e.message || e.code || (e.status !== undefined ? `HTTP ${e.status}` : '');
+      throw new Error(detail ? `Failed to verify 2FA setup: ${detail}` : 'Failed to verify 2FA setup');
+    }
+    return res.data;
+  },
   async disableTwoFactor(payload: { password: string }) {
     if (isDemoMode) throw new Error('Two-factor changes are disabled in the demo.');
     const res = await authClient.twoFactor.disable({ password: payload.password });

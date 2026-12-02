@@ -272,17 +272,23 @@
   },
   "twoFactor": {
     "backupCodesWarning": "Codes de secours — Enregistrez-les maintenant",
+    "codeLabel": "Code de vérification",
     "confirmPlaceholder": "Confirmer le mot de passe",
     "disabledDescription": "Ajoutez une couche de sécurité supplémentaire",
     "enable": "Activer la 2FA",
     "enabledDescription": "TOTP est activé",
+    "enrolledDescription": "L’authentification à deux facteurs est active pour ce compte.",
+    "enrolledTitle": "Authentification à deux facteurs activée",
+    "invalidCode": "Ce code n’a pas été accepté. Vérifiez votre application d’authentification et réessayez.",
     "manualKey": "Clé manuelle",
     "newCodes": "Nouveaux codes",
     "openInApp": "Ouvrir dans l’application",
     "qrAlt": "QR",
     "setupDescription": "Scannez le code QR avec votre application d’authentification.",
     "setupTitle": "Configurer l’authentificateur",
-    "title": "Authentification à deux facteurs"
+    "title": "Authentification à deux facteurs",
+    "verifyEnable": "Vérifier et activer",
+    "verifying": "Vérification…"
   },
   "unnamed": "Sans nom",
   "unnamedKey": "Clé sans nom"
