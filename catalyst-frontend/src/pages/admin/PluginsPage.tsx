@@ -12,9 +12,11 @@ import {
   ChevronRight,
   CircleAlert,
   CircleOff,
+  Globe,
   Layers,
   RefreshCw,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   Store,
@@ -29,7 +31,7 @@ import { fetchPlugins, fetchMarketplace, installPlugin, togglePlugin, reloadPlug
 import { toast } from 'sonner';
 import { notifyError } from '../../utils/notify';
 import { usePluginContext } from '../../plugins/usePluginContext';
-import type { CapabilitySummary, LicensingDisclosure, PluginManifest } from '../../plugins/types';
+import type { CapabilitySummary, LicensingDisclosure, PluginExecutionTrust, PluginManifest } from '../../plugins/types';
 import {
   Dialog,
   DialogBody,
@@ -138,6 +140,32 @@ function PluginRow({
             <Badge variant={statusBadgeVariant(plugin.status, plugin.error)} className="text-micro">
               {statusText(t, plugin.status)}
             </Badge>
+            {plugin.execution && (
+              <Badge
+                variant="outline"
+                className={cn(
+                  'gap-1 text-micro',
+                  plugin.execution.fullProcessTrust
+                    ? 'border-danger/40 text-danger'
+                    : 'border-border/60 text-muted-foreground',
+                )}
+                title={
+                  plugin.execution.fullProcessTrust
+                    ? t('pluginsAdmin.executionBackendTitle')
+                    : t('pluginsAdmin.executionFrontendTitle')
+                }
+                data-testid={`plugin-execution-${plugin.name}`}
+              >
+                {plugin.execution.fullProcessTrust ? (
+                  <Server className="h-3 w-3" />
+                ) : (
+                  <Globe className="h-3 w-3" />
+                )}
+                {plugin.execution.fullProcessTrust
+                  ? t('pluginsAdmin.executionBackendBadge')
+                  : t('pluginsAdmin.executionFrontendBadge')}
+              </Badge>
+            )}
             {updateAvailable && latestVersion && (
               <Badge variant="outline" className="gap-1 border-warning/40 text-warning text-micro">
                 <ArrowUpCircle className="h-3 w-3" />
@@ -514,6 +542,7 @@ export default function PluginsPage() {
     version?: string;
     requestedCapabilities?: CapabilitySummary[];
     licensing?: LicensingDisclosure | null;
+    execution?: PluginExecutionTrust | null;
   } | null>(null);
   const [consentBusy, setConsentBusy] = useState(false);
 
@@ -584,9 +613,18 @@ export default function PluginsPage() {
   const requestToggle = async (plugin: PluginManifest) => {
     setProcessingPlugin(plugin.name);
     try {
-      await togglePlugin(plugin.name, !plugin.enabled);
+      const result = await togglePlugin(plugin.name, !plugin.enabled);
       reloadPlugins();
-      toast.success(plugin.enabled ? t('pluginsAdmin.toastPluginDisabled') : t('pluginsAdmin.toastPluginEnabled'));
+      if (!plugin.enabled && result.execution?.fullProcessTrust) {
+        // No dialog on this path (consent already accepted): still state that
+        // the code now running is fully trusted inside the panel process.
+        toast.warning(
+          t('pluginsAdmin.toastPluginEnabledFullTrust', { name: plugin.displayName }),
+          { duration: 8000 },
+        );
+      } else {
+        toast.success(plugin.enabled ? t('pluginsAdmin.toastPluginDisabled') : t('pluginsAdmin.toastPluginEnabled'));
+      }
       invalidate();
     } catch (error: any) {
       if (error?.code === 'SAFETY_CONSENT_REQUIRED') {
@@ -600,6 +638,9 @@ export default function PluginsPage() {
           requestedCapabilities: err.payload?.requestedCapabilities,
           // Declared phone-home / licensing disclosure
           licensing: err.payload?.licensing ?? plugin.licensing ?? null,
+          // Where the code will run: backend code is fully trusted, and the
+          // grants above cannot sandbox it.
+          execution: err.payload?.execution ?? plugin.execution ?? null,
         });
       } else {
         notifyError(error);
@@ -614,11 +655,19 @@ export default function PluginsPage() {
     if (!consentRequest) return;
     setConsentBusy(true);
     try {
-      await togglePlugin(consentRequest.name, true, {
+      const result = await togglePlugin(consentRequest.name, true, {
         acceptSafetyVersion: PLUGIN_DISCLAIMER_VERSION,
       });
       reloadPlugins();
-      toast.success(t('pluginsAdmin.toastPluginEnabled'));
+      const execution = result.execution ?? consentRequest.execution ?? null;
+      if (execution?.fullProcessTrust) {
+        toast.warning(
+          t('pluginsAdmin.toastPluginEnabledFullTrust', { name: consentRequest.displayName }),
+          { duration: 8000 },
+        );
+      } else {
+        toast.success(t('pluginsAdmin.toastPluginEnabled'));
+      }
       invalidate();
       setConsentRequest(null);
     } catch (error: any) {
@@ -865,6 +914,7 @@ export default function PluginsPage() {
         requestedCapabilities={consentCapabilities}
         requestedPermissions={consentPlugin?.declaredPermissions ?? []}
         licensing={consentRequest?.licensing ?? consentPlugin?.licensing ?? null}
+        execution={consentRequest?.execution ?? consentPlugin?.execution ?? null}
         permissionLabels={consentPermissionLabels}
         onAccept={confirmEnableWithConsent}
         onOpenChange={(open) => !open && setConsentRequest(null)}

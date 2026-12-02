@@ -159,6 +159,14 @@ import a plugin that declares it, because worker-thread isolation cannot yet
 proxy the full plugin context (`catalyst-backend/src/plugins/loader.ts`). Ship
 plugins without a `runtime` field, or set `"runtime": "legacy"`.
 
+A plugin with a `backend` entry is therefore **fully trusted code**: the panel
+imports it into its own Node.js process, where it inherits the database
+connection and the authentication secrets and can use any native API. The
+capability grants an administrator approves at enable time are enforced by the
+host at the plugin API boundary — they limit what the panel hands the plugin,
+not what its code does. A plugin without a `backend` entry ships only a browser
+bundle and loads no code into the panel process.
+
 ## Testing
 
 ```typescript

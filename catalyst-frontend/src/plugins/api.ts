@@ -114,13 +114,23 @@ export async function fetchPluginDetails(name: string): Promise<any> {
  * When enabling a plugin that has not accepted the current safety disclaimer,
  * pass `acceptSafetyVersion` (must match the server's DISCLAIMER_VERSION) to
  * record the acceptance in the same request.
+ *
+ * Returns where the plugin's code runs, so the caller can state the trust it
+ * just granted even on the one-click path where no consent dialog is shown.
  */
 export async function togglePlugin(
   name: string,
   enabled: boolean,
   opts?: { acceptSafetyVersion?: string },
-): Promise<void> {
-  await apiFetch(`/api/plugins/${name}/enable`, {
+): Promise<{
+  enabled: boolean;
+  execution: import('./types').PluginExecutionTrust | null;
+}> {
+  const data = await apiFetch<{
+    success: boolean;
+    enabled?: boolean;
+    execution?: import('./types').PluginExecutionTrust | null;
+  }>(`/api/plugins/${name}/enable`, {
     method: 'POST',
     body: {
       enabled,
@@ -129,6 +139,10 @@ export async function togglePlugin(
         : {}),
     },
   });
+  return {
+    enabled: data.enabled ?? enabled,
+    execution: data.execution ?? null,
+  };
 }
 
 /** Structured error thrown by apiFetch when the enable endpoint gates on consent. */
@@ -140,6 +154,11 @@ export interface SafetyConsentRequiredError extends Error {
     requestedPermissions?: string[];
     requestedCapabilities?: import('./types').CapabilitySummary[];
     licensing?: import('./types').LicensingDisclosure | null;
+    /**
+     * Where the plugin's code will run. `fullProcessTrust: true` means the
+     * capability grants listed above cannot constrain it.
+     */
+    execution?: import('./types').PluginExecutionTrust | null;
     disclaimerVersion?: string;
     author?: string;
     version?: string;
@@ -269,12 +288,27 @@ export async function deleteMarketplaceSource(id: string): Promise<void> {
 
 /**
  * Download, verify and stage a plugin package. Code lands inert until an
- * admin accepts the safety disclaimer and enables it.
+ * admin accepts the safety disclaimer and enables it. The result reports
+ * whether the package ships backend code the loader will import into the panel
+ * process.
  */
-export async function installPlugin(url: string, sha256?: string): Promise<{ name: string; version: string; upgraded: boolean }> {
+export async function installPlugin(
+  url: string,
+  sha256?: string,
+): Promise<{
+  name: string;
+  version: string;
+  upgraded: boolean;
+  execution?: import('./types').PluginExecutionTrust | null;
+}> {
   const data = await apiFetch<{
     success: boolean;
-    data: { name: string; version: string; upgraded: boolean };
+    data: {
+      name: string;
+      version: string;
+      upgraded: boolean;
+      execution?: import('./types').PluginExecutionTrust | null;
+    };
   }>(`/api/plugins/install`, {
     method: 'POST',
     body: { url, ...(sha256 ? { sha256 } : {}) },

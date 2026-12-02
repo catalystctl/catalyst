@@ -370,10 +370,13 @@ export class PluginLoader {
       // Isolation is fail-closed until the worker protocol can proxy the full
       // PluginBackendContext. In particular, do not import plugin code before
       // rejecting this declaration: importing it in the panel process would
-      // silently violate the manifest's isolation contract.
+      // silently violate the manifest's isolation contract. There is no
+      // limited-trust backend runtime — backend plugins are fully trusted code
+      // (see plugins/trust.ts), and an admin-facing disclosure must never read
+      // as if the requested boundary were in force.
       if (manifest.runtime === 'isolated') {
         throw new Error(
-          'Plugin declares runtime="isolated", but isolated plugin execution is unavailable; refusing to load it',
+          'Plugin declares runtime="isolated", but isolated plugin execution is unavailable — backend plugin code runs in the panel process with full trust; refusing to load it',
         );
       }
 
@@ -640,6 +643,11 @@ export class PluginLoader {
         stagedFor = manifest.name;
         const backendPath = path.resolve(stagedRoot, entryRel);
         const backendUrl = `${pathToFileURL(backendPath).href}?reload=${Date.now()}-${this.loadSeq}`;
+        // Full-process trust: this import evaluates plugin code inside the
+        // panel's own Node process, so it inherits DATABASE_URL, the auth
+        // secrets and every native module. The manifest's capability grants are
+        // enforced by the host at the API boundary and cannot constrain it —
+        // the install and enable flows disclose exactly that (plugins/trust.ts).
         const backendModule = await import(backendUrl);
         plugin.backend = backendModule.default || backendModule;
 

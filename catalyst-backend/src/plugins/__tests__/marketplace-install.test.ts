@@ -65,6 +65,41 @@ describe('PluginMarketplaceService.installFromUrl', () => {
     }
   });
 
+  it('reports frontend-only execution trust for a package without backend code', async () => {
+    const pluginsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'plugins-trust-ui-'));
+    created.push(pluginsDir);
+    const svc = new PluginMarketplaceService(pluginsDir, mockPrisma(), logger, async () => {});
+    const result = await svc.installFromUrl(
+      'https://example.com/demo-plugin-2.0.0.catpkg.zip',
+      'a'.repeat(64),
+    );
+
+    expect(result.execution).toMatchObject({
+      executionModel: 'frontend-only',
+      fullProcessTrust: false,
+      limitedTrustEnforceable: false,
+    });
+  });
+
+  it('reports full process trust when the installed package ships backend code', async () => {
+    const pluginsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'plugins-trust-be-'));
+    created.push(pluginsDir);
+    extractPackage.mockResolvedValueOnce({
+      manifest: { name: 'demo-plugin', version: '2.0.0', backend: { entry: 'backend/index.mjs' } },
+    } as any);
+    const svc = new PluginMarketplaceService(pluginsDir, mockPrisma(), logger, async () => {});
+    const result = await svc.installFromUrl(
+      'https://example.com/demo-plugin-2.0.0.catpkg.zip',
+      'a'.repeat(64),
+    );
+
+    expect(result.execution).toMatchObject({
+      executionModel: 'in-process',
+      fullProcessTrust: true,
+      limitedTrustEnforceable: false,
+    });
+  });
+
   it('throws CHECKSUM_REQUIRED and performs no download when sha256 is missing', async () => {
     const pluginsDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'plugins-nocksum-'));
     created.push(pluginsDir);

@@ -20,6 +20,7 @@ import {
   resolveCapabilitySummaries,
 } from '../plugins/safety';
 import { summarizeLicensing } from '../plugins/licensing';
+import { summarizeExecutionTrust } from '../plugins/trust';
 
 const EnablePluginSchema = z.object({
   enabled: z.boolean(),
@@ -210,6 +211,14 @@ function buildConsentSummary(plugin: any, row: PluginSafetyRow | null) {
      * dialog so an admin knows before enabling where the plugin will connect.
      */
     licensing: summarizeLicensing(plugin.manifest.licensing),
+    /**
+     * Where this plugin's code runs. A plugin that ships `backend.entry` is
+     * imported into the panel process and inherits the database connection and
+     * authentication secrets, so the capability grants reviewed alongside this
+     * summary cannot constrain it. Derived from the manifest by the loader's
+     * own rule, never from an admin- or plugin-supplied flag.
+     */
+    execution: summarizeExecutionTrust(plugin.manifest),
     // Consent
     consentRequired: state.consentRequired,
     consentReason: state.reason ?? null,
@@ -460,6 +469,12 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
           ...(result.licensing
             ? { licensing: { encrypted: result.licensing.encrypted, licenseServerHost: result.licensing.licenseServerHost } }
             : {}),
+          // What the admin is about to enable: backend code is imported into the
+          // panel process and cannot be constrained by its capability grants.
+          execution: {
+            executionModel: result.execution.executionModel,
+            fullProcessTrust: result.execution.fullProcessTrust,
+          },
         }, userId);
 
         try {
@@ -473,7 +488,9 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
 
         return {
           success: true,
-          message: `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'}. Accept the safety disclaimer to enable it.`,
+          message: result.execution.fullProcessTrust
+            ? `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'}. It ships backend code that runs inside the panel process with full trust; accept the safety disclaimer to enable it.`
+            : `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'} (frontend only — no server-side code). Accept the safety disclaimer to enable it.`,
           data: result,
         };
       } catch (error: any) {
@@ -824,6 +841,11 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
               requestedCapabilities: summary.permissionSummaries,
               /** Declared phone-home / licensing disclosure. */
               licensing: summary.licensing,
+              /**
+               * Where the code runs. `fullProcessTrust: true` means the
+               * capabilities above cannot sandbox it (see plugins/trust.ts).
+               */
+              execution: summary.execution,
               disclaimerVersion: DISCLAIMER_VERSION,
               author: plugin.manifest.author,
               version: plugin.manifest.version,
@@ -854,6 +876,12 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
           await pluginLoader.disablePlugin(name);
         }
 
+        // Report where the plugin's code runs so the enable flow can state the
+        // trust it just granted — including the one-click re-enable path where
+        // no consent dialog is shown.
+        const enabledEntry = pluginLoader.getRegistry().get(name);
+        const execution = enabledEntry ? summarizeExecutionTrust(enabledEntry.manifest) : null;
+
         try {
           const wsGateway = getWsGateway();
           wsGateway?.pushToAdminSubscribers('plugin_updated', { name, action: body.enabled ? 'enabled' : 'disabled' });
@@ -862,6 +890,8 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
         return {
           success: true,
           message: `Plugin ${body.enabled ? 'enabled' : 'disabled'} successfully`,
+          enabled: body.enabled,
+          execution,
         };
       } catch (error: any) {
         return reply.status(400).send({

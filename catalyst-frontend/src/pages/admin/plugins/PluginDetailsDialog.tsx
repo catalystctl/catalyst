@@ -13,7 +13,9 @@ import {
   Loader2,
   MessageSquare,
   Puzzle,
+  Server,
   Settings2,
+  ShieldAlert,
   Users,
 } from 'lucide-react';
 
@@ -245,6 +247,41 @@ export function PluginDetailsDialog({
                       api: details?.hasBackend ? t('pluginsAdmin.apiYes') : t('pluginsAdmin.apiNo'),
                     })}
                   />
+                  {details?.execution && (
+                    <MetaRow
+                      label={t('pluginsAdmin.executionLabel')}
+                      value={
+                        <span
+                          className="flex flex-col items-end gap-0.5"
+                          data-testid="plugin-details-execution"
+                          data-execution-model={details.execution.executionModel}
+                        >
+                          <Badge
+                            variant="outline"
+                            className={
+                              details.execution.fullProcessTrust
+                                ? 'gap-1 border-danger/40 text-danger text-micro'
+                                : 'gap-1 text-micro'
+                            }
+                          >
+                            {details.execution.fullProcessTrust ? (
+                              <Server className="h-3 w-3" />
+                            ) : (
+                              <Globe className="h-3 w-3" />
+                            )}
+                            {details.execution.fullProcessTrust
+                              ? t('pluginsAdmin.executionBackendBadge')
+                              : t('pluginsAdmin.executionFrontendBadge')}
+                          </Badge>
+                          <span className="text-micro leading-snug text-muted-foreground">
+                            {details.execution.fullProcessTrust
+                              ? t('pluginsAdmin.executionBackendShort')
+                              : t('pluginsAdmin.executionFrontendShort')}
+                          </span>
+                        </span>
+                      }
+                    />
+                  )}
                   <MetaRow
                     label={t('pluginsAdmin.installedLabel')}
                     value={details?.loadedAt ? formatDateTime(details.loadedAt) : '—'}
@@ -276,6 +313,14 @@ export function PluginDetailsDialog({
 
               {/* ── Permissions ── */}
               <TabsContent value="permissions" className="space-y-4 pt-4">
+                {details?.execution?.fullProcessTrust && (
+                  <Alert variant="destructive">
+                    <ShieldAlert className="h-4 w-4" />
+                    <AlertDescription data-testid="plugin-permissions-not-sandbox">
+                      {t('pluginsAdmin.permissionsNotSandbox')}
+                    </AlertDescription>
+                  </Alert>
+                )}
                 <Alert>
                   <Settings2 className="h-4 w-4" />
                   <AlertDescription>

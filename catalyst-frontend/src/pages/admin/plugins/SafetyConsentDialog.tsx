@@ -14,7 +14,7 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { BracketLabel, StatusLed } from '@/components/deck/primitives';
-import type { CapabilitySummary, LicensingDisclosure } from '../../../plugins/types';
+import type { CapabilitySummary, LicensingDisclosure, PluginExecutionTrust } from '../../../plugins/types';
 
 /** Must match DISCLAIMER_VERSION on the backend (source of truth: server). */
 export const PLUGIN_DISCLAIMER_VERSION = '1';
@@ -37,6 +37,13 @@ interface SafetyConsentDialogProps {
    * sees where the plugin connects before enabling it.
    */
   licensing?: LicensingDisclosure | null;
+  /**
+   * Where the plugin's code runs, resolved server-side from the manifest.
+   * Backend code is imported into the panel process and inherits the database
+   * connection and authentication secrets, so the grants below cannot sandbox
+   * it; a frontend-only plugin loads nothing into the panel process.
+   */
+  execution?: PluginExecutionTrust | null;
   permissionLabels: Record<string, string>;
   open: boolean;
   busy?: boolean;
@@ -56,6 +63,7 @@ export function SafetyConsentDialog({
   requestedCapabilities,
   requestedPermissions,
   licensing,
+  execution,
   permissionLabels,
   open,
   busy,
@@ -85,9 +93,63 @@ export function SafetyConsentDialog({
         </DialogHeader>
         <DialogBody>
           <div className="space-y-4">
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              {t('pluginsAdmin.consentBody')}
-            </p>
+            {execution ? (
+              <div
+                className="deck-panel"
+                data-testid="plugin-consent-execution"
+                data-execution-model={execution.executionModel}
+              >
+                <div className="border-b border-border/50 bg-surface-1/40 px-3 py-1.5">
+                  <BracketLabel tone="hazard">
+                    {execution.fullProcessTrust
+                      ? t('pluginsAdmin.consentExecutionBackendTitle')
+                      : t('pluginsAdmin.consentExecutionFrontendTitle')}
+                  </BracketLabel>
+                </div>
+                <div className="space-y-2 p-3">
+                  <p className="text-sm leading-relaxed text-foreground">
+                    {execution.fullProcessTrust
+                      ? t('pluginsAdmin.consentExecutionBackendBody')
+                      : t('pluginsAdmin.consentExecutionFrontendBody')}
+                  </p>
+                  {execution.fullProcessTrust && (
+                    <>
+                      <ul className="divide-y divide-border/40">
+                        {[
+                          t('pluginsAdmin.consentExecutionBackendDatabase'),
+                          t('pluginsAdmin.consentExecutionBackendNative'),
+                        ].map((line) => (
+                          <li
+                            key={line}
+                            className="flex items-start gap-2 py-1.5 first:pt-0 last:pb-0"
+                          >
+                            <StatusLed tone="hazard" className="mt-1" />
+                            <span className="min-w-0 text-mini leading-snug text-muted-foreground">
+                              {line}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p
+                        className="text-sm font-medium leading-relaxed text-danger"
+                        data-testid="plugin-consent-grants-not-sandbox"
+                      >
+                        {t('pluginsAdmin.consentExecutionGrantsNotSandbox')}
+                      </p>
+                    </>
+                  )}
+                  {execution.isolationRequested && (
+                    <p className="text-mini leading-relaxed text-warning">
+                      {t('pluginsAdmin.consentExecutionIsolationRequested')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {t('pluginsAdmin.consentBody')}
+              </p>
+            )}
 
             <div className="deck-panel">
               <div className="border-b border-border/50 bg-surface-1/40 px-3 py-1.5">
@@ -183,7 +245,11 @@ export function SafetyConsentDialog({
                 data-testid="plugin-safety-checkbox"
               />
               <span className="text-sm leading-snug text-foreground">
-                {t('pluginsAdmin.consentAcknowledge')}
+                {execution
+                  ? execution.fullProcessTrust
+                    ? t('pluginsAdmin.consentAcknowledgeBackend')
+                    : t('pluginsAdmin.consentAcknowledgeFrontend')
+                  : t('pluginsAdmin.consentAcknowledge')}
               </span>
             </label>
 

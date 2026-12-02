@@ -201,12 +201,19 @@ export default function MarketplacePage() {
       installPlugin(entry.downloadUrl, entry.sha256),
     onMutate: ({ entry }) => setInstallingName(entry.name),
     onSuccess: (result) => {
-      toast.success(
-        result.upgraded
-          ? t('pluginsAdmin.toastPluginUpgraded', { name: result.name, version: result.version })
-          : t('pluginsAdmin.toastPluginInstalled', { name: result.name, version: result.version }),
-        { duration: 6000 },
-      );
+      const installed = result.upgraded
+        ? t('pluginsAdmin.toastPluginUpgraded', { name: result.name, version: result.version })
+        : t('pluginsAdmin.toastPluginInstalled', { name: result.name, version: result.version });
+      if (result.execution?.fullProcessTrust) {
+        // The package ships backend JavaScript the loader will import into the
+        // panel process — say so at install time, not only at enable time.
+        toast.warning(installed, {
+          description: t('pluginsAdmin.toastPluginInstalledFullTrust'),
+          duration: 10000,
+        });
+      } else {
+        toast.success(installed, { duration: 6000 });
+      }
       queryClient.invalidateQueries({ queryKey: qk.adminPlugins() });
       void refreshMarketplace({ silent: true });
     },
@@ -296,11 +303,13 @@ export default function MarketplacePage() {
     if (pending.length === 0) return;
     setBulkProgress({ done: 0, total: pending.length });
     let updated = 0;
+    let backendUpdates = 0;
     for (const [index, entry] of pending.entries()) {
       setBulkProgress({ done: index, total: pending.length });
       try {
-        await installPlugin(entry.downloadUrl, entry.sha256);
+        const result = await installPlugin(entry.downloadUrl, entry.sha256);
         updated += 1;
+        if (result.execution?.fullProcessTrust) backendUpdates += 1;
       } catch (error: any) {
         notifyError(error);
       }
@@ -308,7 +317,14 @@ export default function MarketplacePage() {
     setBulkProgress(null);
     queryClient.invalidateQueries({ queryKey: qk.adminPlugins() });
     void refreshMarketplace({ silent: true });
-    toast.success(t('pluginsAdmin.toastUpdateAllDone', { count: updated }), { duration: 6000 });
+    if (backendUpdates > 0) {
+      toast.warning(t('pluginsAdmin.toastUpdateAllDone', { count: updated }), {
+        description: t('pluginsAdmin.toastUpdateAllFullTrust', { count: backendUpdates }),
+        duration: 10000,
+      });
+    } else {
+      toast.success(t('pluginsAdmin.toastUpdateAllDone', { count: updated }), { duration: 6000 });
+    }
   };
 
   const anyFilterActive =

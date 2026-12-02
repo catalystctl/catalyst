@@ -53,6 +53,13 @@ export interface PluginManifest {
    */
   licensing?: LicensingDisclosure | null;
 
+  /**
+   * Where this plugin's code runs, resolved server-side from the manifest.
+   * Backend plugins are imported into the panel process (full process trust),
+   * so the capability grants an admin approves cannot sandbox them.
+   */
+  execution?: PluginExecutionTrust | null;
+
   /** Aggregate capability counts from the list endpoint */
   capabilityCounts?: {
     routes: number;
@@ -97,6 +104,24 @@ export interface LicensingDisclosure {
   failMode: 'closed' | 'open';
   cacheTtlHours: number;
   buyUrl: string | null;
+}
+
+/**
+ * Where a plugin's code runs, and what that means for its capability grants.
+ * Mirrors the backend's `summarizeExecutionTrust()`: `in-process` means the
+ * loader imports the plugin's backend JavaScript into the panel process, where
+ * it inherits the database connection and authentication secrets — the grants
+ * reviewed in the same dialog limit what the plugin API hands it, not what its
+ * code can do. `frontend-only` means no server-side code is loaded at all.
+ */
+export interface PluginExecutionTrust {
+  executionModel: 'in-process' | 'frontend-only';
+  fullProcessTrust: boolean;
+  /** Always false today: a limited-trust backend runtime does not exist. */
+  limitedTrustEnforceable: boolean;
+  declaredRuntime: 'legacy' | 'isolated' | null;
+  /** A manifest asking for isolation; the loader refuses it rather than downgrading. */
+  isolationRequested: boolean;
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   PackagingError,
 } from './packaging';
 import { compareVersions, isValidPluginName } from '../validator';
+import { summarizeExecutionTrust, type PluginExecutionTrust } from '../trust';
 
 export { PackagingError };
 
@@ -40,6 +41,13 @@ export interface InstalledPluginResult {
    * phone-home destination. Never contains key material.
    */
   licensing?: { encrypted: boolean; licenseServerHost: string | null };
+  /**
+   * Where the code that just landed will run once enabled. `fullProcessTrust`
+   * means the package ships backend JavaScript that the loader will import
+   * into the panel process (see ../trust.ts) — the install flow states this
+   * before an admin tries to enable it.
+   */
+  execution: PluginExecutionTrust;
 }
 
 export interface MarketplaceEntry {
@@ -504,6 +512,13 @@ export class PluginMarketplaceService {
       const name = String(manifest.name);
       const version = String(manifest.version);
 
+      // Resolve trust from the manifest that was just extracted, so the install
+      // response reports whether this package ships code the loader will import
+      // into the panel process.
+      const execution = summarizeExecutionTrust(
+        manifest as { backend?: { entry?: string } | null; runtime?: 'legacy' | 'isolated' | null },
+      );
+
       const lic = (manifest as { licensing?: { licenseServer?: string; encrypted?: boolean } }).licensing;
       const licensing = lic?.licenseServer
         ? {
@@ -540,7 +555,7 @@ export class PluginMarketplaceService {
       }
 
       this.logger.info({ plugin: name, version, upgraded: !!existingRow }, 'Plugin installed from marketplace package');
-      return { name, version, upgraded: !!existingRow, sha256, licensing };
+      return { name, version, upgraded: !!existingRow, sha256, licensing, execution };
     } finally {
       await fsp.rm(tmpPath, { force: true }).catch(() => {});
       await fsp.rm(stagedDir, { recursive: true, force: true }).catch(() => {});
