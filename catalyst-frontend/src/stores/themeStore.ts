@@ -97,6 +97,8 @@ export const defaultThemeColors: ThemeColors = {
 
 export const THEME_CACHE_KEY = 'catalyst-theme-cache-v1';
 export const CUSTOM_CSS_ELEMENT_ID = 'catalyst-custom-css';
+/** The icon index.html ships with; restored when the custom favicon is cleared. */
+export const DEFAULT_FAVICON_HREF = '/favicon.ico';
 const MAX_CUSTOM_CSS_CHARS = 100_000;
 
 interface CachedTheme {
@@ -709,15 +711,17 @@ export const useThemeStore = create<ThemeState>()(
         });
 
         document.title = settings.panelName;
-        if (settings.faviconUrl) {
-          let favicon = document.querySelector("link[rel~='icon']") as HTMLLinkElement;
-          if (!favicon) {
-            favicon = document.createElement('link');
-            favicon.rel = 'icon';
-            document.head.appendChild(favicon);
-          }
-          favicon.href = settings.faviconUrl;
+        // The theme form saves a cleared favicon as null. Fall back to the
+        // shipped icon instead of leaving the current document's link pointing
+        // at the removed favicon (it survived until a reload otherwise).
+        const faviconHref = settings.faviconUrl || DEFAULT_FAVICON_HREF;
+        let favicon = document.querySelector("link[rel~='icon']") as HTMLLinkElement | null;
+        if (!favicon) {
+          favicon = document.createElement('link');
+          favicon.rel = 'icon';
+          document.head.appendChild(favicon);
         }
+        favicon.href = faviconHref;
       },
 
       /**
