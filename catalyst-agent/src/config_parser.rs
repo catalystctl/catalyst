@@ -373,58 +373,110 @@ async fn atomic_write(jail: &Path, path: &Path, content: &str) -> AgentResult<()
     Ok(())
 }
 
-/// properties parser — preserves leading comment block, sets/creates keys.
+/// One physical line of a Java properties file. Untouched lines are written
+/// back verbatim; only lines whose key is actually replaced are re-encoded.
+/// This is what prevents a port-only edit from double-escaping `level-type`,
+/// `motd` and every other value on each pass (issue #390).
+#[derive(Debug)]
+struct PropertiesLine {
+    raw: String,
+    key: Option<String>,
+    /// Raw value exactly as read (trimmed), kept for `if_value` compatibility
+    /// with eggs that compare against the escaped spelling.
+    raw_value: String,
+    /// Java-visible value after decoding `\uXXXX`/backslash escapes.
+    value: String,
+    dirty: bool,
+}
+
+fn parse_properties_line(line: &str) -> PropertiesLine {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+        return PropertiesLine {
+            raw: line.to_string(),
+            key: None,
+            raw_value: String::new(),
+            value: String::new(),
+            dirty: false,
+        };
+    }
+    match split_properties_kv(line) {
+        Some((key, raw_value)) => {
+            let value = unescape_properties_value(&raw_value);
+            PropertiesLine {
+                raw: line.to_string(),
+                key: Some(key),
+                raw_value,
+                value,
+                dirty: false,
+            }
+        }
+        None => PropertiesLine {
+            raw: line.to_string(),
+            key: None,
+            raw_value: String::new(),
+            value: String::new(),
+            dirty: false,
+        },
+    }
+}
+
+/// properties parser — preserves untouched lines verbatim, sets/creates keys.
 async fn apply_properties(jail: &Path, path: &Path, reps: &[ConfigReplacement]) -> AgentResult<()> {
     let raw = read_or_empty(path).await?;
-    let mut header = String::new();
-    let mut body_started = false;
-    let mut map: HashMap<String, String> = HashMap::new();
-    let mut order: Vec<String> = Vec::new();
-
-    for line in raw.lines() {
-        let trimmed = line.trim_start();
-        if !body_started
-            && (trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!'))
-        {
-            header.push_str(line);
-            header.push('\n');
-            continue;
-        }
-        body_started = true;
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-            continue;
-        }
-        if let Some((k, v)) = split_properties_kv(line) {
-            if !map.contains_key(&k) {
-                order.push(k.clone());
-            }
-            map.insert(k, v);
+    let mut lines: Vec<PropertiesLine> = raw.lines().map(parse_properties_line).collect();
+    // Java Properties: the last occurrence of a key wins. Track that line so
+    // replacements update the value Java would actually read.
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for (idx, line) in lines.iter().enumerate() {
+        if let Some(key) = &line.key {
+            index.insert(key.clone(), idx);
         }
     }
 
     for rep in reps {
+        let existing = index.get(&rep.match_key).copied();
         if let Some(if_val) = &rep.if_value {
-            match map.get(&rep.match_key) {
-                Some(cur) if cur == if_val => {}
-                _ => continue,
+            let matches = existing
+                .map(|idx| {
+                    let line = &lines[idx];
+                    line.value == *if_val || line.raw_value == *if_val
+                })
+                .unwrap_or(false);
+            if !matches {
+                continue;
             }
         }
-        if !map.contains_key(&rep.match_key) {
-            order.push(rep.match_key.clone());
+        match existing {
+            Some(idx) => {
+                lines[idx].value = rep.replace_with.clone();
+                lines[idx].dirty = true;
+            }
+            None => {
+                let idx = lines.len();
+                lines.push(PropertiesLine {
+                    raw: String::new(),
+                    key: Some(rep.match_key.clone()),
+                    raw_value: String::new(),
+                    value: rep.replace_with.clone(),
+                    dirty: true,
+                });
+                index.insert(rep.match_key.clone(), idx);
+            }
         }
-        map.insert(rep.match_key.clone(), rep.replace_with.clone());
     }
 
-    let mut out = header;
-    for key in order {
-        if let Some(val) = map.get(&key) {
-            // Escape non-ASCII like Wings (QuoteToASCII without surrounding quotes)
-            let escaped = escape_properties_value(val);
-            out.push_str(&key);
+    let mut out = String::new();
+    for line in &lines {
+        if line.dirty {
+            let key = line.key.as_deref().unwrap_or("");
+            out.push_str(key);
             out.push('=');
-            out.push_str(&escaped);
-            out.push('\n');
+            out.push_str(&escape_properties_value(&line.value));
+        } else {
+            out.push_str(&line.raw);
         }
+        out.push('\n');
     }
     atomic_write(jail, path, &out).await
 }
@@ -446,22 +498,74 @@ fn split_properties_kv(line: &str) -> Option<(String, String)> {
     Some((key, value))
 }
 
+/// Decode Java `Properties.load` escapes. UTF-16 code units are accumulated so
+/// surrogate pairs (`\ud83d\ude00`) round-trip to the same code point.
+fn unescape_properties_value(raw: &str) -> String {
+    let mut units: Vec<u16> = Vec::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            let mut buf = [0u16; 2];
+            units.extend_from_slice(ch.encode_utf16(&mut buf));
+            continue;
+        }
+        let Some(next) = chars.next() else {
+            // Java drops a trailing lone backslash.
+            break;
+        };
+        match next {
+            't' => units.push(b'\t' as u16),
+            'n' => units.push(b'\n' as u16),
+            'r' => units.push(b'\r' as u16),
+            'f' => units.push(0x000C),
+            'u' => {
+                let mut hex = String::with_capacity(4);
+                for _ in 0..4 {
+                    match chars.next() {
+                        Some(h) => hex.push(h),
+                        None => break,
+                    }
+                }
+                if hex.len() == 4 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    units.push(u16::from_str_radix(&hex, 16).unwrap_or(0));
+                } else {
+                    // Malformed escape: preserve it literally rather than
+                    // silently dropping data.
+                    units.push(b'\\' as u16);
+                    units.push(b'u' as u16);
+                    let mut buf = [0u16; 2];
+                    for h in hex.chars() {
+                        units.extend_from_slice(h.encode_utf16(&mut buf));
+                    }
+                }
+            }
+            // Java treats `\x` as `x` for any other escaped character.
+            other => {
+                let mut buf = [0u16; 2];
+                units.extend_from_slice(other.encode_utf16(&mut buf));
+            }
+        }
+    }
+    String::from_utf16_lossy(&units)
+}
+
+/// Encode a Java-visible value the way `Properties.store` does (without the
+/// surrounding key/separator): backslash, control and non-ASCII escapes, plus
+/// a leading space. Iterating UTF-16 units makes non-BMP characters emit the
+/// surrogate-pair `\uXXXX\uXXXX` form Java expects.
 fn escape_properties_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        let cp = ch as u32;
-        if ch == '\\' {
-            out.push_str("\\\\");
-        } else if ch == '\n' {
-            out.push_str("\\n");
-        } else if ch == '\r' {
-            out.push_str("\\r");
-        } else if ch == '\t' {
-            out.push_str("\\t");
-        } else if cp > 0x7F {
-            out.push_str(&format!("\\u{:04x}", cp));
-        } else {
-            out.push(ch);
+    let units: Vec<u16> = value.encode_utf16().collect();
+    for (idx, unit) in units.iter().enumerate() {
+        match *unit {
+            0x005C => out.push_str("\\\\"),
+            0x000A => out.push_str("\\n"),
+            0x000D => out.push_str("\\r"),
+            0x0009 => out.push_str("\\t"),
+            0x000C => out.push_str("\\f"),
+            0x0020 if idx == 0 => out.push_str("\\ "),
+            0x20..=0x7E => out.push(char::from_u32(*unit as u32).unwrap()),
+            _ => out.push_str(&format!("\\u{:04x}", unit)),
         }
     }
     out
@@ -931,29 +1035,6 @@ pub fn specs_from_template(template: &Map<String, Value>) -> Vec<ConfigFileSpec>
     specs
 }
 
-/// Paper/Purpur/Folia call `File.getUsableSpace()` at boot and **exit** when
-/// it reports under 1 GB (`Low disk space! Might not be able to save the world.`).
-/// On Catalyst loop/bind mounts that syscall often returns 0 even when `df`
-/// shows tens of GB free, so the check is a false positive. Disable it.
-pub fn paper_disk_space_specs() -> Vec<ConfigFileSpec> {
-    vec![ConfigFileSpec {
-        file_name: "config/paper-global.yml".to_string(),
-        parser: "yaml".to_string(),
-        replacements: vec![
-            ConfigReplacement {
-                match_key: "disk-space.check-early".to_string(),
-                if_value: None,
-                replace_with: "false".to_string(),
-            },
-            ConfigReplacement {
-                match_key: "disk-space.exit".to_string(),
-                if_value: None,
-                replace_with: "false".to_string(),
-            },
-        ],
-    }]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1045,6 +1126,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn properties_rewrite_preserves_untouched_escapes_and_unicode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        std::fs::write(
+            &path,
+            "#Minecraft server properties\nlevel-type=minecraft\\:normal\nmotd=\\u00a7aHello\\u0020World\nserver-port=25565\n",
+        )
+        .unwrap();
+        let reps = vec![ConfigReplacement {
+            match_key: "server-port".into(),
+            if_value: None,
+            replace_with: "25566".into(),
+        }];
+        // Apply twice: a port-only edit must be idempotent for every other
+        // value (issue #390 reproduction).
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert!(out.contains("level-type=minecraft\\:normal\n"), "{out}");
+        assert!(out.contains("motd=\\u00a7aHello\\u0020World\n"), "{out}");
+        assert!(out.contains("server-port=25566\n"), "{out}");
+        // The values Java reads are unchanged.
+        assert_eq!(
+            unescape_properties_value(r"minecraft\:normal"),
+            "minecraft:normal"
+        );
+        assert_eq!(
+            unescape_properties_value(r"\u00a7aHello\u0020World"),
+            "§aHello World"
+        );
+    }
+
+    #[tokio::test]
+    async fn properties_if_value_matches_decoded_value_before_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        std::fs::write(&path, "level-type=minecraft\\:normal\n").unwrap();
+        let reps = vec![ConfigReplacement {
+            match_key: "level-type".into(),
+            if_value: Some("minecraft:normal".into()),
+            replace_with: "minecraft:flat".into(),
+        }];
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(out, "level-type=minecraft:flat\n");
+    }
+
+    #[tokio::test]
+    async fn properties_rewrite_encodes_replacement_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        std::fs::write(&path, "motd=old\n").unwrap();
+        let reps = vec![ConfigReplacement {
+            match_key: "motd".into(),
+            if_value: None,
+            replace_with: "Café § \\ path".into(),
+        }];
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(out, "motd=Caf\\u00e9 \\u00a7 \\\\ path\n");
+        // Re-applying the same replacement must not accumulate backslashes.
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        let out2 = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(out2, out);
+    }
+
+    #[test]
+    fn properties_escape_round_trips_backslashes_and_unicode() {
+        for value in [
+            "plain",
+            "minecraft:normal",
+            "§aHello",
+            "😀",
+            "C:\\tmp\\new",
+            "line\nbreak",
+            " leading",
+            "tab\there",
+            "trailing\\",
+        ] {
+            let encoded = escape_properties_value(value);
+            assert_eq!(
+                unescape_properties_value(&encoded),
+                value,
+                "encoded={encoded:?}"
+            );
+        }
+        assert!(escape_properties_value(" leading").starts_with("\\ "));
+        // Non-BMP characters must use UTF-16 surrogate pairs, not a single
+        // over-wide \u escape that Java cannot read.
+        assert_eq!(escape_properties_value("😀"), "\\ud83d\\ude00");
+    }
+
+    #[tokio::test]
     async fn applies_json_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("http.json");
@@ -1118,9 +1292,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paper_disk_space_specs_write_nested_yaml() {
+    async fn template_declared_paper_config_writes_nested_yaml() {
+        // Paper's disk-space workaround is no longer inferred from Java or the
+        // image name. A Paper template opts in by declaring the config edit
+        // (issue #391); the agent just applies the generic YAML spec.
+        let mut template = serde_json::Map::new();
+        template.insert(
+            "features".to_string(),
+            serde_json::json!({
+                "pterodactylConfigFiles": {
+                    "config/paper-global.yml": {
+                        "parser": "yaml",
+                        "find": {
+                            "disk-space.check-early": false,
+                            "disk-space.exit": false
+                        }
+                    }
+                }
+            }),
+        );
         let dir = tempfile::tempdir().unwrap();
-        let specs = paper_disk_space_specs();
+        let specs = specs_from_template(&template);
+        assert_eq!(specs.len(), 1);
         apply_configuration_files(dir.path(), &specs, &ctx())
             .await
             .unwrap();

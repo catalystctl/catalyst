@@ -1,3 +1,5 @@
+import type { TemplateRuntimePolicy } from './template';
+
 export type ServerStatus =
   | 'running'
   | 'stopped'
@@ -95,6 +97,8 @@ export interface Server {
           plugins?: string;
         };
       };
+      /** Template-declared runtime policy (issue #394). */
+      runtime?: TemplateRuntimePolicy;
     };
   };
   cpuPercent?: number;

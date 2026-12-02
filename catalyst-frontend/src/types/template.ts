@@ -35,6 +35,31 @@ type ModManagerProvider =
       };
     };
 
+/** Template-declared runtime policy (issue #394). */
+export interface TemplateRuntimePolicy {
+  /** Directories created under the server data dir before launch. */
+  directories?: string[];
+  /** JVM heap/cgroup policy. `enabled: false` opts out of the Java fix. */
+  javaMemory?: {
+    enabled?: boolean;
+    xmsMb?: number;
+    xmsPercent?: number;
+  };
+  /** Minecraft EULA prompt handling. */
+  eula?: {
+    enabled?: boolean;
+  };
+  /** SteamCMD self-update retry behavior during installation. */
+  steamcmd?: {
+    retryOnSelfUpdate?: boolean;
+    maxAttempts?: number;
+  };
+  /** Whether missing STEAM_COMPAT_* variables get legacy /data defaults. */
+  steamCompat?: {
+    implicitDefaults?: boolean;
+  };
+}
+
 export interface TemplateFeatures {
   restartOnExit?: boolean;
   maxInstances?: number;
@@ -67,6 +92,8 @@ export interface TemplateFeatures {
   iconUrl?: string;
   tags?: string[];
   exportFiles?: string[];
+  /** Template-declared runtime policy (issue #394). */
+  runtime?: TemplateRuntimePolicy;
   [key: string]: any;
 }
 

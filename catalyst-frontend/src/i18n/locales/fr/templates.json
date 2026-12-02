@@ -74,6 +74,8 @@
     "loading": "Chargement des détails du modèle…",
     "ports": "Ports",
     "runtime": "Environnement d’exécution",
+    "runtimePolicy": "Politique d'exécution effective",
+    "runtimePolicyHint": "Comportements facultatifs appliqués par l'agent avant l'installation et le démarrage. Déclarés dans le modèle ; les champs non définis utilisent les valeurs héritées affichées ici.",
     "signal": "Signal",
     "startup": "Démarrage",
     "stopCommand": "Commande d’arrêt",

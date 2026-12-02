@@ -70,6 +70,8 @@
     "loading": "正在加载模板详情…",
     "ports": "端口",
     "runtime": "运行时",
+    "runtimePolicy": "生效的运行时策略",
+    "runtimePolicyHint": "代理在安装和启动前应用的可选行为。在模板中声明；未设置的字段使用此处显示的旧版默认值。",
     "signal": "信号",
     "startup": "启动",
     "stopCommand": "停止命令",

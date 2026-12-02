@@ -11,14 +11,38 @@ export const SERVER_CGROUP_MEMORY_SELECT = {
 	allocatedMemoryMb: true,
 	startupCommand: true,
 	environment: true,
-	template: { select: { startup: true, image: true } },
+	template: { select: { startup: true, image: true, features: true } },
 } as const;
+
+export type JavaMemoryTemplate = {
+	startup?: string | null;
+	image?: string | null;
+	/** Raw template features JSON (Prisma JsonValue). */
+	features?: unknown;
+};
+
+/** Read `features.runtime.javaMemory.enabled` from untrusted template JSON. */
+function javaMemoryEnabledFromFeatures(features: unknown): boolean | undefined {
+	if (!features || typeof features !== "object" || Array.isArray(features)) {
+		return undefined;
+	}
+	const runtime = (features as Record<string, unknown>).runtime;
+	if (!runtime || typeof runtime !== "object" || Array.isArray(runtime)) {
+		return undefined;
+	}
+	const javaMemory = (runtime as Record<string, unknown>).javaMemory;
+	if (!javaMemory || typeof javaMemory !== "object" || Array.isArray(javaMemory)) {
+		return undefined;
+	}
+	const enabled = (javaMemory as Record<string, unknown>).enabled;
+	return typeof enabled === "boolean" ? enabled : undefined;
+}
 
 export type JavaMemoryServer = {
 	allocatedMemoryMb: number;
 	startupCommand?: string | null;
 	environment?: unknown;
-	template?: { startup?: string | null; image?: string | null } | null;
+	template?: JavaMemoryTemplate | null;
 };
 
 export function javaCgroupOverheadMb(heapMb: number): number {
@@ -61,6 +85,11 @@ export function serverCgroupMemoryMb(server: JavaMemoryServer): number {
 	if (envFlag(server.environment, "CATALYST_JAVA_MEMORY_FIX") === "0") {
 		return allocated;
 	}
+	// Template-declared opt-out (issue #394). Keep this in lockstep with the
+	// agent's runtime policy so placement does not overcommit the node.
+	if (javaMemoryEnabledFromFeatures(server.template?.features) === false) {
+		return allocated;
+	}
 	const startup = server.startupCommand || server.template?.startup || "";
 	const image = envFlag(server.environment, "TEMPLATE_IMAGE") || server.template?.image || "";
 	if (!looksLikeJava(startup, image)) {
@@ -80,12 +109,18 @@ export function requestedCgroupMemoryMb(
 		startup?: string | null;
 		image?: string | null;
 		environment?: unknown;
+		/** Template features, so a javaMemory opt-out is reflected in placement. */
+		templateFeatures?: unknown;
 	},
 ): number {
 	return serverCgroupMemoryMb({
 		allocatedMemoryMb: allocatedMb,
 		startupCommand: opts.startup,
 		environment: opts.environment,
-		template: { startup: opts.startup, image: opts.image },
+		template: {
+			startup: opts.startup,
+			image: opts.image,
+			features: opts.templateFeatures,
+		},
 	});
 }

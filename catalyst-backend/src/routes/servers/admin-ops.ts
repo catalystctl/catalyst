@@ -508,6 +508,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         startup: server.startupCommand || server.template?.startup,
         image: server.template?.image,
         environment: server.environment,
+        templateFeatures: server.template?.features as any,
       });
 
       const effectiveMaxMemory = targetNode.memoryOverallocatePercent === -1 ? Infinity : Math.floor(targetNode.maxMemoryMb * (1 + targetNode.memoryOverallocatePercent / 100));

@@ -189,6 +189,35 @@ type ModManagerProvider =
       };
     };
 
+/**
+ * Optional game/runtime behavior declared by a template (issue #394).
+ * The agent keeps enforcing resource limits, ownership and isolation; these
+ * fields only control conveniences that used to be hard-coded.
+ */
+export interface TemplateRuntimePolicy {
+  /** Directories created under the server data dir before launch. */
+  directories?: string[];
+  /** JVM heap/cgroup policy. `enabled: false` opts out of the Java fix. */
+  javaMemory?: {
+    enabled?: boolean;
+    xmsMb?: number;
+    xmsPercent?: number;
+  };
+  /** Minecraft EULA prompt handling. */
+  eula?: {
+    enabled?: boolean;
+  };
+  /** SteamCMD self-update retry behavior during installation. */
+  steamcmd?: {
+    retryOnSelfUpdate?: boolean;
+    maxAttempts?: number;
+  };
+  /** Whether missing STEAM_COMPAT_* variables get legacy /data defaults. */
+  steamCompat?: {
+    implicitDefaults?: boolean;
+  };
+}
+
 export interface ServerTemplate {
   id: string;
   name: string;
@@ -226,6 +255,8 @@ export interface ServerTemplate {
         plugins?: string;
       };
     };
+    /** Template-declared runtime policy (issue #394). */
+    runtime?: TemplateRuntimePolicy;
   };
 }
 

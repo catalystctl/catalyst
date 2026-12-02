@@ -72,6 +72,8 @@
     "loading": "Loading template details…",
     "ports": "Ports",
     "runtime": "Runtime",
+    "runtimePolicy": "Effective runtime policy",
+    "runtimePolicyHint": "Optional behavior the agent applies before install and launch. Declared in the template; unset fields use the legacy defaults shown here.",
     "signal": "Signal",
     "startup": "Startup",
     "stopCommand": "Stop command",

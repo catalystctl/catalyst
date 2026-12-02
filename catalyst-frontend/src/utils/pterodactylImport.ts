@@ -65,6 +65,11 @@ interface PtdlEgg {
   // Pelican-specific fields that may be at root level
   update_url?: string;
   export_files?: string[]; // Files to export from container
+  /** Catalyst extension: template-declared runtime policy (issue #394). */
+  catalyst?: {
+    runtime?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
 }
 
 /** Signal type mapping for stop commands */
@@ -568,6 +573,16 @@ export function convertPterodactylEgg(egg: PtdlEgg): Record<string, unknown> {
       features.configFile = configKeys[0];
       features.configFiles = configKeys;  // ALL config file keys for multi-file eggs
     }
+  }
+
+  // Catalyst extension: template-declared runtime policy (issue #394).
+  const catalystRuntime = egg.catalyst?.runtime;
+  if (
+    catalystRuntime &&
+    typeof catalystRuntime === 'object' &&
+    !Array.isArray(catalystRuntime)
+  ) {
+    features.runtime = catalystRuntime;
   }
 
   // Preserve file denylist for security enforcement

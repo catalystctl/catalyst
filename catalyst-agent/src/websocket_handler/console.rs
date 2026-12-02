@@ -499,41 +499,55 @@ impl WebSocketHandler {
 
         // Check for EULA requirement before considering auto-restart or crash.
         // If eula.txt exists but is not accepted, pause and prompt the user.
-        let server_uuid = {
+        // The template can opt out of this Minecraft-specific policy (#394).
+        let (server_uuid, eula_enabled) = {
             let msgs = self.start_server_messages.read().await;
-            msgs.get(server_id)
+            let msg = msgs.get(server_id);
+            let uuid = msg
                 .and_then(|m| m.get("serverUuid"))
                 .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
+                .map(|s| s.to_string());
+            let eula_enabled = msg
+                .and_then(|m| m.get("template"))
+                .and_then(|t| t.as_object())
+                .map(|t| {
+                    crate::runtime_policy::RuntimePolicy::from_template(t)
+                        .eula
+                        .enabled
+                })
+                .unwrap_or(true);
+            (uuid, eula_enabled)
         };
 
-        if let Some(ref uuid) = server_uuid {
-            // Jail-aware resolve: a container-planted `eula.txt` symlink must
-            // not make the agent read an arbitrary host file as root.
-            let eula_path = self.file_manager.resolve_path(uuid, "eula.txt").ok();
-            if let Some(eula_path) = eula_path.filter(|p| p.exists()) {
-                if let Ok(content) = tokio::fs::read_to_string(&eula_path).await {
-                    if !content.to_lowercase().contains("eula=true") {
-                        info!(
-                            "EULA not accepted for server {} (exit {:?}), pausing",
-                            server_id, exit_code
-                        );
-                        let _ = self
-                            .emit_console_output(
-                                server_id,
-                                "system",
-                                "[Catalyst] Server stopped: Minecraft EULA must be accepted before starting.\n",
-                            )
-                            .await;
-                        let _ = self
-                            .emit_eula_required(
-                                server_id,
-                                uuid,
-                                &content,
-                                &self.config.server.data_dir.join(uuid).to_string_lossy(),
-                            )
-                            .await;
-                        return;
+        if eula_enabled {
+            if let Some(ref uuid) = server_uuid {
+                // Jail-aware resolve: a container-planted `eula.txt` symlink must
+                // not make the agent read an arbitrary host file as root.
+                let eula_path = self.file_manager.resolve_path(uuid, "eula.txt").ok();
+                if let Some(eula_path) = eula_path.filter(|p| p.exists()) {
+                    if let Ok(content) = tokio::fs::read_to_string(&eula_path).await {
+                        if !content.to_lowercase().contains("eula=true") {
+                            info!(
+                                "EULA not accepted for server {} (exit {:?}), pausing",
+                                server_id, exit_code
+                            );
+                            let _ = self
+                                .emit_console_output(
+                                    server_id,
+                                    "system",
+                                    "[Catalyst] Server stopped: Minecraft EULA must be accepted before starting.\n",
+                                )
+                                .await;
+                            let _ = self
+                                .emit_eula_required(
+                                    server_id,
+                                    uuid,
+                                    &content,
+                                    &self.config.server.data_dir.join(uuid).to_string_lossy(),
+                                )
+                                .await;
+                            return;
+                        }
                     }
                 }
             }

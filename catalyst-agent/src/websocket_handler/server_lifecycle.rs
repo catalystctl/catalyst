@@ -1040,6 +1040,7 @@ impl WebSocketHandler {
         let template = msg["template"]
             .as_object()
             .ok_or_else(|| AgentError::InvalidRequest("Missing template".to_string()))?;
+        let runtime_policy = crate::runtime_policy::RuntimePolicy::from_template(template);
 
         let install_script = template
             .get("installScript")
@@ -1253,6 +1254,22 @@ impl WebSocketHandler {
             .entry("HOME".to_string())
             .or_insert_with(|| CONTAINER_SERVER_DIR.to_string());
 
+        // Show the effective runtime policy before the installer runs so operators
+        // can see which optional behaviors the agent will apply (issue #394).
+        let java_state = if !runtime_policy.java_memory.enabled {
+            crate::runtime_policy::JavaMemoryState::DisabledByTemplate
+        } else if env_map.get("CATALYST_JAVA_MEMORY_FIX").map(|v| v.as_str()) == Some("0") {
+            crate::runtime_policy::JavaMemoryState::DisabledByEnvironment
+        } else {
+            crate::runtime_policy::JavaMemoryState::Auto
+        };
+        let config_files = crate::config_parser::specs_from_template(template).len();
+        let policy_summary = runtime_policy.describe(java_state, config_files);
+        info!("{}", policy_summary);
+        let _ = self
+            .emit_console_output(server_id, "system", &format!("{}\n", policy_summary))
+            .await;
+
         info!(
             "Executing installation script in containerized environment using image: {}",
             install_image
@@ -1288,7 +1305,12 @@ impl WebSocketHandler {
                 )
                 .await
             {
-                Ok(result) if result.exit_code != 0 && attempt < 2 && result.steamcmd_restart => {
+                Ok(result)
+                    if result.exit_code != 0
+                        && runtime_policy.steamcmd.retry_on_self_update
+                        && attempt < runtime_policy.steamcmd.max_attempts
+                        && result.steamcmd_restart =>
+                {
                     self.emit_console_output(
                         server_id,
                         "system",
@@ -1350,29 +1372,38 @@ impl WebSocketHandler {
                 .await?;
         }
 
-        // Check for EULA files that require acceptance before marking install as done.
-        // If a known EULA file exists but is not accepted, pause here and wait for
-        // the user to accept/decline via the frontend modal.
-        // Jail-aware resolve (same rationale as the console-exit EULA check).
-        let eula_file = self.file_manager.resolve_path(server_uuid, "eula.txt").ok();
-        if let Some(eula_file) = eula_file.filter(|p| p.exists()) {
-            let eula_content = tokio::fs::read_to_string(&eula_file)
-                .await
-                .unwrap_or_default();
-            if !eula_content.to_lowercase().contains("eula=true") {
-                info!(
-                    "EULA not accepted for server {}, pausing install",
-                    server_uuid
-                );
-                self.emit_console_output(
-                    server_id,
-                    "system",
-                    "[Catalyst] Minecraft EULA must be accepted before the server can start.\n",
-                )
-                .await?;
-                self.emit_eula_required(server_id, server_uuid, &eula_content, &host_server_dir)
+        // EULA handling is a template policy (issue #394). Legacy templates keep
+        // the Minecraft behavior; a template can opt out explicitly.
+        if runtime_policy.eula.enabled {
+            // Check for EULA files that require acceptance before marking install as done.
+            // If a known EULA file exists but is not accepted, pause here and wait for
+            // the user to accept/decline via the frontend modal.
+            // Jail-aware resolve (same rationale as the console-exit EULA check).
+            let eula_file = self.file_manager.resolve_path(server_uuid, "eula.txt").ok();
+            if let Some(eula_file) = eula_file.filter(|p| p.exists()) {
+                let eula_content = tokio::fs::read_to_string(&eula_file)
+                    .await
+                    .unwrap_or_default();
+                if !eula_content.to_lowercase().contains("eula=true") {
+                    info!(
+                        "EULA not accepted for server {}, pausing install",
+                        server_uuid
+                    );
+                    self.emit_console_output(
+                        server_id,
+                        "system",
+                        "[Catalyst] Minecraft EULA must be accepted before the server can start.\n",
+                    )
                     .await?;
-                return Ok(());
+                    self.emit_eula_required(
+                        server_id,
+                        server_uuid,
+                        &eula_content,
+                        &host_server_dir,
+                    )
+                    .await?;
+                    return Ok(());
+                }
             }
         }
 
@@ -1618,6 +1649,7 @@ impl WebSocketHandler {
             let template = msg["template"]
                 .as_object()
                 .ok_or_else(|| AgentError::InvalidRequest("Missing template".to_string()))?;
+            let runtime_policy = crate::runtime_policy::RuntimePolicy::from_template(template);
 
             let docker_image = msg
                 .get("environment")
@@ -1712,45 +1744,38 @@ impl WebSocketHandler {
             // Proton/SteamCMD containers need STEAM_COMPAT_DATA_PATH and
             // STEAM_COMPAT_CLIENT_INSTALL_PATH so Wine prefixes and compat data
             // are written to the server's data directory instead of crashing.
-            let lower_image = docker_image.to_lowercase();
-            if lower_image.contains("proton") || lower_image.contains("steamcmd") {
-                let appid = env_map.get("SRCDS_APPID").cloned().unwrap_or_default();
-                let compat_path = if !appid.is_empty() {
-                    format!("/data/.steam/steam/steamapps/compatdata/{}", appid)
-                } else {
-                    "/data/.proton".to_string()
-                };
-                env_map.insert("STEAM_COMPAT_DATA_PATH".to_string(), compat_path.clone());
-                env_map.insert(
-                    "STEAM_COMPAT_CLIENT_INSTALL_PATH".to_string(),
-                    "/data/Steam".to_string(),
-                );
+            // Explicit template/environment values always win; legacy defaults
+            // are only filled when missing and allowed by the template policy
+            // (issues #392 and #394).
+            if let Some(plan) = crate::runtime_policy::SteamCompatPaths::for_image(
+                &env_map,
+                docker_image,
+                runtime_policy.steam_compat.implicit_defaults,
+            ) {
+                plan.apply_to_env(&mut env_map);
                 info!(
-                    "Proton/SteamCMD image detected; set STEAM_COMPAT_DATA_PATH={} STEAM_COMPAT_CLIENT_INSTALL_PATH=/data/Steam",
-                    &compat_path
+                    "Proton/SteamCMD image detected; STEAM_COMPAT_DATA_PATH={} ({:?}) STEAM_COMPAT_CLIENT_INSTALL_PATH={} ({:?})",
+                    plan.data_path.as_deref().unwrap_or("<unset>"),
+                    plan.data_source,
+                    plan.client_install_path.as_deref().unwrap_or("<unset>"),
+                    plan.client_source,
                 );
-                // Pre-create the compatdata directory on the host so Proton can
-                // write its lock file and prefix without crashing on first start.
-                // SECURITY: create through the jail-aware resolver so a
-                // container-planted symlink at any of these names cannot make
-                // the agent create directories outside the server dir as root.
-                let rel_compat = compat_path.strip_prefix("/data/").unwrap_or(".proton");
-                match crate::file_manager::ensure_dir_beneath(&server_dir_path, rel_compat) {
-                    Ok(p) => {
-                        if let Err(e) = chown_to_container_user(&p).await {
-                            warn!("Failed to chown compatdata dir {}: {}", p.display(), e);
+                // Pre-create the effective directories on the host so Proton
+                // can write its lock file and prefix without crashing on first
+                // start. SECURITY: create through the jail-aware resolver so a
+                // container-planted symlink cannot make the agent create
+                // directories outside the server dir as root. Explicit paths
+                // outside /data are preserved but never prepared.
+                for (label, path) in plan.effective_paths() {
+                    match crate::runtime_policy::ensure_container_dir(&server_dir_path, path) {
+                        Ok(Some(p)) => {
+                            if let Err(e) = chown_to_container_user(&p).await {
+                                warn!("Failed to chown {} dir {}: {}", label, p.display(), e);
+                            }
                         }
+                        Ok(None) => {}
+                        Err(e) => warn!("Failed to prepare {} dir {}: {}", label, path, e),
                     }
-                    Err(e) => warn!("Failed to create compatdata dir: {}", e),
-                }
-                // Also pre-create the Steam client install directory.
-                match crate::file_manager::ensure_dir_beneath(&server_dir_path, "Steam") {
-                    Ok(p) => {
-                        if let Err(e) = chown_to_container_user(&p).await {
-                            warn!("Failed to chown Steam dir {}: {}", p.display(), e);
-                        }
-                    }
-                    Err(e) => warn!("Failed to create Steam dir: {}", e),
                 }
             }
 
@@ -1810,10 +1835,13 @@ impl WebSocketHandler {
                 .and_then(|v| v.parse::<u64>().ok())
                 .filter(|v| *v > 0 && *v <= 100);
             if xms_from_panel.is_none() {
-                env_map.insert(
-                    "MEMORY_XMS".to_string(),
-                    crate::shell_utils::JAVA_DEFAULT_XMS_MB.to_string(),
-                );
+                // Template `runtime.javaMemory.xmsMb` is a default for the
+                // {{MEMORY_XMS}} placeholder; an explicit panel value wins.
+                let default_xms = runtime_policy
+                    .java_memory
+                    .xms_mb
+                    .unwrap_or(crate::shell_utils::JAVA_DEFAULT_XMS_MB);
+                env_map.insert("MEMORY_XMS".to_string(), default_xms.to_string());
             }
 
             // Replace all {{VARIABLE}} placeholders.
@@ -1837,8 +1865,11 @@ impl WebSocketHandler {
             // to the cgroup instead of stolen from the heap. _JAVA_OPTIONS is
             // appended last by HotSpot and overrides CLI / @argfiles.
             let mut container_memory_mb = memory_mb;
-            let java_fix_enabled =
-                env_map.get("CATALYST_JAVA_MEMORY_FIX").map(|v| v.as_str()) != Some("0");
+            // The template can opt out of the JVM cgroup/heap policy; the
+            // operator's CATALYST_JAVA_MEMORY_FIX=0 still wins over both
+            // (issue #394). Resource limits themselves stay agent-enforced.
+            let java_fix_enabled = runtime_policy.java_memory.enabled
+                && env_map.get("CATALYST_JAVA_MEMORY_FIX").map(|v| v.as_str()) != Some("0");
             let is_java = crate::shell_utils::looks_like_java(&final_startup_command, docker_image);
             if java_fix_enabled && is_java {
                 let requested_heap = crate::shell_utils::parse_xmx_mb(&final_startup_command);
@@ -1859,9 +1890,19 @@ impl WebSocketHandler {
                     }
                 }
                 let literal_xms = crate::shell_utils::parse_xms_mb(startup_command);
-                let requested_xms = xms_from_panel.or_else(|| {
-                    xms_percent.map(|pct| (memory_mb * pct / 100).max(1))
-                }).or(literal_xms);
+                // Precedence: operator env > explicit startup -Xms >
+                // template runtime policy > built-in 128M. The policy is a
+                // default, never an override of an explicit choice.
+                let policy_xms = runtime_policy.java_memory.xms_mb.or_else(|| {
+                    runtime_policy
+                        .java_memory
+                        .xms_percent
+                        .map(|pct| (memory_mb * pct / 100).max(1))
+                });
+                let requested_xms = xms_from_panel
+                    .or_else(|| xms_percent.map(|pct| (memory_mb * pct / 100).max(1)))
+                    .or(literal_xms)
+                    .or(policy_xms);
                 let plan = crate::shell_utils::plan_java_memory(
                     memory_mb,
                     requested_heap,
@@ -1928,30 +1969,24 @@ impl WebSocketHandler {
             // Apply Pterodactyl egg config.files (properties/json/ini/yaml/xml/file)
             // before the container starts — same timing as Wings UpdateConfigurationFiles.
             {
-                let mut specs = crate::config_parser::specs_from_template(template);
-                let paper_like = is_java
-                    || lower_image.contains("minecraft")
-                    || lower_image.contains("purpur")
-                    || lower_image.contains("paper")
-                    || lower_image.contains("folia")
-                    || lower_image.contains("spigot")
-                    || lower_image.contains("bukkit");
-                if paper_like {
-                    specs.extend(crate::config_parser::paper_disk_space_specs());
-                    // Paper's getUsableSpace() on a missing world/ can return 0
-                    // even when /data has tens of GB. Create it on the loop FS.
-                    if let Err(e) =
-                        crate::file_manager::ensure_dir_beneath(&server_dir_path, "world")
-                    {
-                        warn!("Failed to create world dir: {}", e);
+                let specs = crate::config_parser::specs_from_template(template);
+                // The agent no longer infers Paper/world behavior from Java or
+                // the image name (issue #391). A template that needs a
+                // directory or config edit declares it; the agent only carries
+                // it out, without knowing what game it is for.
+                for dir in &runtime_policy.directories {
+                    match crate::file_manager::ensure_dir_beneath(&server_dir_path, dir) {
+                        Ok(p) => {
+                            if let Err(e) = chown_to_container_user(&p).await {
+                                warn!(
+                                    "Failed to chown declared dir {}: {}",
+                                    p.display(),
+                                    e
+                                );
+                            }
+                        }
+                        Err(e) => warn!("Failed to create declared dir {}: {}", dir, e),
                     }
-                    let _ = self
-                        .emit_console_output(
-                            server_id,
-                            "system",
-                            "[Catalyst] Paper/Purpur disk-space exit disabled (Java often reports 0 bytes free on loop mounts).\n",
-                        )
-                        .await;
                 }
                 if !specs.is_empty() {
                     let primary_ip = env_map
@@ -1988,6 +2023,26 @@ impl WebSocketHandler {
                         );
                     }
                 }
+
+                // Show the effective policy before the container is created
+                // (issue #394): which optional behaviors apply, and whether
+                // they came from the template or the migration defaults.
+                let java_state = if !runtime_policy.java_memory.enabled {
+                    crate::runtime_policy::JavaMemoryState::DisabledByTemplate
+                } else if env_map.get("CATALYST_JAVA_MEMORY_FIX").map(|v| v.as_str())
+                    == Some("0")
+                {
+                    crate::runtime_policy::JavaMemoryState::DisabledByEnvironment
+                } else if is_java {
+                    crate::runtime_policy::JavaMemoryState::Active
+                } else {
+                    crate::runtime_policy::JavaMemoryState::InactiveNotJava
+                };
+                let policy_summary = runtime_policy.describe(java_state, specs.len());
+                info!("{}", policy_summary);
+                let _ = self
+                    .emit_console_output(server_id, "system", &format!("{}\n", policy_summary))
+                    .await;
             }
 
             let network_ip = env_map

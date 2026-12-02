@@ -51,6 +51,39 @@ describe("serverCgroupMemoryMb", () => {
 		).toBe(2048);
 	});
 
+	it("honors a template runtime javaMemory opt-out (issue #394)", () => {
+		expect(
+			serverCgroupMemoryMb({
+				allocatedMemoryMb: 2048,
+				startupCommand: "java -jar server.jar",
+				template: {
+					image: "eclipse-temurin:21-jre",
+					features: { runtime: { javaMemory: { enabled: false } } },
+				},
+			}),
+		).toBe(2048);
+		expect(
+			requestedCgroupMemoryMb(2048, {
+				startup: "java -jar server.jar",
+				image: "eclipse-temurin:21-jre",
+				templateFeatures: { runtime: { javaMemory: { enabled: false } } },
+			}),
+		).toBe(2048);
+	});
+
+	it("keeps the inflated cgroup when the template enables javaMemory", () => {
+		expect(
+			serverCgroupMemoryMb({
+				allocatedMemoryMb: 2048,
+				startupCommand: "java -jar server.jar",
+				template: {
+					image: "eclipse-temurin:21-jre",
+					features: { runtime: { javaMemory: { enabled: true } } },
+				},
+			}),
+		).toBe(2688);
+	});
+
 	it("sums mixed Java and non-Java occupancy", () => {
 		expect(
 			sumCgroupMemoryMb([

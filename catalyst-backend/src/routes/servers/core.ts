@@ -595,6 +595,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         startup: template.startup,
         image: template.image,
         environment,
+        templateFeatures: template.features as any,
       });
 
       request.log.debug(
@@ -2117,6 +2118,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
           startup: startupCommand ?? server.startupCommand ?? server.template.startup,
           image: server.template.image,
           environment: environment ?? server.environment,
+          templateFeatures: server.template.features as any,
         });
 
         const effectiveMaxMemory = node.memoryOverallocatePercent === -1 ? Infinity : Math.floor(node.maxMemoryMb * (1 + node.memoryOverallocatePercent / 100));

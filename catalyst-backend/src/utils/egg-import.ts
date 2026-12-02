@@ -84,6 +84,11 @@ export interface PteroEgg {
 	tags?: string[] | null;
 	update_url?: string;
 	export_files?: string[];
+	/** Catalyst extension: template-declared runtime policy (issue #394). */
+	catalyst?: {
+		runtime?: Record<string, unknown>;
+		[key: string]: unknown;
+	};
 	[key: string]: unknown;
 }
 
@@ -574,6 +579,17 @@ export function importPterodactylEgg(
 			features.configFile = keys[0];
 			features.configFiles = keys;
 		}
+	}
+
+	// Catalyst extension: template-declared runtime policy (issue #394).
+	// Kept as an opaque object here; the agent validates and applies it.
+	const catalystRuntime = egg.catalyst?.runtime;
+	if (
+		catalystRuntime &&
+		typeof catalystRuntime === "object" &&
+		!Array.isArray(catalystRuntime)
+	) {
+		features.runtime = catalystRuntime;
 	}
 
 	// File denylist (security)

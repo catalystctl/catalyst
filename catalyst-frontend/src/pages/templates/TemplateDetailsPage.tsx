@@ -16,6 +16,7 @@ import { qk } from '../../lib/queryKeys';
 import { queryClient } from '../../lib/queryClient';
 import { templatesApi } from '../../services/api/templates';
 import type { TemplateVariable } from '../../types/template';
+import { effectiveRuntimePolicy } from '../../utils/runtimePolicy';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { hasAnyPermission } from '../../components/auth/ProtectedRoute';
 import { useTemplate } from '../../hooks/useTemplates';
@@ -256,6 +257,15 @@ function TemplateDetailsPage() {
           )}
         </ServerTabCard>
       </div>
+
+      {/* ── Effective runtime policy (issue #394) ── */}
+      <ServerTabCard>
+        <SectionHeader icon={Settings} title={t('details.runtimePolicy')} />
+        <p className="type-meta mb-2">{t('details.runtimePolicyHint')}</p>
+        <pre className="max-h-64 overflow-auto rounded-sm border border-border/50 bg-surface-0 px-3 py-2 font-mono text-micro text-foreground">
+          {JSON.stringify(effectiveRuntimePolicy(template.features?.runtime), null, 2)}
+        </pre>
+      </ServerTabCard>
 
       {/* ── Variables ── */}
       <ServerTabCard>
