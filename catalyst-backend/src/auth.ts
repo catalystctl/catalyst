@@ -145,6 +145,46 @@ function validateRpID(rpID?: string): string | undefined {
 
 let _auth: ReturnType<typeof betterAuth> | null = null;
 
+const DEFAULT_PANEL_NAME = "Catalyst";
+
+// The theme row is the panel's configured identity (Admin > Theme). APP_NAME
+// is only the fallback used before a theme row exists, matching the account
+// emails. New TOTP enrollments read this value; existing enrollments keep the
+// issuer that was written into their authenticator entry.
+let configuredPanelName: string | null = null;
+
+/**
+ * Resolve the default authenticator issuer for new TOTP enrollments.
+ * With no argument, uses the last theme panel name read by
+ * refreshTotpIssuer(); pass an explicit value to resolve that instead.
+ */
+export function resolveTotpIssuer(panelName?: string | null): string {
+  const configured = panelName === undefined ? configuredPanelName : panelName;
+  return configured?.trim() || process.env.APP_NAME || DEFAULT_PANEL_NAME;
+}
+
+/** Refresh the cached theme panel name used for new TOTP enrollments. */
+export async function refreshTotpIssuer(): Promise<void> {
+  try {
+    const settings = await prisma.themeSettings.findUnique({
+      where: { id: "default" },
+      select: { panelName: true },
+    });
+    configuredPanelName = settings?.panelName?.trim() || null;
+  } catch {
+    // Keep the previous value — a theme read failure must not block 2FA
+    // enrollment. The fallback chain still resolves to APP_NAME/Catalyst.
+  }
+}
+
+// better-auth reads `options.issuer` when it builds the TOTP URI, so a getter
+// keeps the value current without rebuilding the auth instance.
+const twoFactorOptions = {
+  get issuer(): string {
+    return resolveTotpIssuer();
+  },
+};
+
 /** Return the initialized auth instance, throwing if not yet created. */
 export function getAuth(): ReturnType<typeof betterAuth> {
   if (!_auth) {
@@ -267,12 +307,10 @@ export function initAuth() {
     },
     plugins: [
       bearer(),
-      twoFactor({
-        issuer: process.env.APP_NAME || "Catalyst",
-        // skipVerificationOnEnable intentionally omitted — requiring TOTP
-        // verification during enrollment ensures the user can actually generate
-        // valid codes before 2FA is activated (prevents lockout).
-      }),
+      // skipVerificationOnEnable intentionally omitted — requiring TOTP
+      // verification during enrollment ensures the user can actually generate
+      // valid codes before 2FA is activated (prevents lockout).
+      twoFactor(twoFactorOptions),
       jwtPlugin({
         jwt: {
           expiration: 60 * 60 * 24 * 7,
@@ -312,6 +350,14 @@ export function initAuth() {
       // ── Before hooks — validation & security checks ──────────────
       before: async (ctx: any) => {
         const path = ctx.path ?? '';
+
+        // ── Before TOTP enrollment: resolve the configured panel name ──
+        // The two-factor plugin reads `issuer` when it builds the otpauth://
+        // URI. Refresh it here so new enrollments use the current theme panel
+        // name; already-provisioned authenticator entries are not touched.
+        if (path === '/two-factor/enable') {
+          await refreshTotpIssuer();
+        }
 
         // ── Before better-auth admin endpoints: RBAC gate ───────────
         // The legacy User.role column must never be the HTTP authority
