@@ -457,8 +457,25 @@ jobs:
 
       - name: Generate SHA256 checksum
         run: |
-          sha256sum "/tmp/${{ matrix.artifact_name }}" > "/tmp/${{ matrix.artifact_name }}.sha256"
-          cat "/tmp/${{ matrix.artifact_name }}.sha256"
+          # Run from the artifact directory so the sidecar records the
+          # basename only; an absolute /tmp path would make `sha256sum -c`
+          # resolve the build path on a user's machine.
+          cd /tmp || exit 1
+          sha256sum "${{ matrix.artifact_name }}" > "${{ matrix.artifact_name }}.sha256"
+          cat "${{ matrix.artifact_name }}.sha256"
+
+      - name: Verify checksum pair from a different directory
+        run: |
+          set -euo pipefail
+          verify_dir="$(mktemp -d)"
+          # Move the build copy away so the check cannot accidentally resolve
+          # an absolute path recorded in the sidecar (the /tmp original would
+          # still exist on the runner and mask the bug).
+          mv "/tmp/${{ matrix.artifact_name }}" "$verify_dir/"
+          cp "/tmp/${{ matrix.artifact_name }}.sha256" "$verify_dir/"
+          cd "$verify_dir"
+          sha256sum --check "${{ matrix.artifact_name }}.sha256"
+          mv "${{ matrix.artifact_name }}" "/tmp/${{ matrix.artifact_name }}"
 
       - name: Attest binary provenance (SLSA/Sigstore)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -698,8 +715,25 @@ jobs:
         run: |
           cp packages/mcp-server/dist/catalyst-mcp.mjs /tmp/catalyst-mcp.mjs
           chmod +x /tmp/catalyst-mcp.mjs
-          sha256sum /tmp/catalyst-mcp.mjs > /tmp/catalyst-mcp.mjs.sha256
-          cat /tmp/catalyst-mcp.mjs.sha256
+          # Run from the artifact directory so the sidecar records the
+          # basename only; an absolute /tmp path would make `sha256sum -c`
+          # resolve the build path on a user's machine.
+          cd /tmp || exit 1
+          sha256sum catalyst-mcp.mjs > catalyst-mcp.mjs.sha256
+          cat catalyst-mcp.mjs.sha256
+
+      - name: Verify checksum pair from a different directory
+        run: |
+          set -euo pipefail
+          verify_dir="$(mktemp -d)"
+          # Move the build copy away so the check cannot accidentally resolve
+          # an absolute path recorded in the sidecar (the /tmp original would
+          # still exist on the runner and mask the bug).
+          mv /tmp/catalyst-mcp.mjs "$verify_dir/"
+          cp /tmp/catalyst-mcp.mjs.sha256 "$verify_dir/"
+          cd "$verify_dir"
+          sha256sum --check catalyst-mcp.mjs.sha256
+          mv catalyst-mcp.mjs /tmp/catalyst-mcp.mjs
 
       - name: Attest bundle provenance (SLSA/Sigstore)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

@@ -27,9 +27,8 @@ and make it executable. No npm registry needed — only Node.js 20 or newer.
 ```bash
 curl -fLO https://github.com/catalystctl/catalyst/releases/latest/download/catalyst-mcp.mjs
 curl -fLO https://github.com/catalystctl/catalyst/releases/latest/download/catalyst-mcp.mjs.sha256
-# The published .sha256 records the build path, so re-point it at the file you
-# just downloaded before checking:
-echo "$(cut -d' ' -f1 catalyst-mcp.mjs.sha256)  catalyst-mcp.mjs" | sha256sum -c -
+# The .sha256 lists the basename, so check it from this directory:
+sha256sum -c catalyst-mcp.mjs.sha256
 chmod +x catalyst-mcp.mjs
 ```
 
