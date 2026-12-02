@@ -1,6 +1,6 @@
 {
 	"name": "lib",
-	"version": "1.92.3",
+	"version": "1.92.4",
 	"description": "",
 	"main": "ws-client.js",
 	"scripts": {
