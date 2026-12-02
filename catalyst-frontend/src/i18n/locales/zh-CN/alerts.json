@@ -72,6 +72,7 @@
     "ruleType": "规则类型",
     "save": "保存更改",
     "saving": "保存中…",
+    "scopeUnsupported": "{{type}}规则无法使用所选范围。请选择其他目标。",
     "selectTarget": "选择目标",
     "serverCrashedHint": "当服务器报告崩溃事件时触发此规则。",
     "stepConditions": "条件",
@@ -86,7 +87,9 @@
     "webhookUrls": "Webhook 地址"
   },
   "ruleRow": {
-    "readOnly": "只读"
+    "readOnly": "只读",
+    "scopeUnsupported": "范围未评估",
+    "scopeUnsupportedHint": "在修正其范围之前，此规则不会触发。"
   },
   "target": {
     "global": "全局",

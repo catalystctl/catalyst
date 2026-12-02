@@ -8,6 +8,7 @@ import { captureSystemError } from '../services/error-logger';
 import { localeForEmail } from '../i18n/user-locale.js';
 import { getWsGateway, type WebSocketGateway } from '../websocket/gateway';
 import { withDistributedLock } from '../lib/distributed-lock';
+import { alertScopeIssue, type AlertScopeIssue } from '../lib/alert-rule-scope.js';
 
 interface AlertConditions {
   cpuThreshold?: number;
@@ -98,6 +99,8 @@ export class AlertService {
   private checkInterval?: ReturnType<typeof setInterval>;
   private evaluationRunning = false;
   private retryRunning = false;
+  /** Rules already reported as unresolvable, so a 30s tick cannot spam the log. */
+  private unsupportedRuleWarnings = new Set<string>();
 
   constructor(prisma: PrismaClient, logger: pino.Logger) {
     this.prisma = prisma;
@@ -176,6 +179,16 @@ export class AlertService {
    */
   async evaluateRule(rule: any) {
     try {
+      // One compatibility matrix decides whether an evaluator can resolve the
+      // entity this rule points at (issue #383). Skipping a rule whose scope
+      // was never resolvable used to be silent, so an operator saw a saved,
+      // enabled rule that never fired; report it instead.
+      const scopeIssue = alertScopeIssue(rule.type, rule.target, rule.targetId);
+      if (scopeIssue) {
+        this.reportUnsupportedRule(rule, scopeIssue);
+        return;
+      }
+
       const conditions = rule.conditions as AlertConditions;
       const actions = rule.actions as AlertActions;
 
@@ -199,6 +212,21 @@ export class AlertService {
       captureSystemError({ level: 'error', component: 'AlertService', message: `Failed to evaluate rule ${rule.id}`, stack: error instanceof Error ? error.stack : undefined, metadata: { ruleId: rule.id } }).catch(() => {});
       this.logger.error(error, `Failed to evaluate rule ${rule.id}`);
     }
+  }
+
+  /**
+   * Report (once per rule and reason) a rule whose stored scope no evaluator
+   * can resolve. The API also flags these in `GET /api/alert-rules`, so the
+   * panel can show them next to the rule.
+   */
+  private reportUnsupportedRule(rule: any, issue: AlertScopeIssue) {
+    const key = `${rule.id}:${rule.type}:${rule.target}:${rule.targetId ?? ''}:${issue.reason}`;
+    if (this.unsupportedRuleWarnings.has(key)) return;
+    this.unsupportedRuleWarnings.add(key);
+    this.logger.warn(
+      { ruleId: rule.id, type: rule.type, target: rule.target, targetId: rule.targetId, reason: issue.reason },
+      `Skipping alert rule whose scope cannot be evaluated: ${issue.message}`,
+    );
   }
 
   /**
@@ -391,8 +419,9 @@ export class AlertService {
         }
       }
     } else if (rule.target === 'global') {
-      // Global resource_threshold is intentionally unsupported (no fleet aggregation).
-      // Existing rules are skipped; create endpoint rejects new ones with 400.
+      // `resource_threshold` has no `global` entry in ALERT_RULE_SCOPE_MATRIX
+      // (no fleet aggregation). `evaluateRule` rejects the pair at create time
+      // and skips stored ones; this branch only guards a direct call.
       this.logger.debug(
         { ruleId: rule.id },
         'Skipping resource_threshold rule with unsupported target=global',
@@ -401,28 +430,26 @@ export class AlertService {
   }
 
   /**
-   * Check for offline nodes
+   * Check for offline nodes.
+   *
+   * Scope resolution follows ALERT_RULE_SCOPE_MATRIX — this evaluator resolves
+   * NODES, so a `server`-scoped rule means the node hosting that server
+   * (issue #383: it used to query `Node.id = <serverId>` and never match).
    */
   async checkNodeOffline(rule: any, conditions: AlertConditions, actions: AlertActions) {
     const offlineThreshold = conditions.offlineThreshold || 5; // Default 5 minutes
     const thresholdDate = new Date(Date.now() - offlineThreshold * 60 * 1000);
 
-    const offlineNodes = await this.prisma.node.findMany({
-      where: {
-        OR: [
-          { lastSeenAt: { lt: thresholdDate } },
-          { AND: [{ lastSeenAt: null }, { createdAt: { lt: thresholdDate } }] },
-        ],
-        ...(rule.targetId ? { id: rule.targetId } : {}),
-      },
-      select: { id: true, name: true, lastSeenAt: true },
-    });
+    const offlineNodes = await this.offlineNodesForRule(rule, thresholdDate);
 
     for (const node of offlineNodes) {
-      // Check if we already have an unresolved alert for this node
+      // Dedupe per rule and node (issue #384): an earlier rule's unresolved
+      // alert used to suppress this rule, so its recipients were never
+      // notified even though it matched the same event.
       const existingAlert = await this.prisma.alert.findFirst({
         where: {
           nodeId: node.id,
+          ruleId: rule.id,
           type: 'node_offline',
           resolved: false,
         },
@@ -451,23 +478,47 @@ export class AlertService {
     }
   }
 
+  /** Nodes this `node_offline` rule is responsible for. */
+  private async offlineNodesForRule(rule: any, thresholdDate: Date) {
+    const offline = {
+      OR: [
+        { lastSeenAt: { lt: thresholdDate } },
+        { AND: [{ lastSeenAt: null }, { createdAt: { lt: thresholdDate } }] },
+      ],
+    };
+    const select = { id: true, name: true, lastSeenAt: true };
+
+    if (rule.target === 'node' && rule.targetId) {
+      return this.prisma.node.findMany({ where: { ...offline, id: rule.targetId }, select });
+    }
+    if (rule.target === 'server' && rule.targetId) {
+      const server = await this.prisma.server.findUnique({
+        where: { id: rule.targetId },
+        select: { nodeId: true },
+      });
+      if (!server?.nodeId) return [];
+      return this.prisma.node.findMany({ where: { ...offline, id: server.nodeId }, select });
+    }
+    return this.prisma.node.findMany({ where: offline, select });
+  }
+
   /**
-   * Check for crashed servers
+   * Check for crashed servers.
+   *
+   * Scope resolution follows ALERT_RULE_SCOPE_MATRIX — this evaluator resolves
+   * SERVERS, so a `node`-scoped rule covers every server on that node
+   * (issue #383: it used to query `Server.id = <nodeId>` and never match).
    */
   async checkServerCrashes(rule: any, conditions: AlertConditions, actions: AlertActions) {
-    const crashedServers = await this.prisma.server.findMany({
-      where: {
-        status: 'crashed',
-        ...(rule.targetId ? { id: rule.targetId } : {}),
-      },
-      select: { id: true, name: true, crashCount: true, maxCrashCount: true, lastCrashAt: true },
-    });
+    const crashedServers = await this.crashedServersForRule(rule);
 
     for (const server of crashedServers) {
-      // Check if we already have an unresolved alert for this crash
+      // Dedupe per rule and entity (issue #384): the check is per matching
+      // rule, not across rules, so every rule with its own recipients fires.
       const existingAlert = await this.prisma.alert.findFirst({
         where: {
           serverId: server.id,
+          ruleId: rule.id,
           type: 'server_crashed',
           resolved: false,
           createdAt: { gt: server.lastCrashAt || new Date(0) },
@@ -498,8 +549,29 @@ export class AlertService {
     }
   }
 
+  /** Crashing servers this `server_crashed` rule is responsible for. */
+  private async crashedServersForRule(rule: any) {
+    const where: { status: string; id?: string; nodeId?: string } = { status: 'crashed' };
+    if (rule.target === 'server' && rule.targetId) {
+      where.id = rule.targetId;
+    } else if (rule.target === 'node' && rule.targetId) {
+      where.nodeId = rule.targetId;
+    } else if (rule.target !== 'global') {
+      // Scoped without a targetId: nothing to resolve (the API rejects this).
+      return [];
+    }
+    return this.prisma.server.findMany({
+      where,
+      select: { id: true, name: true, crashCount: true, maxCrashCount: true, lastCrashAt: true },
+    });
+  }
+
   /**
-   * Create an alert if it doesn't already exist
+   * Create an alert if it doesn't already exist.
+   *
+   * The duplicate window and the cooldown are per RULE (issue #384): two rules
+   * matching the same entity and event each create their own alert and notify
+   * their own recipients within the same evaluation pass.
    */
   async createAlert(data: {
     ruleId?: string;
@@ -518,6 +590,8 @@ export class AlertService {
       where: {
         ...(data.serverId ? { serverId: data.serverId } : {}),
         ...(data.nodeId ? { nodeId: data.nodeId } : {}),
+        // Always keyed by rule: an alert from another rule on the same entity
+        // must not suppress this one.
         ...(data.ruleId ? { ruleId: data.ruleId } : {}),
         type: data.type,
         title: data.title,

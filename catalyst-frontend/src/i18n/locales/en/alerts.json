@@ -77,6 +77,7 @@
     "ruleType": "Rule type",
     "save": "Save changes",
     "saving": "Saving…",
+    "scopeUnsupported": "{{type}} rules cannot use the selected scope. Choose a different target.",
     "selectTarget": "Select target",
     "serverCrashedHint": "This rule triggers when the server reports a crash event.",
     "stepConditions": "Conditions",
@@ -91,7 +92,9 @@
     "webhookUrls": "Webhook URLs"
   },
   "ruleRow": {
-    "readOnly": "Read only"
+    "readOnly": "Read only",
+    "scopeUnsupported": "Scope not evaluated",
+    "scopeUnsupportedHint": "This rule will not fire until its scope is fixed."
   },
   "target": {
     "global": "Global",

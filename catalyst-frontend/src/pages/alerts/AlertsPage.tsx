@@ -16,6 +16,12 @@ import { useAlertRules } from '../../hooks/useAlertRules';
 import { useStreamAwareInterval } from '../../hooks/useStreamAwareInterval';
 import { useAuthStore } from '../../stores/authStore';
 import type { AlertRule, AlertType } from '../../types/alert';
+import {
+  defaultAlertTarget,
+  isSupportedAlertScope,
+  supportedAlertTargets,
+  type AlertRuleTarget,
+} from '../../lib/alertRuleScope';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { BracketLabel, Segmented, StatusLed } from '../../components/deck/primitives';
@@ -72,8 +78,27 @@ function RuleRow({
             {rule.enabled ? t('common:actions.enabled') : t('common:actions.disabled')}
           </span>
           {showAdminTargets && <span className="type-overline">{rule.target}</span>}
+          {/* Saved before the scope matrix existed, or with a target that no
+              longer exists: the evaluator cannot resolve it, so say so instead
+              of leaving an enabled rule that never fires (issue #383). */}
+          {rule.scopeSupported === false && (
+            <span
+              data-testid="rule-scope-warning"
+              className="type-overline text-warning"
+              title={rule.scopeIssue ?? undefined}
+            >
+              {t('ruleRow.scopeUnsupported')}
+            </span>
+          )}
         </div>
         <div className="mt-0.5 type-meta">{rule.description || rule.type.replace('_', ' ')}</div>
+        {rule.scopeSupported === false && (
+          // The reason itself is a backend diagnostic, so it rides in the
+          // tooltip while the visible line stays translated.
+          <div className="mt-0.5 text-micro text-warning" title={rule.scopeIssue ?? undefined}>
+            {t('ruleRow.scopeUnsupportedHint')}
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
         {isOwner && (
@@ -234,8 +259,11 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
   const [ruleName, setRuleName] = useState('');
   const [ruleDescription, setRuleDescription] = useState('');
   const [ruleType, setRuleType] = useState<AlertType>('resource_threshold');
-  const [ruleTarget, setRuleTarget] = useState<'global' | 'server' | 'node'>(
-    showAdminTargets ? 'global' : 'server',
+  // Defaults come from the same compatibility matrix the API validates with
+  // (issue #383): this used to default to resource_threshold + global, which
+  // the create endpoint always rejected.
+  const [ruleTarget, setRuleTarget] = useState<AlertRuleTarget>(() =>
+    defaultAlertTarget('resource_threshold', { allowGlobal: showAdminTargets }),
   );
   const [ruleTargetId, setRuleTargetId] = useState(serverId ?? '');
   const [cpuThreshold, setCpuThreshold] = useState('85');
@@ -251,7 +279,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
     setRuleName('');
     setRuleDescription('');
     setRuleType('resource_threshold');
-    setRuleTarget(showAdminTargets ? 'global' : 'server');
+    setRuleTarget(defaultAlertTarget('resource_threshold', { allowGlobal: showAdminTargets }));
     setRuleTargetId(showAdminTargets ? '' : (serverId ?? ''));
     setCpuThreshold('85');
     setMemoryThreshold('90');
@@ -320,14 +348,46 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
     return [];
   }, [nodes, ruleTarget, serversData, serverId, showAdminTargets]);
 
+  // Scopes this rule type supports (issue #383). A server page can only create
+  // rules for its own server, so only `server` is offered there.
+  const allowedTargets = useMemo(
+    () => supportedAlertTargets(ruleType).filter((target) => showAdminTargets || target === 'server'),
+    [ruleType, showAdminTargets],
+  );
+  const targetChoices = allowedTargets.includes(ruleTarget)
+    ? allowedTargets
+    : [...allowedTargets, ruleTarget];
+
   const selectedTargetLabel = targetOptions.find((o) => o.id === ruleTargetId)?.label;
-  const detailsValid = Boolean(ruleName.trim() && (ruleTarget === 'global' || ruleTargetId));
+  // What the request will actually contain — the server page forces `server`.
+  const effectiveTarget: AlertRuleTarget = showAdminTargets ? ruleTarget : 'server';
+  const effectiveTargetId = showAdminTargets
+    ? ruleTarget === 'global'
+      ? null
+      : ruleTargetId || null
+    : serverId || null;
+  const scopeValid = isSupportedAlertScope(ruleType, effectiveTarget, effectiveTargetId);
+  const detailsValid = Boolean(ruleName.trim() && scopeValid);
   const conditionsValid =
     ruleType === 'resource_threshold'
       ? Boolean(cpuThreshold || memoryThreshold || diskThreshold)
       : ruleType === 'node_offline'
         ? Boolean(offlineThreshold)
         : true;
+
+  /**
+   * Keep the pair compatible when the type changes: switching to
+   * `resource_threshold` while on `global` used to leave the form in a state
+   * the API rejects. A scope the new type supports is kept as-is.
+   */
+  const changeRuleType = (nextType: AlertType) => {
+    setRuleType(nextType);
+    if (isSupportedAlertScope(nextType, effectiveTarget, effectiveTargetId)) return;
+    const nextTarget = defaultAlertTarget(nextType, { allowGlobal: showAdminTargets });
+    setRuleTarget(nextTarget);
+    // A new scope needs a new target: clear the picker (a global scope has none).
+    setRuleTargetId(nextTarget === 'global' || showAdminTargets ? '' : (serverId ?? ''));
+  };
 
   const updateTargetValue = (values: string[], index: number, value: string) =>
     values.map((entry, i) => (i === index ? value : entry));
@@ -359,12 +419,8 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
         name: ruleName.trim(),
         description: ruleDescription.trim() || undefined,
         type: ruleType,
-        target: showAdminTargets ? ruleTarget : 'server',
-        targetId: showAdminTargets
-          ? ruleTarget === 'global'
-            ? null
-            : ruleTargetId || null
-          : serverId || null,
+        target: effectiveTarget,
+        targetId: effectiveTargetId,
         conditions,
         actions,
       });
@@ -730,7 +786,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                         <span className="type-overline">{t('ruleModal.ruleType')}</span>
                         <select
                           value={ruleType}
-                          onChange={(e) => setRuleType(e.target.value as AlertType)}
+                          onChange={(e) => changeRuleType(e.target.value as AlertType)}
                           className="w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-1.5 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
                         >
                           {ruleTypeOptions.map((opt) => (
@@ -744,15 +800,21 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                         <span className="type-overline">{t('ruleModal.target')}</span>
                         <select
                           value={ruleTarget}
-                          onChange={(e) =>
-                            setRuleTarget(e.target.value as 'global' | 'server' | 'node')
-                          }
+                          onChange={(e) => {
+                            const nextTarget = e.target.value as AlertRuleTarget;
+                            setRuleTarget(nextTarget);
+                            if (nextTarget === 'global') setRuleTargetId('');
+                          }}
                           disabled={!showAdminTargets}
                           className="w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-1.5 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 disabled:opacity-60"
                         >
-                          <option value="global">{t('target.global')}</option>
-                          <option value="server">{t('target.server')}</option>
-                          <option value="node">{t('target.node')}</option>
+                          {/* Only the scopes this rule type supports: an
+                              unsupported pair is rejected by the API (#383). */}
+                          {targetChoices.map((target) => (
+                            <option key={target} value={target}>
+                              {t(`target.${target}`)}
+                            </option>
+                          ))}
                         </select>
                       </label>
                       <label className="block space-y-1">
@@ -934,8 +996,15 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                   >
                     <ul className="list-inside list-disc">
                       {!ruleName.trim() && <li key="name">{t('ruleModal.ruleName')}</li>}
-                      {ruleTarget !== 'global' && showAdminTargets && !ruleTargetId && (
+                      {!scopeValid && effectiveTarget !== 'global' && (
                         <li key="target">{t('ruleModal.selectTarget')}</li>
+                      )}
+                      {!scopeValid && effectiveTarget === 'global' && (
+                        <li key="scope">
+                          {t('ruleModal.scopeUnsupported', {
+                            type: ruleTypeOptions.find((o) => o.value === ruleType)?.label ?? ruleType,
+                          })}
+                        </li>
                       )}
                       {!conditionsValid && (
                         <li key="conditions">{t('ruleModal.stepConditions')}</li>

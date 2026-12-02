@@ -6,6 +6,7 @@ import { apiError } from '../lib/http-error';
 import { ErrorCodes } from '../shared-types';
 import { pushOwnerVisibleAlertEvent } from '../services/alert-service.js';
 import { parsePaginationParams, buildPaginationMeta } from '../lib/pagination.js';
+import { alertScopeIssue, isSupportedAlertScope } from '../lib/alert-rule-scope.js';
 
 export async function alertRoutes(app: FastifyInstance) {
   // Using shared prisma instance from db.ts
@@ -126,6 +127,15 @@ export async function alertRoutes(app: FastifyInstance) {
     };
   };
 
+  // Stored rules get the matrix verdict attached (issue #383): a rule saved
+  // before the matrix existed can hold a scope no evaluator resolves, and the
+  // panel has to show that instead of leaving it silently silent.
+  const withScopeStatus = <T extends Record<string, any>>(rule: T) => ({
+    ...rule,
+    scopeSupported: isSupportedAlertScope(rule.type, rule.target, rule.targetId),
+    scopeIssue: alertScopeIssue(rule.type, rule.target, rule.targetId)?.message ?? null,
+  });
+
   // Create an alert rule
   app.post(
     '/alert-rules',
@@ -155,44 +165,20 @@ export async function alertRoutes(app: FastifyInstance) {
         );
       }
 
-      // Validate type
-      const validTypes = ['resource_threshold', 'node_offline', 'server_crashed'];
-      if (!validTypes.includes(type)) {
+      // One compatibility matrix decides which type/scope pairs exist (issue
+      // #383). An unsupported pair would be stored but never fire, because the
+      // evaluator queries the other entity type — reject it before saving.
+      const scopeIssue = alertScopeIssue(type, target, targetId);
+      if (scopeIssue) {
         return apiError(
           reply,
           400,
-          ErrorCodes.VALIDATION_ERROR,
-          `Invalid type. Must be one of: ${validTypes.join(', ')}`,
-          { params: { types: validTypes.join(', ') } },
+          scopeIssue.reason === 'unsupported_scope' || scopeIssue.reason === 'missing_target_id'
+            ? ErrorCodes.ALERT_RULE_SCOPE_UNSUPPORTED
+            : ErrorCodes.VALIDATION_ERROR,
+          scopeIssue.message,
+          { params: scopeIssue.params },
         );
-      }
-
-      // Validate target
-      const validTargets = ['server', 'node', 'global'];
-      if (!validTargets.includes(target)) {
-        return apiError(
-          reply,
-          400,
-          ErrorCodes.VALIDATION_ERROR,
-          `Invalid target. Must be one of: ${validTargets.join(', ')}`,
-          { params: { targets: validTargets.join(', ') } },
-        );
-      }
-
-      // resource_threshold rules with target=global are not implemented (no fleet aggregation).
-      // Reject at create time so operators don't configure silent no-ops.
-      if (type === 'resource_threshold' && target === 'global') {
-        return apiError(
-          reply,
-          400,
-          ErrorCodes.VALIDATION_ERROR,
-          'resource_threshold rules with target "global" are not supported; use target "server" or "node"',
-        );
-      }
-
-      // Validate targetId
-      if ((target === 'server' || target === 'node') && !targetId) {
-        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'targetId is required for server or node rules');
       }
 
       if (target === 'server' && targetId) {
@@ -236,12 +222,12 @@ export async function alertRoutes(app: FastifyInstance) {
         },
       });
 
-      reply.send(serialize({ success: true, rule }));
+      reply.send(serialize({ success: true, rule: withScopeStatus(rule) }));
 
 
       const wsGateway = (app as any).wsGateway;
       if (wsGateway?.pushToAdminSubscribers) {
-        wsGateway.pushToAdminSubscribers('alert_rule_created', { type: 'alert_rule_created', rule, createdBy: user.userId, timestamp: new Date().toISOString() });
+        wsGateway.pushToAdminSubscribers('alert_rule_created', { type: 'alert_rule_created', rule: withScopeStatus(rule), createdBy: user.userId, timestamp: new Date().toISOString() });
       }
 
       return reply;
@@ -280,7 +266,9 @@ export async function alertRoutes(app: FastifyInstance) {
       // Rule actions embed webhook secrets — owner/write-admin only.
       const canReveal = isAdminUser(request, 'admin.write');
       const visible = rules.map((rule: any) =>
-        canReveal || rule.userId === user.userId ? rule : { ...rule, actions: redactRuleActions(rule.actions) },
+        withScopeStatus(
+          canReveal || rule.userId === user.userId ? rule : { ...rule, actions: redactRuleActions(rule.actions) },
+        ),
       );
       return reply.send(serialize({ rules: visible }));
     }
@@ -308,7 +296,7 @@ export async function alertRoutes(app: FastifyInstance) {
 
       // Rule actions embed webhook secrets — owner/write-admin only.
       const canReveal = isAdminUser(request, 'admin.write') || rule.userId === user.userId;
-      return reply.send(serialize({ rule: canReveal ? rule : { ...rule, actions: redactRuleActions(rule.actions) } }));
+      return reply.send(serialize({ rule: withScopeStatus(canReveal ? rule : { ...rule, actions: redactRuleActions(rule.actions) }) }));
     }
   );
 
@@ -367,7 +355,9 @@ export async function alertRoutes(app: FastifyInstance) {
       reply.send(serialize({
         success: true,
         // Rule actions embed webhook secrets — owner/write-admin only.
-        rule: isAdmin || existing.userId === user.userId ? rule : { ...rule, actions: redactRuleActions(rule.actions) },
+        rule: withScopeStatus(
+          isAdmin || existing.userId === user.userId ? rule : { ...rule, actions: redactRuleActions(rule.actions) },
+        ),
       }));
 
       // Broadcast alert_rule_updated event
@@ -376,7 +366,7 @@ export async function alertRoutes(app: FastifyInstance) {
         wsGatewayAlertUpdated.pushToAdminSubscribers('alert_rule_updated', {
           type: 'alert_rule_updated',
           ruleId: rule.id,
-          rule,
+          rule: withScopeStatus(rule),
           updatedBy: user.userId,
           timestamp: new Date().toISOString(),
         });

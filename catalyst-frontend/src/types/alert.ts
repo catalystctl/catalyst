@@ -12,6 +12,13 @@ export interface AlertRule {
   userId?: string | null;
   conditions: Record<string, unknown>;
   actions: Record<string, unknown>;
+  /**
+   * Whether the evaluator can resolve this rule's type/target pair (issue
+   * #383). `false` marks a stored rule the backend will skip; `scopeIssue`
+   * carries its reason. Optional because older payloads omit it.
+   */
+  scopeSupported?: boolean;
+  scopeIssue?: string | null;
   createdAt: string;
   updatedAt: string;
 }

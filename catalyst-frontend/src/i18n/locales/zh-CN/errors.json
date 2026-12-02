@@ -29,6 +29,7 @@
   "AGENT_TIMEOUT": "节点代理未及时响应。",
   "ALERT_NOT_FOUND": "找不到该告警。",
   "ALERT_RULE_NOT_FOUND": "找不到该告警规则。",
+  "ALERT_RULE_SCOPE_UNSUPPORTED": "告警类型{{type}}无法使用{{target}}范围。支持的范围：{{scopes}}。",
   "ALLOCATION_ALREADY_ASSIGNED": "该分配已分配给其他服务器。",
   "ALLOCATION_CONFLICT": "该分配与现有分配冲突。",
   "ALLOCATION_IN_USE": "该分配已分配给服务器。",

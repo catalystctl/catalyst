@@ -82,6 +82,7 @@
     "ruleType": "Type de règle",
     "save": "Enregistrer les modifications",
     "saving": "Enregistrement…",
+    "scopeUnsupported": "Les règles « {{type}} » ne peuvent pas utiliser la portée sélectionnée. Choisissez une autre cible.",
     "selectTarget": "Sélectionner la cible",
     "serverCrashedHint": "Cette règle se déclenche lorsque le serveur signale un plantage.",
     "stepConditions": "Conditions",
@@ -96,7 +97,9 @@
     "webhookUrls": "URL des webhooks"
   },
   "ruleRow": {
-    "readOnly": "Lecture seule"
+    "readOnly": "Lecture seule",
+    "scopeUnsupported": "Portée non évaluée",
+    "scopeUnsupportedHint": "Cette règle ne se déclenchera pas tant que sa portée n’est pas corrigée."
   },
   "target": {
     "global": "Global",

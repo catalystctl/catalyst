@@ -29,6 +29,7 @@
   "AGENT_TIMEOUT": "L’agent n’a pas répondu à temps.",
   "ALERT_NOT_FOUND": "Alerte introuvable.",
   "ALERT_RULE_NOT_FOUND": "Règle d’alerte introuvable.",
+  "ALERT_RULE_SCOPE_UNSUPPORTED": "Le type d’alerte {{type}} ne peut pas être limité à la portée {{target}}. Portées prises en charge : {{scopes}}.",
   "ALLOCATION_ALREADY_ASSIGNED": "Cette allocation est déjà attribuée à un autre serveur.",
   "ALLOCATION_CONFLICT": "Cette allocation entre en conflit avec une attribution existante.",
   "ALLOCATION_IN_USE": "Cette allocation est attribuée à un serveur.",

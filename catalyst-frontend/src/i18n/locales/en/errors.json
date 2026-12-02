@@ -29,6 +29,7 @@
   "AGENT_TIMEOUT": "The agent did not respond in time.",
   "ALERT_NOT_FOUND": "Alert not found.",
   "ALERT_RULE_NOT_FOUND": "Alert rule not found.",
+  "ALERT_RULE_SCOPE_UNSUPPORTED": "Alert type {{type}} cannot be scoped to {{target}}. Supported scopes: {{scopes}}.",
   "ALLOCATION_ALREADY_ASSIGNED": "This allocation is already assigned to another server.",
   "ALLOCATION_CONFLICT": "This allocation conflicts with an existing assignment.",
   "ALLOCATION_IN_USE": "This allocation is assigned to a server.",
