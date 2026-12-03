@@ -140,6 +140,32 @@ async function startEnrollment() {
 }
 
 describe('ProfilePage — 2FA enrollment stays pending until verified', () => {
+  it('renders the otpauth QR locally instead of sending the secret to a third party', async () => {
+    await startEnrollment();
+
+    // The QR is generated in-browser from the otpauth URI. No image request is
+    // made to the old external QR service (or any other remote host).
+    const qr = await screen.findByRole('img', { name: 'twoFactor.qrAlt' });
+    expect(qr.tagName.toLowerCase()).toBe('svg');
+    expect(qr).toHaveAttribute('viewBox');
+    expect(document.querySelector('img[src*="qrserver"]')).toBeNull();
+    expect(document.querySelector('image[href*="qrserver"]')).toBeNull();
+  });
+
+  it('still renders a backend-provided qrCode image when one is supplied', async () => {
+    enableTwoFactor.mockResolvedValue({
+      method: 'totp',
+      qrCode: 'data:image/png;base64,iVBORw0KGgo=',
+      totpURI: 'otpauth://totp/Catalyst:toil@example.com?secret=JBSWY3DPEHPK3PXP&digits=6&period=30',
+      backupCodes: BACKUP_CODES,
+    });
+    await startEnrollment();
+
+    const qr = await screen.findByRole('img', { name: 'twoFactor.qrAlt' });
+    expect(qr.tagName.toLowerCase()).toBe('img');
+    expect(qr).toHaveAttribute('src', 'data:image/png;base64,iVBORw0KGgo=');
+  });
+
   it('asks for an authenticator code and only reports success after verification', async () => {
     const codeInput = await startEnrollment();
 
