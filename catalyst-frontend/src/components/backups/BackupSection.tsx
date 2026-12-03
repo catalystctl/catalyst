@@ -74,6 +74,7 @@ function BackupSection({
   const [sftpPrivateKey, setSftpPrivateKey] = useState('');
   const [sftpPrivateKeyPassphrase, setSftpPrivateKeyPassphrase] = useState('');
   const [sftpBasePath, setSftpBasePath] = useState('');
+  const [sftpHostKeyFingerprint, setSftpHostKeyFingerprint] = useState('');
   // Seed once per server, not on every metrics-driven object churn (#320).
   useSeedOnIdentity(server?.id, () => {
     if (!server) return;
@@ -101,6 +102,7 @@ function BackupSection({
     setSftpPrivateKey(server.backupSftpConfig?.privateKey ?? '');
     setSftpPrivateKeyPassphrase(server.backupSftpConfig?.privateKeyPassphrase ?? '');
     setSftpBasePath(server.backupSftpConfig?.basePath ?? '');
+    setSftpHostKeyFingerprint(server.backupSftpConfig?.hostKeyFingerprint ?? '');
   });
   const queryClient = useQueryClient();
   const progressByBackup = useBackupDownloadStore((s) => s.progressByBackup);
@@ -386,6 +388,23 @@ function BackupSection({
  disabled={isSuspended || !canWrite}
  />
  </label>
+ <label className="block sm:col-span-2">
+ <span className="type-overline">
+ {t('backups.settings.hostKeyFingerprint')}
+ </span>
+ <input
+ className="mt-1 h-8 min-h-8 w-full rounded-sm border border-border/60 bg-background/40 px-2 font-mono text-mini text-foreground outline-none transition-colors focus:border-primary"
+ value={sftpHostKeyFingerprint}
+ onChange={(event) => setSftpHostKeyFingerprint(event.target.value)}
+ placeholder="SHA256:..."
+ autoComplete="off"
+ spellCheck={false}
+ disabled={isSuspended || !canWrite}
+ />
+ <span className="mt-1 block text-micro text-muted-foreground">
+ {t('backups.settings.hostKeyFingerprintHint')}
+ </span>
+ </label>
  <label className="block">
  <span className="type-overline">
  {t('backups.settings.password')}
@@ -506,6 +525,7 @@ function BackupSection({
  privateKey: sftpPrivateKey.trim() || null,
  privateKeyPassphrase: sftpPrivateKeyPassphrase || null,
  basePath: sftpBasePath.trim() || null,
+ hostKeyFingerprint: sftpHostKeyFingerprint.trim() || null,
  }
  : undefined;
  if (storageMode === 'sftp') {
@@ -520,6 +540,17 @@ function BackupSection({
  if (!sftpPassword.trim() && !sftpPrivateKey.trim()) {
  reportSystemError({ level: 'error', component: 'BackupSection', message: 'SFTP password or private key is required', metadata: { context: 'save settings' } });
  throw new Error(t('backups.settings.errors.sftpCredentials'));
+ }
+ const fingerprint = sftpHostKeyFingerprint.trim();
+ if (!fingerprint) {
+ reportSystemError({ level: 'error', component: 'BackupSection', message: 'SFTP host key fingerprint is required', metadata: { context: 'save settings' } });
+ throw new Error(t('backups.settings.errors.sftpHostKeyFingerprint'));
+ }
+ // OpenSSH prints SHA256:<base64> with the `=` padding omitted; accept the
+ // padded form too. The backend performs the authoritative parse.
+ if (!/^SHA256:[A-Za-z0-9+/]{43}=?$/.test(fingerprint)) {
+ reportSystemError({ level: 'error', component: 'BackupSection', message: 'SFTP host key fingerprint must use SHA256:<base64> format', metadata: { context: 'save settings' } });
+ throw new Error(t('backups.settings.errors.sftpHostKeyFingerprintFormat'));
  }
  }
  await serversApi.updateBackupSettings(serverId, {

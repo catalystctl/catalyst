@@ -108,11 +108,15 @@
         "s3SecretAccessKey": "S3 secret access key is required",
         "sftpCredentials": "SFTP password or private key is required",
         "sftpHost": "SFTP host is required",
+        "sftpHostKeyFingerprint": "SFTP host key fingerprint is required",
+        "sftpHostKeyFingerprintFormat": "SFTP host key fingerprint must use the SHA256:<base64> format",
         "sftpPort": "SFTP port must be between 1 and 65535",
         "sftpUsername": "SFTP username is required"
       },
       "forcePathStyle": "Force path-style addressing",
       "host": "Host",
+      "hostKeyFingerprint": "Host key fingerprint (SHA-256)",
+      "hostKeyFingerprintHint": "Required. OpenSSH format: SHA256:<base64>. Read it from the server with ssh-keyscan <host> | ssh-keygen -lf - or ask your provider.",
       "keepLastN": "Keep last N",
       "maxAgeDays": "Max age (days)",
       "mode": {

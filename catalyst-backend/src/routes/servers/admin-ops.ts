@@ -9,6 +9,7 @@ import { publishCacheInvalidate } from "../../lib/event-bus.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
 import { apiError } from "../../lib/http-error";
 import { isCpuSubset } from "../../lib/cpu-affinity.js";
+import { parseSshHostKeyFingerprint } from "../../lib/ssh-host-key.js";
 import { ErrorCodes } from "../../shared-types";
 
 export async function serverAdminopsRoutes(app: FastifyInstance) {
@@ -184,6 +185,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
           privateKey?: string | null;
           privateKeyPassphrase?: string | null;
           basePath?: string | null;
+          hostKeyFingerprint?: string | null;
         } | null;
       };
 
@@ -282,6 +284,44 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         decryptBackupConfig(server.backupS3Config as any) ?? null;
       const existingSftpConfig =
         decryptBackupConfig(server.backupSftpConfig as any) ?? null;
+
+      // A host-key pin is mandatory for SFTP backups: ssh2 auto-accepts any
+      // host key when hostVerifier is not configured. Reject malformed pins
+      // and configs that would be unusable instead of silently falling back
+      // to trust-on-first-use.
+      if (
+        sftpConfig &&
+        sftpConfig.hostKeyFingerprint !== undefined &&
+        sftpConfig.hostKeyFingerprint !== null &&
+        sftpConfig.hostKeyFingerprint !== ""
+      ) {
+        const parsed = parseSshHostKeyFingerprint(sftpConfig.hostKeyFingerprint);
+        if (!parsed) {
+          return apiError(
+            reply,
+            400,
+            ErrorCodes.VALIDATION_ERROR,
+            "SFTP host key fingerprint must use the SHA256:<base64> format",
+          );
+        }
+        // Keep the operator's representation; resolveSftpConfig canonicalizes
+        // internally before comparing.
+      }
+      const effectiveStorageMode = storageMode ?? server.backupStorageMode;
+      if (sftpConfig && effectiveStorageMode === "sftp") {
+        const candidate: Record<string, any> = {
+          ...(existingSftpConfig ?? {}),
+          ...(withoutMaskedSecrets(sftpConfig) ?? {}),
+        };
+        if (!parseSshHostKeyFingerprint(candidate.hostKeyFingerprint)) {
+          return apiError(
+            reply,
+            400,
+            ErrorCodes.VALIDATION_ERROR,
+            "SFTP host key fingerprint is required (SHA256:<base64>)",
+          );
+        }
+      }
       const hasNewSecret = (config: Record<string, any> | null | undefined) =>
         !!config &&
         SECRET_FIELDS.some(

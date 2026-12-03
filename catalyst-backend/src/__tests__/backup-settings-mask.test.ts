@@ -26,16 +26,23 @@ let templateId: string;
 let serverId: string;
 let previousKey: string | undefined;
 
-function buildApp() {
+function buildApp(actor: 'limited' | 'owner' = 'limited') {
   const app = Fastify({ logger: false });
 
   app.decorate('authenticate', async (request: any) => {
-    request.user = {
-      userId: limitedUserId,
-      email: 'backup-limited@example.com',
-      username: 'backup-limited',
-      permissions: [],
-    };
+    request.user = actor === 'owner'
+      ? {
+          userId: ownerUserId,
+          email: 'backup-owner@example.com',
+          username: 'backup-owner',
+          permissions: [],
+        }
+      : {
+          userId: limitedUserId,
+          email: 'backup-limited@example.com',
+          username: 'backup-limited',
+          permissions: [],
+        };
   });
 
   app.decorate('wsGateway', {
@@ -230,6 +237,76 @@ describe('PATCH /api/servers/:id/backup-settings', () => {
     const config = decryptBackupConfig(stored?.backupS3Config as any);
     expect(config?.secretAccessKey).toBe('real-secret');
 
+    await app.close();
+  });
+
+  it('rejects an SFTP config without a host key fingerprint', async () => {
+    const app = buildApp('owner');
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/servers/${serverId}/backup-settings`,
+      payload: {
+        storageMode: 'sftp',
+        sftpConfig: {
+          host: 'sftp.example.com',
+          port: 22,
+          username: 'backup',
+          password: 'secret',
+          basePath: '/backups',
+        },
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatch(/fingerprint/i);
+    await app.close();
+  });
+
+  it('rejects a malformed SFTP host key fingerprint', async () => {
+    const app = buildApp('owner');
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/servers/${serverId}/backup-settings`,
+      payload: {
+        storageMode: 'sftp',
+        sftpConfig: {
+          host: 'sftp.example.com',
+          port: 22,
+          username: 'backup',
+          password: 'secret',
+          hostKeyFingerprint: 'SHA256:not base64!',
+        },
+      },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatch(/fingerprint/i);
+    await app.close();
+  });
+
+  it('stores the SHA256 host key fingerprint', async () => {
+    const app = buildApp('owner');
+    const digest = 'qqlAJmTxpB9A67xSyZk+tmrrNmYClY/fqig7ceZNsSM';
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/servers/${serverId}/backup-settings`,
+      payload: {
+        storageMode: 'sftp',
+        sftpConfig: {
+          host: 'sftp.example.com',
+          port: 22,
+          username: 'backup',
+          password: 'secret',
+          basePath: '/backups',
+          hostKeyFingerprint: `SHA256:${digest}=`,
+        },
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const stored = await prisma.server.findUnique({ where: { id: serverId } });
+    const config = decryptBackupConfig(stored?.backupSftpConfig as any) as any;
+    expect(config?.hostKeyFingerprint).toBe(`SHA256:${digest}=`);
     await app.close();
   });
 });

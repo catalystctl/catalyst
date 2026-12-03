@@ -114,11 +114,15 @@
         "s3SecretAccessKey": "La clé d’accès secrète S3 est requise",
         "sftpCredentials": "Le mot de passe ou la clé privée SFTP est requis",
         "sftpHost": "L’hôte SFTP est requis",
+        "sftpHostKeyFingerprint": "L’empreinte de clé d’hôte SFTP est requise",
+        "sftpHostKeyFingerprintFormat": "L’empreinte de clé d’hôte SFTP doit utiliser le format SHA256:<base64>",
         "sftpPort": "Le port SFTP doit être compris entre 1 et 65535",
         "sftpUsername": "Le nom d’utilisateur SFTP est requis"
       },
       "forcePathStyle": "Forcer l’adressage de type chemin",
       "host": "Hôte",
+      "hostKeyFingerprint": "Empreinte de clé d’hôte (SHA-256)",
+      "hostKeyFingerprintHint": "Obligatoire. Format OpenSSH : SHA256:<base64>. Relevez-la sur le serveur avec ssh-keyscan <host> | ssh-keygen -lf - ou demandez-la à votre hébergeur.",
       "keepLastN": "Conserver les N dernières",
       "maxAgeDays": "Âge maximal (jours)",
       "mode": {
