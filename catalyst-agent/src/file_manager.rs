@@ -1,5 +1,5 @@
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::fs;
@@ -21,6 +21,32 @@ pub const DEFAULT_WRITTEN_FILE_MODE: u32 = 0o644;
 /// Permission bits that must never end up on server data: setuid, setgid and
 /// sticky allow a container-controlled file to escalate privilege.
 const FORBIDDEN_MODE_BITS: u32 = 0o7000;
+
+/// Prefix for extraction staging directories created directly under the agent
+/// data directory (outside every tenant server directory).
+const EXTRACTION_STAGING_PREFIX: &str = ".catalyst-extract-";
+
+/// A uniquely named extraction staging directory.
+///
+/// SECURITY (GHSA-f4r4-4fv2-3w3w): archives are unpacked here, never into the
+/// caller-selected destination. The directory is removed on drop, so every
+/// failure path cleans up only the staging tree and can never recursively
+/// delete a destination that already held data.
+struct ExtractionStagingDir {
+    path: PathBuf,
+}
+
+impl ExtractionStagingDir {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ExtractionStagingDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
 
 /// Mode to give a file the agent just wrote, applied after the temp→
 /// destination rename.
@@ -98,6 +124,262 @@ fn open_dir_at(dir: &OwnedFd, name: &str) -> std::io::Result<OwnedFd> {
     }
     // SAFETY: `fd` is a fresh descriptor we own.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Open an already-resolved directory beneath `jail`, refusing a symlink at
+/// every component (`O_NOFOLLOW|O_DIRECTORY`).
+fn open_dir_tree_nofollow(jail: &Path, resolved: &Path) -> AgentResult<OwnedFd> {
+    let jail = jail.canonicalize().unwrap_or_else(|_| jail.to_path_buf());
+    let rel = resolved.strip_prefix(&jail).map_err(|_| {
+        AgentError::PermissionDenied("Access denied: path outside data directory".to_string())
+    })?;
+    let mut fd = open_dir_nofollow(&jail)
+        .map_err(|e| AgentError::FileSystemError(format!("Cannot open server directory: {e}")))?;
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::Normal(seg) => {
+                let seg = seg.to_string_lossy();
+                fd = open_dir_at(&fd, &seg).map_err(|e| {
+                    AgentError::PermissionDenied(format!(
+                        "Access denied: '{}' is not a directory ({e})",
+                        seg
+                    ))
+                })?;
+            }
+            std::path::Component::CurDir => {}
+            _ => {
+                return Err(AgentError::PermissionDenied(
+                    "Access denied: path outside data directory".to_string(),
+                ))
+            }
+        }
+    }
+    Ok(fd)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntryKind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+/// Inspect `name` inside `dir` without following a final symlink.
+fn entry_kind_at(dir: &OwnedFd, name: &str) -> std::io::Result<Option<EntryKind>> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component and `st` is a
+    // valid out-parameter for fstatat.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc != 0 {
+        let e = std::io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENOENT) {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    Ok(Some(match st.st_mode & libc::S_IFMT {
+        libc::S_IFREG => EntryKind::File,
+        libc::S_IFDIR => EntryKind::Dir,
+        libc::S_IFLNK => EntryKind::Symlink,
+        _ => EntryKind::Other,
+    }))
+}
+
+fn mkdir_at(dir: &OwnedFd, name: &str, mode: u32) -> std::io::Result<()> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component.
+    let rc = unsafe { libc::mkdirat(dir.as_raw_fd(), c.as_ptr(), mode as libc::mode_t) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Remove a non-directory entry relative to `dir`. Never removes directories:
+/// `unlinkat(2)` without `AT_REMOVEDIR` fails with EISDIR on one.
+fn unlink_at(dir: &OwnedFd, name: &str) -> std::io::Result<()> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component.
+    let rc = unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn rename_at(from_dir: &OwnedFd, from: &str, to_dir: &OwnedFd, to: &str) -> std::io::Result<()> {
+    let from = std::ffi::CString::new(from)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    let to =
+        std::ffi::CString::new(to).map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: both names are NUL-terminated single components and both
+    // descriptors are live directories.
+    let rc = unsafe {
+        libc::renameat(
+            from_dir.as_raw_fd(),
+            from.as_ptr(),
+            to_dir.as_raw_fd(),
+            to.as_ptr(),
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Open `name` inside `dir` read-only without following a final symlink.
+fn open_file_at(dir: &OwnedFd, name: &str) -> std::io::Result<std::fs::File> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh descriptor we own.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// Exclusively create a 0600 temp file with an unpredictable name inside
+/// `dir`, returning the open file and its name.
+fn create_temp_at(dir: &OwnedFd) -> std::io::Result<(std::fs::File, String)> {
+    for _ in 0..8 {
+        let unique: u128 = rand::random();
+        let name = format!(".catalyst-merge-{:032x}", unique);
+        let c = std::ffi::CString::new(name.as_str())
+            .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+        // SAFETY: `c` is a NUL-terminated single path component.
+        let fd = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                c.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600u32,
+            )
+        };
+        if fd < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                continue;
+            }
+            return Err(e);
+        }
+        // SAFETY: `fd` is a fresh descriptor we own.
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        return Ok((file, name));
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to create unique merge temp file",
+    ))
+}
+
+/// Copy a staged regular file into `dest_dir` via an exclusive temp file and
+/// an atomic rename. Used when `renameat` cannot cross a filesystem boundary.
+fn copy_regular_file_at(
+    src_dir: &OwnedFd,
+    src_name: &str,
+    dest_dir: &OwnedFd,
+    dest_name: &str,
+) -> AgentResult<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut src = open_file_at(src_dir, src_name).map_err(|e| {
+        AgentError::FileSystemError(format!("Cannot open staged file '{}': {}", src_name, e))
+    })?;
+    let meta = src.metadata().map_err(|e| {
+        AgentError::FileSystemError(format!("Cannot stat staged file '{}': {}", src_name, e))
+    })?;
+    if !meta.is_file() {
+        return Err(AgentError::SecurityViolation(format!(
+            "Staged entry is not a regular file: {}",
+            src_name
+        )));
+    }
+
+    let (mut tmp, tmp_name) = create_temp_at(dest_dir).map_err(|e| {
+        AgentError::FileSystemError(format!("Cannot create merge temp file: {}", e))
+    })?;
+    let copied = (|| -> std::io::Result<()> {
+        std::io::copy(&mut src, &mut tmp)?;
+        let mode = meta.permissions().mode() & 0o7777 & !FORBIDDEN_MODE_BITS;
+        tmp.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        // Best-effort ownership handoff; the post-merge chown_tree covers it
+        // when not running as root.
+        let _ = unsafe { libc::fchown(tmp.as_raw_fd(), meta.uid(), meta.gid()) };
+        tmp.sync_all()?;
+        Ok(())
+    })();
+    drop(tmp);
+    if let Err(e) = copied {
+        let _ = unlink_at(dest_dir, &tmp_name);
+        return Err(AgentError::FileSystemError(format!(
+            "Failed to copy staged file '{}': {}",
+            src_name, e
+        )));
+    }
+    if let Err(e) = rename_at(dest_dir, &tmp_name, dest_dir, dest_name) {
+        let _ = unlink_at(dest_dir, &tmp_name);
+        return Err(AgentError::FileSystemError(format!(
+            "Failed to publish merged file '{}': {}",
+            dest_name, e
+        )));
+    }
+    Ok(())
+}
+
+/// Ensure `name` inside `dest_dir` is a real directory (never a symlink) and
+/// return a pinned descriptor for it. A same-name non-directory entry is
+/// replaced; an existing directory is merged into, preserving its contents.
+fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str) -> AgentResult<OwnedFd> {
+    match entry_kind_at(dest_dir, name) {
+        Ok(Some(EntryKind::Dir)) => {}
+        Ok(Some(_)) => {
+            unlink_at(dest_dir, name).map_err(|e| {
+                AgentError::FileSystemError(format!(
+                    "Failed to replace non-directory '{}': {}",
+                    name, e
+                ))
+            })?;
+            mkdir_at(dest_dir, name, 0o700).map_err(|e| {
+                AgentError::FileSystemError(format!("Failed to create dir '{}': {}", name, e))
+            })?;
+        }
+        Ok(None) => {
+            mkdir_at(dest_dir, name, 0o700).map_err(|e| {
+                AgentError::FileSystemError(format!("Failed to create dir '{}': {}", name, e))
+            })?;
+        }
+        Err(e) => {
+            return Err(AgentError::FileSystemError(format!(
+                "Cannot inspect destination '{}': {}",
+                name, e
+            )))
+        }
+    }
+    open_dir_at(dest_dir, name).map_err(|e| {
+        AgentError::FileSystemError(format!("Cannot open destination dir '{}': {}", name, e))
+    })
 }
 
 /// An exclusively-created temp file, held together with the *pinned directory
@@ -1548,10 +1830,45 @@ impl FileManager {
         Ok(())
     }
 
+    /// Create a uniquely named staging directory directly under the agent data
+    /// dir, outside every tenant server directory.
+    async fn create_extraction_staging_dir(&self) -> AgentResult<ExtractionStagingDir> {
+        for _ in 0..8 {
+            let unique: u128 = rand::random();
+            let path = self
+                .data_dir
+                .join(format!("{EXTRACTION_STAGING_PREFIX}{unique:032x}"));
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            match builder.create(&path) {
+                Ok(()) => return Ok(ExtractionStagingDir { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(AgentError::FileSystemError(format!(
+                        "Failed to create extraction staging dir: {}",
+                        e
+                    )))
+                }
+            }
+        }
+        Err(AgentError::FileSystemError(
+            "Failed to create unique extraction staging dir".to_string(),
+        ))
+    }
+
     /// Decompress an archive to a target directory.
+    ///
     /// SEC-C-03: pre-list members and reject absolute / `..` / symlink /
     /// hardlink / device entries plus count/size/ratio caps BEFORE extraction,
-    /// then post-scan for regular files escaping the jail (not just symlinks).
+    /// then post-scan the extracted tree for regular files escaping the
+    /// extraction root (not just symlinks).
+    ///
+    /// SECURITY (GHSA-f4r4-4fv2-3w3w): extraction never happens in the
+    /// caller-selected target. The archive is unpacked into a unique staging
+    /// directory under the agent data dir and validated there; only then is
+    /// the target created/resolved and the staged regular files/directories
+    /// merged into it. A failed extraction removes only the staging directory
+    /// and can never destroy pre-existing data in the target.
     pub async fn decompress_to(
         &self,
         server_id: &str,
@@ -1561,9 +1878,8 @@ impl FileManager {
         Self::validate_server_id(server_id)?;
         let canonical_base = jail_base_sync(&self.data_dir, server_id)?;
         let archive_full = self.resolve_path(server_id, archive_path)?;
-        let target_full = self.resolve_path_creating(server_id, target_path)?;
 
-        debug!("Decompressing {:?} to {:?}", archive_full, target_full);
+        debug!("Decompressing {:?} for server {}", archive_full, server_id);
 
         // Open the archive O_NOFOLLOW so a planted symlink is rejected.
         open_no_follow(&archive_full, false).map_err(|e| {
@@ -1587,6 +1903,12 @@ impl FileManager {
             prevalidate_tar_archive(&archive_full, compressed_len).await?;
         }
 
+        // Extract outside every tenant server directory. The guard removes the
+        // staging tree on every return path (success or failure), so a failed
+        // extraction can only ever delete its own staging directory.
+        let staging = self.create_extraction_staging_dir().await?;
+        let staging_path = staging.path().to_path_buf();
+
         if is_zip {
             // unzip has no type-exclusion flags: pass `--` anchored excludes
             // for absolute/`..` names as defense in depth (prevalidation is
@@ -1600,7 +1922,7 @@ impl FileManager {
                 .arg("/*")
                 .arg("../*")
                 .arg("-d")
-                .arg(&target_full)
+                .arg(&staging_path)
                 .output()
                 .await
                 .map_err(|e| AgentError::FileSystemError(format!("unzip failed: {}", e)))?;
@@ -1608,7 +1930,6 @@ impl FileManager {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 // unzip exits 11 when every entry is skipped by -x excludes;
                 // that means the archive was all-escape payload — fail closed.
-                let _ = fs::remove_dir_all(&target_full).await;
                 return Err(AgentError::SecurityViolation(format!(
                     "Archive rejected during extraction: {}",
                     stderr
@@ -1625,7 +1946,7 @@ impl FileManager {
                 .arg("-xf")
                 .arg(&archive_full)
                 .arg("-C")
-                .arg(&target_full)
+                .arg(&staging_path)
                 // SECURITY: never honor archive-supplied ownership or
                 // permission bits during root extraction.
                 .arg("--no-same-owner")
@@ -1640,7 +1961,6 @@ impl FileManager {
                 .map_err(|e| AgentError::FileSystemError(format!("tar extract failed: {}", e)))?;
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                let _ = fs::remove_dir_all(&target_full).await;
                 return Err(AgentError::FileSystemError(format!(
                     "tar error: {}",
                     stderr
@@ -1648,17 +1968,58 @@ impl FileManager {
             }
         }
 
-        // Post-scan: reject ANY extracted entry (regular file, dir, or link)
-        // escaping the jail — not just symlinks — and delete on escape.
-        if let Err(e) = self
-            .validate_extracted_tree(&target_full, &canonical_base)
-            .await
-        {
-            let _ = fs::remove_dir_all(&target_full).await;
-            return Err(e);
+        // Make the staged tree traversable before validation/merge. unzip
+        // restores archive modes (Modrinth packs ship mode 000); tar already
+        // used --no-same-permissions.
+        if let Err(e) = normalize_extracted_modes(&staging_path).await {
+            warn!("Failed to normalize staged archive modes: {}", e);
         }
 
-        // Extraction runs as root: hand the whole tree to the container user (#237).
+        // Post-scan the staged tree: reject any entry escaping the staging
+        // root and any special file. Nothing has touched the target yet.
+        let staging_base = staging_path.canonicalize().map_err(|e| {
+            AgentError::FileSystemError(format!("Cannot resolve staging dir: {}", e))
+        })?;
+        self.validate_extracted_tree(&staging_path, &staging_base)
+            .await?;
+
+        // Extraction runs as root: hand the staged tree to the container user
+        // before moving it into the server directory (#237).
+        if let Err(e) = crate::ownership::chown_tree(&staging_path).await {
+            warn!("Failed to hand staged archive to the container user: {}", e);
+        }
+
+        // Only now create/resolve the caller-selected target, then merge the
+        // validated regular files/directories into it. Existing unrelated
+        // entries survive; same-name files are replaced.
+        let target_full = self.resolve_path_creating(server_id, target_path)?;
+        match std::fs::create_dir(&target_full) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(AgentError::FileSystemError(format!(
+                    "Failed to create target directory: {}",
+                    e
+                )))
+            }
+        }
+        let target_meta = std::fs::symlink_metadata(&target_full).map_err(|e| {
+            AgentError::FileSystemError(format!("Cannot access target directory: {}", e))
+        })?;
+        if !target_meta.is_dir() || target_meta.file_type().is_symlink() {
+            return Err(AgentError::FileSystemError(
+                "Target path is not a directory".to_string(),
+            ));
+        }
+
+        debug!(
+            "Merging staged archive {:?} into {:?}",
+            staging_path, target_full
+        );
+        self.merge_staged_tree(&staging_path, &target_full, &canonical_base)?;
+
+        // Extraction runs as root: hand the merged tree to the container user
+        // (#237). This also covers files copied across filesystems.
         if let Err(e) = crate::ownership::chown_tree(&target_full).await {
             warn!(
                 "Failed to hand extracted archive to the container user: {}",
@@ -1671,7 +2032,7 @@ impl FileManager {
         // restores whatever mode the archive recorded. Real Modrinth packs ship
         // entries as mode 000, which extracts every file unreadable — the pack
         // installs "successfully" and then cannot be read back or used by the
-        // container. Re-apply a sane mode instead.
+        // container. Re-apply a sane mode after the merge instead.
         if let Err(e) = normalize_extracted_modes(&target_full).await {
             warn!("Failed to normalize extracted archive modes: {}", e);
         }
@@ -1683,9 +2044,75 @@ impl FileManager {
         Ok(())
     }
 
-    /// Validate that no extracted entries escape the jail: every regular
-    /// file/dir must canonicalize inside `canonical_base`, and every symlink
-    /// (dangling or not) must lexically normalize inside it.
+    /// Merge a validated staging tree into `target` (both absolute). `jail` is
+    /// the canonical server directory used to pin the destination walk.
+    fn merge_staged_tree(&self, staging: &Path, target: &Path, jail: &Path) -> AgentResult<()> {
+        let staging_fd = open_dir_nofollow(staging)
+            .map_err(|e| AgentError::FileSystemError(format!("Cannot open staging dir: {}", e)))?;
+        let target_fd = open_dir_tree_nofollow(jail, target)?;
+        self.merge_staged_dir(staging, &staging_fd, &target_fd)
+    }
+
+    /// Recursively merge one staging directory into a pinned destination
+    /// directory descriptor. Only regular files and directories are copied;
+    /// symlinks are skipped and special files are rejected.
+    fn merge_staged_dir(
+        &self,
+        staging_path: &Path,
+        staging_fd: &OwnedFd,
+        dest_fd: &OwnedFd,
+    ) -> AgentResult<()> {
+        let entries = std::fs::read_dir(staging_path)
+            .map_err(|e| AgentError::FileSystemError(format!("Cannot read staging dir: {}", e)))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| {
+                AgentError::FileSystemError(format!("Error reading staging dir: {}", e))
+            })?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let file_type = entry.file_type().map_err(|e| {
+                AgentError::FileSystemError(format!("Error reading staged entry: {}", e))
+            })?;
+
+            if file_type.is_symlink() {
+                // Never propagate links from the archive.
+                continue;
+            }
+
+            if file_type.is_dir() {
+                let child_dest = ensure_merge_dir_at(dest_fd, &name)?;
+                let child_staging = open_dir_at(staging_fd, &name).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Cannot open staged directory '{}': {}",
+                        name, e
+                    ))
+                })?;
+                self.merge_staged_dir(&entry.path(), &child_staging, &child_dest)?;
+            } else if file_type.is_file() {
+                match rename_at(staging_fd, &name, dest_fd, &name) {
+                    Ok(()) => {}
+                    Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                        copy_regular_file_at(staging_fd, &name, dest_fd, &name)?;
+                    }
+                    Err(e) => {
+                        return Err(AgentError::FileSystemError(format!(
+                            "Failed to merge '{}': {}",
+                            name, e
+                        )));
+                    }
+                }
+            } else {
+                return Err(AgentError::SecurityViolation(format!(
+                    "Archive contains special file: {}",
+                    entry.path().display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate that no extracted entries escape `canonical_base` (the
+    /// extraction root): every regular file/dir must canonicalize inside it,
+    /// and every symlink (dangling or not) must lexically normalize inside it.
     async fn validate_extracted_tree(
         &self,
         extract_dir: &std::path::Path,
@@ -1703,8 +2130,8 @@ impl FileManager {
                 );
             }
             return Err(AgentError::SecurityViolation(format!(
-                "Archive contains {} symlink(s) that escape the server directory. \
-                 Extraction aborted and target directory cleaned up for security.",
+                "Archive contains {} symlink(s) that escape the extraction directory. \
+                 Extraction aborted and staging data removed for security.",
                 dangerous.len()
             )));
         }
@@ -1717,7 +2144,7 @@ impl FileManager {
             })?;
             if !canon.starts_with(canonical_base) {
                 return Err(AgentError::SecurityViolation(format!(
-                    "Archive wrote outside the server directory: {}",
+                    "Archive wrote outside the extraction directory: {}",
                     current.display()
                 )));
             }
@@ -1744,7 +2171,7 @@ impl FileManager {
                     })?;
                     if !canon.starts_with(canonical_base) {
                         return Err(AgentError::SecurityViolation(format!(
-                            "Archive wrote outside the server directory: {}",
+                            "Archive wrote outside the extraction directory: {}",
                             entry.path().display()
                         )));
                     }
@@ -2005,6 +2432,93 @@ mod tests {
             b"world",
             "{archive}: sub/world.txt must be restored"
         );
+    }
+
+    /// Write a one-entry stored zip whose local and central headers declare a
+    /// deliberately wrong CRC. `unzip -Z -v` lists it (prevalidation passes)
+    /// but extraction fails the CRC check, making it a deterministic
+    /// "valid archive fails during extraction" fixture.
+    fn write_zip_with_bad_crc(path: &std::path::Path, name: &str, data: &[u8]) {
+        fn u16_le(buf: &mut Vec<u8>, v: u16) {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        fn u32_le(buf: &mut Vec<u8>, v: u32) {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+
+        // CRC-32 (IEEE), computed here so the fixture needs no extra dependency.
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &byte in data {
+                crc ^= byte as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+                }
+            }
+            !crc
+        }
+
+        // Deliberately declare a CRC that cannot match the payload.
+        let crc = crc32(data) ^ 0xFFFF_FFFF;
+        let name = name.as_bytes();
+        let mut local = Vec::new();
+        u32_le(&mut local, 0x0403_4b50);
+        u16_le(&mut local, 20); // version needed
+        u16_le(&mut local, 0); // flags
+        u16_le(&mut local, 0); // method: stored
+        u16_le(&mut local, 0); // mod time
+        u16_le(&mut local, 0); // mod date
+        u32_le(&mut local, crc);
+        u32_le(&mut local, data.len() as u32);
+        u32_le(&mut local, data.len() as u32);
+        u16_le(&mut local, name.len() as u16);
+        u16_le(&mut local, 0); // extra len
+        local.extend_from_slice(name);
+        local.extend_from_slice(data);
+
+        let mut central = Vec::new();
+        u32_le(&mut central, 0x0201_4b50);
+        u16_le(&mut central, 20); // version made by
+        u16_le(&mut central, 20); // version needed
+        u16_le(&mut central, 0); // flags
+        u16_le(&mut central, 0); // method
+        u16_le(&mut central, 0); // mod time
+        u16_le(&mut central, 0); // mod date
+        u32_le(&mut central, crc);
+        u32_le(&mut central, data.len() as u32);
+        u32_le(&mut central, data.len() as u32);
+        u16_le(&mut central, name.len() as u16);
+        u16_le(&mut central, 0); // extra len
+        u16_le(&mut central, 0); // comment len
+        u16_le(&mut central, 0); // disk
+        u16_le(&mut central, 0); // internal attrs
+        u32_le(&mut central, 0); // external attrs
+        u32_le(&mut central, 0); // local header offset
+        central.extend_from_slice(name);
+
+        let mut zip = local;
+        let cd_offset = zip.len() as u32;
+        zip.extend_from_slice(&central);
+        let cd_size = central.len() as u32;
+        u32_le(&mut zip, 0x0605_4b50);
+        u16_le(&mut zip, 0); // disk
+        u16_le(&mut zip, 0); // central dir disk
+        u16_le(&mut zip, 1); // entries on this disk
+        u16_le(&mut zip, 1); // total entries
+        u32_le(&mut zip, cd_size);
+        u32_le(&mut zip, cd_offset);
+        u16_le(&mut zip, 0); // comment len
+        std::fs::write(path, zip).unwrap();
+    }
+
+    fn staging_leftovers(fm: &FileManager) -> Vec<String> {
+        std::fs::read_dir(&fm.data_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(EXTRACTION_STAGING_PREFIX))
+            .collect()
     }
 
     #[test]
@@ -2444,6 +2958,150 @@ mod tests {
             .await
             .unwrap();
         assert_restored(&srv, "backup.tar.gz");
+    }
+
+    #[tokio::test]
+    async fn failed_extraction_preserves_preexisting_target() {
+        // GHSA-f4r4-4fv2-3w3w: a valid archive that fails mid-extraction must
+        // never remove the caller's pre-existing target contents.
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let out = srv.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("keep.txt"), b"precious").unwrap();
+
+        let archive = srv.join("broken.zip");
+        write_zip_with_bad_crc(&archive, "new.txt", b"new data");
+
+        let err = fm
+            .decompress_to("srv1", "broken.zip", "out")
+            .await
+            .expect_err("CRC-broken archive must fail during extraction");
+        assert!(
+            err.to_string().to_lowercase().contains("extraction")
+                || err.to_string().to_lowercase().contains("crc"),
+            "{err}"
+        );
+
+        assert_eq!(
+            std::fs::read(out.join("keep.txt")).unwrap(),
+            b"precious",
+            "pre-existing target data must survive a failed extraction"
+        );
+        assert!(
+            !out.join("new.txt").exists(),
+            "failed extraction must not publish archive entries"
+        );
+        assert!(
+            staging_leftovers(&fm).is_empty(),
+            "staging dir must be removed: {:?}",
+            staging_leftovers(&fm)
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_extraction_does_not_create_the_target() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+        let archive = srv.join("broken.zip");
+        write_zip_with_bad_crc(&archive, "new.txt", b"new data");
+
+        fm.decompress_to("srv1", "broken.zip", "fresh-target")
+            .await
+            .expect_err("CRC-broken archive must fail during extraction");
+
+        assert!(
+            !srv.join("fresh-target").exists(),
+            "the caller's target must not be created before extraction succeeds"
+        );
+        assert!(staging_leftovers(&fm).is_empty());
+    }
+
+    #[tokio::test]
+    async fn successful_extraction_merges_into_populated_target() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let out = srv.join("out");
+        std::fs::create_dir_all(out.join("nested")).unwrap();
+        std::fs::write(out.join("keep.txt"), b"keep").unwrap();
+        std::fs::write(out.join("nested/keep.txt"), b"nested-keep").unwrap();
+        std::fs::write(out.join("same.txt"), b"old").unwrap();
+
+        let work = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(work.path().join("nested")).unwrap();
+        std::fs::write(work.path().join("new.txt"), b"new").unwrap();
+        std::fs::write(work.path().join("nested/new.txt"), b"nested-new").unwrap();
+        std::fs::write(work.path().join("same.txt"), b"replacement").unwrap();
+        let archive = srv.join("pack.tar.gz");
+        let status = std::process::Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(work.path())
+            .arg(".")
+            .status()
+            .unwrap();
+        assert!(status.success(), "tar -czf failed");
+
+        fm.decompress_to("srv1", "pack.tar.gz", "out")
+            .await
+            .expect("extraction into a populated target must succeed");
+
+        assert_eq!(std::fs::read(out.join("keep.txt")).unwrap(), b"keep");
+        assert_eq!(
+            std::fs::read(out.join("nested/keep.txt")).unwrap(),
+            b"nested-keep"
+        );
+        assert_eq!(std::fs::read(out.join("new.txt")).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read(out.join("nested/new.txt")).unwrap(),
+            b"nested-new"
+        );
+        assert_eq!(
+            std::fs::read(out.join("same.txt")).unwrap(),
+            b"replacement",
+            "archive files must overwrite same-name files"
+        );
+        assert!(
+            staging_leftovers(&fm).is_empty(),
+            "staging dir must be removed: {:?}",
+            staging_leftovers(&fm)
+        );
+    }
+
+    #[test]
+    fn merge_skips_symlinks_and_preserves_unrelated_files() {
+        let fm = make_fm();
+        let staging = fm.data_dir.join("staging-test");
+        let jail = fm.data_dir.join("srv1");
+        let target = jail.join("out");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(staging.join("real.txt"), b"real").unwrap();
+        std::fs::write(target.join("keep.txt"), b"keep").unwrap();
+        let outside = fm.data_dir.join("outside.txt");
+        std::fs::write(&outside, b"outside").unwrap();
+        std::os::unix::fs::symlink(&outside, staging.join("link.txt")).unwrap();
+        // A same-name destination symlink must be replaced, not followed.
+        std::os::unix::fs::symlink(&outside, target.join("real.txt")).unwrap();
+
+        let staging_fd = open_dir_nofollow(&staging).unwrap();
+        let target_fd = open_dir_tree_nofollow(&jail, &target).unwrap();
+        fm.merge_staged_dir(&staging, &staging_fd, &target_fd)
+            .unwrap();
+
+        assert_eq!(std::fs::read(target.join("real.txt")).unwrap(), b"real");
+        assert_eq!(std::fs::read(target.join("keep.txt")).unwrap(), b"keep");
+        assert!(
+            !target.join("link.txt").exists(),
+            "symlinks must never be copied out of staging"
+        );
+        assert_eq!(
+            std::fs::read(&outside).unwrap(),
+            b"outside",
+            "a destination symlink must be replaced, not written through"
+        );
     }
 
     #[tokio::test]
