@@ -348,13 +348,180 @@ async fn handle_list(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelRequest)
     }
 }
 
+#[cfg(target_os = "linux")]
+const RESOLVE_NO_MAGICLINKS: u64 = 1 << 1;
+#[cfg(target_os = "linux")]
+const RESOLVE_BENEATH: u64 = 1 << 3;
+
+/// `struct open_how` from `linux/openat2.h`. Defined locally because
+/// `libc::open_how` is `#[non_exhaustive]` and cannot be constructed here.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct OpenHow {
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+}
+
+/// Open a download through a descriptor pinned to the canonical server jail.
+///
+/// `resolved` has already been validated by `FileManager::resolve_path`. We
+/// re-derive its path relative to a canonicalized jail and let `openat2(2)`
+/// confine the actual open: a container that swaps a parent directory for an
+/// escaping symlink after validation fails with `EXDEV` instead of redirecting
+/// the agent's read outside the jail. `O_NOFOLLOW` rejects a final-component
+/// symlink, and `O_CLOEXEC` keeps the descriptor out of child processes.
+///
+/// Kernels and seccomp policies that reject openat2 with `ENOSYS`/`EINVAL`
+/// fall back to an `openat(2)` walk from the same pinned jail descriptor. Every
+/// component is opened with `O_NOFOLLOW`, so that fallback is also race-safe.
+/// All other errors fail closed; there is no pathname-based reopen.
+#[cfg(target_os = "linux")]
+fn open_download_file(
+    jail: &std::path::Path,
+    resolved: &std::path::Path,
+) -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let jail = jail.canonicalize()?;
+    let relative = resolved.strip_prefix(&jail).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Download path escapes the server jail",
+        )
+    })?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Download path is not a regular jail-relative path",
+        ));
+    }
+    let relative_c = std::ffi::CString::new(relative.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Download path contains NUL",
+        )
+    })?;
+
+    // Pin the canonical jail first; all subsequent resolution is relative to
+    // this descriptor, not a path that can be swapped by the container.
+    let jail_dir = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&jail)?;
+
+    let how = OpenHow {
+        flags: (libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC) as u64,
+        mode: 0,
+        resolve: RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS,
+    };
+    // SAFETY: `relative_c` is a live NUL-terminated string, `jail_dir` is a
+    // live directory descriptor, and the kernel only reads
+    // `size_of::<OpenHow>()` bytes from `how` for the duration of the syscall.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            jail_dir.as_raw_fd(),
+            relative_c.as_ptr(),
+            &how as *const OpenHow,
+            std::mem::size_of::<OpenHow>(),
+        )
+    };
+    if fd >= 0 {
+        // SAFETY: a successful openat2 returns a new descriptor owned by us.
+        return Ok(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd as std::os::fd::RawFd) });
+    }
+
+    let error = std::io::Error::last_os_error();
+    if matches!(
+        error.raw_os_error(),
+        Some(libc::ENOSYS) | Some(libc::EINVAL)
+    ) {
+        return open_download_file_at_walk(&jail_dir, relative);
+    }
+    Err(error)
+}
+
+/// Race-safe fallback for systems where `openat2(2)` is unavailable.
+///
+/// Walk one component at a time from the already-pinned jail descriptor. The
+/// directory fd remains authoritative even if the tenant renames or replaces
+/// the path that led to it, and `O_NOFOLLOW` rejects a symlink at any step.
+#[cfg(target_os = "linux")]
+fn open_download_file_at_walk(
+    jail_dir: &std::fs::File,
+    relative: &std::path::Path,
+) -> std::io::Result<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut dir = OwnedFd::from(jail_dir.try_clone()?);
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Download path is not a regular jail-relative path",
+            ));
+        };
+        let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Download path contains NUL",
+            )
+        })?;
+        let is_final = components.peek().is_none();
+        let flags = if is_final {
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC
+        } else {
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
+        };
+        // SAFETY: `dir` is a live directory descriptor and `name` is a live
+        // NUL-terminated single path component.
+        let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if is_final {
+            // SAFETY: a successful openat returns a new descriptor owned by us.
+            return Ok(unsafe { std::fs::File::from_raw_fd(fd) });
+        }
+        // SAFETY: a successful openat returns a new directory descriptor.
+        dir = unsafe { OwnedFd::from_raw_fd(fd) };
+    }
+
+    Err(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "Download path is empty",
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_download_file(
+    _jail: &std::path::Path,
+    _resolved: &std::path::Path,
+) -> std::io::Result<std::fs::File> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Jail-confined downloads require Linux openat2",
+    ))
+}
+
 async fn handle_download(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelRequest) {
-    // Stream fixed-size chunks from a no-follow descriptor. Snapshot length
-    // preserves the panel limit even if a game keeps appending to the file.
+    // Stream fixed-size chunks from a descriptor confined to the server jail.
+    // Snapshot length preserves the panel limit even if a game keeps appending
+    // to the file.
     let file_result = async {
         let path = fm.resolve_path(&req.server_uuid, &req.path)?;
+        let jail = fm.jail_base(&req.server_uuid)?;
         let (file, len) = tokio::task::spawn_blocking(move || {
-            let file = crate::file_manager::open_no_follow(&path, false)?;
+            let file = open_download_file(&jail, &path)?;
             let len = file.metadata()?.len();
             Ok::<_, std::io::Error>((file, len))
         })
@@ -980,4 +1147,71 @@ fn format_timestamp(secs: u64) -> String {
     chrono::DateTime::from_timestamp(secs as i64, 0)
         .map(|dt| dt.to_rfc3339())
         .unwrap_or_default()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::io::Read;
+
+    use super::open_download_file;
+
+    #[test]
+    fn open_download_file_opens_regular_file() {
+        let jail = tempfile::tempdir().expect("temp jail");
+        let jail_path = jail.path().canonicalize().expect("canonical jail");
+        let file_path = jail_path.join("server.properties");
+        std::fs::write(&file_path, b"motd=hello").expect("write fixture");
+
+        let mut file = open_download_file(&jail_path, &file_path).expect("ordinary file opens");
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).expect("read fixture");
+        assert_eq!(contents, "motd=hello");
+    }
+
+    #[test]
+    fn open_download_file_rejects_parent_swapped_to_outside_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().expect("temp root");
+        let jail_path = root.path().join("jail");
+        let outside = root.path().join("outside");
+        std::fs::create_dir(&jail_path).expect("jail dir");
+        std::fs::create_dir(&outside).expect("outside dir");
+        let jail_path = jail_path.canonicalize().expect("canonical jail");
+
+        // Resolution has already produced this path while `world` is a real
+        // directory. The tenant then swaps that parent for a symlink.
+        let resolved = jail_path.join("world").join("secret.txt");
+        std::fs::create_dir(jail_path.join("world")).expect("world dir");
+        std::fs::write(&resolved, b"inside").expect("inside fixture");
+        std::fs::write(outside.join("secret.txt"), b"outside").expect("outside fixture");
+
+        std::fs::remove_file(&resolved).expect("remove resolved file");
+        std::fs::remove_dir(jail_path.join("world")).expect("remove resolved parent");
+        symlink(&outside, jail_path.join("world")).expect("plant parent symlink");
+
+        let err = open_download_file(&jail_path, &resolved)
+            .expect_err("an escaping parent symlink must not be followed");
+        assert_ne!(
+            err.raw_os_error(),
+            Some(libc::ENOENT),
+            "the open must fail closed rather than fall back to a pathname open"
+        );
+    }
+
+    #[test]
+    fn open_download_file_rejects_final_component_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let jail = tempfile::tempdir().expect("temp jail");
+        let jail_path = jail.path().canonicalize().expect("canonical jail");
+        let target = jail_path.join("target.txt");
+        let link = jail_path.join("link.txt");
+        std::fs::write(&target, b"target").expect("target fixture");
+        symlink(&target, &link).expect("final symlink");
+
+        let err = open_download_file(&jail_path, &link)
+            .expect_err("a final-component symlink must not be followed");
+        assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+    }
 }
