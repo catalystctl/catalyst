@@ -21,6 +21,25 @@ export const ALERT_RULE_SCOPE_MATRIX: Readonly<Record<AlertRuleType, readonly Al
   server_crashed: ['server', 'node', 'global'],
 };
 
+/**
+ * Type/target pairs whose alerts can notify the server owner (mirror of
+ * `ALERT_OWNER_NOTIFY_MATRIX` in the backend). Owner delivery resolves the
+ * alert's server owner; only events that name a server qualify — a
+ * `server_crashed` event always does, `resource_threshold` only in server
+ * scope, `node_offline` never (issue #424).
+ */
+export const ALERT_OWNER_NOTIFY_MATRIX: Readonly<Record<AlertRuleType, readonly AlertRuleTarget[]>> = {
+  resource_threshold: ['server'],
+  node_offline: [],
+  server_crashed: ['server', 'node', 'global'],
+};
+
+export function supportsOwnerNotify(type: string, target: string): boolean {
+  return (ALERT_OWNER_NOTIFY_MATRIX[type as AlertRuleType] ?? []).includes(
+    target as AlertRuleTarget,
+  );
+}
+
 export function supportedAlertTargets(type: string): readonly AlertRuleTarget[] {
   return ALERT_RULE_SCOPE_MATRIX[type as AlertRuleType] ?? [];
 }

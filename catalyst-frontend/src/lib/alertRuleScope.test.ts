@@ -1,25 +1,34 @@
 /**
- * Pins the frontend mirror of the alert type/scope matrix (issue #383).
+ * Pins the frontend mirror of the alert type/scope matrix (issue #383) and the
+ * owner-notify matrix (issue #424).
  *
  * The wizard derives both its defaults AND its target choices from this table,
  * while the API validates against `catalyst-backend/src/lib/alert-rule-scope.ts`.
  * If the two tables disagree, the wizard offers a pair the API rejects — the
- * exact bug this guards. The same table is asserted in the backend test
- * `catalyst-backend/src/__tests__/alert-rule-scope.test.ts`.
+ * exact bug this guards. `alertRuleScope.contract.test.ts` compares this module
+ * against the backend one directly (issue #434).
  */
 import { describe, expect, it } from 'vitest';
 import {
+  ALERT_OWNER_NOTIFY_MATRIX,
   ALERT_RULE_SCOPE_MATRIX,
   ALERT_RULE_TARGETS,
   ALERT_RULE_TYPES,
   defaultAlertTarget,
   isSupportedAlertScope,
   supportedAlertTargets,
+  supportsOwnerNotify,
 } from './alertRuleScope';
 
 const EXPECTED_MATRIX: Record<string, string[]> = {
   resource_threshold: ['server', 'node'],
   node_offline: ['server', 'node', 'global'],
+  server_crashed: ['server', 'node', 'global'],
+};
+
+const EXPECTED_OWNER_NOTIFY: Record<string, string[]> = {
+  resource_threshold: ['server'],
+  node_offline: [],
   server_crashed: ['server', 'node', 'global'],
 };
 
@@ -69,5 +78,23 @@ describe('alert rule scope matrix (frontend)', () => {
   it('rejects a pair the evaluator cannot resolve', () => {
     expect(isSupportedAlertScope('resource_threshold', 'global', null)).toBe(false);
     expect(isSupportedAlertScope('custom', 'server', 'server-1')).toBe(false);
+  });
+});
+
+describe('alert owner-notify matrix (frontend)', () => {
+  it('matches the documented table', () => {
+    expect(ALERT_OWNER_NOTIFY_MATRIX).toEqual(EXPECTED_OWNER_NOTIFY);
+  });
+
+  it('only enables owner delivery for pairs whose alerts name a server', () => {
+    expect(supportsOwnerNotify('node_offline', 'node')).toBe(false);
+    expect(supportsOwnerNotify('node_offline', 'server')).toBe(false);
+    expect(supportsOwnerNotify('node_offline', 'global')).toBe(false);
+    expect(supportsOwnerNotify('resource_threshold', 'node')).toBe(false);
+    expect(supportsOwnerNotify('resource_threshold', 'server')).toBe(true);
+    // A crash rule monitors a whole node but the event names its server.
+    expect(supportsOwnerNotify('server_crashed', 'node')).toBe(true);
+    expect(supportsOwnerNotify('server_crashed', 'global')).toBe(true);
+    expect(supportsOwnerNotify('custom', 'server')).toBe(false);
   });
 });

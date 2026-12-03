@@ -42,6 +42,48 @@ export const ALERT_RULE_SCOPE_MATRIX: Readonly<Record<AlertRuleType, readonly Al
   server_crashed: ['server', 'node', 'global'],
 };
 
+/**
+ * Type/target pairs whose alerts can notify the server owner.
+ *
+ * Owner delivery resolves the alert's SERVER owner and gives up when the alert
+ * names no server, so only events that identify a server qualify (issue #424):
+ *  - `server_crashed` always names the crashed server, even when the rule
+ *    monitors a whole node or every server,
+ *  - `resource_threshold` names a server only in `server` scope; node scope
+ *    reports node-level metrics,
+ *  - `node_offline` names a node.
+ */
+export const ALERT_OWNER_NOTIFY_MATRIX: Readonly<Record<AlertRuleType, readonly AlertRuleTarget[]>> = {
+  resource_threshold: ['server'],
+  node_offline: [],
+  server_crashed: ['server', 'node', 'global'],
+};
+
+/** Whether owner delivery can reach a server owner for this pair. */
+export function supportsOwnerNotify(type: string, target: string): boolean {
+  return (ALERT_OWNER_NOTIFY_MATRIX[type as AlertRuleType] ?? []).includes(
+    target as AlertRuleTarget,
+  );
+}
+
+export type AlertOwnerNotifyIssue = { message: string; params: Record<string, string> };
+
+/**
+ * Why `notifyOwner` cannot work for this pair, or null when it can. The API
+ * rejects the action instead of storing a rule whose owner mail never sends.
+ */
+export function ownerNotifyIssue(type: string, target: string): AlertOwnerNotifyIssue | null {
+  if (!isAlertRuleType(type) || !isAlertRuleTarget(target)) {
+    // Scope validation reports unknown types/targets.
+    return null;
+  }
+  if (supportsOwnerNotify(type, target)) return null;
+  return {
+    message: `Alert type "${type}" scoped to "${target}" cannot notify the server owner because its alerts do not identify a server`,
+    params: { type, target },
+  };
+}
+
 export type AlertScopeIssue =
   | { reason: 'invalid_type' | 'invalid_target'; message: string; params: Record<string, string> }
   | {
