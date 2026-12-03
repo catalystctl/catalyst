@@ -464,6 +464,56 @@ expect_fixed "$FALLBACK_UPDATE_DIR/.env" "CATALYST_BACKEND_IMAGE=${BACKEND_REF}"
 expect_fixed "$FALLBACK_UPDATE_DIR/.env" "CATALYST_FRONTEND_IMAGE=${FRONTEND_REF}" \
     "update.sh fallback writes the frontend index digest"
 
+# ── update.sh --restore: a snapshot without a release manifest unpins (#425) ──
+# The backup taken before any release was selected owns neither
+# .install-manifest.json nor image pins. Restoring it must restore that state,
+# not leave the newer manifest behind for the next update to read.
+RESTORE_DIR="$FIXTURES/restore-snapshot"
+RESTORE_DEST="$FIXTURES/restore-dest"
+mkdir -p "$RESTORE_DIR" "$RESTORE_DEST"
+printf 'PUBLIC_URL=http://localhost:8080\nREDIS_PASSWORD=testpass\n' > "$RESTORE_DIR/.env"
+echo 'services: {}' > "$RESTORE_DIR/docker-compose.yml"
+printf 'operator notes\n' > "$RESTORE_DEST/notes.txt"
+setup_update_dir "$RESTORE_DEST"
+if FIXTURE_DIR="$FIXTURES" PATH="$FIXTURES/bin:$PATH" \
+    bash "$RESTORE_DEST/update.sh" --compose-dir "$RESTORE_DEST" --restore "$RESTORE_DIR" >/dev/null 2>&1; then
+    pass "update.sh --restore completes"
+else
+    fail "update.sh --restore completes"
+fi
+if [[ ! -e "$RESTORE_DEST/.install-manifest.json" ]]; then
+    pass "restore removes a release manifest that the snapshot predates"
+else
+    fail "restore removes a release manifest that the snapshot predates"
+fi
+if [[ -f "$RESTORE_DEST/notes.txt" ]]; then
+    pass "restore leaves unrelated operator files alone"
+else
+    fail "restore leaves unrelated operator files alone"
+fi
+: > "$FIXTURES/urls.log"
+NEXT_OUT="$(FIXTURE_DIR="$FIXTURES" PATH="$FIXTURES/bin:$PATH" \
+    bash "$RESTORE_DEST/update.sh" --compose-dir "$RESTORE_DEST" --dry-run 2>&1)"
+if grep -q 'Update source: branch main' <<<"$NEXT_OUT" \
+    && ! grep -q 'releases/download/v1.0.0' "$FIXTURES/urls.log"; then
+    pass "the next default update follows the branch after the restore"
+else
+    fail "the next default update follows the branch after the restore"
+fi
+
+# The mirror case: a snapshot that does carry a manifest restores it as-is.
+RESTORE_PINNED="$FIXTURES/restore-pinned"
+mkdir -p "$RESTORE_PINNED"
+printf 'operator notes\n' > "$RESTORE_PINNED/notes.txt"
+if FIXTURE_DIR="$FIXTURES" PATH="$FIXTURES/bin:$PATH" \
+    bash "$RESTORE_DEST/update.sh" --compose-dir "$RESTORE_PINNED" \
+        --restore "$UPDATE_DIR" >/dev/null 2>&1 \
+    && cmp -s "$UPDATE_DIR/.install-manifest.json" "$RESTORE_PINNED/.install-manifest.json"; then
+    pass "restore keeps a release manifest that is part of the snapshot"
+else
+    fail "restore keeps a release manifest that is part of the snapshot"
+fi
+
 # ── shellcheck the touched scripts ───────────────────────────────────────────
 if command -v shellcheck >/dev/null 2>&1; then
     if shellcheck -S warning "$REPO_ROOT/install.sh" "$REPO_ROOT/catalyst-docker/update.sh" \
