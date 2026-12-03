@@ -19,6 +19,11 @@ import { normalizeCpuAffinity } from "../lib/cpu-affinity.js";
 import { broadcastCacheInvalidate } from "../lib/cache-bus.js";
 import { parseStoredPortBindings } from "../lib/template-runtime.js";
 import { captureSystemError } from "../services/error-logger";
+import {
+  isFailedBackupMetadata,
+  markBackupCompletedMetadata,
+  markBackupFailedMetadata,
+} from "../lib/backup-progress";
 import { isNodeAutoUpdateEnabled } from "../services/node-update-policy";
 import { getSecuritySettings, maxUploadBytesFromMb } from "../services/mailer";
 import { getMetrics } from "../services/metrics-exporter";
@@ -157,6 +162,35 @@ export function sanitizeMetric(value: unknown, min: number, max: number, fallbac
 /** Round-and-clamp helper for integer MiB fields. */
 export function sanitizeIntMetric(value: unknown, min: number, max: number, fallback = 0): number {
   return Math.round(sanitizeMetric(value, min, max, fallback));
+}
+
+/**
+ * Split disk IO halves from a newer agent. Absent or non-numeric on older
+ * agents, which only report the combined `diskIoMb`; returns null then so the
+ * caller keeps the total instead of guessing a split.
+ */
+export function parseSplitDiskIo(
+  readRaw: unknown,
+  writeRaw: unknown,
+): { diskReadMb: number; diskWriteMb: number } | null {
+  if (readRaw === undefined || writeRaw === undefined) return null;
+  if (!Number.isFinite(Number(readRaw)) || !Number.isFinite(Number(writeRaw))) return null;
+  return { diskReadMb: sanitizeIntMetric(readRaw, 0, INT4_MAX), diskWriteMb: sanitizeIntMetric(writeRaw, 0, INT4_MAX) };
+}
+
+/**
+ * History-row disk IO columns (ServerStat.blockRead/blockWrite, bytes). With a
+ * split, each half is stored on its own, zero included; with only a legacy
+ * total the total goes to blockRead and blockWrite stays null.
+ */
+export function toStatBlockIo(
+  split: { diskReadMb: number; diskWriteMb: number } | null,
+  totalMb: number,
+): { blockRead: number | null; blockWrite: number | null } {
+  if (split) {
+    return { blockRead: Math.round(split.diskReadMb * 1024 * 1024), blockWrite: Math.round(split.diskWriteMb * 1024 * 1024) };
+  }
+  return { blockRead: totalMb ? Math.round(totalMb * 1024 * 1024) : null, blockWrite: null };
 }
 
 /**
@@ -2185,21 +2219,12 @@ export class WebSocketGateway {
         const diskTotalMb = sanitizeIntMetric(message.diskTotalMb, 0, INT4_MAX);
         const networkRxBytes = toByteCounterBig(message.networkRxBytes);
         const networkTxBytes = toByteCounterBig(message.networkTxBytes);
-        // Split IO halves (newer agents). Absent on older agents → fall back
-        // to legacy behavior below rather than guessing.
-        const diskReadMbRaw = message.diskReadMb;
-        const diskWriteMbRaw = message.diskWriteMb;
-        const hasSplitIo =
-          diskReadMbRaw !== undefined &&
-          diskWriteMbRaw !== undefined &&
-          Number.isFinite(Number(diskReadMbRaw)) &&
-          Number.isFinite(Number(diskWriteMbRaw));
-        const diskReadMb = hasSplitIo
-          ? sanitizeIntMetric(diskReadMbRaw, 0, INT4_MAX)
-          : null;
-        const diskWriteMb = hasSplitIo
-          ? sanitizeIntMetric(diskWriteMbRaw, 0, INT4_MAX)
-          : null;
+        // Split IO halves (newer agents). Absent on older agents → keep the
+        // legacy total rather than guessing.
+        const splitIo = parseSplitDiskIo(message.diskReadMb, message.diskWriteMb);
+        const hasSplitIo = splitIo !== null;
+        const diskReadMb = splitIo?.diskReadMb ?? null;
+        const diskWriteMb = splitIo?.diskWriteMb ?? null;
 
         if (!this.allowServerMetrics(server.id)) {
           return;
@@ -2238,7 +2263,6 @@ export class WebSocketGateway {
         // Memory/disk columns are BIGINT bytes so 8GB+ allocations persist exactly.
         // Do NOT clamp to int4 max (2,147,483,647): that capped history at 2GiB.
         const toStatBytesBig = (mb: number) => BigInt(Math.round(mb * 1024 * 1024));
-        const toStatBytesNum = (mb: number) => Math.round(mb * 1024 * 1024);
         this.prisma.serverStat.create({
           data: {
             serverId: server.id,
@@ -2248,15 +2272,7 @@ export class WebSocketGateway {
             diskUsed: metricsData.diskUsageMb ? toStatBytesBig(metricsData.diskUsageMb) : null,
             netRx: Number(networkRxBytes) || null,
             netTx: Number(networkTxBytes) || null,
-            // Split halves when the agent provides them; otherwise legacy
-            // fallback writes the combined counter into blockRead.
-            blockRead:
-              hasSplitIo && (diskReadMb as number) > 0
-                ? toStatBytesNum(diskReadMb as number)
-                : metricsData.diskIoMb
-                  ? toStatBytesNum(metricsData.diskIoMb)
-                  : null,
-            blockWrite: hasSplitIo && (diskWriteMb as number) > 0 ? toStatBytesNum(diskWriteMb as number) : null,
+            ...toStatBlockIo(splitIo, metricsData.diskIoMb),
           },
         }).catch((err) => {
           this.logger.warn({ err, serverId: server.id }, 'Failed to persist ServerStat');
@@ -2330,6 +2346,8 @@ export class WebSocketGateway {
             networkTxBytes: toByteCounterBig(m.networkTxBytes),
             diskIoMb: sanitizeIntMetric(m.diskIoMb, 0, INT4_MAX),
             diskUsageMb: sanitizeIntMetric(m.diskUsageMb, 0, INT4_MAX),
+            // ServerMetrics has no split columns; kept for the history row below.
+            splitIo: parseSplitDiskIo(m.diskReadMb, m.diskWriteMb),
             timestamp: ts,
           });
         }
@@ -2462,6 +2480,13 @@ export class WebSocketGateway {
 
         // Broadcast latest metrics for affected servers
         const filteredIds = Array.from(new Set(filtered.map((i) => i.serverId)));
+        // Newest sample of this batch per server, for the split disk IO the
+        // ServerMetrics row does not carry.
+        const newestByServer = new Map<string, (typeof filtered)[number]>();
+        for (const it of filtered) {
+          const current = newestByServer.get(it.serverId);
+          if (!current || it.timestamp > current.timestamp) newestByServer.set(it.serverId, it);
+        }
         for (const sid of filteredIds) {
           // One live fan-out per window; no history rows are discarded.
           if (!this.allowServerMetrics(sid)) continue;
@@ -2498,8 +2523,7 @@ export class WebSocketGateway {
                   diskUsed: latest.diskUsageMb ? toStatBytesBig(latest.diskUsageMb) : null,
                   netRx: latest.networkRxBytes !== null && latest.networkRxBytes !== undefined ? Number(latest.networkRxBytes.toString()) || null : null,
                   netTx: latest.networkTxBytes !== null && latest.networkTxBytes !== undefined ? Number(latest.networkTxBytes.toString()) || null : null,
-                  blockRead: latest.diskIoMb ? Math.round(latest.diskIoMb * 1024 * 1024) : null,
-                  blockWrite: null,
+                  ...toStatBlockIo(newestByServer.get(sid)?.splitIo ?? null, latest.diskIoMb ?? 0),
                 },
               }).catch((err) => {
                 this.logger.warn({ err, serverId: sid }, 'Failed to persist ServerStat from batch');
@@ -3017,6 +3041,36 @@ export class WebSocketGateway {
         if (stillPresent.length !== discovered.length) {
           this.logger.debug({ nodeId, pruned: discovered.length - stillPresent.length }, 'Pruned stale discovered containers');
         }
+      } else if (message.type === "backup_failed") {
+        // The agent reports a backup it could not create (tar failure, missing
+        // data dir, encryption error...). Mark the pending row failed with the
+        // reason and release the server instead of waiting for the watchdog.
+        const failedServer = await this.prisma.server.findUnique({
+          where: { id: message.serverId },
+          select: { id: true, nodeId: true },
+        });
+        if (!failedServer || failedServer.nodeId !== nodeId) {
+          this.logger.warn(
+            { nodeId, serverId: message.serverId },
+            "backup_failed for server not on this node — dropping",
+          );
+          return;
+        }
+        const failure = typeof message.error === "string" && message.error
+          ? message.error
+          : "Backup creation failed";
+        const target = await this.resolveBackupFailureTarget(nodeId, {
+          serverId: failedServer.id,
+          ...(typeof message.backupId === "string" ? { backupId: message.backupId } : {}),
+        });
+        if (!target) {
+          this.logger.warn(
+            { nodeId, serverId: failedServer.id, backupId: message.backupId },
+            "backup_failed without a pending backup row — nothing to mark",
+          );
+          return;
+        }
+        await this.failPendingBackup(target, failure, "agent");
       } else if (message.type === "backup_complete") {
         const server = await this.prisma.server.findUnique({
           where: { id: message.serverId },
@@ -3063,7 +3117,38 @@ export class WebSocketGateway {
             });
 
         if (!backupRecord) {
+          // The row was pruned while the archive was still queued or running
+          // (older panels expired pending rows from the age of the server
+          // state). Nothing left to attach the result to.
+          this.logger.warn(
+            { serverId: message.serverId, backupId: message.backupId, backupName: message.backupName },
+            "backup_complete without a matching backup record — result dropped",
+          );
           return;
+        }
+
+        // A backup the stuck-state watchdog already gave up on can still
+        // finish: record the result and put the server back to STOPPED (#447).
+        if (backupRecord.sizeMb === 0 && server.status === ServerState.ERROR) {
+          const reverted = await this.prisma.server.updateMany({
+            where: { id: server.id, status: ServerState.ERROR },
+            data: { status: ServerState.STOPPED },
+          }).catch(() => ({ count: 0 }));
+          if (reverted.count > 0) {
+            await this.prisma.serverLog.create({
+              data: {
+                serverId: server.id,
+                stream: "system",
+                data: "[Backup] Backup finished after the server was marked as errored; transitioned back to STOPPED.",
+              },
+            }).catch(() => {});
+            await this.routeToClients(server.id, {
+              type: "server_state_update",
+              serverId: server.id,
+              state: ServerState.STOPPED,
+              timestamp: Date.now(),
+            }).catch(() => {});
+          }
         }
 
         const mode = backupRecord.storageMode || "local";
@@ -3088,7 +3173,8 @@ export class WebSocketGateway {
             sizeMb: resolvedSizeMb,
             checksum: resolvedChecksum,
             metadata: {
-              ...(backupRecord.metadata as any),
+              // A late success clears any failure marker recorded earlier.
+              ...markBackupCompletedMetadata(backupRecord.metadata),
               encrypted: resolvedEncrypted,
             },
           },
@@ -3525,6 +3611,27 @@ export class WebSocketGateway {
           { nodeId, level, component, message: errorMessage.slice(0, 200) },
           "Agent error reported"
         );
+
+        // A failed archive must not leave the panel showing "Creating backup"
+        // (#446): mark the pending backup failed with the agent's reason and
+        // release the server. The v1.93.7 agent reports `agent:create_backup`
+        // without naming the server, so fall back to the node's oldest live
+        // pending backup (the agent archives one at a time, in dispatch order).
+        const isCreateBackupError =
+          /(^|:)create_backup($|:)/.test(component) ||
+          (typeof message.backupId === "string" &&
+            typeof message.backupName === "string" &&
+            component.includes("backup"));
+        if (isCreateBackupError) {
+          const target = await this.resolveBackupFailureTarget(nodeId, {
+            ...(typeof metadata?.serverId === "string" ? { serverId: metadata.serverId } : {}),
+            ...(typeof message.backupId === "string" ? { backupId: message.backupId } : {}),
+          });
+          if (target) {
+            await this.failPendingBackup(target, errorMessage, "agent");
+            return;
+          }
+        }
 
         // Revert stuck backup/restore states on agent error. The server must
         // belong to the reporting node — otherwise any node could flip another
@@ -4956,6 +5063,36 @@ export class WebSocketGateway {
           where: { id: server.id },
           data: { status: ServerState.STOPPED },
         });
+        // A backup in flight when the agent went away can no longer finish:
+        // record why instead of leaving the row pending forever (#446).
+        if (server.status === ServerState.CREATING_BACKUP) {
+          const pending = await this.prisma.backup
+            .findMany({
+              where: { serverId: server.id, sizeMb: 0 },
+              select: { id: true, metadata: true },
+            })
+            .catch(() => []);
+          for (const backup of pending) {
+            if (isFailedBackupMetadata(backup.metadata)) continue;
+            await this.prisma.backup
+              .update({
+                where: { id: backup.id },
+                data: {
+                  metadata: markBackupFailedMetadata(
+                    backup.metadata,
+                    "Node disconnected while the backup was queued or running",
+                  ),
+                },
+              })
+              .catch(() => {});
+            await this.routeToClients(server.id, {
+              type: "backup_updated",
+              serverId: server.id,
+              backupId: backup.id,
+              timestamp: Date.now(),
+            }).catch(() => {});
+          }
+        }
         await this.prisma.serverLog.create({
           data: {
             serverId: server.id,
@@ -4979,6 +5116,118 @@ export class WebSocketGateway {
     }).catch(err => {
       this.logger.error({ err, nodeId }, "Failed to revert stuck states on node disconnect");
     });
+  }
+
+  /**
+   * Find the pending backup an agent failure belongs to.
+   *
+   * Newer agents name the server/backup in the error; the v1.93.7 agent only
+   * reports `agent:create_backup` with no server, so fall back to the node's
+   * oldest live pending backup — the agent archives one backup at a time in
+   * dispatch order, so that is the one it was working on.
+   */
+  private async resolveBackupFailureTarget(
+    nodeId: string,
+    hints: { serverId?: string; backupId?: string },
+  ): Promise<{ serverId: string; backupId: string } | null> {
+    if (hints.backupId) {
+      const row = await this.prisma.backup.findFirst({
+        where: { id: hints.backupId, sizeMb: 0, server: { nodeId } },
+        select: { id: true, serverId: true },
+      });
+      if (row) return { serverId: row.serverId, backupId: row.id };
+    }
+    if (hints.serverId) {
+      const row = await this.prisma.backup.findFirst({
+        where: { serverId: hints.serverId, sizeMb: 0, server: { nodeId } },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      if (row) return { serverId: hints.serverId, backupId: row.id };
+    }
+    const row = await this.prisma.backup.findFirst({
+      where: {
+        sizeMb: 0,
+        server: { nodeId, status: ServerState.CREATING_BACKUP },
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, serverId: true, metadata: true },
+    });
+    if (!row || isFailedBackupMetadata(row.metadata)) return null;
+    return { serverId: row.serverId, backupId: row.id };
+  }
+
+  /**
+   * Mark a pending backup failed with the agent's reason and return the server
+   * to STOPPED. Without this a failed archive left the panel showing
+   * "Creating backup" until the stuck-state watchdog fired (#446).
+   */
+  private async failPendingBackup(
+    target: { serverId: string; backupId: string },
+    error: string,
+    source: string,
+  ): Promise<void> {
+    const reason = (error || "Backup failed").slice(0, 500);
+    const backup = await this.prisma.backup
+      .findFirst({
+        where: { id: target.backupId, serverId: target.serverId, sizeMb: 0 },
+      })
+      .catch(() => null);
+
+    if (backup) {
+      await this.prisma.backup
+        .update({
+          where: { id: backup.id },
+          data: { metadata: markBackupFailedMetadata(backup.metadata, reason) },
+        })
+        .catch((err) => {
+          this.logger.warn({ err, backupId: backup.id }, "Failed to mark backup as failed");
+        });
+    }
+
+    const reverted = await this.prisma.server.updateMany({
+      where: { id: target.serverId, status: ServerState.CREATING_BACKUP },
+      data: { status: ServerState.STOPPED },
+    }).catch(() => ({ count: 0 }));
+
+    await this.prisma.serverLog
+      .create({
+        data: {
+          serverId: target.serverId,
+          stream: "system",
+          data: `[Backup] Backup failed (${source}): ${reason}`,
+        },
+      })
+      .catch(() => {});
+
+    if (reverted.count > 0) {
+      await this.routeToClients(target.serverId, {
+        type: "server_state_update",
+        serverId: target.serverId,
+        state: ServerState.STOPPED,
+        reason: `Backup failed: ${reason.slice(0, 200)}`,
+        timestamp: Date.now(),
+      }).catch(() => {});
+    }
+    await this.routeToClients(target.serverId, {
+      type: "backup_failed",
+      serverId: target.serverId,
+      backupId: backup?.id ?? target.backupId,
+      error: reason,
+      timestamp: Date.now(),
+    }).catch(() => {});
+    if (backup) {
+      await this.routeToClients(target.serverId, {
+        type: "backup_updated",
+        serverId: target.serverId,
+        backupId: backup.id,
+        timestamp: Date.now(),
+      }).catch(() => {});
+    }
+    this.logger.info(
+      { serverId: target.serverId, backupId: backup?.id ?? target.backupId, source, reason },
+      "Marked pending backup as failed",
+    );
   }
 
   /**

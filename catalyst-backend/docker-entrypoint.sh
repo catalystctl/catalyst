@@ -48,6 +48,21 @@ else
     echo "==> Container engine socket not mounted; in-panel self-update is disabled (default)."
 fi
 
+# Host update service socket (#437): lets the Update button work without the
+# Docker socket. Same privilege-drop path as above — join the socket's group so
+# the panel can ask the service for one update operation.
+update_sock="${CATALYST_UPDATE_SERVICE_SOCKET:-/run/catalyst-update/update.sock}"
+if [ "$(id -u)" = "0" ] && [ -S "$update_sock" ]; then
+    update_gid="$(stat -c '%g' "$update_sock" 2>/dev/null || true)"
+    if [ -n "$update_gid" ]; then
+        if ! getent group "$update_gid" >/dev/null 2>&1; then
+            addgroup -g "$update_gid" catalyst-update >/dev/null
+        fi
+        update_group="$(getent group "$update_gid" | cut -d: -f1)"
+        addgroup catalyst "$update_group" >/dev/null 2>&1 || true
+    fi
+fi
+
 # Ensure data directories exist (volumes may be mounted over the Dockerfile-created dirs)
 mkdir -p /var/lib/catalyst/servers \
          /var/lib/catalyst/backups \

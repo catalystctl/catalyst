@@ -20,6 +20,7 @@ import {
   defaultAlertTarget,
   isSupportedAlertScope,
   supportedAlertTargets,
+  supportsOwnerNotify,
   type AlertRuleTarget,
 } from '../../lib/alertRuleScope';
 import { notifyError, notifySuccess } from '../../utils/notify';
@@ -367,6 +368,9 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
       : ruleTargetId || null
     : serverId || null;
   const scopeValid = isSupportedAlertScope(ruleType, effectiveTarget, effectiveTargetId);
+  // Owner delivery needs an alert that names a server (#424): node-offline
+  // rules and node-scoped resource thresholds have no owner to resolve.
+  const ownerNotifySupported = supportsOwnerNotify(ruleType, effectiveTarget);
   const detailsValid = Boolean(ruleName.trim() && scopeValid);
   const conditionsValid =
     ruleType === 'resource_threshold'
@@ -382,11 +386,16 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
    */
   const changeRuleType = (nextType: AlertType) => {
     setRuleType(nextType);
-    if (isSupportedAlertScope(nextType, effectiveTarget, effectiveTargetId)) return;
-    const nextTarget = defaultAlertTarget(nextType, { allowGlobal: showAdminTargets });
-    setRuleTarget(nextTarget);
-    // A new scope needs a new target: clear the picker (a global scope has none).
-    setRuleTargetId(nextTarget === 'global' || showAdminTargets ? '' : (serverId ?? ''));
+    const nextTarget = isSupportedAlertScope(nextType, effectiveTarget, effectiveTargetId)
+      ? effectiveTarget
+      : defaultAlertTarget(nextType, { allowGlobal: showAdminTargets });
+    if (!isSupportedAlertScope(nextType, effectiveTarget, effectiveTargetId)) {
+      setRuleTarget(nextTarget);
+      // A new scope needs a new target: clear the picker (a global scope has none).
+      setRuleTargetId(nextTarget === 'global' || showAdminTargets ? '' : (serverId ?? ''));
+    }
+    // Owner delivery may not exist for the new pair; never carry it over (#424).
+    if (!supportsOwnerNotify(nextType, nextTarget)) setNotifyOwner(false);
   };
 
   const updateTargetValue = (values: string[], index: number, value: string) =>
@@ -405,7 +414,8 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
       actions: {
         webhooks: webhookTargets.map((e) => e.trim()).filter(Boolean),
         emails: emailTargets.map((e) => e.trim()).filter(Boolean),
-        notifyOwner,
+        // Never send an owner delivery the API/agent chain cannot satisfy (#424).
+        notifyOwner: ownerNotifySupported ? notifyOwner : false,
         cooldownMinutes: Number(cooldownMinutes),
       },
     };
@@ -511,7 +521,9 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
     const emails = (actions.emails as string[] | undefined) ?? [];
     setWebhookTargets(webhooks.length ? webhooks : ['']);
     setEmailTargets(emails.length ? emails : ['']);
-    setNotifyOwner(Boolean(actions.notifyOwner));
+    setNotifyOwner(
+      Boolean(actions.notifyOwner) && supportsOwnerNotify(rule.type, rule.target),
+    );
     setCooldownMinutes(String((actions.cooldownMinutes as number | undefined) ?? 5));
   };
 
@@ -804,6 +816,8 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                             const nextTarget = e.target.value as AlertRuleTarget;
                             setRuleTarget(nextTarget);
                             if (nextTarget === 'global') setRuleTargetId('');
+                            // An owner mail needs a server-naming pair (#424).
+                            if (!supportsOwnerNotify(ruleType, nextTarget)) setNotifyOwner(false);
                           }}
                           disabled={!showAdminTargets}
                           className="w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-1.5 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 disabled:opacity-60"
@@ -967,15 +981,17 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                       </div>
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <label className="flex items-center gap-2 type-overline cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={notifyOwner}
-                          onChange={(e) => setNotifyOwner(e.target.checked)}
-                          className="h-4 w-4 rounded border-border bg-card text-primary"
-                        />
-                        {t('ruleModal.notifyOwner')}
-                      </label>
+                      {ownerNotifySupported ? (
+                        <label className="flex items-center gap-2 type-overline cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyOwner}
+                            onChange={(e) => setNotifyOwner(e.target.checked)}
+                            className="h-4 w-4 rounded border-border bg-card text-primary"
+                          />
+                          {t('ruleModal.notifyOwner')}
+                        </label>
+                      ) : null}
                       <label className="block space-y-1 sm:col-span-2">
                         <span className="type-overline">{t('ruleModal.cooldown')}</span>
                         <Input
@@ -1093,10 +1109,12 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                           : undefined
                       }
                     />
-                    <SummaryRow
-                      label={t('ruleModal.notifyOwner')}
-                      value={notifyOwner ? '✓' : undefined}
-                    />
+                    {ownerNotifySupported ? (
+                      <SummaryRow
+                        label={t('ruleModal.notifyOwner')}
+                        value={notifyOwner ? '✓' : undefined}
+                      />
+                    ) : null}
                     <SummaryRow label={t('ruleModal.cooldown')} value={`${cooldownMinutes} min`} />
                   </div>
                 </div>

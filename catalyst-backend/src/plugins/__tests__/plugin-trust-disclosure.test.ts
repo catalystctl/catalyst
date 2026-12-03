@@ -133,7 +133,7 @@ describe('GET /api/plugins — execution disclosure per plugin', () => {
     expect(byName.get('backend-plugin').execution).toMatchObject({
       executionModel: 'in-process',
       fullProcessTrust: true,
-      limitedTrustEnforceable: false,
+      limitedTrustEnforceable: true,
     });
   });
 
@@ -145,7 +145,7 @@ describe('GET /api/plugins — execution disclosure per plugin', () => {
     expect(byName.get('frontend-only').execution).toMatchObject({
       executionModel: 'frontend-only',
       fullProcessTrust: false,
-      limitedTrustEnforceable: false,
+      limitedTrustEnforceable: true,
     });
   });
 
@@ -188,7 +188,7 @@ describe('POST /api/plugins/:name/enable — trust stated at enable time', () =>
     expect(body.execution).toMatchObject({
       executionModel: 'in-process',
       fullProcessTrust: true,
-      limitedTrustEnforceable: false,
+      limitedTrustEnforceable: true,
     });
   });
 

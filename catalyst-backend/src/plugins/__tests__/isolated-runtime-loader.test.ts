@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import pino from 'pino';
@@ -38,8 +39,8 @@ function dependencies() {
   } as any;
 }
 
-// Enabled + consented row so the legacy in-process load path activates under
-// the consent gate (code runs only when enabled AND consent is satisfied).
+// Enabled + consented row so the load path activates under the consent gate
+// (code runs only when enabled AND consent is satisfied).
 function consentedDeps() {
   return {
     ...dependencies(),
@@ -73,48 +74,88 @@ function loader(pluginsDir: string, prisma = dependencies()) {
 
 afterEach(async () => {
   delete process.env.CATALYST_TEST_MARKER;
+  delete process.env.BETTER_AUTH_SECRET;
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('PluginLoader runtime isolation', () => {
-  it('rejects isolated plugins before importing backend code', async () => {
+describe('PluginLoader runtime isolation (#448)', () => {
+  it('runs an isolated plugin in a worker without the panel environment', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'catalyst-isolated-loader-'));
     dirs.push(root);
     const pluginDir = path.join(root, 'test-plugin');
     await mkdir(pluginDir);
-    const marker = path.join(root, 'imported');
-    process.env.CATALYST_TEST_MARKER = marker;
+    const dump = path.join(root, 'env.json');
+    process.env.BETTER_AUTH_SECRET = 'panel-secret-should-not-leak';
     await writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify(manifest({
       runtime: 'isolated',
       backend: { entry: 'backend.mjs' },
     })));
-    await writeFile(path.join(pluginDir, 'backend.mjs'), "await import('node:fs/promises').then(({ writeFile }) => writeFile(process.env.CATALYST_TEST_MARKER, 'imported'))");
+    await writeFile(
+      path.join(pluginDir, 'backend.mjs'),
+      `import { writeFile } from 'node:fs/promises';
+       export default {
+         onLoad: async (ctx) => {
+           await writeFile(${JSON.stringify(dump)}, JSON.stringify({
+             secret: process.env.BETTER_AUTH_SECRET ?? null,
+             databaseUrl: process.env.DATABASE_URL ?? null,
+             manifestName: ctx.manifest.name,
+           }));
+         },
+       };`,
+    );
 
-    const instance = loader(root);
+    const instance = loader(root, consentedDeps());
     await instance.loadPlugin(pluginDir);
 
-    await expect(import('node:fs/promises').then(({ access }) => access(marker))).rejects.toMatchObject({ code: 'ENOENT' });
-    expect((instance as any).registry.get('test-plugin').status).toBe('error');
-    expect((instance as any).registry.get('test-plugin').error.message).toContain('isolated plugin execution is unavailable');
+    const row = (instance as any).registry.get('test-plugin');
+    expect(row.status).toBe('loaded');
+    expect(row.workerHost).toBeTruthy();
+    // The plugin ran (in another thread) and could not see panel secrets.
+    const env = JSON.parse(await readFile(dump, 'utf8'));
+    expect(env.secret).toBeNull();
+    expect(env.databaseUrl).toBeNull();
+    expect(env.manifestName).toBe('test-plugin');
+
+    await row.workerHost.terminate();
   });
 
-  it('continues to load legacy backend plugins in process', async () => {
+  it('keeps legacy backend plugins in the panel process', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'catalyst-legacy-loader-'));
     dirs.push(root);
     const pluginDir = path.join(root, 'test-plugin');
     await mkdir(pluginDir);
     const marker = path.join(root, 'loaded');
-    process.env.CATALYST_TEST_MARKER = marker;
     await writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify(manifest({
       runtime: 'legacy',
       backend: { entry: 'backend.mjs' },
     })));
-    await writeFile(path.join(pluginDir, 'backend.mjs'), "export default { onLoad: async () => { await import('node:fs/promises').then(({ writeFile }) => writeFile(process.env.CATALYST_TEST_MARKER, 'loaded')); } }");
+    await writeFile(path.join(pluginDir, 'backend.mjs'), `export default { onLoad: async () => { await import('node:fs/promises').then(({ writeFile }) => writeFile(${JSON.stringify(marker)}, 'loaded')); } }`);
 
     const instance = loader(root, consentedDeps());
     await instance.loadPlugin(pluginDir);
 
-    await expect(import('node:fs/promises').then(({ readFile }) => readFile(marker, 'utf8'))).resolves.toBe('loaded');
-    expect((instance as any).registry.get('test-plugin').status).toBe('loaded');
+    expect(existsSync(marker)).toBe(true);
+    const row = (instance as any).registry.get('test-plugin');
+    expect(row.status).toBe('loaded');
+    // Legacy plugins still run in-process, with no worker.
+    expect(row.workerHost).toBeUndefined();
+  });
+
+  it('loads an isolated frontend-only manifest without spawning a worker', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'catalyst-isolated-frontend-'));
+    dirs.push(root);
+    const pluginDir = path.join(root, 'test-plugin');
+    await mkdir(pluginDir);
+    await writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify(manifest({
+      runtime: 'isolated',
+      frontend: { entry: 'index.js' },
+    })));
+
+    const instance = loader(root, consentedDeps());
+    await instance.loadPlugin(pluginDir);
+
+    const row = (instance as any).registry.get('test-plugin');
+    expect(row.status).toBe('loaded');
+    expect(row.workerHost).toBeUndefined();
   });
 });

@@ -22,6 +22,11 @@ function makeReply() {
     state,
     statusCode: 200,
     sent: false,
+    headers: {} as Record<string, string>,
+    header(name: string, value: string) {
+      reply.headers[name] = value;
+      return reply;
+    },
     status(code: number) {
       state.statusCode = code;
       reply.statusCode = code;
@@ -234,5 +239,83 @@ describe('request-gate timeout lifecycle', () => {
       success: false,
       error: 'Plugin request timed out after 1000ms',
     });
+  });
+
+  it('keeps a reply reference saved through a fluent call guarded after the timeout', async () => {
+    vi.useFakeTimers();
+    const name = `fluent-${Date.now()}-${Math.random()}`;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let savedFromHandler: any;
+    let handlerReply: any;
+    const gated = createGatedHandler(
+      {
+        pluginName: name,
+        requestTimeoutMs: 1000,
+        memoryLimitMb: 1024,
+        maxConcurrentRequests: 10,
+      },
+      async (_request, reply) => {
+        handlerReply = reply;
+        // As a real Fastify reply does, status() returns the reply it was called on.
+        savedFromHandler = reply.status(201);
+        await pending;
+        return { late: true };
+      },
+    );
+    setPluginGateEnabled(name, true);
+
+    const reply = makeReply();
+    const first = gated({ url: '/x' } as any, reply);
+    await vi.advanceTimersByTimeAsync(1000);
+    await first;
+
+    // Before the deadline the fluent chain still reaches the reply.
+    expect(reply.statusCode).toBe(504);
+    expect(savedFromHandler).toBe(handlerReply);
+    expect(savedFromHandler).not.toBe(reply);
+
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+
+    savedFromHandler.send({ late: true });
+    savedFromHandler.header('x-late', '1');
+    handlerReply.status(200).send({ late: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(reply.state.statusCode).toBe(504);
+    expect(reply.headers).toEqual({});
+    expect(reply.state.sendCount).toBe(1);
+    expect(reply.state.body).toEqual({
+      success: false,
+      error: 'Plugin request timed out after 1000ms',
+    });
+  });
+
+  it('keeps fluent calls working before the deadline', async () => {
+    const name = `fluent-ok-${Date.now()}-${Math.random()}`;
+    const reply = makeReply();
+    const gated = createGatedHandler(
+      {
+        pluginName: name,
+        requestTimeoutMs: 5000,
+        memoryLimitMb: 1024,
+        maxConcurrentRequests: 10,
+      },
+      async (_request, replyArg) => {
+        const fluent: any = replyArg.status(202).header('x-a', '1');
+        expect(fluent).toBe(replyArg);
+        return fluent.send({ ok: true });
+      },
+    );
+    setPluginGateEnabled(name, true);
+
+    const result = await gated({ url: '/x' } as any, reply);
+    expect(result).toBe(reply);
+    expect(reply.state.statusCode).toBe(202);
+    expect(reply.headers).toEqual({ 'x-a': '1' });
+    expect(reply.state.sendCount).toBe(1);
   });
 });

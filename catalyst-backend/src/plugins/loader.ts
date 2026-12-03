@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { existsSync } from 'node:fs';
 import { describeError } from '../utils/describe-error.js';
 import path from 'path';
 import { pathToFileURL } from 'url';
@@ -14,6 +15,9 @@ import { createPluginContext, runMiddleware } from './context';
 import { captureSystemError } from '../services/error-logger';
 import { PluginRegistry } from './registry';
 import { createGatedHandler, DEFAULT_GATE_CONFIG, setPluginGateEnabled } from './runtime/request-gate';
+import { PluginWorkerHost } from './runtime/plugin-worker-host';
+import { createIsolatedDispatcher } from './runtime/isolated-context';
+import { fileURLToPath } from 'url';
 import { PluginRouteTable, registerPluginRouteDispatcher } from './route-table';
 import { normalizePermissionList, consentStateFor, PluginConsentRequiredError } from './safety';
 import EventEmitter from 'events';
@@ -354,6 +358,18 @@ export class PluginLoader {
   }
 
   /**
+   * Path of the isolated-runtime worker entry for the current build.
+   *
+   * Compiled builds ship `runtime/worker.js`; a TypeScript dev run (tsx,
+   * vitest) only has `runtime/worker.ts` and relies on the loader hook.
+   */
+  private static resolveWorkerEntry(): string {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const compiled = path.join(here, 'runtime', 'worker.js');
+    return existsSync(compiled) ? compiled : path.join(here, 'runtime', 'worker.ts');
+  }
+
+  /**
    * Load a plugin from directory
    */
   async loadPlugin(pluginPath: string): Promise<void> {
@@ -367,16 +383,15 @@ export class PluginLoader {
       const manifestData = await fs.readFile(manifestPath, 'utf-8');
       const manifest = validateManifest(JSON.parse(manifestData)) as PluginManifest;
 
-      // Isolation is fail-closed until the worker protocol can proxy the full
-      // PluginBackendContext. In particular, do not import plugin code before
-      // rejecting this declaration: importing it in the panel process would
-      // silently violate the manifest's isolation contract. There is no
-      // limited-trust backend runtime — backend plugins are fully trusted code
-      // (see plugins/trust.ts), and an admin-facing disclosure must never read
-      // as if the requested boundary were in force.
-      if (manifest.runtime === 'isolated') {
-        throw new Error(
-          'Plugin declares runtime="isolated", but isolated plugin execution is unavailable — backend plugin code runs in the panel process with full trust; refusing to load it',
+      // Isolated plugins run in a worker thread with an empty environment and a
+      // bounded heap; every panel interaction is a permission-checked call back
+      // into the host (#448). A manifest that asks for isolation but ships no
+      // backend entry has nothing to isolate and loads as a frontend-only
+      // plugin.
+      if (manifest.runtime === 'isolated' && !manifest.backend?.entry) {
+        this.logger.info(
+          { plugin: manifest.name },
+          'Plugin declares runtime="isolated" without backend code; nothing to isolate',
         );
       }
 
@@ -643,17 +658,51 @@ export class PluginLoader {
         stagedFor = manifest.name;
         const backendPath = path.resolve(stagedRoot, entryRel);
         const backendUrl = `${pathToFileURL(backendPath).href}?reload=${Date.now()}-${this.loadSeq}`;
-        // Full-process trust: this import evaluates plugin code inside the
-        // panel's own Node process, so it inherits DATABASE_URL, the auth
-        // secrets and every native module. The manifest's capability grants are
-        // enforced by the host at the API boundary and cannot constrain it —
-        // the install and enable flows disclose exactly that (plugins/trust.ts).
-        const backendModule = await import(backendUrl);
-        plugin.backend = backendModule.default || backendModule;
 
-        // Call onLoad lifecycle hook
-        if (plugin.backend?.onLoad) {
-          await plugin.backend.onLoad(plugin.context);
+        if (manifest.runtime === 'isolated') {
+          // Worker runtime: plugin code runs outside this process. Registration
+          // calls (routes, tasks, events, …) keep their callbacks in the worker
+          // and the host installs proxies that invoke them.
+          const hostRef: { current: PluginWorkerHost | null } = { current: null };
+          const dispatch = createIsolatedDispatcher({
+            context: plugin.context,
+            hostRef,
+            logger: this.logger,
+          });
+          const host = new PluginWorkerHost(
+            manifest,
+            PluginLoader.resolveWorkerEntry(),
+            backendPath,
+            {
+              dispatch,
+              onCrash: (error) => {
+                plugin.status = 'error' as PluginStatus;
+                plugin.error = error;
+                this.logger.error({ plugin: manifest.name, err: error }, 'Isolated plugin crashed');
+              },
+            },
+          );
+          hostRef.current = host;
+          await host.start();
+          plugin.workerHost = host;
+          // Marks the plugin as activated for the idempotency check below and
+          // for enable/disable lifecycle calls.
+          plugin.backend = {} as any;
+        } else {
+          // Full-process trust: this import evaluates plugin code inside the
+          // panel's own Node process, so it inherits DATABASE_URL, the auth
+          // secrets and every native module. The manifest's capability grants
+          // are enforced by the host at the API boundary and cannot constrain
+          // it — the install and enable flows disclose exactly that
+          // (plugins/trust.ts). Manifest `runtime: "isolated"` opts into the
+          // worker runtime above instead.
+          const backendModule = await import(backendUrl);
+          plugin.backend = backendModule.default || backendModule;
+
+          // Call onLoad lifecycle hook
+          if (plugin.backend?.onLoad) {
+            await plugin.backend.onLoad(plugin.context);
+          }
         }
       }
 
@@ -770,7 +819,7 @@ export class PluginLoader {
 
       // Call onEnable lifecycle hook (legacy or isolated)
       if (plugin.workerHost) {
-        await plugin.workerHost.callMethod('onEnable', [plugin.context], 30000);
+        await plugin.workerHost.callMethod('onEnable', [], 30000);
       } else if (plugin.backend?.onEnable) {
         await plugin.backend.onEnable(plugin.context);
       }
@@ -836,7 +885,7 @@ export class PluginLoader {
 
       // Call onDisable lifecycle hook (legacy or isolated)
       if (plugin.workerHost) {
-        await plugin.workerHost.callMethod('onDisable', [plugin.context], 30000);
+        await plugin.workerHost.callMethod('onDisable', [], 30000);
       } else if (plugin.backend?.onDisable) {
         await plugin.backend.onDisable(plugin.context);
       }
@@ -902,7 +951,7 @@ export class PluginLoader {
 
       // Call onUnload lifecycle hook (legacy or isolated)
       if (plugin.workerHost) {
-        await plugin.workerHost.callMethod('onUnload', [plugin.context], 30000).catch(() => {});
+        await plugin.workerHost.callMethod('onUnload', [], 30000).catch(() => {});
         await plugin.workerHost.terminate();
       } else if (plugin.backend?.onUnload) {
         await plugin.backend.onUnload(plugin.context);

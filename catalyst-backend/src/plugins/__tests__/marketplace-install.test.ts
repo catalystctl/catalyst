@@ -77,7 +77,7 @@ describe('PluginMarketplaceService.installFromUrl', () => {
     expect(result.execution).toMatchObject({
       executionModel: 'frontend-only',
       fullProcessTrust: false,
-      limitedTrustEnforceable: false,
+      limitedTrustEnforceable: true,
     });
   });
 
@@ -96,7 +96,7 @@ describe('PluginMarketplaceService.installFromUrl', () => {
     expect(result.execution).toMatchObject({
       executionModel: 'in-process',
       fullProcessTrust: true,
-      limitedTrustEnforceable: false,
+      limitedTrustEnforceable: true,
     });
   });
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Catalyst panel update service (one request per connection)
+Documentation=https://github.com/catalystctl/catalyst
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/catalyst-update/catalyst-update-service.sh
+# systemd binds stdin/stdout to the accepted socket (see the matching .socket).
+StandardInput=socket
+StandardOutput=socket
+Environment=CATALYST_COMPOSE_DIR=/opt/catalyst-docker
+# The update runs operator-owned compose config with the host's privileges;
+# keep it out of the panel's container entirely.

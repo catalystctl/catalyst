@@ -214,8 +214,9 @@ describe("performUpdate", () => {
 		const result = await performUpdate();
 		delete process.env.DOCKER_SOCKET_PATH;
 		expect(result.success).toBe(false);
-		// The message explains the deployment posture, not a docker failure.
-		expect(result.message).toMatch(/socket is not mounted/i);
+		// The message explains the deployment posture, not a docker failure,
+		// and points at the socket-free host update service (#437).
+		expect(result.message).toMatch(/host update service/i);
 		expect(result.message).toMatch(/default/i);
 		expect(getUpdateState().state).toBe("failed");
 	});

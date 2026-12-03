@@ -6,7 +6,7 @@ import { apiError } from '../lib/http-error';
 import { ErrorCodes } from '../shared-types';
 import { pushOwnerVisibleAlertEvent } from '../services/alert-service.js';
 import { parsePaginationParams, buildPaginationMeta } from '../lib/pagination.js';
-import { alertScopeIssue, isSupportedAlertScope } from '../lib/alert-rule-scope.js';
+import { alertScopeIssue, isSupportedAlertScope, ownerNotifyIssue } from '../lib/alert-rule-scope.js';
 
 export async function alertRoutes(app: FastifyInstance) {
   // Using shared prisma instance from db.ts
@@ -181,6 +181,20 @@ export async function alertRoutes(app: FastifyInstance) {
         );
       }
 
+      // Owner delivery resolves the alert's server owner, so a pair whose
+      // alerts never name a server would silently never notify anyone (#424).
+      const ownerIssue =
+        actions?.notifyOwner === true ? ownerNotifyIssue(type, target) : null;
+      if (ownerIssue) {
+        return apiError(
+          reply,
+          400,
+          ErrorCodes.ALERT_RULE_OWNER_NOTIFY_UNSUPPORTED,
+          ownerIssue.message,
+          { params: ownerIssue.params },
+        );
+      }
+
       if (target === 'server' && targetId) {
         const server = await ensureServerAccess({
           userId: user.userId,
@@ -338,6 +352,20 @@ export async function alertRoutes(app: FastifyInstance) {
         if (!server) {
           return reply;
         }
+      }
+
+      // The type/target cannot change here, so validate owner delivery against
+      // the stored pair (issue #424).
+      const ownerIssue =
+        actions?.notifyOwner === true ? ownerNotifyIssue(existing.type, existing.target) : null;
+      if (ownerIssue) {
+        return apiError(
+          reply,
+          400,
+          ErrorCodes.ALERT_RULE_OWNER_NOTIFY_UNSUPPORTED,
+          ownerIssue.message,
+          { params: ownerIssue.params },
+        );
       }
 
       const updateData: any = {};

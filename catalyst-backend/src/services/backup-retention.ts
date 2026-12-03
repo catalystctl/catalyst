@@ -14,10 +14,22 @@ import { getWsGateway, type WebSocketGateway } from "../websocket/gateway";
 import { ServerState } from "../shared-types";
 import { deleteBackupFromStorage } from "./backup-storage";
 import { captureSystemError } from "./error-logger";
+import {
+  backupExpiryDeadline,
+  isFailedBackupMetadata,
+  markBackupFailedMetadata,
+} from "../lib/backup-progress";
 
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const STUCK_BACKUP_STATE_INTERVAL_MS = parseInt(process.env.STUCK_BACKUP_STATE_INTERVAL_MS ?? "", 10) || 120_000;
 const STUCK_BACKUP_STATE_TIMEOUT_MS = parseInt(process.env.STUCK_BACKUP_STATE_TIMEOUT_MS ?? "", 10) || 900_000;
+/**
+ * How long one backup archive may run (or stay queued) before the panel gives
+ * up on it. Longer than the server-state window because a large archive can
+ * legitimately take over 15 minutes; a late finish is still recorded.
+ */
+const STUCK_BACKUP_JOB_TIMEOUT_MS =
+  parseInt(process.env.STUCK_BACKUP_JOB_TIMEOUT_MS ?? "", 10) || STUCK_BACKUP_STATE_TIMEOUT_MS * 4;
 /** TRANSFERRING/CLONING watchdog window (default 60 min). */
 const STUCK_TRANSFER_STATE_TIMEOUT_MS = parseInt(process.env.STUCK_TRANSFER_STATE_TIMEOUT_MS ?? "", 10) || 3_600_000;
 
@@ -228,13 +240,18 @@ export function startStuckBackupStateWatchdog(
   return setInterval(run, intervalMs);
 }
 
-async function cleanupStuckBackupStates(prisma: PrismaClient, logger: pino.Logger, gateway?: WebSocketGateway) {
+export async function cleanupStuckBackupStates(
+  prisma: PrismaClient,
+  logger: pino.Logger,
+  gateway?: WebSocketGateway,
+  now: Date = new Date(),
+) {
   const timeoutMs = STUCK_BACKUP_STATE_TIMEOUT_MS;
-  const cutoff = new Date(Date.now() - timeoutMs);
+  const cutoff = new Date(now.getTime() - timeoutMs);
   // TRANSFERRING/CLONING get a much longer window: transfers legitimately run
   // for tens of minutes on large servers, and a backend crash mid-transfer
   // otherwise wedges the server permanently (no start/stop/delete/restore).
-  const transferCutoff = new Date(Date.now() - STUCK_TRANSFER_STATE_TIMEOUT_MS);
+  const transferCutoff = new Date(now.getTime() - STUCK_TRANSFER_STATE_TIMEOUT_MS);
 
   const stuckServers = await prisma.server.findMany({
     where: {
@@ -250,6 +267,8 @@ async function cleanupStuckBackupStates(prisma: PrismaClient, logger: pino.Logge
       uuid: true,
       status: true,
       updatedAt: true,
+      nodeId: true,
+      node: { select: { isOnline: true } },
     },
   });
 
@@ -259,6 +278,18 @@ async function cleanupStuckBackupStates(prisma: PrismaClient, logger: pino.Logge
 
   for (const server of stuckServers) {
     try {
+      if (server.status === ServerState.CREATING_BACKUP) {
+        // #447: the age of the server row alone does not mean the backup is
+        // gone. The agent archives one backup at a time per node, so a queued
+        // or slow archive is still expected to finish; only give up once its
+        // lease is spent or the agent is offline.
+        if (await deferLiveBackup(prisma, logger, server, STUCK_BACKUP_JOB_TIMEOUT_MS, now)) {
+          continue;
+        }
+        await expireStuckBackup(prisma, logger, gateway, server, STUCK_BACKUP_JOB_TIMEOUT_MS, now);
+        continue;
+      }
+
       await prisma.server.update({
         where: { id: server.id },
         data: { status: ServerState.ERROR },
@@ -281,40 +312,136 @@ async function cleanupStuckBackupStates(prisma: PrismaClient, logger: pino.Logge
           timestamp: Date.now(),
         }).catch(() => {});
       }
-
-      // Clean up orphaned in-progress backup records
-      if (server.status === ServerState.CREATING_BACKUP) {
-        const orphaned = await prisma.backup.findMany({
-          where: {
-            serverId: server.id,
-            sizeMb: 0,
-            createdAt: { gte: server.updatedAt },
-          },
-          select: { id: true },
-        });
-        for (const backup of orphaned) {
-          const deleted = await prisma.backup.deleteMany({ where: { id: backup.id } }).catch(() => ({ count: 0 }));
-          if (deleted.count > 0) {
-            // Per-server push so open backup lists drop the orphan (F16).
-            const ws = gateway ?? getWsGateway();
-            if (typeof ws?.routeToClients === "function") {
-              void ws
-                .routeToClients(server.id, {
-                  type: "backup_deleted",
-                  serverId: server.id,
-                  backupId: backup.id,
-                  timestamp: new Date().toISOString(),
-                })
-                .catch(() => {});
-            }
-          }
-        }
-        if (orphaned.length > 0) {
-          logger.info({ serverId: server.id, orphaned: orphaned.length }, "Deleted orphaned in-progress backup records");
-        }
-      }
     } catch (err: any) {
       logger.warn({ serverId: server.id, err: err.message }, "Failed to clean up stuck backup state");
     }
   }
+}
+
+interface StuckBackupServer {
+  id: string;
+  status: string;
+  nodeId: string;
+  node?: { isOnline: boolean | null } | null;
+}
+
+/**
+ * True while a pending backup of this server may still be queued or running.
+ *
+ * Pending backups are ordered by creation time, which is also the order the
+ * agent picks them up in (its archive gate is FIFO). A backup behind N others
+ * gets N+1 watchdog windows; the one at the head gets one. Refreshing the
+ * server row keeps it in CREATING_BACKUP so the next sweep re-evaluates.
+ */
+async function deferLiveBackup(
+  prisma: PrismaClient,
+  logger: pino.Logger,
+  server: StuckBackupServer,
+  timeoutMs: number,
+  now: Date,
+): Promise<boolean> {
+  const pending = await prisma.backup.findMany({
+    where: { serverId: server.id, sizeMb: 0 },
+    select: { id: true, createdAt: true, metadata: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const live = pending.filter((backup) => !isFailedBackupMetadata(backup.metadata));
+  if (live.length === 0) return false;
+
+  // The agent is offline: nothing can finish, let the caller expire it.
+  if (server.node?.isOnline !== true) return false;
+
+  const nodePending = await prisma.backup.findMany({
+    where: { sizeMb: 0, server: { nodeId: server.nodeId } },
+    select: { id: true, metadata: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const queue = nodePending.filter((backup) => !isFailedBackupMetadata(backup.metadata));
+  const head = live[0];
+  const position = Math.max(0, queue.findIndex((backup) => backup.id === head.id));
+  const deadline = backupExpiryDeadline(head.createdAt, position, timeoutMs);
+
+  if (now.getTime() >= deadline) return false;
+
+  await prisma.server
+    .update({ where: { id: server.id }, data: { updatedAt: now } })
+    .catch(() => {});
+  logger.debug(
+    { serverId: server.id, backupId: head.id, queuePosition: position, deadline },
+    "Backup is still queued or running — deferring stuck-state expiry",
+  );
+  return true;
+}
+
+/**
+ * Give up on a backup the agent never reported on: mark the pending row failed
+ * with the reason (instead of deleting it) and return the server to STOPPED so
+ * the user can retry. A late completion still updates the row (#447).
+ */
+async function expireStuckBackup(
+  prisma: PrismaClient,
+  logger: pino.Logger,
+  gateway: WebSocketGateway | undefined,
+  server: StuckBackupServer,
+  timeoutMs: number,
+  now: Date,
+): Promise<void> {
+  const reason = `Backup did not report completion within ${Math.round(timeoutMs / 60000)} minutes`;
+  const pending = await prisma.backup.findMany({
+    where: { serverId: server.id, sizeMb: 0 },
+    select: { id: true, metadata: true },
+  });
+  for (const backup of pending) {
+    if (isFailedBackupMetadata(backup.metadata)) continue;
+    await prisma.backup
+      .update({
+        where: { id: backup.id },
+        data: { metadata: markBackupFailedMetadata(backup.metadata, reason, now) },
+      })
+      .catch((err) => {
+        logger.warn({ backupId: backup.id, err: err?.message }, "Failed to mark stale backup as failed");
+      });
+    const ws = gateway ?? getWsGateway();
+    if (typeof ws?.routeToClients === "function") {
+      void ws
+        .routeToClients(server.id, {
+          type: "backup_updated",
+          serverId: server.id,
+          backupId: backup.id,
+          timestamp: new Date().toISOString(),
+        })
+        .catch(() => {});
+    }
+  }
+
+  const reverted = await prisma.server.updateMany({
+    where: { id: server.id, status: ServerState.CREATING_BACKUP },
+    data: { status: ServerState.STOPPED },
+  });
+  if (reverted.count === 0) return;
+
+  await prisma.serverLog.create({
+    data: {
+      serverId: server.id,
+      stream: "system",
+      data: `[State Watchdog] ${reason}. Transitioned to STOPPED.`,
+    },
+  });
+
+  const ws = gateway ?? getWsGateway();
+  if (typeof ws?.routeToClients === "function") {
+    void ws
+      .routeToClients(server.id, {
+        type: "server_state_update",
+        serverId: server.id,
+        state: ServerState.STOPPED,
+        reason,
+        timestamp: Date.now(),
+      })
+      .catch(() => {});
+  }
+  logger.info(
+    { serverId: server.id, pending: pending.length },
+    "Expired stuck backup state and returned server to STOPPED",
+  );
 }

@@ -1,0 +1,14 @@
+[Unit]
+Description=Catalyst panel update request socket
+
+[Socket]
+# Mounted into the backend instead of /var/run/docker.sock: the backend can
+# request one operation ("update this installation") and nothing else.
+ListenStream=/run/catalyst-update/update.sock
+Accept=yes
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

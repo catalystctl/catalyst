@@ -15,17 +15,26 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import { alertRoutes } from '../routes/alerts.js';
 import {
+  ALERT_OWNER_NOTIFY_MATRIX,
   ALERT_RULE_SCOPE_MATRIX,
   ALERT_RULE_TYPES,
   ALERT_RULE_TARGETS,
   alertScopeIssue,
   defaultAlertTarget,
+  ownerNotifyIssue,
   supportedAlertTargets,
+  supportsOwnerNotify,
 } from '../lib/alert-rule-scope.js';
 
 const EXPECTED_MATRIX: Record<string, string[]> = {
   resource_threshold: ['server', 'node'],
   node_offline: ['server', 'node', 'global'],
+  server_crashed: ['server', 'node', 'global'],
+};
+
+const EXPECTED_OWNER_NOTIFY: Record<string, string[]> = {
+  resource_threshold: ['server'],
+  node_offline: [],
   server_crashed: ['server', 'node', 'global'],
 };
 
@@ -203,6 +212,113 @@ describe('POST /api/alert-rules enforces the matrix', () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json().rule.type).toBe('node_offline');
     expect(res.json().rule.scopeSupported).toBe(true);
+  });
+});
+
+describe('alert rule owner-notify matrix (#424)', () => {
+  it('matches the documented table and is a subset of the scope matrix', () => {
+    expect(ALERT_OWNER_NOTIFY_MATRIX).toEqual(EXPECTED_OWNER_NOTIFY);
+    for (const type of ALERT_RULE_TYPES) {
+      for (const target of ALERT_OWNER_NOTIFY_MATRIX[type]) {
+        expect(ALERT_RULE_SCOPE_MATRIX[type]).toContain(target);
+      }
+    }
+  });
+
+  it('only supports owner delivery where the alert names a server', () => {
+    for (const target of ALERT_RULE_TARGETS) {
+      expect(supportsOwnerNotify('node_offline', target), `node_offline + ${target}`).toBe(false);
+    }
+    expect(supportsOwnerNotify('resource_threshold', 'server')).toBe(true);
+    expect(supportsOwnerNotify('resource_threshold', 'node')).toBe(false);
+    // A crash rule may monitor a node yet the event names the crashed server.
+    expect(supportsOwnerNotify('server_crashed', 'node')).toBe(true);
+    expect(supportsOwnerNotify('server_crashed', 'global')).toBe(true);
+    expect(supportsOwnerNotify('custom', 'server')).toBe(false);
+  });
+
+  it('explains an unsupported owner delivery with the pair', () => {
+    expect(ownerNotifyIssue('node_offline', 'node')).toEqual({
+      message: expect.stringContaining('do not identify a server'),
+      params: { type: 'node_offline', target: 'node' },
+    });
+    expect(ownerNotifyIssue('resource_threshold', 'server')).toBeNull();
+    expect(ownerNotifyIssue('server_crashed', 'global')).toBeNull();
+  });
+
+  it('rejects notifyOwner on a node-offline rule instead of storing a no-op', async () => {
+    for (const target of ['server', 'node', 'global'] as const) {
+      const res = await createRule({
+        ...baseRule,
+        type: 'node_offline',
+        target,
+        targetId: target === 'global' ? null : target === 'node' ? 'node-1' : 'server-1',
+        actions: { notifyOwner: true },
+      });
+      expect(res.statusCode, `node_offline + ${target}`).toBe(400);
+      expect(res.json().code).toBe('ALERT_RULE_OWNER_NOTIFY_UNSUPPORTED');
+    }
+    expect(h.created).toHaveLength(0);
+  });
+
+  it('rejects notifyOwner for a node-scoped resource threshold', async () => {
+    const res = await createRule({
+      ...baseRule,
+      type: 'resource_threshold',
+      target: 'node',
+      targetId: 'node-1',
+      actions: { notifyOwner: true },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('ALERT_RULE_OWNER_NOTIFY_UNSUPPORTED');
+  });
+
+  it('accepts notifyOwner where the alert names a server', async () => {
+    const threshold = await createRule({
+      ...baseRule,
+      type: 'resource_threshold',
+      target: 'server',
+      targetId: 'server-1',
+      actions: { notifyOwner: true },
+    });
+    expect(threshold.statusCode, threshold.body).toBe(200);
+
+    // Node-wide crash rule: the event still names the crashed server.
+    const crash = await createRule({
+      ...baseRule,
+      type: 'server_crashed',
+      target: 'node',
+      targetId: 'node-1',
+      actions: { notifyOwner: true },
+    });
+    expect(crash.statusCode, crash.body).toBe(200);
+  });
+
+  it('rejects notifyOwner on update against the stored pair', async () => {
+    h.rules = [
+      {
+        id: 'node-rule',
+        userId: 'admin-1',
+        name: 'node offline',
+        type: 'node_offline',
+        target: 'node',
+        targetId: 'node-1',
+        conditions: {},
+        actions: {},
+        enabled: true,
+        createdAt: new Date(),
+      },
+    ];
+    const app = buildApp();
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/alert-rules/node-rule',
+      payload: { actions: { notifyOwner: true } },
+    });
+    await app.close();
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('ALERT_RULE_OWNER_NOTIFY_UNSUPPORTED');
+    expect(h.rules[0].actions).toEqual({});
   });
 });
 
