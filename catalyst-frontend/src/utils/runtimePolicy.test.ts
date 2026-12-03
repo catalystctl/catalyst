@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { TemplateRuntimePolicy } from '../types/template';
 import { effectiveRuntimePolicy } from './runtimePolicy';
+
+/** The importer stores `features.runtime` verbatim, so sections can be bare booleans. */
+const shorthand = (runtime: Record<string, unknown>) => runtime as TemplateRuntimePolicy;
 
 describe('effectiveRuntimePolicy (issue #394)', () => {
   it('uses the agent migration defaults when the template declares nothing', () => {
@@ -46,5 +50,50 @@ describe('effectiveRuntimePolicy (issue #394)', () => {
       steamcmd: { retryOnSelfUpdate: true, maxAttempts: 2 },
       steamCompat: { implicitDefaults: true },
     });
+  });
+
+  it('honours the boolean section shorthand the agent accepts (issue #426)', () => {
+    expect(
+      effectiveRuntimePolicy(
+        shorthand({ eula: false, steamcmd: false, javaMemory: false, steamCompat: false }),
+      ),
+    ).toEqual({
+      directories: [],
+      javaMemory: { enabled: false },
+      eula: { enabled: false },
+      steamcmd: { retryOnSelfUpdate: false, maxAttempts: 1 },
+      steamCompat: { implicitDefaults: false },
+    });
+    expect(effectiveRuntimePolicy(shorthand({ eula: true, steamcmd: true })).steamcmd).toEqual({
+      retryOnSelfUpdate: true,
+      maxAttempts: 2,
+    });
+  });
+
+  it('ignores malformed sections like the agent and keeps the legacy default', () => {
+    expect(
+      effectiveRuntimePolicy(shorthand({ eula: 'no', steamcmd: ['x'], steamCompat: 1 })),
+    ).toMatchObject({
+      eula: { enabled: true },
+      steamcmd: { retryOnSelfUpdate: true, maxAttempts: 2 },
+      steamCompat: { implicitDefaults: true },
+    });
+    // A non-boolean `enabled` inside the object form is ignored too.
+    expect(effectiveRuntimePolicy(shorthand({ eula: { enabled: 'false' } })).eula).toEqual({
+      enabled: true,
+    });
+  });
+
+  it('clamps attempts and parses numeric strings like the agent', () => {
+    // The agent clamps a declared value to 1..=5, so an explicit 0 is one attempt, not the default two.
+    expect(effectiveRuntimePolicy({ steamcmd: { maxAttempts: 0 } }).steamcmd.maxAttempts).toBe(1);
+    expect(effectiveRuntimePolicy({ steamcmd: { maxAttempts: 99 } }).steamcmd.maxAttempts).toBe(5);
+    expect(
+      effectiveRuntimePolicy(shorthand({ steamcmd: { maxAttempts: ' 3 ' } })).steamcmd.maxAttempts,
+    ).toBe(3);
+    expect(
+      effectiveRuntimePolicy(shorthand({ javaMemory: { xmsMb: '512', xmsPercent: '0' } }))
+        .javaMemory,
+    ).toEqual({ enabled: true, xmsMb: 512 });
   });
 });
