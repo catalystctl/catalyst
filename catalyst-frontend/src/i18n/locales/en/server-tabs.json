@@ -269,6 +269,7 @@
       "newFile": "New File",
       "newFolder": "New Folder",
       "noDropFiles": "No files found in that drop",
+      "noInlinePreview": "This file has no text view in the panel. Download it to open it in a suitable application.",
       "noPermission": "You do not have permission to modify files",
       "pathCopied": "Path copied",
       "permissionsDescription": "Set the octal mode for this path.",

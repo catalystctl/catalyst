@@ -257,6 +257,7 @@
       "newFile": "新建文件",
       "newFolder": "新建文件夹",
       "noDropFiles": "拖入的内容中没有文件",
+      "noInlinePreview": "面板中无法以文本方式查看此文件。请下载后使用合适的应用程序打开。",
       "noPermission": "您没有修改文件的权限",
       "pathCopied": "路径已复制",
       "permissionsDescription": "为此路径设置八进制权限模式。",

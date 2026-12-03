@@ -281,6 +281,7 @@
       "newFile": "Nouveau fichier",
       "newFolder": "Nouveau dossier",
       "noDropFiles": "Aucun fichier trouvé dans les éléments déposés",
+      "noInlinePreview": "Ce fichier n’a pas de vue texte dans le panneau. Téléchargez-le pour l’ouvrir dans une application adaptée.",
       "noPermission": "Vous n’avez pas l’autorisation de modifier les fichiers",
       "pathCopied": "Chemin copié",
       "permissionsDescription": "Définir le mode octal pour ce chemin.",

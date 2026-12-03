@@ -32,8 +32,10 @@ import {
   AlertTriangle,
   Menu,
   Search,
+  Download,
 } from 'lucide-react';
 import FileEditor from './FileEditor';
+import { hasInlineTextPreview } from './fileTypes';
 import { describeError } from '../../utils/errors';
 import FileList from './FileList';
 import FileTree from './FileTree';
@@ -250,6 +252,9 @@ function FileManagerImpl({
     Array<{ name: string; size: number; isDirectory: boolean; modified?: string }>
   >([]);
   const [archiveLoading, setArchiveLoading] = useState(false);
+  // A file without an inline text view (PDF, image, …) the user tried to
+  // open: the dialog offers Download instead of the editor (#419).
+  const [unpreviewableEntry, setUnpreviewableEntry] = useState<FileEntry | null>(null);
   const [bufferError, setBufferError] = useState<{
     currentMaxBufferMb: number;
     recommendedMaxBufferMb: number;
@@ -377,9 +382,13 @@ function FileManagerImpl({
   const allSelected = sortedFiles.length > 0 && selectedPaths.size === sortedFiles.length;
 
   // Editor Prev/Next walks the files in this listing (folders are skipped):
-  // comparing two configs no longer needs close → reopen.
+  // comparing two configs no longer needs close → reopen. Files without an
+  // inline text view (PDFs, images, …) are skipped: Prev/Next must not land
+  // on bytes (#419).
   const editorNeighbours = useMemo(() => {
-    const openable = sortedFiles.filter((entry) => !entry.isDirectory);
+    const openable = sortedFiles.filter(
+      (entry) => !entry.isDirectory && hasInlineTextPreview(entry.name),
+    );
     const index = activeFile
       ? openable.findIndex((entry) => entry.path === activeFile.path)
       : -1;
@@ -722,6 +731,12 @@ function FileManagerImpl({
     }
     if (isArchive(entry.name)) {
       openArchiveBrowser(entry.path);
+      return;
+    }
+    // A known binary format has no inline renderer: the editor would only
+    // show its bytes. Offer Download instead (#419).
+    if (!hasInlineTextPreview(entry.name)) {
+      setUnpreviewableEntry(entry);
       return;
     }
     openFile(entry);
@@ -1385,6 +1400,44 @@ function FileManagerImpl({
               />
             )}
           </DialogBody>
+        </DialogContent>
+      </Dialog>
+
+      {/* No inline preview (PDF, image, …): offer the download instead (#419) */}
+      <Dialog
+        open={!!unpreviewableEntry}
+        onOpenChange={(open) => {
+          if (!open) setUnpreviewableEntry(null);
+        }}
+      >
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle className="truncate">{unpreviewableEntry?.name}</DialogTitle>
+            <DialogDescription className="truncate">
+              {unpreviewableEntry?.path ?? t('files.manager.noInlinePreview')}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <p className="text-mini leading-relaxed text-muted-foreground">
+              {t('files.manager.noInlinePreview')}
+            </p>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setUnpreviewableEntry(null)}>
+              {t('common:actions.close')}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                const entry = unpreviewableEntry;
+                setUnpreviewableEntry(null);
+                if (entry) void handleDownload(entry);
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t('common:actions.download')}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
