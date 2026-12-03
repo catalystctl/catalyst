@@ -59,6 +59,71 @@ pub(crate) async fn read_new_tail_bytes(path: &Path, pos: &mut u64) -> std::io::
 /// task-status request per log-tail iteration per running server.
 const CONSOLE_STATE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Whether the caller may abort a registered monitor task (#441).
+///
+/// `caller` is the id of the task asking for the monitor to stop, `monitor`
+/// the id of the registered monitor. A task must never cancel itself: the
+/// exit monitor is the task that runs the automatic restart, and the restart's
+/// own cleanup asks for the monitor to stop. Without this guard the cleanup
+/// cancelled the restart it was part of.
+pub(crate) fn may_abort_monitor(caller: Option<tokio::task::Id>, monitor: tokio::task::Id) -> bool {
+    caller != Some(monitor)
+}
+
+/// Stop the monitor registered for `server_id`, unless the caller is that very
+/// monitor task (#441).
+///
+/// The registration is kept when the caller is the monitor: the restart it is
+/// running must survive its own cleanup, and a later stop from another task
+/// (a panel command, a delete) can still cancel the restart. Returns `true`
+/// when a registered monitor was aborted.
+pub(crate) async fn stop_registered_monitor(
+    tasks: &tokio::sync::RwLock<HashMap<String, tokio::task::JoinHandle<()>>>,
+    caller: Option<tokio::task::Id>,
+    server_id: &str,
+) -> bool {
+    let mut tasks = tasks.write().await;
+    if let Some(handle) = tasks.get(server_id) {
+        if !may_abort_monitor(caller, handle.id()) {
+            // The exit monitor is running the automatic restart it just
+            // triggered. Cancelling it here would stop it after it announced
+            // "starting" and before the replacement container exists, leaving
+            // the server down with no failure reported.
+            info!(
+                "Exit monitor for {} is running the restart; not aborting it",
+                server_id
+            );
+            return false;
+        }
+    }
+    match tasks.remove(server_id) {
+        Some(handle) => {
+            handle.abort();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Drop the monitor registration when the monitor task finishes (#441).
+///
+/// The exit monitor is not aborted when it runs the automatic restart, so it
+/// must clean up its own registration instead. A registration replaced by a
+/// newer monitor (`spawn_exit_monitor`) is left alone.
+pub(crate) async fn deregister_monitor(
+    tasks: &tokio::sync::RwLock<HashMap<String, tokio::task::JoinHandle<()>>>,
+    caller: Option<tokio::task::Id>,
+    server_id: &str,
+) {
+    let mut tasks = tasks.write().await;
+    if tasks
+        .get(server_id)
+        .is_some_and(|handle| Some(handle.id()) == caller)
+    {
+        tasks.remove(server_id);
+    }
+}
+
 impl WebSocketHandler {
     pub(crate) async fn resume_console(&self, msg: &Value) -> AgentResult<()> {
         let server_id = msg["serverId"]
@@ -240,10 +305,7 @@ impl WebSocketHandler {
     }
 
     pub(crate) async fn stop_monitor_task(&self, server_id: &str) {
-        let mut tasks = self.monitor_tasks.write().await;
-        if let Some(handle) = tasks.remove(server_id) {
-            handle.abort();
-        }
+        stop_registered_monitor(&self.monitor_tasks, tokio::task::try_id(), server_id).await;
     }
 
     pub(crate) async fn stop_log_streams_for_server(&self, server_id: &str) {
@@ -327,11 +389,16 @@ impl WebSocketHandler {
         let handler = self.clone();
         let server_id = server_id.to_string();
         let container_id = container_id.to_string();
+        // #441: remember who is replacing the monitor. A restart runs inside the
+        // old monitor task, and this replacement must not abort that task.
+        let caller = tokio::task::try_id();
         tokio::spawn(async move {
             // Atomically replace the monitor task while holding the lock to prevent race conditions
             let mut tasks = handler.monitor_tasks.write().await;
             if let Some(existing) = tasks.remove(&server_id) {
-                existing.abort();
+                if may_abort_monitor(caller, existing.id()) {
+                    existing.abort();
+                }
             }
             // Clone for the inner task to avoid borrow checker issues
             let monitor_handler = handler.clone();
@@ -398,6 +465,14 @@ impl WebSocketHandler {
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }
                         oom.stop();
+                        // The monitor was never aborted (it may have run the
+                        // restart), so drop its own registration here (#441).
+                        deregister_monitor(
+                            &monitor_handler.monitor_tasks,
+                            tokio::task::try_id(),
+                            &monitor_server_id,
+                        )
+                        .await;
                         return;
                     }
                 };
@@ -496,6 +571,15 @@ impl WebSocketHandler {
                 // Clean up (the sampler must not outlive the run)
                 oom.stop();
                 drop(receiver);
+                // #441: when this monitor ran the automatic restart it was not
+                // aborted, so it drops its own registration (a newer monitor
+                // registered by the restart keeps its own entry).
+                deregister_monitor(
+                    &monitor_handler.monitor_tasks,
+                    tokio::task::try_id(),
+                    &monitor_server_id,
+                )
+                .await;
             });
             tasks.insert(server_id, monitor);
             // Lock is held until end of scope, ensuring atomic operation
@@ -649,12 +733,13 @@ impl WebSocketHandler {
                         .await;
                     self.emit_exit_console_hint(server_id, exit_code, oom_evidence)
                         .await;
-                    // Still emit crashed since auto-restart failed
+                    // Still emit crashed since auto-restart failed, and say why
+                    // so the panel shows the reason the restart did not happen.
                     let _ = self
                         .emit_server_state_update(
                             server_id,
                             "crashed",
-                            Some(reason.to_string()),
+                            Some(format!("{} — auto-restart failed: {}", reason, e)),
                             None,
                             exit_code,
                         )
@@ -1216,6 +1301,120 @@ impl WebSocketHandler {
         );
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod monitor_cancellation_tests {
+    use super::{deregister_monitor, may_abort_monitor, stop_registered_monitor};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    type MonitorTasks = RwLock<HashMap<String, tokio::task::JoinHandle<()>>>;
+
+    /// #441: the exit monitor runs the automatic restart, and that restart's
+    /// cleanup asks for the monitor to stop. The task must survive its own
+    /// cleanup so it can create the replacement container and report failure.
+    #[tokio::test]
+    async fn cleanup_from_the_monitor_itself_does_not_cancel_the_restart() {
+        let tasks: Arc<MonitorTasks> = Arc::new(RwLock::new(HashMap::new()));
+        let (registered_tx, registered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<bool>();
+        let restart_completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        // Stand-in for the monitor task: registers itself, then asks (like the
+        // restart's cleanup does) for this server's monitor to stop.
+        let task = {
+            let tasks = tasks.clone();
+            let restart_completed = restart_completed.clone();
+            tokio::spawn(async move {
+                let _ = registered_rx.await;
+                let stopped = stop_registered_monitor(&tasks, tokio::task::try_id(), "srv-1").await;
+                // …and keeps running, as the restart does after cleanup.
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                restart_completed.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = stop_tx.send(stopped);
+            })
+        };
+        let monitor_id = task.id();
+        tasks.write().await.insert("srv-1".to_string(), task);
+        registered_tx.send(()).unwrap();
+
+        // The task must not be cancelled: this is the regression.
+        let stopped = tokio::time::timeout(std::time::Duration::from_secs(5), stop_rx)
+            .await
+            .expect("monitor task was cancelled by its own cleanup")
+            .unwrap();
+        assert!(!stopped, "monitor aborted itself");
+        assert!(
+            restart_completed.load(std::sync::atomic::Ordering::SeqCst),
+            "monitor did not finish its restart"
+        );
+        // The registration is kept so a later stop can still cancel a restart.
+        assert_eq!(
+            tasks.read().await.get("srv-1").map(|h| h.id()),
+            Some(monitor_id)
+        );
+
+        let handle = tasks.write().await.remove("srv-1").unwrap();
+        handle.await.unwrap();
+    }
+
+    /// A stop from another task still aborts the monitor (panel stop, delete).
+    #[tokio::test]
+    async fn a_stop_from_another_task_still_aborts_the_monitor() {
+        let tasks: Arc<MonitorTasks> = Arc::new(RwLock::new(HashMap::new()));
+        let task = tokio::spawn(async {
+            // Long enough that only an abort can end it.
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        });
+        tasks.write().await.insert("srv-2".to_string(), task);
+
+        assert!(stop_registered_monitor(&tasks, tokio::task::try_id(), "srv-2").await);
+        assert!(tasks.read().await.get("srv-2").is_none());
+    }
+
+    /// The monitor registration must be released by the task that owns it, and
+    /// left in place when a newer monitor has replaced it.
+    #[tokio::test]
+    async fn monitor_deregisters_only_its_own_registration() {
+        let tasks: Arc<MonitorTasks> = Arc::new(RwLock::new(HashMap::new()));
+        let own = tokio::spawn(async {});
+        let own_id = own.id();
+        tasks.write().await.insert("srv-3".to_string(), own);
+
+        // A different task must not remove the registration.
+        let other = tokio::spawn(async {});
+        deregister_monitor(&tasks, Some(other.id()), "srv-3").await;
+        assert_eq!(
+            tasks.read().await.get("srv-3").map(|h| h.id()),
+            Some(own_id)
+        );
+        other.await.unwrap();
+
+        // The owning task removes it.
+        deregister_monitor(&tasks, Some(own_id), "srv-3").await;
+        assert!(tasks.read().await.get("srv-3").is_none());
+        // Idempotent.
+        deregister_monitor(&tasks, Some(own_id), "srv-3").await;
+    }
+
+    #[test]
+    fn only_a_foreign_task_may_abort_a_monitor() {
+        // No caller (outside a task) and any non-matching id may abort; the
+        // monitor never aborts itself.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (a, b) = rt.block_on(async {
+            let a = tokio::spawn(async {}).id();
+            let b = tokio::spawn(async {}).id();
+            (a, b)
+        });
+        assert!(!may_abort_monitor(Some(a), a));
+        assert!(may_abort_monitor(Some(b), a));
+        assert!(may_abort_monitor(None, a));
     }
 }
 
