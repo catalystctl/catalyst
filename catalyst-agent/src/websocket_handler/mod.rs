@@ -288,7 +288,14 @@ pub(crate) fn parse_log_time_window(msg: &Value) -> (Option<String>, Option<Stri
 /// audit). Matching is substring-based on the raw TOML content so renamed
 /// tables/keys cannot slip past an exact-path check.
 pub(crate) fn config_update_denied_markers() -> &'static [&'static str] {
-    &["release_repo", "config_path", "cni_", "systemd", "sftp"]
+    &[
+        "release_repo",
+        "trust_panel_builds",
+        "config_path",
+        "cni_",
+        "systemd",
+        "sftp",
+    ]
 }
 
 /// Panel round-trip: the read view redacts server.api_key, so a save that

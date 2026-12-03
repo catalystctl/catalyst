@@ -22,6 +22,9 @@ pub struct AgentUpdater {
     backend_url: String,
     current_binary_path: PathBuf,
     release_repo: String,
+    /// Accept a panel-served binary whose build provenance could not be
+    /// verified (#431). Off unless the operator opted in.
+    trust_panel_builds: bool,
 }
 
 /// Options for controlling the update behavior.
@@ -111,6 +114,132 @@ fn unpredictable_temp_path(anchor: &Path) -> PathBuf {
     anchor.with_extension(format!("update-{}.tmp", suffix))
 }
 
+/// SHA-256 checksum is not enough to know *which build* was installed.
+/// GitHub's attestations API is where `actions/attest-build-provenance`
+/// publishes the release workflow's provenance; the agent checks it when the
+/// panel (rather than a GitHub release download) supplied the binary (#431).
+const GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE: &str = "buildtypes/workflow";
+const SLSA_PROVENANCE_PREFIX: &str = "https://slsa.dev/provenance/";
+
+/// Outcome of checking a GitHub attestations payload.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvenanceCheck {
+    /// The configured repository's workflow attested this exact digest.
+    Verified,
+    /// Nothing in the payload proves it; the reason is operator-facing.
+    Rejected(String),
+}
+
+/// Check the attestations GitHub returned for a digest (#431).
+///
+/// An attestation is a DSSE envelope whose base64 `payload` is an in-toto
+/// statement. Accepted when its subject lists this exact SHA-256, it is an
+/// SLSA provenance statement of the GitHub Actions workflow build type, and —
+/// when the statement names a repository — that repository is the configured
+/// release repository. A payload without a matching subject proves nothing.
+pub fn evaluate_attestations(
+    attestations: &[serde_json::Value],
+    digest_hex: &str,
+    release_repo: &str,
+) -> ProvenanceCheck {
+    if attestations.is_empty() {
+        return ProvenanceCheck::Rejected("GitHub returned no attestations".to_string());
+    }
+    let mut notes = Vec::new();
+    for (index, attestation) in attestations.iter().enumerate() {
+        match evaluate_attestation(attestation, digest_hex, release_repo) {
+            Ok(()) => return ProvenanceCheck::Verified,
+            Err(reason) => notes.push(format!("#{}: {}", index, reason)),
+        }
+    }
+    ProvenanceCheck::Rejected(notes.join("; "))
+}
+
+fn evaluate_attestation(
+    attestation: &serde_json::Value,
+    digest_hex: &str,
+    release_repo: &str,
+) -> Result<(), String> {
+    use base64::Engine;
+    let payload = attestation
+        .get("bundle")
+        .and_then(|b| b.get("dsseEnvelope"))
+        .and_then(|d| d.get("payload"))
+        .and_then(|p| p.as_str())
+        .ok_or_else(|| "no DSSE payload".to_string())?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|e| format!("payload is not base64: {}", e))?;
+    let statement: serde_json::Value =
+        serde_json::from_slice(&decoded).map_err(|e| format!("payload is not JSON: {}", e))?;
+
+    let subject_matches = statement
+        .get("subject")
+        .and_then(|s| s.as_array())
+        .map(|subjects| {
+            subjects.iter().any(|subject| {
+                subject
+                    .get("digest")
+                    .and_then(|d| d.get("sha256"))
+                    .and_then(|d| d.as_str())
+                    .is_some_and(|digest| digest.eq_ignore_ascii_case(digest_hex))
+            })
+        })
+        .unwrap_or(false);
+    if !subject_matches {
+        return Err("statement subject is not this binary's digest".to_string());
+    }
+
+    let predicate_type = statement
+        .get("predicateType")
+        .and_then(|p| p.as_str())
+        .unwrap_or("");
+    if !predicate_type.starts_with(SLSA_PROVENANCE_PREFIX) {
+        return Err(format!(
+            "statement is not SLSA provenance (predicateType '{}')",
+            predicate_type
+        ));
+    }
+
+    let build_definition = statement
+        .get("predicate")
+        .and_then(|p| p.get("buildDefinition"))
+        .ok_or_else(|| "statement has no build definition".to_string())?;
+    let build_type = build_definition
+        .get("buildType")
+        .and_then(|b| b.as_str())
+        .unwrap_or("");
+    if !build_type.contains(GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE) {
+        return Err(format!(
+            "build type '{}' is not a GitHub Actions workflow run",
+            build_type
+        ));
+    }
+
+    // The statement names the repository the workflow ran in; it must be the
+    // configured one, otherwise a different repository's release was attested.
+    if let Some(repository) = build_definition
+        .get("externalParameters")
+        .and_then(|p| p.get("workflow"))
+        .and_then(|w| w.get("repository"))
+        .and_then(|r| r.as_str())
+    {
+        let expected = format!("/{}", release_repo);
+        if !repository
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+            .ends_with(&expected.to_ascii_lowercase())
+        {
+            return Err(format!(
+                "attested repository '{}' is not {}",
+                repository, release_repo
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 impl AgentUpdater {
     pub fn new(config: &AgentConfig) -> Self {
         let backend_url = config.server.backend_url.clone();
@@ -127,6 +256,7 @@ impl AgentUpdater {
             backend_url,
             current_binary_path,
             release_repo,
+            trust_panel_builds: config.agent.trust_panel_builds,
         }
     }
 
@@ -475,6 +605,83 @@ impl AgentUpdater {
         Ok(())
     }
 
+    /// SHA-256 of a downloaded binary as lowercase hex — the subject digest
+    /// the release attestation is bound to (#431).
+    async fn sha256_hex(path: &PathBuf) -> AgentResult<String> {
+        use sha2::{Digest, Sha256};
+        let data = fs::read(path).await.map_err(|e| {
+            AgentError::FileSystemError(format!("Failed to read binary for digest: {}", e))
+        })?;
+        let mut hasher = Sha256::new();
+        hasher.update(&data);
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect())
+    }
+
+    /// Ask GitHub whether the configured repository's release workflow
+    /// attested a binary with this SHA-256 (#431).
+    ///
+    /// This is what turns "the panel sent bytes that match the checksum it
+    /// also sent" into "the release pipeline built these bytes": the
+    /// attestation is published by `actions/attest-build-provenance` and its
+    /// subject digest is the binary's own hash.
+    async fn verify_build_provenance(&self, sha256_hex: &str) -> AgentResult<()> {
+        validate_release_repo(&self.release_repo)?;
+        let url = format!(
+            "https://api.github.com/repos/{}/attestations/sha256:{}",
+            self.release_repo, sha256_hex
+        );
+        let client = reqwest::Client::new();
+        let response = client
+            .get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .timeout(std::time::Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|e| AgentError::NetworkError(format!("Attestation lookup failed: {}", e)))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(AgentError::SecurityViolation(format!(
+                "No build attestation for sha256:{} in {} — the panel is not serving a binary from that repository's release workflow",
+                sha256_hex, self.release_repo
+            )));
+        }
+        if !status.is_success() {
+            return Err(AgentError::NetworkError(format!(
+                "Attestation lookup failed with status: {}",
+                status
+            )));
+        }
+        let body: serde_json::Value = response.json().await.map_err(|e| {
+            AgentError::NetworkError(format!("Failed to read attestation response: {}", e))
+        })?;
+        let attestations = body
+            .get("attestations")
+            .and_then(|a| a.as_array())
+            .ok_or_else(|| {
+                AgentError::NetworkError(
+                    "Attestation response has no attestations array".to_string(),
+                )
+            })?;
+        match evaluate_attestations(attestations, sha256_hex, &self.release_repo) {
+            ProvenanceCheck::Verified => {
+                info!(
+                    "Build provenance verified for sha256:{} in {}",
+                    sha256_hex, self.release_repo
+                );
+                Ok(())
+            }
+            ProvenanceCheck::Rejected(reason) => Err(AgentError::SecurityViolation(format!(
+                "Build provenance verification failed for sha256:{}: {}",
+                sha256_hex, reason
+            ))),
+        }
+    }
+
     /// Download the agent binary, trying GitHub Releases first, then the backend.
     /// Verifies SHA-256 checksum when a sidecar .sha256 file is available.
     pub async fn download_update(&self, options: &UpdateOptions) -> AgentResult<PathBuf> {
@@ -563,6 +770,27 @@ impl AgentUpdater {
                         return Err(AgentError::SecurityViolation(format!(
                             "Backend checksum download failed — refusing to use unverified binary: {}",
                             e
+                        )));
+                    }
+                }
+                // #431: the checksum came from the same source as the bytes, so
+                // it says nothing about who built them. Check the release
+                // attestation for this exact digest before installing, unless
+                // the operator declared the panel a trusted build source.
+                let digest = Self::sha256_hex(&temp_path).await?;
+                match self.verify_build_provenance(&digest).await {
+                    Ok(()) => {}
+                    Err(e) if self.trust_panel_builds => {
+                        warn!(
+                            "Accepting a panel-served agent build without verified provenance (agent.trust_panel_builds = true): {}",
+                            e
+                        );
+                    }
+                    Err(e) => {
+                        let _ = fs::remove_file(&temp_path).await;
+                        return Err(AgentError::SecurityViolation(format!(
+                            "Panel-served agent binary is not verifiably built by {}: {} (set agent.trust_panel_builds = true only if this panel is meant to distribute its own builds)",
+                            self.release_repo, e
                         )));
                     }
                 }
@@ -675,6 +903,153 @@ impl AgentUpdater {
     #[allow(dead_code)]
     pub fn current_version() -> &'static str {
         CURRENT_VERSION
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+    use base64::Engine;
+
+    const DIGEST: &str = "9f2c1b7d4e5a60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+    /// Build a GitHub attestations payload around one in-toto statement.
+    fn attestation(statement: serde_json::Value) -> serde_json::Value {
+        let payload = base64::engine::general_purpose::STANDARD
+            .encode(serde_json::to_vec(&statement).unwrap());
+        serde_json::json!({
+            "bundle": {
+                "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+                "dsseEnvelope": {
+                    "payload": payload,
+                    "payloadType": "application/vnd.in-toto+json",
+                    "signatures": [{"sig": "MEUCIQ", "keyid": ""}]
+                }
+            },
+            "repository_id": 123456
+        })
+    }
+
+    fn statement(digest: &str, repository: &str) -> serde_json::Value {
+        serde_json::json!({
+            "_type": "https://in-toto.io/Statement/v1",
+            "subject": [{
+                "name": "catalyst-agent-x86_64-linux-musl",
+                "digest": {"sha256": digest}
+            }],
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "predicate": {
+                "buildDefinition": {
+                    "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+                    "externalParameters": {
+                        "workflow": {
+                            "ref": "refs/tags/v1.93.8",
+                            "repository": repository,
+                            "path": ".github/workflows/auto-version.yml"
+                        }
+                    },
+                    "internalParameters": {},
+                    "resolvedDependencies": []
+                },
+                "runDetails": {"builder": {"id": "https://github.com/actions/runner"}}
+            }
+        })
+    }
+
+    #[test]
+    fn release_workflow_attestation_verifies() {
+        // The panel mirrored a real release: GitHub holds the release
+        // workflow's attestation for exactly this digest.
+        let payload = vec![attestation(statement(
+            DIGEST,
+            "https://github.com/catalystctl/catalyst",
+        ))];
+        assert_eq!(
+            evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst"),
+            ProvenanceCheck::Verified
+        );
+    }
+
+    #[test]
+    fn a_panel_build_without_attestation_is_rejected() {
+        // The panel serves its own build: GitHub has no attestation at all.
+        assert_eq!(
+            evaluate_attestations(&[], DIGEST, "catalystctl/catalyst"),
+            ProvenanceCheck::Rejected("GitHub returned no attestations".to_string())
+        );
+    }
+
+    #[test]
+    fn an_attestation_for_another_digest_is_rejected() {
+        let other = "0000000000000000000000000000000000000000000000000000000000000000";
+        let payload = vec![attestation(statement(
+            other,
+            "https://github.com/catalystctl/catalyst",
+        ))];
+        match evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst") {
+            ProvenanceCheck::Rejected(reason) => {
+                assert!(reason.contains("not this binary's digest"), "{}", reason)
+            }
+            other => panic!("expected rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn an_attestation_from_another_repository_is_rejected() {
+        let payload = vec![attestation(statement(
+            DIGEST,
+            "https://github.com/someone/catalyst",
+        ))];
+        match evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst") {
+            ProvenanceCheck::Rejected(reason) => {
+                assert!(reason.contains("is not catalystctl/catalyst"), "{}", reason)
+            }
+            other => panic!("expected rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn a_statement_that_is_not_github_actions_provenance_is_rejected() {
+        // e.g. an arbitrary cosign signature over the same digest: SLSA
+        // provenance from a GitHub Actions workflow is what is required.
+        let mut not_a_workflow = statement(DIGEST, "https://github.com/catalystctl/catalyst");
+        not_a_workflow["predicate"]["buildDefinition"]["buildType"] =
+            serde_json::json!("https://slsa.dev/provenance/buildtype/manual/v1");
+        let payload = vec![attestation(not_a_workflow)];
+        match evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst") {
+            ProvenanceCheck::Rejected(reason) => {
+                assert!(reason.contains("GitHub Actions workflow"), "{}", reason)
+            }
+            other => panic!("expected rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn a_malformed_payload_is_rejected_and_explained() {
+        let payload = vec![serde_json::json!({
+            "bundle": {"dsseEnvelope": {"payload": "not-base64!", "payloadType": "x"}}
+        })];
+        match evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst") {
+            ProvenanceCheck::Rejected(reason) => {
+                assert!(reason.contains("not base64"), "{}", reason)
+            }
+            other => panic!("expected rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn one_valid_attestation_among_invalid_ones_verifies() {
+        let mut wrong_digest = statement("1111", "https://github.com/catalystctl/catalyst");
+        wrong_digest["subject"][0]["digest"]["sha256"] = serde_json::json!("1111");
+        let payload = vec![
+            serde_json::json!({"bundle": {}}),
+            attestation(wrong_digest),
+            attestation(statement(DIGEST, "https://github.com/catalystctl/catalyst")),
+        ];
+        assert_eq!(
+            evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst"),
+            ProvenanceCheck::Verified
+        );
     }
 }
 

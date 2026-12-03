@@ -130,6 +130,12 @@ format = "json"
 # GitHub repository for agent release binaries.
 # release_repo = "catalystctl/catalyst"
 
+# Accept an agent binary served by the panel whose build provenance cannot be
+# verified against that repository's release attestation (default: false).
+# Only for panels that distribute their own agent builds; an air-gapped node
+# that cannot reach api.github.com also needs this to use the panel fallback.
+# trust_panel_builds = false
+
 # Interval between resource-stats/health reports, in seconds (default: 5, min: 1).
 # Missed samples are skipped, not replayed in a catch-up burst.
 # Increase to 10-30 on dense nodes when graph freshness permits fewer cgroup reads.
