@@ -1914,6 +1914,34 @@ impl ContainerdRuntime {
         Ok(String::new())
     }
 
+    /// Host cgroup directory of a container (cached), or an empty string when
+    /// it cannot be found.
+    async fn container_cgroup_path(&self, container_id: &str) -> String {
+        if let Some(path) = self.cgroup_paths.read().await.get(container_id).cloned() {
+            return path;
+        }
+        match find_container_cgroup(container_id).await {
+            Some(path) => {
+                self.cgroup_paths
+                    .write()
+                    .await
+                    .insert(container_id.to_string(), path.clone());
+                path
+            }
+            None => String::new(),
+        }
+    }
+
+    /// Processes the kernel OOM killer has killed in the container's cgroup,
+    /// or `None` when the counter is unavailable (#439).
+    pub async fn container_oom_kills(&self, container_id: &str) -> Option<u64> {
+        let cg = self.container_cgroup_path(container_id).await;
+        if cg.is_empty() {
+            return None;
+        }
+        read_cgroup_oom_kills(&cg).await
+    }
+
     pub async fn get_stats(&self, container_id: &str) -> AgentResult<ContainerStats> {
         tokio::time::timeout(Duration::from_secs(10), self.get_stats_inner(container_id))
             .await
@@ -1923,22 +1951,7 @@ impl ContainerdRuntime {
     }
 
     pub(crate) async fn get_stats_inner(&self, container_id: &str) -> AgentResult<ContainerStats> {
-        let cg = {
-            let cache = self.cgroup_paths.read().await;
-            cache.get(container_id).cloned()
-        };
-        let cg = match cg {
-            Some(path) => path,
-            None => {
-                if let Some(path) = find_container_cgroup(container_id).await {
-                    let mut cache = self.cgroup_paths.write().await;
-                    cache.insert(container_id.to_string(), path.clone());
-                    path
-                } else {
-                    String::new()
-                }
-            }
-        };
+        let cg = self.container_cgroup_path(container_id).await;
         let cpu = if !cg.is_empty() {
             self.cpu_tracker.get_percent(container_id, &cg).await
         } else {

@@ -340,7 +340,19 @@ impl WebSocketHandler {
             // Use containerd's event stream API for immediate exit notifications
             // This replaces polling and provides instant notification when containers exit
             let monitor = tokio::spawn(async move {
-                // Subscribe to container events
+                // #439: sample the cgroup OOM-kill counter for this run, so an
+                // exit 137 can be attributed to the kernel OOM killer — or
+                // honestly reported as "cause unknown" — instead of being
+                // assumed to be OOM. The cgroup disappears shortly after the
+                // exit, hence the periodic samples plus a final read at exit.
+                let oom = OomEvidenceSampler::start(
+                    monitor_handler.runtime.clone(),
+                    &monitor_container_id,
+                )
+                .await;
+
+                // Use containerd's event stream API for immediate exit notifications
+                // This replaces polling and provides instant notification when containers exit
                 let event_stream = match monitor_handler
                     .runtime
                     .subscribe_to_container_events(&monitor_container_id)
@@ -365,28 +377,27 @@ impl WebSocketHandler {
                                     .get_container_exit_code(&monitor_container_id)
                                     .await
                                     .unwrap_or(None);
-                                let reason = if exit_code == Some(137) {
-                                    OOM_KILL_REASON.to_string()
-                                } else {
-                                    match exit_code {
-                                        Some(code) => {
-                                            format!("Container exited with code {}", code)
-                                        }
-                                        None => "Container exited".to_string(),
-                                    }
-                                };
+                                let evidence = oom.at_exit(
+                                    monitor_handler
+                                        .runtime
+                                        .container_oom_kills(&monitor_container_id)
+                                        .await,
+                                );
+                                let reason = exit_reason_for(exit_code, evidence.as_deref());
                                 monitor_handler
                                     .handle_container_exit(
                                         &monitor_server_id,
                                         &monitor_container_id,
                                         &reason,
                                         exit_code,
+                                        evidence.as_deref(),
                                     )
                                     .await;
                                 break;
                             }
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }
+                        oom.stop();
                         return;
                     }
                 };
@@ -462,23 +473,28 @@ impl WebSocketHandler {
                     // querying the task service afterwards races with task
                     // reaping (delete) and can return None.
                     let exit_code = Some(task_event.exit_status as i32);
-                    let reason = if exit_code == Some(137) {
-                        OOM_KILL_REASON.to_string()
-                    } else {
-                        format!("Container exited with code {}", task_event.exit_status)
-                    };
+                    let evidence = oom.at_exit(
+                        monitor_handler
+                            .runtime
+                            .container_oom_kills(&monitor_container_id)
+                            .await,
+                    );
+                    let reason =
+                        container_exit_reason(task_event.exit_status as i32, evidence.as_deref());
                     monitor_handler
                         .handle_container_exit(
                             &monitor_server_id,
                             &monitor_container_id,
                             &reason,
                             exit_code,
+                            evidence.as_deref(),
                         )
                         .await;
                     break;
                 }
 
-                // Clean up
+                // Clean up (the sampler must not outlive the run)
+                oom.stop();
                 drop(receiver);
             });
             tasks.insert(server_id, monitor);
@@ -492,6 +508,7 @@ impl WebSocketHandler {
         _container_id: &str,
         reason: &str,
         exit_code: Option<i32>,
+        oom_evidence: Option<&str>,
     ) {
         // Clean up port tracking for this server
         self.server_ports.write().await.remove(server_id);
@@ -630,11 +647,8 @@ impl WebSocketHandler {
                             &format!("[Catalyst] Auto-restart failed: {}\n", e),
                         )
                         .await;
-                    if exit_code == Some(137) {
-                        let _ = self
-                            .emit_console_output(server_id, "system", OOM_KILL_CONSOLE_HINT)
-                            .await;
-                    }
+                    self.emit_exit_console_hint(server_id, exit_code, oom_evidence)
+                        .await;
                     // Still emit crashed since auto-restart failed
                     let _ = self
                         .emit_server_state_update(
@@ -648,11 +662,8 @@ impl WebSocketHandler {
                 }
             } else {
                 // No stored start message — fall back to normal crash reporting
-                if exit_code == Some(137) {
-                    let _ = self
-                        .emit_console_output(server_id, "system", OOM_KILL_CONSOLE_HINT)
-                        .await;
-                }
+                self.emit_exit_console_hint(server_id, exit_code, oom_evidence)
+                    .await;
                 let _ = self
                     .emit_server_state_update(
                         server_id,
@@ -693,11 +704,8 @@ impl WebSocketHandler {
                     .await;
             }
 
-            if exit_code == Some(137) {
-                let _ = self
-                    .emit_console_output(server_id, "system", OOM_KILL_CONSOLE_HINT)
-                    .await;
-            }
+            self.emit_exit_console_hint(server_id, exit_code, oom_evidence)
+                .await;
 
             let _ = self
                 .emit_server_state_update(
@@ -708,6 +716,20 @@ impl WebSocketHandler {
                     exit_code,
                 )
                 .await;
+        }
+    }
+
+    /// Print the console hint that matches what the agent actually knows about
+    /// the exit: the OOM-killer advice only when the cgroup counter confirmed
+    /// one, the neutral 137 explanation otherwise (#439).
+    async fn emit_exit_console_hint(
+        &self,
+        server_id: &str,
+        exit_code: Option<i32>,
+        oom_evidence: Option<&str>,
+    ) {
+        if let Some(hint) = exit_code.and_then(|code| exit_console_hint(code, oom_evidence)) {
+            let _ = self.emit_console_output(server_id, "system", hint).await;
         }
     }
 

@@ -2122,13 +2122,22 @@ impl WebSocketHandler {
                     .get_container_exit_code(server_id)
                     .await
                     .unwrap_or(None);
-                let reason = if exit_code == Some(137) {
-                    format!("Container exited immediately with code 137 (OOM killed — cgroup {}M limit exceeded; JVM off-heap counts toward the limit — increase Memory allocation)", memory_mb)
-                } else {
-                    match exit_code {
-                        Some(code) => format!("Container exited immediately with code {}", code),
-                        None => "Container exited immediately after start".to_string(),
+                // #439: an immediate exit is reported for what it is; exit 137
+                // alone does not prove an OOM kill, so the reason says so and
+                // names the limit that a real OOM would have hit.
+                let reason = match exit_code {
+                    Some(code) => {
+                        let mut reason =
+                            format!("Container exited immediately. {}", container_exit_reason(code, None));
+                        if code == SIGKILL_EXIT_CODE {
+                            reason.push_str(&format!(
+                                " The container memory limit was {}M (JVM off-heap counts toward it).",
+                                memory_mb
+                            ));
+                        }
+                        reason
                     }
+                    None => "Container exited immediately after start".to_string(),
                 };
                 if let Ok(logs) = self.runtime.get_logs(server_id, Some(100)).await {
                     if !logs.trim().is_empty() {

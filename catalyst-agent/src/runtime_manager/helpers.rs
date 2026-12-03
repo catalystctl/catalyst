@@ -913,6 +913,34 @@ pub async fn read_cgroup_memory_limit(path: &str) -> Option<u64> {
     trimmed.parse().ok()
 }
 
+/// Number of processes the kernel OOM killer has killed in this cgroup, from
+/// cgroup v2 `memory.events` (v1: `memory.oom_control`). This counter — not
+/// exit code 137 — is what distinguishes an OOM kill from a manual SIGKILL
+/// (#439). `None` when neither file is readable.
+pub async fn read_cgroup_oom_kills(path: &str) -> Option<u64> {
+    for file in ["memory.events", "memory.oom_control"] {
+        if let Ok(content) = tokio::fs::read_to_string(format!("{}/{}", path, file)).await {
+            if let Some(count) = parse_oom_kill_count(&content) {
+                return Some(count);
+            }
+        }
+    }
+    None
+}
+
+/// `oom_kill <n>` line of a cgroup memory control file. Exact key match:
+/// v2 `memory.events` also carries `oom_group_kill`, which counts a
+/// different event.
+pub fn parse_oom_kill_count(content: &str) -> Option<u64> {
+    content.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        if parts.next()? != "oom_kill" {
+            return None;
+        }
+        parts.next()?.parse().ok()
+    })
+}
+
 #[cfg(test)]
 mod cni_plugin_path_tests {
     use super::*;
@@ -1190,5 +1218,44 @@ mod cpu_affinity_tests {
         // A malformed mask is still an error, with the invalid-request prefix.
         let err = cpu_mask_is_available("3-1", Some("0-15")).unwrap_err();
         assert!(err.starts_with("invalid_cpu_affinity: "), "{}", err);
+    }
+}
+
+#[cfg(test)]
+mod oom_kill_count_tests {
+    use super::*;
+
+    #[test]
+    fn parses_v2_memory_events() {
+        let events = "low 0\nhigh 0\nmax 0\noom 1\noom_kill 1\noom_group_kill 0\n";
+        assert_eq!(parse_oom_kill_count(events), Some(1));
+    }
+
+    #[test]
+    fn parses_v1_oom_control() {
+        let control = "oom_kill_disable 0\nunder_oom 0\noom_kill 3\n";
+        assert_eq!(parse_oom_kill_count(control), Some(3));
+    }
+
+    #[test]
+    fn oom_group_kill_is_a_different_counter() {
+        // A group kill line alone must not be mistaken for oom_kill.
+        assert_eq!(parse_oom_kill_count("oom 1\noom_group_kill 2\n"), None);
+    }
+
+    #[tokio::test]
+    async fn unreadable_cgroup_reports_no_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read_cgroup_oom_kills(dir.path().to_str().unwrap()).await,
+            None
+        );
+        tokio::fs::write(dir.path().join("memory.events"), "oom_kill 7\n")
+            .await
+            .unwrap();
+        assert_eq!(
+            read_cgroup_oom_kills(dir.path().to_str().unwrap()).await,
+            Some(7)
+        );
     }
 }

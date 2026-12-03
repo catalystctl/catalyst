@@ -444,6 +444,160 @@ pub(crate) fn apply_host_network_setting(content: &str, enabled: bool) -> String
 }
 pub(crate) const OOM_KILL_REASON: &str = "Killed by system OOM killer (cgroup memory limit exceeded). JVM off-heap (direct buffers, metaspace, threads) counts toward the limit — increase Memory allocation.";
 pub(crate) const OOM_KILL_CONSOLE_HINT: &str = "[Catalyst] Killed by system OOM killer — container exceeded its memory allocation. Increase the server Memory allocation. JVM heap is auto-capped below the allocation so off-heap (direct memory, metaspace, threads) fits.\n";
+/// Exit code of a process killed by SIGKILL — the OOM killer and `kill -9` alike.
+pub(crate) const SIGKILL_EXIT_CODE: i32 = 137;
+pub(crate) const SIGKILL_UNKNOWN_CAUSE_HINT: &str = "[Catalyst] Exited with code 137 (cause unknown). 137 means SIGKILL: either the kernel OOM killer or an external kill. Check `dmesg | grep -i oom` on the node to tell them apart.\n";
+/// Cadence of the cgroup OOM-kill counter sample while a container runs.
+const OOM_SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
+
+/// cgroup `oom_kill` counter of one container run, sampled when the exit
+/// monitor attached and again on exit (#439).
+///
+/// Exit code 137 only says the process took a SIGKILL; the counter rising
+/// during the run is what confirms the kernel OOM killer as the source.
+/// `None` readings (no cgroup found, no memory controller) never count as
+/// evidence either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct OomKillTracking {
+    at_start: Option<u64>,
+    latest: Option<u64>,
+}
+
+impl OomKillTracking {
+    pub(crate) fn new(at_start: Option<u64>) -> Self {
+        Self {
+            at_start,
+            latest: at_start,
+        }
+    }
+
+    /// Record a reading taken while the container ran.
+    pub(crate) fn observe(&mut self, count: Option<u64>) {
+        if count.is_some() {
+            self.latest = count;
+        }
+    }
+
+    /// Evidence that the OOM killer acted during this run, or `None` when
+    /// the counters do not show it. `on_exit` is a reading taken at exit
+    /// time and wins over the periodic sample when the cgroup still exists.
+    pub(crate) fn evidence(&self, on_exit: Option<u64>) -> Option<String> {
+        let start = self.at_start?;
+        let end = on_exit.or(self.latest)?;
+        (end > start).then(|| {
+            format!(
+                "cgroup memory.events oom_kill rose from {} to {} during this run",
+                start, end
+            )
+        })
+    }
+}
+
+/// Signal name for the `128 + n` exit code convention containerd uses when
+/// the init process died from a signal.
+fn signal_name_for_exit_code(code: i32) -> Option<&'static str> {
+    Some(match code {
+        129 => "SIGHUP",
+        130 => "SIGINT",
+        131 => "SIGQUIT",
+        134 => "SIGABRT",
+        135 => "SIGBUS",
+        136 => "SIGFPE",
+        SIGKILL_EXIT_CODE => "SIGKILL",
+        139 => "SIGSEGV",
+        143 => "SIGTERM",
+        _ => return None,
+    })
+}
+
+/// Reason text for a container exit, claiming only what the agent knows
+/// (#439). An OOM kill is claimed when `oom_evidence` confirms it; exit
+/// code 137 on its own is reported as a cause unknown.
+pub(crate) fn container_exit_reason(exit_code: i32, oom_evidence: Option<&str>) -> String {
+    if exit_code == SIGKILL_EXIT_CODE {
+        return match oom_evidence {
+            Some(evidence) => format!("{} Confirmed: {}.", OOM_KILL_REASON, evidence),
+            None => "Exited with code 137 (SIGKILL; cause unknown): the kernel OOM killer and an external kill both report 137 — check `dmesg | grep -i oom` on the node to tell them apart.".to_string(),
+        };
+    }
+    match signal_name_for_exit_code(exit_code) {
+        Some(signal) => format!("Container exited with code {} ({})", exit_code, signal),
+        None => format!("Container exited with code {}", exit_code),
+    }
+}
+
+/// Console hint to print after an exit. The memory-allocation advice is
+/// given only when an OOM kill is confirmed; a bare 137 gets the neutral
+/// explanation instead.
+pub(crate) fn exit_console_hint(
+    exit_code: i32,
+    oom_evidence: Option<&str>,
+) -> Option<&'static str> {
+    if exit_code != SIGKILL_EXIT_CODE {
+        return None;
+    }
+    match oom_evidence {
+        Some(_) => Some(OOM_KILL_CONSOLE_HINT),
+        None => Some(SIGKILL_UNKNOWN_CAUSE_HINT),
+    }
+}
+
+/// Reason for an exit whose code may be unavailable (the polling fallback
+/// cannot always read the task's exit status).
+pub(crate) fn exit_reason_for(exit_code: Option<i32>, oom_evidence: Option<&str>) -> String {
+    match exit_code {
+        Some(code) => container_exit_reason(code, oom_evidence),
+        None => "Container exited (exit status unavailable)".to_string(),
+    }
+}
+
+/// Samples a container's cgroup `oom_kill` counter for as long as its exit
+/// monitor runs (#439): baselined on attach, sampled periodically, read one
+/// last time at exit while the cgroup usually still exists.
+pub(crate) struct OomEvidenceSampler {
+    tracking: std::sync::Arc<std::sync::Mutex<OomKillTracking>>,
+    sampler: tokio::task::JoinHandle<()>,
+}
+
+impl OomEvidenceSampler {
+    pub(crate) async fn start(
+        runtime: std::sync::Arc<crate::ContainerdRuntime>,
+        container_id: &str,
+    ) -> Self {
+        let tracking = std::sync::Arc::new(std::sync::Mutex::new(OomKillTracking::new(
+            runtime.container_oom_kills(container_id).await,
+        )));
+        let sampler = {
+            let tracking = tracking.clone();
+            let container_id = container_id.to_string();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(OOM_SAMPLE_INTERVAL).await;
+                    let count = runtime.container_oom_kills(&container_id).await;
+                    if let Ok(mut tracking) = tracking.lock() {
+                        tracking.observe(count);
+                    }
+                }
+            })
+        };
+        Self { tracking, sampler }
+    }
+
+    /// Stop sampling and report the evidence, preferring a reading taken at
+    /// exit time (`on_exit`) over the last periodic one.
+    pub(crate) fn at_exit(&self, on_exit: Option<u64>) -> Option<String> {
+        self.stop();
+        let tracking = match self.tracking.lock() {
+            Ok(tracking) => *tracking,
+            Err(poisoned) => *poisoned.into_inner(),
+        };
+        tracking.evidence(on_exit)
+    }
+
+    pub(crate) fn stop(&self) {
+        self.sampler.abort();
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Typed message structs for hot-path serialization (avoids json! allocation)
@@ -5130,6 +5284,83 @@ mod security_hardening_tests {
         assert!(clean.contains("RED"));
         // Plain text untouched.
         assert_eq!(sanitize_console_text("plain"), "plain");
+    }
+}
+
+#[cfg(test)]
+mod exit_reason_tests {
+    use super::*;
+
+    #[test]
+    fn exit_137_without_evidence_reports_cause_unknown() {
+        let reason = container_exit_reason(137, None);
+        assert!(reason.contains("cause unknown"), "{}", reason);
+        assert!(reason.contains("OOM"), "{}", reason);
+        // The agent must not claim the OOM killer acted.
+        assert!(
+            !reason.starts_with("Killed by system OOM killer"),
+            "{}",
+            reason
+        );
+        assert_eq!(
+            exit_console_hint(137, None),
+            Some(SIGKILL_UNKNOWN_CAUSE_HINT)
+        );
+    }
+
+    #[test]
+    fn confirmed_oom_kill_names_the_evidence() {
+        let evidence = "cgroup memory.events oom_kill rose from 0 to 1 during this run";
+        let reason = container_exit_reason(137, Some(evidence));
+        assert!(reason.contains("OOM killer"), "{}", reason);
+        assert!(reason.contains("oom_kill rose from 0 to 1"), "{}", reason);
+        assert_eq!(
+            exit_console_hint(137, Some(evidence)),
+            Some(OOM_KILL_CONSOLE_HINT)
+        );
+    }
+
+    #[test]
+    fn other_codes_name_their_signal_and_get_no_oom_hint() {
+        assert_eq!(
+            container_exit_reason(143, None),
+            "Container exited with code 143 (SIGTERM)"
+        );
+        assert_eq!(
+            container_exit_reason(1, None),
+            "Container exited with code 1"
+        );
+        assert_eq!(exit_console_hint(143, None), None);
+        assert_eq!(exit_console_hint(1, None), None);
+    }
+
+    #[test]
+    fn missing_exit_status_is_not_dressed_up() {
+        assert_eq!(
+            exit_reason_for(None, None),
+            "Container exited (exit status unavailable)"
+        );
+    }
+
+    #[test]
+    fn oom_tracking_needs_a_rise_between_reliable_readings() {
+        // Baselines and readings must both exist; a lone unreadable sample
+        // proves nothing.
+        assert_eq!(OomKillTracking::new(None).evidence(Some(4)), None);
+        assert_eq!(OomKillTracking::new(Some(2)).evidence(None), None);
+        // A flat counter means the OOM killer did not act in this run.
+        assert_eq!(OomKillTracking::new(Some(2)).evidence(Some(2)), None);
+        // Polled evidence alone is enough.
+        let evidence = OomKillTracking::new(Some(0)).evidence(Some(1)).unwrap();
+        assert!(evidence.contains("rose from 0 to 1"), "{}", evidence);
+        // A later periodic sample counts when the exit-time read fails.
+        let mut tracking = OomKillTracking::new(Some(3));
+        tracking.observe(Some(5));
+        let evidence = tracking.evidence(None).unwrap();
+        assert!(evidence.contains("rose from 3 to 5"), "{}", evidence);
+        // …and the exit-time read wins over the last periodic sample.
+        let evidence = tracking.evidence(Some(4)).unwrap();
+        assert!(evidence.contains("rose from 3 to 4"), "{}", evidence);
     }
 }
 
