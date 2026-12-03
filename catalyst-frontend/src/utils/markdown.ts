@@ -490,6 +490,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
   }
 
   return blocks;
+}
 
 /**
  * Markdown rendering for template overviews (issue #450).

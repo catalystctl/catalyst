@@ -129,7 +129,7 @@ describe('GET /api/plugins — execution disclosure per plugin', () => {
     const res = await app.inject({ method: 'GET', url: '/api/plugins' });
 
     expect(res.statusCode).toBe(200);
-    const byName = new Map(res.json().data.map((p: any) => [p.name, p]));
+    const byName = new Map<string, any>((res.json() as any).data.map((p: any) => [p.name, p]));
     expect(byName.get('backend-plugin').execution).toMatchObject({
       executionModel: 'in-process',
       fullProcessTrust: true,
@@ -141,7 +141,7 @@ describe('GET /api/plugins — execution disclosure per plugin', () => {
     currentUser = { id: 'admin', permissions: ['admin.read'] };
     const res = await app.inject({ method: 'GET', url: '/api/plugins' });
 
-    const byName = new Map(res.json().data.map((p: any) => [p.name, p]));
+    const byName = new Map<string, any>((res.json() as any).data.map((p: any) => [p.name, p]));
     expect(byName.get('frontend-only').execution).toMatchObject({
       executionModel: 'frontend-only',
       fullProcessTrust: false,
