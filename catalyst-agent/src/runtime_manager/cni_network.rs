@@ -3463,6 +3463,8 @@ esac
                 command: String::new(),
                 image: String::new(),
                 labels: HashMap::new(),
+                liveness: ContainerLiveness::Running,
+                exit_code: None,
             }],
             Instant::now(),
         );

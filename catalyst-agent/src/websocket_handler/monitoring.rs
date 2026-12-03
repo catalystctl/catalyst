@@ -135,6 +135,43 @@ async fn resolve_server_data_dir(
     }
 }
 
+/// The state to report for one reconciled container, or `None` to keep the
+/// panel's last confirmed state and retry (#440).
+///
+/// Only affirmative evidence may change a reported state: `Unknown` (a failed
+/// task lookup) proves nothing, a confirmed stop with a nonzero exit status is
+/// a crash, and any other confirmed stop is a clean stop.
+pub(crate) fn reconcile_state(
+    liveness: ContainerLiveness,
+    exit_code: Option<i32>,
+) -> Option<(&'static str, Option<i32>)> {
+    match liveness {
+        ContainerLiveness::Unknown => None,
+        ContainerLiveness::Running => Some(("running", None)),
+        ContainerLiveness::Stopped => match exit_code {
+            Some(code) if code != 0 => Some(("crashed", Some(code))),
+            other => Some(("stopped", other)),
+        },
+    }
+}
+
+/// Wire label for the scope of a server's network counters (#444).
+///
+/// `None` (the key is omitted) means the counters are this server's own.
+/// `"node"` means the server shares the host network namespace, so no
+/// per-server throughput exists and the node totals are not this server's.
+/// `"unknown"` means the namespace could not be determined.
+pub(crate) fn network_scope_label(
+    scope: crate::runtime_manager::NetNamespaceScope,
+) -> Option<&'static str> {
+    use crate::runtime_manager::NetNamespaceScope;
+    match scope {
+        NetNamespaceScope::Isolated => None,
+        NetNamespaceScope::Host => Some("node"),
+        NetNamespaceScope::Unknown => Some("unknown"),
+    }
+}
+
 impl WebSocketHandler {
     pub async fn send_health_report(&self) -> AgentResult<()> {
         debug!("Sending health report");
@@ -210,26 +247,16 @@ impl WebSocketHandler {
                 continue;
             }
 
-            let is_running = container.status.contains("Up");
-
-            // If container is stopped, try to get exit code to distinguish crashed vs stopped
-            let exit_code = if !is_running {
-                self.runtime
-                    .get_container_exit_code(&container.id)
-                    .await
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-
-            // A non-zero exit code means the container crashed, not a clean stop
-            let state = if is_running {
-                "running"
-            } else if exit_code.is_some_and(|code| code != 0) {
-                "crashed"
-            } else {
-                "stopped"
+            // #440: a failed task lookup is not an exit. Keep the last
+            // confirmed state, mark the freshness gap in the log, and retry on
+            // the next tick instead of telling the panel the server stopped.
+            let Some((state, exit_code)) = reconcile_state(container.liveness, container.exit_code)
+            else {
+                debug!(
+                    "Skipping reconciliation for {} ({}): task status unknown, keeping the last confirmed state and retrying",
+                    container.names, server_uuid
+                );
+                continue;
             };
 
             debug!(
@@ -770,6 +797,7 @@ impl WebSocketHandler {
                     memoryUsageMb: memory_usage_mb,
                     networkRxBytes: network_rx_bytes,
                     networkTxBytes: network_tx_bytes,
+                    networkScope: network_scope_label(stats.network_scope),
                     diskIoMb: disk_io_mb,
                     diskReadMb: Some(disk_read_mb),
                     diskWriteMb: Some(disk_write_mb),
@@ -914,6 +942,7 @@ impl WebSocketHandler {
                     memoryUsageMb: memory_usage_mb,
                     networkRxBytes: network_rx_bytes,
                     networkTxBytes: network_tx_bytes,
+                    networkScope: network_scope_label(stats.network_scope),
                     diskIoMb: disk_io_mb,
                     diskReadMb: Some(disk_read_mb),
                     diskWriteMb: Some(disk_write_mb),
@@ -984,5 +1013,64 @@ impl WebSocketHandler {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reconcile_state_tests {
+    use super::reconcile_state;
+    use crate::runtime_manager::ContainerLiveness;
+
+    #[test]
+    fn failed_lookup_keeps_the_last_confirmed_state() {
+        // #440: a containerd status timeout must not be reported as stopped.
+        assert_eq!(reconcile_state(ContainerLiveness::Unknown, None), None);
+        // …even if a stale exit code is handed in.
+        assert_eq!(reconcile_state(ContainerLiveness::Unknown, Some(1)), None);
+    }
+
+    #[test]
+    fn running_control_reports_running() {
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Running, None),
+            Some(("running", None))
+        );
+    }
+
+    #[test]
+    fn confirmed_exit_still_reports_crashing_and_stopping() {
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Stopped, Some(1)),
+            Some(("crashed", Some(1)))
+        );
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Stopped, Some(0)),
+            Some(("stopped", Some(0)))
+        );
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Stopped, None),
+            Some(("stopped", None))
+        );
+    }
+
+    #[test]
+    fn network_counters_are_labelled_when_not_per_server() {
+        use super::network_scope_label;
+        use crate::runtime_manager::NetNamespaceScope;
+        // Own namespace: the counters are this server's, no label needed.
+        assert_eq!(network_scope_label(NetNamespaceScope::Isolated), None);
+        // Host network: only node totals exist, so say so.
+        assert_eq!(network_scope_label(NetNamespaceScope::Host), Some("node"));
+        assert_eq!(
+            network_scope_label(NetNamespaceScope::Unknown),
+            Some("unknown")
+        );
+    }
+
+    #[test]
+    fn only_affirmative_answers_decide_liveness() {
+        assert_eq!(ContainerLiveness::Running.is_running(), Some(true));
+        assert_eq!(ContainerLiveness::Stopped.is_running(), Some(false));
+        assert_eq!(ContainerLiveness::Unknown.is_running(), None);
     }
 }

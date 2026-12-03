@@ -901,11 +901,15 @@ impl ContainerdRuntime {
         Ok(())
     }
 
-    pub async fn force_kill_container(&self, container_id: &str) -> AgentResult<()> {
+    /// Send SIGKILL to every process in the task, wait briefly for the exit
+    /// and delete the task. Never fails: whatever went wrong is reported in
+    /// the outcome so the caller can tell a kill from a no-op (#442).
+    pub async fn force_kill_container(&self, container_id: &str) -> ForceKillOutcome {
         info!(
             "Force killing container: {} with SIGKILL (signal 9)",
             container_id
         );
+        let mut outcome = ForceKillOutcome::default();
         let mut tasks = TasksClient::new(self.channel.clone());
 
         // Send SIGKILL (signal 9) directly - no parsing, always use numeric value
@@ -925,12 +929,16 @@ impl ContainerdRuntime {
             Err(e) => {
                 if is_not_found(&e) {
                     info!("Container {} not found, already gone", container_id);
-                    return Ok(());
+                    outcome.task_missing = true;
+                    return outcome;
                 }
                 warn!(
                     "SIGKILL request failed for {}: {}, proceeding with cleanup",
                     container_id, e
                 );
+                outcome
+                    .errors
+                    .push(format!("kill request: {}", grpc_err(e)));
             }
         }
 
@@ -940,11 +948,28 @@ impl ContainerdRuntime {
             tokio::time::timeout(Duration::from_secs(3), self.wait_for_exit(container_id)).await;
 
         match exit_result {
-            Ok(_) => info!("Container {} exited after SIGKILL", container_id),
-            Err(_) => warn!(
-                "Container {} did not exit within 3s after SIGKILL, forcing cleanup",
-                container_id
-            ),
+            // The exit status containerd reported for the task is the only
+            // source of a published exit code.
+            Ok(Ok(status)) => {
+                info!(
+                    "Container {} exited after SIGKILL with status {}",
+                    container_id, status
+                );
+                outcome.exit_code = Some(status as i32);
+            }
+            Ok(Err(e)) => {
+                warn!("Container {} exit status unavailable: {}", container_id, e);
+                outcome.errors.push(format!("exit status: {}", e));
+            }
+            Err(_) => {
+                warn!(
+                    "Container {} did not exit within 3s after SIGKILL, forcing cleanup",
+                    container_id
+                );
+                outcome
+                    .errors
+                    .push("did not exit within 3s after SIGKILL".to_string());
+            }
         }
 
         // Always attempt to delete the task regardless of what happened above
@@ -955,12 +980,13 @@ impl ContainerdRuntime {
         if let Err(e) = tasks.delete(delete_req).await {
             if !is_not_found(&e) {
                 warn!("Failed to delete task for {}: {}", container_id, e);
+                outcome.errors.push(format!("task delete: {}", grpc_err(e)));
             }
         } else {
             info!("Task deleted for container {}", container_id);
         }
 
-        Ok(())
+        outcome
     }
 
     /// Kill/wait/delete one task without converting transport errors into an
@@ -1535,33 +1561,57 @@ impl ContainerdRuntime {
                     ..Default::default()
                 };
                 let req = with_namespace!(req, &namespace);
-                let running = tokio::time::timeout(Duration::from_secs(5), tasks.get(req))
-                    .await
-                    .ok()
-                    .and_then(|r| r.ok())
-                    .and_then(|resp| resp.into_inner().process)
-                    .map(|p| p.status == 2)
-                    .unwrap_or(false);
-                (c, running)
+                // #440: a deadline or transport error here says nothing about
+                // the container. Only a reply may be turned into a state; a
+                // failed lookup stays Unknown so callers keep the last
+                // confirmed state and retry instead of reporting "stopped".
+                let (liveness, exit_code) =
+                    match tokio::time::timeout(Duration::from_secs(5), tasks.get(req)).await {
+                        Ok(Ok(resp)) => match resp.into_inner().process {
+                            Some(p) if p.status == 2 => (ContainerLiveness::Running, None),
+                            Some(p) if p.status == 3 => {
+                                (ContainerLiveness::Stopped, Some(p.exit_status as i32))
+                            }
+                            // Created/paused/other: no live init process.
+                            Some(_) => (ContainerLiveness::Stopped, None),
+                            // No task at all: exited and reaped, or never started.
+                            None => (ContainerLiveness::Stopped, None),
+                        },
+                        // A confirmed NotFound is an answer: there is no task.
+                        Ok(Err(e)) if e.code() == tonic::Code::NotFound => {
+                            (ContainerLiveness::Stopped, None)
+                        }
+                        Ok(Err(e)) => {
+                            warn!("task status lookup for {} failed: {}", c.id, e);
+                            (ContainerLiveness::Unknown, None)
+                        }
+                        Err(_) => {
+                            warn!("task status lookup for {} timed out after 5s", c.id);
+                            (ContainerLiveness::Unknown, None)
+                        }
+                    };
+                (c, liveness, exit_code)
             });
         }
         let mut result = Vec::new();
         while let Some(joined) = set.join_next().await {
-            let Ok((c, running)) = joined else {
+            let Ok((c, liveness, exit_code)) = joined else {
                 continue;
             };
             result.push(ContainerInfo {
                 id: c.id.clone(),
                 names: c.id.clone(),
                 managed: c.labels.contains_key("catalyst.managed"),
-                status: if running {
-                    "Up".to_string()
-                } else {
-                    "Exited".to_string()
+                status: match liveness {
+                    ContainerLiveness::Running => "Up".to_string(),
+                    ContainerLiveness::Stopped => "Exited".to_string(),
+                    ContainerLiveness::Unknown => "Unknown".to_string(),
                 },
                 image: c.image.clone(),
                 command: String::new(),
                 labels: c.labels.clone(),
+                liveness,
+                exit_code,
             });
         }
         // Keep listing order deterministic for consumers and tests.
@@ -1794,6 +1844,39 @@ impl ContainerdRuntime {
         }
     }
 
+    /// Tri-state task liveness for callers that must never mistake a failed
+    /// lookup for an exit (#440): `Unknown` when containerd did not answer.
+    pub async fn container_liveness(&self, container_id: &str) -> ContainerLiveness {
+        let mut tasks = TasksClient::new(self.channel.clone());
+        let req = containerd_client::services::v1::GetRequest {
+            container_id: container_id.to_string(),
+            ..Default::default()
+        };
+        let req = with_namespace!(req, &self.namespace);
+        match tokio::time::timeout(Duration::from_secs(5), tasks.get(req)).await {
+            Ok(Ok(resp)) => match resp.into_inner().process {
+                Some(p) if p.status == 2 => ContainerLiveness::Running,
+                Some(_) => ContainerLiveness::Stopped,
+                None => ContainerLiveness::Stopped,
+            },
+            Ok(Err(e)) if e.code() == tonic::Code::NotFound => ContainerLiveness::Stopped,
+            Ok(Err(e)) => {
+                warn!(
+                    "Liveness lookup for {} failed: {} — keeping the last confirmed state",
+                    container_id, e
+                );
+                ContainerLiveness::Unknown
+            }
+            Err(_) => {
+                warn!(
+                    "Liveness lookup for {} timed out after 5s — keeping the last confirmed state",
+                    container_id
+                );
+                ContainerLiveness::Unknown
+            }
+        }
+    }
+
     /// PID of the container task's init process, or `None` if the container
     /// has no live task (never started, or already exited and reaped).
     ///
@@ -1888,6 +1971,34 @@ impl ContainerdRuntime {
         Ok(String::new())
     }
 
+    /// Host cgroup directory of a container (cached), or an empty string when
+    /// it cannot be found.
+    async fn container_cgroup_path(&self, container_id: &str) -> String {
+        if let Some(path) = self.cgroup_paths.read().await.get(container_id).cloned() {
+            return path;
+        }
+        match find_container_cgroup(container_id).await {
+            Some(path) => {
+                self.cgroup_paths
+                    .write()
+                    .await
+                    .insert(container_id.to_string(), path.clone());
+                path
+            }
+            None => String::new(),
+        }
+    }
+
+    /// Processes the kernel OOM killer has killed in the container's cgroup,
+    /// or `None` when the counter is unavailable (#439).
+    pub async fn container_oom_kills(&self, container_id: &str) -> Option<u64> {
+        let cg = self.container_cgroup_path(container_id).await;
+        if cg.is_empty() {
+            return None;
+        }
+        read_cgroup_oom_kills(&cg).await
+    }
+
     pub async fn get_stats(&self, container_id: &str) -> AgentResult<ContainerStats> {
         tokio::time::timeout(Duration::from_secs(10), self.get_stats_inner(container_id))
             .await
@@ -1897,22 +2008,7 @@ impl ContainerdRuntime {
     }
 
     pub(crate) async fn get_stats_inner(&self, container_id: &str) -> AgentResult<ContainerStats> {
-        let cg = {
-            let cache = self.cgroup_paths.read().await;
-            cache.get(container_id).cloned()
-        };
-        let cg = match cg {
-            Some(path) => path,
-            None => {
-                if let Some(path) = find_container_cgroup(container_id).await {
-                    let mut cache = self.cgroup_paths.write().await;
-                    cache.insert(container_id.to_string(), path.clone());
-                    path
-                } else {
-                    String::new()
-                }
-            }
-        };
+        let cg = self.container_cgroup_path(container_id).await;
         let cpu = if !cg.is_empty() {
             self.cpu_tracker.get_percent(container_id, &cg).await
         } else {
@@ -1934,13 +2030,26 @@ impl ContainerdRuntime {
         } else {
             format!("{}MiB / 0MiB", mem / (1024 * 1024))
         };
-        let (net_rx, net_tx, net_io) = if !cg.is_empty() {
-            read_network_io(&cg)
-                .await
-                .unwrap_or_else(|| (0, 0, "0B / 0B".to_string()))
+        // #444: report where the counters came from. A container on host
+        // networking has no interface counters of its own — the values below
+        // would be the node's — so they are zeroed and the scope says why.
+        let network_scope = if cg.is_empty() {
+            NetNamespaceScope::Unknown
         } else {
-            (0, 0, "0B / 0B".to_string())
+            let pids = get_container_pids(&cg).await.unwrap_or_default();
+            match pids.first() {
+                Some(pid) => pid_netns_scope(*pid),
+                None => NetNamespaceScope::Unknown,
+            }
         };
+        let (net_rx, net_tx, net_io) =
+            if !cg.is_empty() && network_scope == NetNamespaceScope::Isolated {
+                read_network_io(&cg)
+                    .await
+                    .unwrap_or_else(|| (0, 0, "0B / 0B".to_string()))
+            } else {
+                (0, 0, "0B / 0B".to_string())
+            };
         let (blk_read, blk_write, block_io) = if !cg.is_empty() {
             read_block_io(&cg)
                 .await
@@ -1957,6 +2066,7 @@ impl ContainerdRuntime {
             block_io,
             network_rx_bytes: net_rx,
             network_tx_bytes: net_tx,
+            network_scope,
             block_read_bytes: blk_read,
             block_write_bytes: blk_write,
             cpu_throttling: if cg.is_empty() {

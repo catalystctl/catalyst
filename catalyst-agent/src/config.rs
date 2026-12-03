@@ -149,6 +149,13 @@ pub struct AgentPathsConfig {
     /// Interval between resource-stats/health reports, in seconds (min 1).
     #[serde(default = "default_stats_interval_secs")]
     pub stats_interval_secs: u64,
+    /// Accept a panel-served agent binary whose build provenance cannot be
+    /// verified (#431). Off by default: the panel fallback is meant to mirror
+    /// the configured repository's releases, and its checksum alone cannot say
+    /// which build it is. Set this only when the panel distributes its own
+    /// agent builds.
+    #[serde(default = "default_trust_panel_builds")]
+    pub trust_panel_builds: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -201,6 +208,9 @@ fn default_release_repo() -> String {
 fn default_stats_interval_secs() -> u64 {
     5
 }
+fn default_trust_panel_builds() -> bool {
+    false
+}
 
 /// Stats/health cadence floor: sub-second polling of every container is wasteful.
 fn clamp_stats_interval_secs(secs: u64) -> u64 {
@@ -213,6 +223,7 @@ impl Default for AgentPathsConfig {
             config_path: default_config_path(),
             release_repo: default_release_repo(),
             stats_interval_secs: default_stats_interval_secs(),
+            trust_panel_builds: default_trust_panel_builds(),
         }
     }
 }
@@ -405,6 +416,13 @@ impl AgentConfig {
                 self.agent.stats_interval_secs = clamp_stats_interval_secs(n);
             }
         }
+        if let Ok(v) = std::env::var("AGENT_TRUST_PANEL_BUILDS") {
+            let v = v.trim();
+            if !v.is_empty() {
+                self.agent.trust_panel_builds =
+                    matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+            }
+        }
         if let Ok(v) = std::env::var("SFTP_PORT") {
             if let Ok(port) = v.parse::<u16>() {
                 self.sftp.port = port;
@@ -500,6 +518,9 @@ impl AgentConfig {
                     .and_then(|v| v.parse::<u64>().ok())
                     .map(clamp_stats_interval_secs)
                     .unwrap_or_else(default_stats_interval_secs),
+                trust_panel_builds: std::env::var("AGENT_TRUST_PANEL_BUILDS")
+                    .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+                    .unwrap_or_else(|_| default_trust_panel_builds()),
             },
             sftp: SftpConfigSection {
                 port: std::env::var("SFTP_PORT")

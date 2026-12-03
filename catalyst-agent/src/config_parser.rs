@@ -387,6 +387,9 @@ struct PropertiesLine {
     /// Java-visible value after decoding `\uXXXX`/backslash escapes.
     value: String,
     dirty: bool,
+    /// This physical line continues the previous property's value
+    /// (`...\<newline>rest`), so it has no key of its own (issue #428).
+    is_continuation: bool,
 }
 
 fn parse_properties_line(line: &str) -> PropertiesLine {
@@ -398,6 +401,7 @@ fn parse_properties_line(line: &str) -> PropertiesLine {
             raw_value: String::new(),
             value: String::new(),
             dirty: false,
+            is_continuation: false,
         };
     }
     match split_properties_kv(line) {
@@ -409,6 +413,7 @@ fn parse_properties_line(line: &str) -> PropertiesLine {
                 raw_value,
                 value,
                 dirty: false,
+                is_continuation: false,
             }
         }
         None => PropertiesLine {
@@ -417,7 +422,49 @@ fn parse_properties_line(line: &str) -> PropertiesLine {
             raw_value: String::new(),
             value: String::new(),
             dirty: false,
+            is_continuation: false,
         },
+    }
+}
+
+/// A properties value continues onto the next physical line when the line
+/// ends with an odd number of backslashes (Java `Properties.load`).
+fn ends_with_continuation(line: &str) -> bool {
+    line.ends_with('\\') && line.chars().rev().take_while(|c| *c == '\\').count() % 2 == 1
+}
+
+/// Fold continuation lines into the property they belong to: the continuation
+/// loses its own key (so a `server-port=` inside a continued `motd` is never
+/// mistaken for the real port) and the head's value becomes the full logical
+/// value Java would read.
+fn fold_continuations(lines: &mut [PropertiesLine]) {
+    let mut head: Option<usize> = None;
+    for idx in 0..lines.len() {
+        if let Some(h) = head {
+            // The continuation is raw text, not a key/value pair.
+            let piece = lines[idx].raw.trim_start().to_string();
+            lines[idx].key = None;
+            lines[idx].raw_value.clear();
+            lines[idx].value.clear();
+            lines[idx].is_continuation = true;
+            // Java removes the `\<newline>` before decoding, so the logical
+            // value is the head without its trailing backslash plus the
+            // continuation with its leading whitespace stripped.
+            if lines[h].raw_value.ends_with('\\') {
+                lines[h].raw_value.pop();
+            }
+            lines[h].raw_value.push_str(&piece);
+            lines[h].value = unescape_properties_value(&lines[h].raw_value);
+            head = if ends_with_continuation(&lines[idx].raw) {
+                Some(h)
+            } else {
+                None
+            };
+            continue;
+        }
+        if lines[idx].key.is_some() && ends_with_continuation(&lines[idx].raw) {
+            head = Some(idx);
+        }
     }
 }
 
@@ -425,6 +472,7 @@ fn parse_properties_line(line: &str) -> PropertiesLine {
 async fn apply_properties(jail: &Path, path: &Path, reps: &[ConfigReplacement]) -> AgentResult<()> {
     let raw = read_or_empty(path).await?;
     let mut lines: Vec<PropertiesLine> = raw.lines().map(parse_properties_line).collect();
+    fold_continuations(&mut lines);
     // Java Properties: the last occurrence of a key wins. Track that line so
     // replacements update the value Java would actually read.
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -460,6 +508,7 @@ async fn apply_properties(jail: &Path, path: &Path, reps: &[ConfigReplacement]) 
                     raw_value: String::new(),
                     value: rep.replace_with.clone(),
                     dirty: true,
+                    is_continuation: false,
                 });
                 index.insert(rep.match_key.clone(), idx);
             }
@@ -467,7 +516,17 @@ async fn apply_properties(jail: &Path, path: &Path, reps: &[ConfigReplacement]) 
     }
 
     let mut out = String::new();
+    // Continuation lines of a replaced property are part of its old value and
+    // go away with it; untouched ones are written back verbatim.
+    let mut dropping_continuations = false;
     for line in &lines {
+        if line.is_continuation {
+            if dropping_continuations {
+                continue;
+            }
+        } else {
+            dropping_continuations = line.dirty;
+        }
         if line.dirty {
             let key = line.key.as_deref().unwrap_or("");
             out.push_str(key);
@@ -1156,6 +1215,65 @@ mod tests {
             unescape_properties_value(r"\u00a7aHello\u0020World"),
             "§aHello World"
         );
+    }
+
+    #[tokio::test]
+    async fn properties_replacement_targets_logical_key_not_continuation_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        // Issue #428: the third physical line belongs to the continued `motd`
+        // value but looks like a `server-port` entry.
+        std::fs::write(
+            &path,
+            "server-port=25565\nmotd=Welcome\\\n  server-port=example\n",
+        )
+        .unwrap();
+        let reps = vec![ConfigReplacement {
+            match_key: "server-port".into(),
+            if_value: None,
+            replace_with: "25566".into(),
+        }];
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            out,
+            "server-port=25566\nmotd=Welcome\\\n  server-port=example\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn properties_replacing_continued_key_drops_its_continuation_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        std::fs::write(
+            &path,
+            "motd=Welcome\\\n  server-port=example\nserver-port=25565\n",
+        )
+        .unwrap();
+        let reps = vec![
+            ConfigReplacement {
+                match_key: "motd".into(),
+                if_value: Some("Welcomeserver-port=example".into()),
+                replace_with: "Bye".into(),
+            },
+            ConfigReplacement {
+                match_key: "server-port".into(),
+                if_value: None,
+                replace_with: "25566".into(),
+            },
+        ];
+        apply_properties(dir.path(), &path, &reps).await.unwrap();
+        let out = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(out, "motd=Bye\nserver-port=25566\n");
+    }
+
+    #[test]
+    fn properties_continuation_detection_matches_java() {
+        assert!(ends_with_continuation("motd=Welcome\\"));
+        assert!(ends_with_continuation("motd=We\\\\\\"));
+        assert!(!ends_with_continuation("motd=We\\\\"));
+        assert!(!ends_with_continuation("motd=Welcome\\ "));
+        assert!(!ends_with_continuation("motd=Welcome"));
     }
 
     #[tokio::test]

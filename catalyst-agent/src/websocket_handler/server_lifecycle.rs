@@ -2102,33 +2102,32 @@ impl WebSocketHandler {
                 })
                 .await?;
 
-            let is_running = match self.runtime.is_container_running(server_id).await {
-                Ok(value) => value,
-                Err(err) => {
-                    error!("Failed to check container state for {}: {}", server_id, err);
-                    self.report_error(
-                        ErrorLevel::Error,
-                        "agent:container_health",
-                        &format!("Failed to check container state for {}: {}", server_id, err),
-                        None,
-                        None,
-                    ).await;
-                    false
-                }
-            };
+            // #440: only an affirmative answer decides this check. A failed
+            // lookup is retried, and if it stays inconclusive the start
+            // continues — the exit monitor reports a real exit.
+            let is_running = self.confirm_container_running(server_id).await;
             if !is_running {
                 let exit_code = self
                     .runtime
                     .get_container_exit_code(server_id)
                     .await
                     .unwrap_or(None);
-                let reason = if exit_code == Some(137) {
-                    format!("Container exited immediately with code 137 (OOM killed — cgroup {}M limit exceeded; JVM off-heap counts toward the limit — increase Memory allocation)", memory_mb)
-                } else {
-                    match exit_code {
-                        Some(code) => format!("Container exited immediately with code {}", code),
-                        None => "Container exited immediately after start".to_string(),
+                // #439: an immediate exit is reported for what it is; exit 137
+                // alone does not prove an OOM kill, so the reason says so and
+                // names the limit that a real OOM would have hit.
+                let reason = match exit_code {
+                    Some(code) => {
+                        let mut reason =
+                            format!("Container exited immediately. {}", container_exit_reason(code, None));
+                        if code == SIGKILL_EXIT_CODE {
+                            reason.push_str(&format!(
+                                " The container memory limit was {}M (JVM off-heap counts toward it).",
+                                memory_mb
+                            ));
+                        }
+                        reason
                     }
+                    None => "Container exited immediately after start".to_string(),
                 };
                 if let Ok(logs) = self.runtime.get_logs(server_id, Some(100)).await {
                     if !logs.trim().is_empty() {
@@ -2386,29 +2385,25 @@ impl WebSocketHandler {
         server_id: &str,
         container_id: String,
     ) -> AgentResult<()> {
+        // Stop monitoring first - we don't want monitor interfering
+        self.stop_monitor_task(server_id).await;
+
         if container_id.is_empty() {
             info!(
-                "No container found for server {}, marking as killed",
+                "No container found for server {}, nothing to force kill",
                 server_id
             );
-            self.stop_monitor_task(server_id).await;
-            self.emit_server_state_update(
-                server_id,
-                "crashed",
-                Some("Killed by agent".to_string()),
-                None,
-                Some(137),
-            )
-            .await?;
+            let (state, reason, exit_code) =
+                force_kill_report(ForceKillTarget::NoContainer, &[], None);
+            self.emit_force_kill_console(server_id, &reason).await;
+            self.emit_server_state_update(server_id, state, Some(reason), None, exit_code)
+                .await?;
             return Ok(());
         }
         info!(
             "Force killing server: {} (container {})",
             server_id, container_id
         );
-
-        // Stop monitoring first - we don't want monitor interfering
-        self.stop_monitor_task(server_id).await;
 
         let _ = self
             .emit_console_output(
@@ -2418,13 +2413,10 @@ impl WebSocketHandler {
             )
             .await;
 
-        // Force kill the container - this method never fails and always attempts cleanup
-        if let Err(e) = self.runtime.force_kill_container(&container_id).await {
-            warn!(
-                "Force kill had issues for {}: {}, continuing with cleanup",
-                container_id, e
-            );
-        }
+        // Force kill the container - this never fails and always attempts cleanup;
+        // it reports what the runtime actually did (#442).
+        let outcome = self.runtime.force_kill_container(&container_id).await;
+        let mut errors = outcome.errors;
 
         // Always attempt to remove the container regardless of what happened above
         // remove_container also sends SIGKILL, so this is a safety net
@@ -2434,20 +2426,28 @@ impl WebSocketHandler {
                     "Failed to remove container {}: {}, server state still updated",
                     container_id, e
                 );
+                errors.push(format!("removing container: {}", e));
             }
         }
 
-        // Always update state to crashed - this must happen no matter what
-        self.emit_server_state_update(
-            server_id,
-            "crashed",
-            Some("Killed by agent".to_string()),
-            None,
-            Some(137), // 128 + 9 (SIGKILL exit code)
-        )
-        .await?;
+        // Always update the server state - this must happen no matter what
+        let target = if outcome.task_missing {
+            ForceKillTarget::TaskMissing
+        } else {
+            ForceKillTarget::Killed
+        };
+        let (state, reason, exit_code) = force_kill_report(target, &errors, outcome.exit_code);
+        self.emit_force_kill_console(server_id, &reason).await;
+        self.emit_server_state_update(server_id, state, Some(reason), None, exit_code)
+            .await?;
 
         Ok(())
+    }
+
+    async fn emit_force_kill_console(&self, server_id: &str, reason: &str) {
+        let _ = self
+            .emit_console_output(server_id, "system", &format!("[Catalyst] {}.\n", reason))
+            .await;
     }
 
     pub(crate) async fn delete_server(
@@ -2523,6 +2523,31 @@ impl WebSocketHandler {
         info!("Server {} deleted successfully", server_id);
         Ok(())
     }
+
+    /// Post-start liveness check that requires affirmative evidence (#440).
+    ///
+    /// `is_container_running` answers `Err` for a deadline or a containerd
+    /// transport error. Folding that into `false` reported a live server as an
+    /// immediate exit; the check now retries, and treats an unanswered lookup
+    /// as "keep going" because the exit monitor owns real exits.
+    async fn confirm_container_running(&self, server_id: &str) -> bool {
+        let (running, answer) =
+            confirm_post_start_liveness(|| self.runtime.container_liveness(server_id)).await;
+        if answer == ContainerLiveness::Unknown {
+            self.report_error(
+                ErrorLevel::Warn,
+                "agent:container_health",
+                &format!(
+                    "Container state for {} stayed unavailable after start; the exit monitor will report any exit",
+                    server_id
+                ),
+                None,
+                None,
+            )
+            .await;
+        }
+        running
+    }
 }
 
 /// Clamp panel-driven auto-restart knobs to safe ranges: delay 1..=3600s,
@@ -2531,6 +2556,228 @@ pub(crate) fn clamp_auto_restart_config(config: &mut AutoRestartConfig) {
     config.delay_secs = config.delay_secs.clamp(1, 3600);
     config.window_secs = config.window_secs.clamp(1, 86400);
     config.max_restarts = config.max_restarts.min(100);
+}
+
+/// How many times the post-start liveness check re-asks containerd before it
+/// gives up on getting an answer.
+pub(crate) const POST_START_LIVENESS_ATTEMPTS: u32 = 3;
+
+/// Decide the post-start check from affirmative evidence only (#440).
+///
+/// `attempts` are the liveness answers in order. A confirmed stop is an
+/// immediate "not running"; a confirmed running task is "running"; when every
+/// answer is inconclusive the check reports "running" — an unanswered lookup
+/// is not an exit, and the exit monitor reports a real one.
+pub(crate) fn decide_post_start_liveness(attempts: &[ContainerLiveness]) -> bool {
+    for attempt in attempts {
+        match attempt {
+            ContainerLiveness::Stopped => return false,
+            ContainerLiveness::Running => return true,
+            ContainerLiveness::Unknown => continue,
+        }
+    }
+    true
+}
+
+/// Ask for the container's liveness until containerd answers, at most
+/// `POST_START_LIVENESS_ATTEMPTS` times (#440).
+///
+/// Returns whether the container is running plus the answer that decided it;
+/// `Unknown` means every lookup failed and the start is left to the exit
+/// monitor. A timeout followed by a Running answer is running, and an exit is
+/// only reported after an affirmative Stopped.
+pub(crate) async fn confirm_post_start_liveness<F, Fut>(mut lookup: F) -> (bool, ContainerLiveness)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ContainerLiveness>,
+{
+    let mut attempts = Vec::new();
+    for _ in 0..POST_START_LIVENESS_ATTEMPTS {
+        let answer = lookup().await;
+        attempts.push(answer);
+        if answer != ContainerLiveness::Unknown {
+            return (decide_post_start_liveness(&attempts), answer);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    warn!(
+        "Container liveness unavailable after {} lookups; leaving the exit to the monitor",
+        POST_START_LIVENESS_ATTEMPTS
+    );
+    (
+        decide_post_start_liveness(&attempts),
+        ContainerLiveness::Unknown,
+    )
+}
+
+/// Reason text for a Force Kill (#442): say what happened, with the runtime
+/// errors when there were any.
+const FORCE_KILL_NOTHING_TO_KILL: &str = "no container found for this server — nothing to kill";
+const FORCE_KILL_ALREADY_GONE: &str =
+    "the container had no running task (already exited) — leftover container removed, nothing was killed";
+const FORCE_KILL_KILLED: &str = "killed by agent (SIGKILL)";
+
+/// What the Force Kill found when it reached containerd (#442).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForceKillTarget {
+    /// The server has no container at all.
+    NoContainer,
+    /// A container record exists but its task is already gone.
+    TaskMissing,
+    /// The kill request reached a live task.
+    Killed,
+}
+
+/// What to publish after a Force Kill: `(state, reason, exit_code)`.
+///
+/// A kill that found nothing reports `stopped` — the server is not crashed,
+/// nothing exited — and no exit code. A kill that ran reports `crashed` with
+/// an exit code only when containerd reported one, and lists every runtime
+/// error so the operator sees a failed kill instead of a fake success.
+pub(crate) fn force_kill_report(
+    target: ForceKillTarget,
+    errors: &[String],
+    exit_code: Option<i32>,
+) -> (&'static str, String, Option<i32>) {
+    let (state, head) = match target {
+        ForceKillTarget::NoContainer => ("stopped", FORCE_KILL_NOTHING_TO_KILL),
+        ForceKillTarget::TaskMissing => ("stopped", FORCE_KILL_ALREADY_GONE),
+        ForceKillTarget::Killed => ("crashed", FORCE_KILL_KILLED),
+    };
+    let mut reason = format!("Force kill: {}", head);
+    if !errors.is_empty() {
+        reason.push_str("; did not complete cleanly: ");
+        reason.push_str(&errors.join("; "));
+    }
+    // Nothing exited, so there is no exit code to publish for a no-op.
+    let exit_code = match target {
+        ForceKillTarget::Killed => exit_code,
+        _ => None,
+    };
+    (state, reason, exit_code)
+}
+
+#[cfg(test)]
+mod post_start_liveness_tests {
+    use super::{confirm_post_start_liveness, decide_post_start_liveness};
+    use crate::runtime_manager::ContainerLiveness;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_confirmed_exit_is_still_reported() {
+        assert!(!decide_post_start_liveness(&[ContainerLiveness::Stopped]));
+        // A stop after an inconclusive lookup is still a stop.
+        assert!(!decide_post_start_liveness(&[
+            ContainerLiveness::Unknown,
+            ContainerLiveness::Stopped
+        ]));
+    }
+
+    #[test]
+    fn an_unanswered_lookup_is_not_an_exit() {
+        assert!(decide_post_start_liveness(&[]));
+        assert!(decide_post_start_liveness(&[
+            ContainerLiveness::Unknown,
+            ContainerLiveness::Unknown
+        ]));
+        assert!(decide_post_start_liveness(&[
+            ContainerLiveness::Unknown,
+            ContainerLiveness::Running
+        ]));
+    }
+
+    /// #440: timeout followed by Running must be treated as running, in the
+    /// post-start path as in reconciliation.
+    #[tokio::test]
+    async fn timeout_then_running_starts_normally() {
+        let answers =
+            std::cell::RefCell::new(vec![ContainerLiveness::Unknown, ContainerLiveness::Running]);
+        let (running, answer) = confirm_post_start_liveness(|| {
+            let next = answers
+                .borrow_mut()
+                .drain(..1)
+                .next()
+                .unwrap_or(ContainerLiveness::Running);
+            std::future::ready(next)
+        })
+        .await;
+        assert!(running, "a timeout must not be read as an exit");
+        assert_eq!(answer, ContainerLiveness::Running);
+    }
+
+    /// A lookup that never answers leaves the exit to the exit monitor.
+    #[tokio::test]
+    async fn unanswered_lookups_keep_the_start() {
+        let calls = RefCell::new(0u32);
+        let (running, answer) = confirm_post_start_liveness(|| {
+            *calls.borrow_mut() += 1;
+            std::future::ready(ContainerLiveness::Unknown)
+        })
+        .await;
+        assert!(running);
+        assert_eq!(answer, ContainerLiveness::Unknown);
+        assert_eq!(*calls.borrow(), super::POST_START_LIVENESS_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_exit_after_a_timeout_fails_the_check() {
+        let answers =
+            std::cell::RefCell::new(vec![ContainerLiveness::Unknown, ContainerLiveness::Stopped]);
+        let (running, answer) = confirm_post_start_liveness(|| {
+            let next = answers
+                .borrow_mut()
+                .drain(..1)
+                .next()
+                .unwrap_or(ContainerLiveness::Stopped);
+            std::future::ready(next)
+        })
+        .await;
+        assert!(!running);
+        assert_eq!(answer, ContainerLiveness::Stopped);
+    }
+}
+
+#[cfg(test)]
+mod force_kill_report_tests {
+    use super::*;
+
+    #[test]
+    fn no_container_reports_stopped_without_exit_code() {
+        let (state, reason, exit_code) = force_kill_report(ForceKillTarget::NoContainer, &[], None);
+        assert_eq!(state, "stopped");
+        assert_eq!(exit_code, None);
+        assert!(!reason.contains("Killed by agent"));
+        assert!(reason.contains("nothing to kill"), "{}", reason);
+    }
+
+    #[test]
+    fn missing_task_reports_already_gone_not_a_kill() {
+        let (state, reason, exit_code) =
+            force_kill_report(ForceKillTarget::TaskMissing, &[], Some(137));
+        assert_eq!(state, "stopped");
+        // Nothing exited: no exit code is published even if one were passed.
+        assert_eq!(exit_code, None);
+        assert!(reason.contains("already exited"), "{}", reason);
+    }
+
+    #[test]
+    fn successful_kill_keeps_the_runtime_exit_code() {
+        let (state, reason, exit_code) = force_kill_report(ForceKillTarget::Killed, &[], Some(137));
+        assert_eq!(state, "crashed");
+        assert_eq!(exit_code, Some(137));
+        assert!(reason.contains("SIGKILL"), "{}", reason);
+    }
+
+    #[test]
+    fn runtime_errors_are_shown_instead_of_a_fake_success() {
+        let errors = vec!["kill request: deadline exceeded".to_string()];
+        let (state, reason, exit_code) = force_kill_report(ForceKillTarget::Killed, &errors, None);
+        assert_eq!(state, "crashed");
+        // No exit code was reported by the runtime, so none is published.
+        assert_eq!(exit_code, None);
+        assert!(reason.contains("deadline exceeded"), "{}", reason);
+        assert!(reason.contains("did not complete cleanly"), "{}", reason);
+    }
 }
 
 #[cfg(test)]
