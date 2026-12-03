@@ -421,6 +421,7 @@
     "locationNodeCount_other": "{{count}} nœuds",
     "locations": "Emplacements",
     "manage": "Gérer",
+    "moreActions": "Plus d’actions sur le nœud",
     "resultCount": "{{shown}} sur {{total}}",
     "searchLabel": "Rechercher des nœuds",
     "searchPlaceholder": "Rechercher des nœuds par nom ou nom d’hôte…",
