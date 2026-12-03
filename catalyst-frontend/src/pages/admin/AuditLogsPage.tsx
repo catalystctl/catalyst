@@ -22,7 +22,6 @@ import {
  Copy,
  Check,
 } from 'lucide-react';
-import TabHeader from '../../components/servers/tabs/TabHeader';
 import TabLoadingState from '../../components/servers/tabs/TabLoadingState';
 import TabEmptyState from '../../components/servers/tabs/TabEmptyState';
 import TabErrorState from '../../components/servers/tabs/TabErrorState';
@@ -560,12 +559,13 @@ function AuditLogsPage() {
 
  return (
  <div className="space-y-5">
- {/* ── Header ── */}
- <TabHeader
- icon={Activity}
- title={t('audit.title')}
- description={t('audit.description')}
- actions={
+ {/* ── Deck header — same "Monitoring" category label as its sibling pages (#436) ── */}
+ <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+ <div className="flex min-w-0 flex-col gap-1">
+ <BracketLabel>{t('layout:sections.monitoring')}</BracketLabel>
+ <h1 className="font-display text-lg font-semibold leading-none tracking-tight text-foreground">{t('audit.title')}</h1>
+ <p className="text-mini text-muted-foreground">{t('audit.description')}</p>
+ </div>
  <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto">
  <LastUpdated queryKey={qk.adminAuditLogs()} className="justify-self-end sm:justify-self-auto" />
  {isLive && (
@@ -590,8 +590,7 @@ function AuditLogsPage() {
  {t('audit.exportCsv')}
  </Button>
  </div>
- }
- />
+ </header>
 
  {/* ── Filters ── */}
  <div className="deck-panel">

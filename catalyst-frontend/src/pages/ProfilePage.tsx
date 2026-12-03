@@ -33,7 +33,7 @@ import {
  DialogHeader,
  DialogTitle,
 } from '@/components/ui/dialog';
-import { BracketLabel, StatusLed, Segmented } from '../components/deck/primitives';
+import { StatusLed, Segmented } from '../components/deck/primitives';
 import ServerTabCard from '../components/servers/tabs/ServerTabCard';
 import SectionHeader from '../components/servers/tabs/SectionHeader';
 import TabLoadingState from '../components/servers/tabs/TabLoadingState';
@@ -345,7 +345,6 @@ export default function ProfilePage() {
  return (
  <div className="space-y-3">
  <header className="flex min-w-0 flex-col gap-1">
- <BracketLabel>{t('title')}</BracketLabel>
  <h1 className="font-display text-lg font-semibold leading-none tracking-tight text-foreground">{t('title')}</h1>
  <p className="type-meta">{t('description')}</p>
  </header>
@@ -361,7 +360,6 @@ export default function ProfilePage() {
  return (
  <div className="space-y-3">
  <header className="flex min-w-0 flex-col gap-1">
- <BracketLabel>{t('title')}</BracketLabel>
  <h1 className="font-display text-lg font-semibold leading-none tracking-tight text-foreground">{t('title')}</h1>
  <p className="type-meta">{t('description')}</p>
  </header>
