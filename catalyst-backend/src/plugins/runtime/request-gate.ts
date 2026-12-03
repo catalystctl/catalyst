@@ -77,30 +77,32 @@ const REPLY_CHAIN_METHODS = new Set<PropertyKey>([
  * The handler must not be able to mutate the response after the gate has
  * answered with a timeout. Calls made before the deadline keep Fastify's
  * native return values; after it, chainable methods become harmless no-ops.
+ * A method that returns the reply itself (Fastify's fluent API) returns this
+ * guard, so a reference the handler saves before the deadline stays guarded.
  */
 function guardReplyAfterTimeout(
   reply: FastifyReply,
   hasTimedOut: () => boolean,
 ): FastifyReply {
-  return new Proxy(reply, {
-    get(target, property, receiver) {
+  const guarded = new Proxy(reply, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (typeof value !== 'function') return value;
+
       if (property === 'send') {
         return (payload?: unknown) => {
-          if (hasTimedOut()) return receiver;
-          return Reflect.apply(target.send, target, [payload]);
+          if (hasTimedOut()) return guarded;
+          return Reflect.apply(value, target, [payload]);
         };
       }
-      if (REPLY_CHAIN_METHODS.has(property)) {
-        return (...args: unknown[]) => {
-          if (hasTimedOut()) return receiver;
-          const method = Reflect.get(target, property, target) as (...args: unknown[]) => unknown;
-          return Reflect.apply(method, target, args);
-        };
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === 'function' ? value.bind(target) : value;
+      return (...args: unknown[]) => {
+        if (hasTimedOut() && REPLY_CHAIN_METHODS.has(property)) return guarded;
+        const result = Reflect.apply(value, target, args);
+        return result === target ? guarded : result;
+      };
     },
   });
+  return guarded;
 }
 
 /**
