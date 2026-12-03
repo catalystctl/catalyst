@@ -971,12 +971,13 @@ export async function performUpdate(
 		});
 
 		if (result.ok) {
+			// setUpdateState("restarting") records the durable attempt the next
+			// process reads at boot (#393).
 			setUpdateState(
 				"restarting",
 				result.message ||
 					"Update started: the host service is recreating the panel containers.",
 			);
-			markUpdateInFlight();
 			emitPanelUpdateState(
 				"restarting",
 				result.message ||

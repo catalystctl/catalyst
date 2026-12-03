@@ -542,6 +542,11 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		min: 1000,
 		description: "How often the stuck-backup watchdog runs.",
 	}),
+	base("STUCK_BACKUP_JOB_TIMEOUT_MS", "performance", "number", {
+		min: 1000,
+		description:
+			"How long one backup may run (or stay queued) before the watchdog gives up on it. Defaults to four times the stuck-state window.",
+	}),
 
 	// ── Updates ───────────────────────────────────────────────────────────
 	base("AUTO_UPDATE_DOCKER_COMPOSE_PATH", "updates", "path", {
@@ -559,6 +564,14 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		// instead of failing with a daemon connection error.
 		default: "/var/run/docker.sock",
 		description: "Container engine socket used by the panel self-updater and log export.",
+	}),
+	base("CATALYST_UPDATE_SERVICE_SOCKET", "updates", "path", {
+		// Preferred over the Docker socket: the host-side update service only
+		// accepts one operation ("update this installation"). See
+		// catalyst-docker/host-update/.
+		default: "/run/catalyst-update/update.sock",
+		description:
+			"Request socket of the host update service. When mounted, the panel updates through it instead of the Docker socket.",
 	}),
 
 	// ── Developer / aggressive ────────────────────────────────────────────
