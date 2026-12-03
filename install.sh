@@ -795,6 +795,12 @@ is_placeholder_secret() {
     [[ -z "$val" || "$val" == CHANGE_ME* ]]
 }
 
+# Cryptographically random, URL-safe one-time setup token. The backend
+# requires it only while the database has no users (first administrator).
+generate_setup_token() {
+    openssl rand -base64 48 | tr -d '/+=' | head -c 40
+}
+
 # Set KEY=value in an env file without sed replacement pitfalls (values may
 # contain &, ~, |, backslashes). Rewrites via awk with the value passed in
 # the environment, so no metacharacter in the value is ever interpreted.
@@ -1291,6 +1297,20 @@ phase_configure() {
 
     # ── Decide what to do with an existing .env ──────────────────────────
     if $env_exists && ! $env_incomplete && ! $FORCE_RECONFIGURE; then
+        # Older .env files predate the first-run setup token. Add one without
+        # re-running the prompts so a not-yet-completed install can still be
+        # claimed only by the operator.
+        local existing_setup_token
+        existing_setup_token=$(env_get "${DEST}/.env" SETUP_TOKEN)
+        if is_placeholder_secret "$existing_setup_token"; then
+            if $DRY_RUN; then
+                info "[dry-run] Would generate SETUP_TOKEN for first-run setup"
+            else
+                env_set "${DEST}/.env" SETUP_TOKEN "$(generate_setup_token)"
+                chmod 600 "${DEST}/.env" 2>/dev/null || true
+                ok "Generated SETUP_TOKEN for first-run setup"
+            fi
+        fi
         # Fully configured .env — just show a reminder
         warn ".env already exists and looks configured — skipping"
         echo ""
@@ -1341,20 +1361,21 @@ phase_configure() {
     # Fresh install → generate everything.
     # --reconfigure / resume → keep POSTGRES_PASSWORD (and other real secrets)
     # so they stay in sync with any already-initialized Docker volumes.
-    local prev_pg="" prev_auth="" prev_redis="" prev_api=""
+    local prev_pg="" prev_auth="" prev_redis="" prev_api="" prev_setup_token=""
     if [[ -n "$previous_env" && -f "$previous_env" ]]; then
         prev_pg=$(env_get "$previous_env" POSTGRES_PASSWORD)
         prev_auth=$(env_get "$previous_env" BETTER_AUTH_SECRET)
         prev_redis=$(env_get "$previous_env" REDIS_PASSWORD)
         prev_api=$(env_get "$previous_env" API_KEY_SECRET)
+        prev_setup_token=$(env_get "$previous_env" SETUP_TOKEN)
     fi
 
-    local NEW_PG_PASS NEW_AUTH_SECRET NEW_REDIS_PASS NEW_API_KEY_SECRET NEW_BACKUP_CRED_KEY
+    local NEW_PG_PASS NEW_AUTH_SECRET NEW_REDIS_PASS NEW_API_KEY_SECRET NEW_BACKUP_CRED_KEY NEW_SETUP_TOKEN
     local prev_backup_cred=""
     if [[ -n "$previous_env" && -f "$previous_env" ]]; then
         prev_backup_cred=$(env_get "$previous_env" BACKUP_CREDENTIALS_ENCRYPTION_KEY)
     fi
-    local reused_pg=false reused_auth=false reused_redis=false reused_api=false
+    local reused_pg=false reused_auth=false reused_redis=false reused_api=false reused_setup_token=false
 
     if ! is_placeholder_secret "$prev_pg"; then
         NEW_PG_PASS="$prev_pg"
@@ -1387,9 +1408,20 @@ phase_configure() {
         NEW_API_KEY_SECRET=$(openssl rand -base64 32)
     fi
 
+    # First-run setup token. Reuse a real previous value so an interrupted
+    # install keeps the token the operator already saw; otherwise generate a
+    # fresh cryptographically random one.
+    if ! is_placeholder_secret "$prev_setup_token"; then
+        NEW_SETUP_TOKEN="$prev_setup_token"
+        reused_setup_token=true
+    else
+        NEW_SETUP_TOKEN=$(generate_setup_token)
+    fi
+
     env_set "$STAGING_ENV" POSTGRES_PASSWORD "$NEW_PG_PASS"
     env_set "$STAGING_ENV" BETTER_AUTH_SECRET "$NEW_AUTH_SECRET"
     env_set "$STAGING_ENV" REDIS_PASSWORD "$NEW_REDIS_PASS"
+    env_set "$STAGING_ENV" SETUP_TOKEN "$NEW_SETUP_TOKEN"
     # API_KEY_SECRET may be commented or absent in older .env.example copies.
     if grep -q '^API_KEY_SECRET=\|^# *API_KEY_SECRET=' "$STAGING_ENV"; then
         env_set "$STAGING_ENV" API_KEY_SECRET "$NEW_API_KEY_SECRET"
@@ -1417,18 +1449,20 @@ phase_configure() {
         chmod 600 "$STAGING_ENV" 2>/dev/null || true
     fi
 
-    if $reused_pg || $reused_auth || $reused_redis || $reused_api; then
+    if $reused_pg || $reused_auth || $reused_redis || $reused_api || $reused_setup_token; then
         ok "Preserved existing secrets (Postgres password is only applied on first volume init)"
-        $reused_pg    && info "Reused POSTGRES_PASSWORD from previous .env"
-        $reused_auth  && info "Reused BETTER_AUTH_SECRET from previous .env"
-        $reused_redis && info "Reused REDIS_PASSWORD from previous .env"
-        $reused_api   && info "Reused API_KEY_SECRET from previous .env"
-        ! $reused_pg    && info "Generated new POSTGRES_PASSWORD"
-        ! $reused_auth  && info "Generated new BETTER_AUTH_SECRET"
-        ! $reused_redis && info "Generated new REDIS_PASSWORD"
-        ! $reused_api   && info "Generated new API_KEY_SECRET"
+        $reused_pg           && info "Reused POSTGRES_PASSWORD from previous .env"
+        $reused_auth         && info "Reused BETTER_AUTH_SECRET from previous .env"
+        $reused_redis        && info "Reused REDIS_PASSWORD from previous .env"
+        $reused_api          && info "Reused API_KEY_SECRET from previous .env"
+        $reused_setup_token  && info "Reused SETUP_TOKEN from previous .env"
+        ! $reused_pg           && info "Generated new POSTGRES_PASSWORD"
+        ! $reused_auth         && info "Generated new BETTER_AUTH_SECRET"
+        ! $reused_redis        && info "Generated new REDIS_PASSWORD"
+        ! $reused_api          && info "Generated new API_KEY_SECRET"
+        ! $reused_setup_token  && info "Generated new SETUP_TOKEN"
     else
-        ok "Generated POSTGRES_PASSWORD, BETTER_AUTH_SECRET, REDIS_PASSWORD, API_KEY_SECRET, BACKUP_CREDENTIALS_ENCRYPTION_KEY"
+        ok "Generated POSTGRES_PASSWORD, BETTER_AUTH_SECRET, REDIS_PASSWORD, API_KEY_SECRET, BACKUP_CREDENTIALS_ENCRYPTION_KEY, SETUP_TOKEN"
     fi
     # A fresh API_KEY_SECRET over an existing stack changes the HMAC secret
     # that panel/agent API keys were hashed under. The backend keeps those
@@ -1596,7 +1630,7 @@ phase_configure() {
                 POSTGRES_PASSWORD)
                     warn "--set POSTGRES_PASSWORD overrides the generated/reused value — it must match the password the postgres volume was FIRST initialized with, or the backend fails with Prisma P1000"
                     ;;
-                BETTER_AUTH_SECRET|REDIS_PASSWORD|API_KEY_SECRET|BACKUP_CREDENTIALS_ENCRYPTION_KEY)
+                BETTER_AUTH_SECRET|REDIS_PASSWORD|API_KEY_SECRET|BACKUP_CREDENTIALS_ENCRYPTION_KEY|SETUP_TOKEN)
                     warn "--set ${set_key} overrides the generated/reused secret"
                     ;;
             esac
@@ -1733,11 +1767,12 @@ print_summary() {
     # Read current values. env_get tolerates a missing file (dry-run never
     # writes .env) and missing keys, unlike a bare grep|cut pipeline which
     # pipefail+errexit would abort on.
-    local public_url passkey_rp_id app_name node_env
+    local public_url passkey_rp_id app_name node_env setup_token
     public_url=$(env_get "${DEST}/.env" PUBLIC_URL)
     passkey_rp_id=$(env_get "${DEST}/.env" PASSKEY_RP_ID)
     app_name=$(env_get "${DEST}/.env" APP_NAME)
     node_env=$(env_get "${DEST}/.env" NODE_ENV)
+    setup_token=$(env_get "${DEST}/.env" SETUP_TOKEN)
 
     echo ""
     echo -e "  ${GRN}${BLD}╔══════════════════════════════════════════╗${RST}"
@@ -1753,6 +1788,13 @@ print_summary() {
     echo -e "    BETTER_AUTH_SECRET  ${GRN}✓ generated${RST}"
     echo -e "    REDIS_PASSWORD      ${GRN}✓ generated${RST}"
     echo -e "    API_KEY_SECRET      ${GRN}✓ generated${RST}"
+    if [[ -n "$setup_token" && "$setup_token" != CHANGE_ME* ]]; then
+        # Intentional one-time display: the operator must enter this in the
+        # first-run setup wizard. It is not written to the install log.
+        echo -e "    SETUP_TOKEN         ${CYN}${setup_token}${RST}"
+    else
+        echo -e "    SETUP_TOKEN         ${YLW}not set — generate one before setup${RST}"
+    fi
     echo ""
     echo -e "  ${BLD}Next steps:${RST}"
     echo ""
@@ -1775,7 +1817,7 @@ print_summary() {
     echo -e "    4. Open in browser:"
     echo -e "       ${CYN}${public_url:-http://localhost:8080}${RST}"
     echo ""
-    echo -e "  ${YLW}Tip:${RST} First registered user becomes admin."
+    echo -e "  ${YLW}Tip:${RST} Use the SETUP_TOKEN above in the setup wizard to create the first administrator."
     echo -e "  ${YLW}Tip:${RST} Edit config anytime: ${CYN}nano ${DEST}/.env${RST}"
     echo -e "  ${YLW}Tip:${RST} Keep stack files current after future releases:"
     echo -e "       ${CYN}bash ${DEST}/update.sh${RST}  (then docker compose pull && docker compose up -d)"

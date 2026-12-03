@@ -6,6 +6,9 @@
     "emailPlaceholder": "admin@example.com",
     "password": "Mot de passe",
     "passwordMismatch": "Les mots de passe ne correspondent pas",
+    "setupToken": "Jeton de configuration",
+    "setupTokenHint": "Saisissez le jeton à usage unique affiché par le programme d’installation ou enregistré comme SETUP_TOKEN dans catalyst-docker/.env.",
+    "setupTokenPlaceholder": "Collez votre jeton de configuration",
     "title": "Créer le compte administrateur",
     "username": "Nom d’utilisateur",
     "usernamePlaceholder": "admin"
@@ -32,6 +35,7 @@
     "passwordRequired": "Le mot de passe est requis",
     "passwordTooShort": "Le mot de passe doit contenir au moins {{min}} caractères",
     "seedColorInvalid": "Saisissez une couleur hexadécimale valide à six chiffres, comme #c48d5a.",
+    "setupTokenRequired": "Le jeton de configuration est requis",
     "usernameRequired": "Le nom d’utilisateur est requis",
     "usernameTooShort": "Le nom d’utilisateur doit contenir au moins {{min}} caractères"
   },

@@ -98,6 +98,7 @@ const BOOTSTRAP_KEYS = new Set([
 	"NODE_ENV",
 	"PORT",
 	"POSTGRES_PASSWORD",
+	"SETUP_TOKEN",
 	"TZ",
 	"WORKERS",
 ]);
@@ -222,6 +223,14 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 	base("BETTER_AUTH_SECRET", "auth", "secret", {
 		secret: true,
 		description: "Signing secret for sessions and tokens. Rotating it signs everyone out.",
+	}),
+	// First-run setup proof (GHSA-6v63-f57h-h6j6). Bootstrap-only and
+	// internal: the value must come from .env and is never returned by an API.
+	base("SETUP_TOKEN", "auth", "secret", {
+		secret: true,
+		internal: true,
+		description:
+			"One-time token required by the empty-database setup wizard. Set in .env before starting the panel.",
 	}),
 	base("BETTER_AUTH_URL", "auth", "url", {
 		description: "Auth callback base URL. Defaults to PUBLIC_URL.",

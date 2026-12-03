@@ -141,7 +141,7 @@ const CONTRACTS: Record<string, OpenApiSchema> = {
   MarketplaceSourceUpdate: { type: 'object', required: ['enabled'], properties: { enabled: { type: 'boolean' } } },
   PluginInstall: { type: 'object', required: ['url'], properties: { url: { type: 'string', format: 'uri' }, sha256: { type: 'string', pattern: '^[0-9a-fA-F]{64}$' } } },
   PluginUninstall: { type: 'object', properties: { purgeData: { type: 'boolean' } } },
-  Setup: { type: 'object', required: ['email', 'username', 'password'], properties: { email: { type: 'string', format: 'email' }, username: { type: 'string', minLength: 2, maxLength: 32 }, password: { type: 'string', minLength: 8 }, panelName: { type: 'string', minLength: 1, maxLength: 50, default: 'Catalyst' }, primaryColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#c48d5a' }, secondaryColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#5ac4c2' }, accentColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#5a5cc4' }, defaultTheme: { type: 'string', enum: ['light', 'dark'], default: 'dark' }, logoUrl: { type: 'string' }, metadata: { type: 'object', additionalProperties: true, default: {} }, environment: { type: 'object', additionalProperties: { type: 'string' } } } },
+  Setup: { type: 'object', required: ['email', 'username', 'password'], properties: { email: { type: 'string', format: 'email' }, username: { type: 'string', minLength: 2, maxLength: 32 }, password: { type: 'string', minLength: 8 }, setupToken: { type: 'string', description: 'Required only for the empty-database first-run branch. The users-but-no-admin recovery path uses the existing account password instead.' }, panelName: { type: 'string', minLength: 1, maxLength: 50, default: 'Catalyst' }, primaryColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#c48d5a' }, secondaryColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#5ac4c2' }, accentColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#5a5cc4' }, defaultTheme: { type: 'string', enum: ['light', 'dark'], default: 'dark' }, logoUrl: { type: 'string' }, metadata: { type: 'object', additionalProperties: true, default: {} }, environment: { type: 'object', additionalProperties: { type: 'string' } } } },
 };
 
 // Response contracts for handlers whose route metadata intentionally keeps the
@@ -199,7 +199,7 @@ const EXAMPLES: Record<string, Record<string, unknown>> = {
   MarketplaceSourceUpdate: { enabled: false },
   PluginInstall: { url: 'https://plugins.example.com/acme-1.0.0.zip', sha256: '5f2b9c4d7e1a3860b5c2d9e4f7a1b3c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8' },
   PluginUninstall: { purgeData: false },
-  Setup: { email: 'admin@example.com', username: 'admin', password: 'change-me-now', panelName: 'Catalyst', defaultTheme: 'dark' },
+  Setup: { email: 'admin@example.com', username: 'admin', password: 'change-me-now', setupToken: 'one-time-setup-token', panelName: 'Catalyst', defaultTheme: 'dark' },
 };
 
 /** Response examples, keyed by response-contract schema name. */
