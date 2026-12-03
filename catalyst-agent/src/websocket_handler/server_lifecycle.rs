@@ -2386,29 +2386,25 @@ impl WebSocketHandler {
         server_id: &str,
         container_id: String,
     ) -> AgentResult<()> {
+        // Stop monitoring first - we don't want monitor interfering
+        self.stop_monitor_task(server_id).await;
+
         if container_id.is_empty() {
             info!(
-                "No container found for server {}, marking as killed",
+                "No container found for server {}, nothing to force kill",
                 server_id
             );
-            self.stop_monitor_task(server_id).await;
-            self.emit_server_state_update(
-                server_id,
-                "crashed",
-                Some("Killed by agent".to_string()),
-                None,
-                Some(137),
-            )
-            .await?;
+            let (state, reason, exit_code) =
+                force_kill_report(ForceKillTarget::NoContainer, &[], None);
+            self.emit_force_kill_console(server_id, &reason).await;
+            self.emit_server_state_update(server_id, state, Some(reason), None, exit_code)
+                .await?;
             return Ok(());
         }
         info!(
             "Force killing server: {} (container {})",
             server_id, container_id
         );
-
-        // Stop monitoring first - we don't want monitor interfering
-        self.stop_monitor_task(server_id).await;
 
         let _ = self
             .emit_console_output(
@@ -2418,13 +2414,10 @@ impl WebSocketHandler {
             )
             .await;
 
-        // Force kill the container - this method never fails and always attempts cleanup
-        if let Err(e) = self.runtime.force_kill_container(&container_id).await {
-            warn!(
-                "Force kill had issues for {}: {}, continuing with cleanup",
-                container_id, e
-            );
-        }
+        // Force kill the container - this never fails and always attempts cleanup;
+        // it reports what the runtime actually did (#442).
+        let outcome = self.runtime.force_kill_container(&container_id).await;
+        let mut errors = outcome.errors;
 
         // Always attempt to remove the container regardless of what happened above
         // remove_container also sends SIGKILL, so this is a safety net
@@ -2434,20 +2427,28 @@ impl WebSocketHandler {
                     "Failed to remove container {}: {}, server state still updated",
                     container_id, e
                 );
+                errors.push(format!("removing container: {}", e));
             }
         }
 
-        // Always update state to crashed - this must happen no matter what
-        self.emit_server_state_update(
-            server_id,
-            "crashed",
-            Some("Killed by agent".to_string()),
-            None,
-            Some(137), // 128 + 9 (SIGKILL exit code)
-        )
-        .await?;
+        // Always update the server state - this must happen no matter what
+        let target = if outcome.task_missing {
+            ForceKillTarget::TaskMissing
+        } else {
+            ForceKillTarget::Killed
+        };
+        let (state, reason, exit_code) = force_kill_report(target, &errors, outcome.exit_code);
+        self.emit_force_kill_console(server_id, &reason).await;
+        self.emit_server_state_update(server_id, state, Some(reason), None, exit_code)
+            .await?;
 
         Ok(())
+    }
+
+    async fn emit_force_kill_console(&self, server_id: &str, reason: &str) {
+        let _ = self
+            .emit_console_output(server_id, "system", &format!("[Catalyst] {}.\n", reason))
+            .await;
     }
 
     pub(crate) async fn delete_server(
@@ -2531,6 +2532,96 @@ pub(crate) fn clamp_auto_restart_config(config: &mut AutoRestartConfig) {
     config.delay_secs = config.delay_secs.clamp(1, 3600);
     config.window_secs = config.window_secs.clamp(1, 86400);
     config.max_restarts = config.max_restarts.min(100);
+}
+
+/// Reason text for a Force Kill (#442): say what happened, with the runtime
+/// errors when there were any.
+const FORCE_KILL_NOTHING_TO_KILL: &str = "no container found for this server — nothing to kill";
+const FORCE_KILL_ALREADY_GONE: &str =
+    "the container had no running task (already exited) — leftover container removed, nothing was killed";
+const FORCE_KILL_KILLED: &str = "killed by agent (SIGKILL)";
+
+/// What the Force Kill found when it reached containerd (#442).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForceKillTarget {
+    /// The server has no container at all.
+    NoContainer,
+    /// A container record exists but its task is already gone.
+    TaskMissing,
+    /// The kill request reached a live task.
+    Killed,
+}
+
+/// What to publish after a Force Kill: `(state, reason, exit_code)`.
+///
+/// A kill that found nothing reports `stopped` — the server is not crashed,
+/// nothing exited — and no exit code. A kill that ran reports `crashed` with
+/// an exit code only when containerd reported one, and lists every runtime
+/// error so the operator sees a failed kill instead of a fake success.
+pub(crate) fn force_kill_report(
+    target: ForceKillTarget,
+    errors: &[String],
+    exit_code: Option<i32>,
+) -> (&'static str, String, Option<i32>) {
+    let (state, head) = match target {
+        ForceKillTarget::NoContainer => ("stopped", FORCE_KILL_NOTHING_TO_KILL),
+        ForceKillTarget::TaskMissing => ("stopped", FORCE_KILL_ALREADY_GONE),
+        ForceKillTarget::Killed => ("crashed", FORCE_KILL_KILLED),
+    };
+    let mut reason = format!("Force kill: {}", head);
+    if !errors.is_empty() {
+        reason.push_str("; did not complete cleanly: ");
+        reason.push_str(&errors.join("; "));
+    }
+    // Nothing exited, so there is no exit code to publish for a no-op.
+    let exit_code = match target {
+        ForceKillTarget::Killed => exit_code,
+        _ => None,
+    };
+    (state, reason, exit_code)
+}
+
+#[cfg(test)]
+mod force_kill_report_tests {
+    use super::*;
+
+    #[test]
+    fn no_container_reports_stopped_without_exit_code() {
+        let (state, reason, exit_code) = force_kill_report(ForceKillTarget::NoContainer, &[], None);
+        assert_eq!(state, "stopped");
+        assert_eq!(exit_code, None);
+        assert!(!reason.contains("Killed by agent"));
+        assert!(reason.contains("nothing to kill"), "{}", reason);
+    }
+
+    #[test]
+    fn missing_task_reports_already_gone_not_a_kill() {
+        let (state, reason, exit_code) =
+            force_kill_report(ForceKillTarget::TaskMissing, &[], Some(137));
+        assert_eq!(state, "stopped");
+        // Nothing exited: no exit code is published even if one were passed.
+        assert_eq!(exit_code, None);
+        assert!(reason.contains("already exited"), "{}", reason);
+    }
+
+    #[test]
+    fn successful_kill_keeps_the_runtime_exit_code() {
+        let (state, reason, exit_code) = force_kill_report(ForceKillTarget::Killed, &[], Some(137));
+        assert_eq!(state, "crashed");
+        assert_eq!(exit_code, Some(137));
+        assert!(reason.contains("SIGKILL"), "{}", reason);
+    }
+
+    #[test]
+    fn runtime_errors_are_shown_instead_of_a_fake_success() {
+        let errors = vec!["kill request: deadline exceeded".to_string()];
+        let (state, reason, exit_code) = force_kill_report(ForceKillTarget::Killed, &errors, None);
+        assert_eq!(state, "crashed");
+        // No exit code was reported by the runtime, so none is published.
+        assert_eq!(exit_code, None);
+        assert!(reason.contains("deadline exceeded"), "{}", reason);
+        assert!(reason.contains("did not complete cleanly"), "{}", reason);
+    }
 }
 
 #[cfg(test)]

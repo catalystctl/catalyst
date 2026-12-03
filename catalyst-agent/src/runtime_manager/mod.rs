@@ -270,6 +270,22 @@ pub struct ContainerInfo {
     pub labels: HashMap<String, String>,
 }
 
+/// What a Force Kill observed from containerd (#442). A kill that found no
+/// task, one whose request failed and one that killed the task are three
+/// different outcomes; the panel must not be told "killed, exit 137" for
+/// the first two.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForceKillOutcome {
+    /// containerd answered NotFound for the kill request: the task was
+    /// already gone, so nothing was killed.
+    pub task_missing: bool,
+    /// Exit status containerd reported for the task, when it reported one.
+    pub exit_code: Option<i32>,
+    /// Runtime errors that did not stop the cleanup (kill request, exit
+    /// status lookup, task delete).
+    pub errors: Vec<String>,
+}
+
 /// Inspected OCI-derived configuration from an existing container.
 #[derive(Debug, Clone, Default)]
 pub struct ContainerInspectInfo {

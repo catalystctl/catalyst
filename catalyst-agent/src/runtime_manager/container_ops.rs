@@ -901,11 +901,15 @@ impl ContainerdRuntime {
         Ok(())
     }
 
-    pub async fn force_kill_container(&self, container_id: &str) -> AgentResult<()> {
+    /// Send SIGKILL to every process in the task, wait briefly for the exit
+    /// and delete the task. Never fails: whatever went wrong is reported in
+    /// the outcome so the caller can tell a kill from a no-op (#442).
+    pub async fn force_kill_container(&self, container_id: &str) -> ForceKillOutcome {
         info!(
             "Force killing container: {} with SIGKILL (signal 9)",
             container_id
         );
+        let mut outcome = ForceKillOutcome::default();
         let mut tasks = TasksClient::new(self.channel.clone());
 
         // Send SIGKILL (signal 9) directly - no parsing, always use numeric value
@@ -925,12 +929,16 @@ impl ContainerdRuntime {
             Err(e) => {
                 if is_not_found(&e) {
                     info!("Container {} not found, already gone", container_id);
-                    return Ok(());
+                    outcome.task_missing = true;
+                    return outcome;
                 }
                 warn!(
                     "SIGKILL request failed for {}: {}, proceeding with cleanup",
                     container_id, e
                 );
+                outcome
+                    .errors
+                    .push(format!("kill request: {}", grpc_err(e)));
             }
         }
 
@@ -940,11 +948,28 @@ impl ContainerdRuntime {
             tokio::time::timeout(Duration::from_secs(3), self.wait_for_exit(container_id)).await;
 
         match exit_result {
-            Ok(_) => info!("Container {} exited after SIGKILL", container_id),
-            Err(_) => warn!(
-                "Container {} did not exit within 3s after SIGKILL, forcing cleanup",
-                container_id
-            ),
+            // The exit status containerd reported for the task is the only
+            // source of a published exit code.
+            Ok(Ok(status)) => {
+                info!(
+                    "Container {} exited after SIGKILL with status {}",
+                    container_id, status
+                );
+                outcome.exit_code = Some(status as i32);
+            }
+            Ok(Err(e)) => {
+                warn!("Container {} exit status unavailable: {}", container_id, e);
+                outcome.errors.push(format!("exit status: {}", e));
+            }
+            Err(_) => {
+                warn!(
+                    "Container {} did not exit within 3s after SIGKILL, forcing cleanup",
+                    container_id
+                );
+                outcome
+                    .errors
+                    .push("did not exit within 3s after SIGKILL".to_string());
+            }
         }
 
         // Always attempt to delete the task regardless of what happened above
@@ -955,12 +980,13 @@ impl ContainerdRuntime {
         if let Err(e) = tasks.delete(delete_req).await {
             if !is_not_found(&e) {
                 warn!("Failed to delete task for {}: {}", container_id, e);
+                outcome.errors.push(format!("task delete: {}", grpc_err(e)));
             }
         } else {
             info!("Task deleted for container {}", container_id);
         }
 
-        Ok(())
+        outcome
     }
 
     /// Kill/wait/delete one task without converting transport errors into an
