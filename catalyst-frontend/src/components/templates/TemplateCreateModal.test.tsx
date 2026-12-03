@@ -5,10 +5,11 @@ import i18n from '../../i18n';
 
 // `vi.mock` factories are hoisted above the module body, so the spies they
 // close over have to be hoisted too.
-const { templateCreate, nestCreate, invalidateQueries, nests } = vi.hoisted(() => ({
+const { templateCreate, nestCreate, invalidateQueries, nests, importDefaults } = vi.hoisted(() => ({
   templateCreate: vi.fn(),
   nestCreate: vi.fn(),
   invalidateQueries: vi.fn(),
+  importDefaults: vi.fn(),
   // Mutable so a test can start from an empty nest list (the D13 inline path).
   nests: { current: [] as { id: string; name: string }[] },
 }));
@@ -18,6 +19,7 @@ vi.mock('../../services/api/templates', () => ({
   templatesApi: {
     create: (...args: unknown[]) => templateCreate(...args),
     importPterodactylBatch: vi.fn(),
+    importDefaults: (...args: unknown[]) => importDefaults(...args),
   },
 }));
 vi.mock('../../services/api/nests', () => ({
@@ -77,6 +79,9 @@ vi.mock('@/csync', () => ({
 import TemplateCreateModal from './TemplateCreateModal';
 
 const t = (key: string) => i18n.t(key, { ns: 'templates' });
+/** Interpolated templates namespace string (counts in the import result). */
+const tc = (key: string, options: Record<string, unknown>) =>
+  i18n.t(key, { ns: 'templates', ...options });
 
 /** An egg whose Catalyst `ports` extension declares game + query ports. */
 const eggWithPorts = {
@@ -208,5 +213,79 @@ describe('TemplateCreateModal inline nest create (D13)', () => {
     await waitFor(() => expect(nestCreate).toHaveBeenCalled());
     // The typed template name survives the nest creation.
     expect(screen.getByDisplayValue('Paper')).toBeInTheDocument();
+  });
+});
+
+describe('TemplateCreateModal default import (#451)', () => {
+  beforeEach(() => {
+    templateCreate.mockReset().mockResolvedValue({ id: 'created-1' });
+    nestCreate.mockReset();
+    invalidateQueries.mockReset();
+    importDefaults.mockReset();
+    nests.current = [{ id: 'nest-1', name: 'Minecraft' }];
+  });
+  afterEach(cleanup);
+
+  it('offers one Current Defaults import instead of a per-repository egg import', () => {
+    render(<TemplateCreateModal />);
+    fireEvent.click(screen.getByRole('button', { name: t('create.newTemplate') }));
+    fireEvent.click(screen.getByRole('button', { name: t('form.import') }));
+    // The heading and the button both name the one default import.
+    expect(screen.getAllByText(t('create.importDefaults')).length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole('button', { name: t('create.importDefaultsButton') }),
+    ).toBeInTheDocument();
+    // The old per-repository "import all eggs" wording is gone.
+    expect(screen.queryByText(/Import All Pterodactyl Eggs/)).toBeNull();
+  });
+
+  it('shows which source each imported template came from', async () => {
+    importDefaults.mockResolvedValue({
+      total: 2,
+      imported: 2,
+      skipped: 0,
+      failed: 0,
+      importedTemplates: ['Valheim (Catalyst)', 'Fabric'],
+      skippedTemplates: [],
+      importedEntries: [
+        { name: 'Valheim (Catalyst)', source: 'catalyst', path: 'games/survival/valheim/egg-valheim-catalyst.json' },
+        { name: 'Fabric', source: 'pterodactyl', path: 'games/sandbox/fabric/egg-fabric.json' },
+      ],
+      skippedEntries: [],
+      failedEggs: [],
+    });
+
+    render(<TemplateCreateModal />);
+    fireEvent.click(screen.getByRole('button', { name: t('create.newTemplate') }));
+    fireEvent.click(screen.getByRole('button', { name: t('form.import') }));
+    fireEvent.click(screen.getByRole('button', { name: t('create.importDefaultsButton') }));
+
+    await waitFor(() => expect(importDefaults).toHaveBeenCalled());
+    expect(await screen.findByText('Valheim (Catalyst)')).toBeInTheDocument();
+    expect(screen.getByText(t('create.sourceCatalyst'))).toBeInTheDocument();
+    expect(screen.getByText(t('create.sourcePterodactyl'))).toBeInTheDocument();
+    expect(screen.getByText(tc('create.importedCount', { total: 2 }))).toBeInTheDocument();
+  });
+
+  it('reports skipped and failed entries from the server counts', async () => {
+    importDefaults.mockResolvedValue({
+      total: 2,
+      imported: 0,
+      skipped: 1,
+      failed: 1,
+      importedTemplates: [],
+      skippedTemplates: ['Paper'],
+      importedEntries: [],
+      skippedEntries: [{ name: 'Paper', source: 'catalyst', path: 'games/minecraft/paper/egg-paper.json' }],
+      failedEggs: [{ egg: 'games/x/egg-x.json', source: 'pterodactyl', path: 'games/x/egg-x.json', errors: [{ message: 'HTTP 404' }] }],
+    });
+
+    render(<TemplateCreateModal />);
+    fireEvent.click(screen.getByRole('button', { name: t('create.newTemplate') }));
+    fireEvent.click(screen.getByRole('button', { name: t('form.import') }));
+    fireEvent.click(screen.getByRole('button', { name: t('create.importDefaultsButton') }));
+
+    expect(await screen.findByText(tc('create.skippedCount', { total: 1 }))).toBeInTheDocument();
+    expect(screen.getByText(tc('create.failedCount', { total: 1 }))).toBeInTheDocument();
   });
 });

@@ -425,6 +425,7 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
   { op: 'POST /api/templates', method: 'POST', path: '/api/templates', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/templates/import-pterodactyl', method: 'POST', path: '/api/templates/import-pterodactyl', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/templates/import-pterodactyl-batch', method: 'POST', path: '/api/templates/import-pterodactyl-batch', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T3', keyScope: '-', denySideOnly: true },
+  { op: 'POST /api/templates/import-defaults', method: 'POST', path: '/api/templates/import-defaults', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T3', keyScope: '-' },
   { op: 'GET /api/templates/{templateId}', method: 'GET', path: '/api/templates/{templateId}', klass: 'read', ar: 'allow', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'PUT /api/templates/{templateId}', method: 'PUT', path: '/api/templates/{templateId}', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'DELETE /api/templates/{templateId}', method: 'DELETE', path: '/api/templates/{templateId}', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',

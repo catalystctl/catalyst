@@ -8066,7 +8066,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/metrics.ts:414",
+          "source": "src/routes/metrics.ts:420",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND"
@@ -10311,7 +10311,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:154",
+          "source": "src/routes/servers/admin-ops.ts:155",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND",
@@ -10365,7 +10365,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:111",
+          "source": "src/routes/servers/admin-ops.ts:112",
           "errorCodes": [
             "SERVER_NOT_FOUND"
           ],
@@ -10421,7 +10421,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:48",
+          "source": "src/routes/servers/admin-ops.ts:49",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND"
@@ -10489,7 +10489,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:395",
+          "source": "src/routes/servers/admin-ops.ts:435",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND",
@@ -11226,7 +11226,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:919",
+          "source": "src/routes/servers/admin-ops.ts:959",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_ALREADY_ARCHIVED"
@@ -15688,7 +15688,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:989",
+          "source": "src/routes/servers/admin-ops.ts:1029",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_NOT_ARCHIVED"
@@ -15822,7 +15822,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/metrics.ts:287",
+          "source": "src/routes/metrics.ts:291",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_SUSPENDED",
@@ -16540,7 +16540,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:748",
+          "source": "src/routes/servers/admin-ops.ts:788",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "VALIDATION_ERROR"
@@ -16598,7 +16598,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:802",
+          "source": "src/routes/servers/admin-ops.ts:842",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND",
@@ -17877,7 +17877,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:91"
+          "source": "src/routes/templates.ts:130"
         }
       },
       "post": {
@@ -17902,6 +17902,9 @@
           "201": {
             "description": "HTTP 201 response observed in source."
           },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
           "401": {
             "description": "Unauthenticated."
           },
@@ -17916,8 +17919,9 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:195",
+          "source": "src/routes/templates.ts:234",
           "errorCodes": [
+            "VALIDATION_ERROR",
             "TEMPLATE_NAME_TAKEN"
           ],
           "bodyUndocumented": true
@@ -17969,7 +17973,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:165",
+          "source": "src/routes/templates.ts:204",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND"
           ]
@@ -18005,6 +18009,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
           "401": {
             "description": "Unauthenticated."
           },
@@ -18019,9 +18026,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:321",
+          "source": "src/routes/templates.ts:370",
           "errorCodes": [
-            "TEMPLATE_NOT_FOUND"
+            "TEMPLATE_NOT_FOUND",
+            "VALIDATION_ERROR"
           ],
           "bodyUndocumented": true
         }
@@ -18070,10 +18078,63 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:461",
+          "source": "src/routes/templates.ts:519",
           "errorCodes": [
             "TEMPLATE_IN_USE"
           ]
+        }
+      }
+    },
+    "/api/templates/import-defaults": {
+      "post": {
+        "operationId": "post_api_templates_import_defaults",
+        "summary": "Import the default templates",
+        "description": "Import the Catalyst-maintained default template set, using a designated Pterodactyl egg where the repository names one.",
+        "tags": [
+          "Templates"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "HTTP 400 response observed in source."
+          },
+          "401": {
+            "description": "Unauthenticated."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [],
+            "cookieAuth": []
+          }
+        ],
+        "x-catalyst": {
+          "source": "src/routes/templates.ts:732",
+          "errorCodes": [
+            "NEST_NOT_FOUND",
+            "IMPORT_IN_PROGRESS",
+            "IMPORT_FETCH_FAILED"
+          ],
+          "bodyUndocumented": true
         }
       }
     },
@@ -18123,7 +18184,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:501",
+          "source": "src/routes/templates.ts:559",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_INVALID_FORMAT",
@@ -18138,7 +18199,7 @@
       "post": {
         "operationId": "post_api_templates_import_pterodactyl_batch",
         "summary": "Import Pterodactyl templates",
-        "description": "Import Pterodactyl templates.",
+        "description": "Import every egg from a Pterodactyl eggs repository.",
         "tags": [
           "Templates"
         ],
@@ -18153,9 +18214,6 @@
                 }
               }
             }
-          },
-          "207": {
-            "description": "HTTP 207 response observed in source."
           },
           "400": {
             "$ref": "#/components/responses/Error400"
@@ -18180,13 +18238,12 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:620",
+          "source": "src/routes/templates.ts:678",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "VALIDATION_ERROR",
-            "IMPORT_FETCH_FAILED",
             "IMPORT_IN_PROGRESS",
-            "IMPORT_PARTIAL_FAILURE"
+            "IMPORT_FETCH_FAILED"
           ],
           "bodyUndocumented": true
         }
