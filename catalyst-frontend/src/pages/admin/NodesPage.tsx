@@ -230,18 +230,22 @@ function NodeRow({
               <button
                 className="flex h-8 w-8 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
                 title={t('common:actions.more')}
+                aria-label={t('nodes.moreActions')}
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem asChild>
+              {/* #421: the row already shows Manage on sm+ screens. The menu
+                  only repeats it where that link is collapsed to its icon, so
+                  it is never the same destination twice in one row. */}
+              <DropdownMenuItem asChild className="sm:hidden">
                 <Link to={`/admin/nodes/${node.id}`} className="gap-2 text-mini">
                   <ExternalLink className="h-3.5 w-3.5" />
                   {t('nodes.manage')}
                 </Link>
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
+              <DropdownMenuSeparator className="sm:hidden" />
               <DropdownMenuItem
                 onClick={() => handleBulkDelete([node.id], node.name)}
                 disabled={deleteMutation.isPending}

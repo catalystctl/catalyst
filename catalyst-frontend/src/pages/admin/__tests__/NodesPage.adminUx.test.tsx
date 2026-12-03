@@ -117,4 +117,33 @@ describe('Admin nodes list access and failures', () => {
     expect(within(rows[0]).getByRole('checkbox')).not.toBeChecked();
     expect(within(rows[1]).getByRole('checkbox')).toBeChecked();
   });
+
+  it('offers Manage once per row: the menu only repeats it where the row link collapses (#421)', async () => {
+    h.nodes = [node('node-1')];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: h.nodes }) }));
+    useAuthStore.setState({ user: { id: 'admin', permissions: ['admin.write'] } as never });
+    page();
+
+    const row = screen.getByRole('row');
+    // The row's own Manage link, always present (icon-only on narrow screens).
+    // Its accessible name is the visible label plus the icon, so match loosely.
+    const rowLinks = within(row)
+      .getAllByRole('link')
+      .filter((link) => (link.textContent ?? '').includes('Manage'));
+    expect(rowLinks).toHaveLength(1);
+
+    // Radix opens the menu on pointerdown, not click.
+    fireEvent.pointerDown(within(row).getByRole('button', { name: 'More node actions' }), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: 'mouse',
+    });
+
+    const menu = await screen.findByRole('menu');
+    // Delete stays available with its confirmation flow…
+    expect(within(menu).getByText('Delete')).toBeInTheDocument();
+    // …while the duplicate Manage entry is scoped to the compact layout only.
+    const menuManage = within(menu).getByText('Manage').closest('[role="menuitem"]');
+    expect(menuManage).toHaveClass('sm:hidden');
+  });
 });

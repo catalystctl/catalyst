@@ -422,7 +422,8 @@
     "last60Min": "最近 60 分钟",
     "live": "实时",
     "offline": "离线",
-    "resourceUsage": "资源使用情况"
+    "resourceUsage": "资源使用情况",
+    "unavailable": "遥测不可用"
   },
   "networkModes": {
     "bridge": "网桥",

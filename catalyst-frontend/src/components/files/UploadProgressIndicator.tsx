@@ -58,7 +58,10 @@ function UploadProgressIndicator() {
               ? t('files.upload.failed')
               : isActive
                 ? t('files.upload.uploading', {
-                    current: doneCount + 1,
+                    // Each file is counted the moment its own request succeeds
+                    // (#414); clamp so a session between the last file
+                    // finishing and its status flip never reads "4/3".
+                    current: Math.min(doneCount + 1, session.files.length),
                     total: session.files.length,
                   })
                 : t('files.upload.complete');

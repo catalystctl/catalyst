@@ -394,6 +394,12 @@ export function useSseAdminEvents() {
             invalidateOnce(q, { queryKey: qk.clusterMetrics() }),
             // F8: the home-page activity feed also records node changes.
             invalidateOnce(q, { queryKey: qk.dashboardActivity() }),
+            // #413: a node coming back online changes `nodesOnline`, which the
+            // shell heartbeat (FleetHeartbeat) reads from dashboard-stats.
+            // node_created/deleted already refresh it; a connectivity change
+            // arrives as node_updated and used to leave the counter stale
+            // until the 60s poll or a reload.
+            invalidateOnce(q, { queryKey: qk.dashboardStats() }),
           ]);
           if (nodeId) {
             invalidateOnce(q, { queryKey: qk.node(nodeId) });
@@ -722,6 +728,8 @@ export function useSseAdminEvents() {
             invalidateOnce(q, { queryKey: qk.adminNodes() }),
             invalidateOnce(q, { queryKey: qk.nodes() }),
             invalidateOnce(q, { queryKey: qk.adminHealth() }),
+            // #413: the heartbeat's online count follows the same transition.
+            invalidateOnce(q, { queryKey: qk.dashboardStats() }),
           ]);
         }
         if (

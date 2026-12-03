@@ -412,6 +412,7 @@
     "locationNodeCount_other": "{{count}} nodes",
     "locations": "Locations",
     "manage": "Manage",
+    "moreActions": "More node actions",
     "resultCount": "{{shown}} of {{total}}",
     "searchLabel": "Search nodes",
     "searchPlaceholder": "Search nodes by name or hostname…",

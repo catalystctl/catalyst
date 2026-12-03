@@ -432,7 +432,8 @@
     "last60Min": "Last 60 min",
     "live": "Live",
     "offline": "Offline",
-    "resourceUsage": "Resource usage"
+    "resourceUsage": "Resource usage",
+    "unavailable": "Telemetry unavailable"
   },
   "networkModes": {
     "bridge": "Bridge",

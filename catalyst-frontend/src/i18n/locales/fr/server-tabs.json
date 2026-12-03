@@ -409,9 +409,10 @@
     "uploader": {
       "allUploaded": "Tous les fichiers ont été téléversés avec succès",
       "chooseFiles": "Choisir des fichiers",
+      "chooseFolder": "Choisir un dossier",
       "done": "Terminé",
-      "dragHere": "Glissez les fichiers ici",
-      "dropHere": "Déposez les fichiers ici",
+      "dragHere": "Glissez les fichiers ou dossiers ici",
+      "dropHere": "Déposez les fichiers ou dossiers ici",
       "orSelect": "ou sélectionnez depuis votre appareil",
       "target": "Destination :",
       "title": "Téléverser des fichiers",

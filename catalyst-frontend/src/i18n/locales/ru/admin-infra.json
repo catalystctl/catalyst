@@ -430,6 +430,7 @@
     "locationNodeCount_other": "{{count}} узла",
     "locations": "Локации",
     "manage": "Управлять",
+    "moreActions": "Другие действия с узлом",
     "resultCount": "{{shown}} из {{total}}",
     "searchLabel": "Поиск узлов",
     "searchPlaceholder": "Поиск узлов по имени или имени хоста…",

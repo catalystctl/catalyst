@@ -379,9 +379,10 @@
     "uploader": {
       "allUploaded": "所有文件上传成功",
       "chooseFiles": "选择文件",
+      "chooseFolder": "选择文件夹",
       "done": "完成",
-      "dragHere": "将文件拖到此处",
-      "dropHere": "将文件放到此处",
+      "dragHere": "将文件或文件夹拖到此处",
+      "dropHere": "将文件或文件夹放到此处",
       "orSelect": "或从您的设备中选择",
       "target": "目标：",
       "title": "上传文件",

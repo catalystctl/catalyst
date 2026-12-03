@@ -14,6 +14,7 @@ import { getErrorMessage, describeError } from '../../../utils/errors';
 import { notifyError, notifySuccess } from '../../../utils/notify';
 import { reportSystemError } from '../../../services/api/systemErrors';
 import SectionHeader from './SectionHeader';
+import { ConfigValueInput } from './ConfigValueInput';
 
 import ServerStartupVariablesSection from './ServerStartupVariablesSection';
 import ServerTabCard from './ServerTabCard';
@@ -480,41 +481,6 @@ export default function ServerConfigurationTab({
  [],
  );
 
- // ── Render helpers ──
- const renderValueInput = (
- entry: ConfigEntry,
- onValueChange: (value: string) => void,
- className = 'w-full',
- ) => {
- if (entry.type === 'boolean') {
- const checked = entry.value === 'true';
- return (
- <label className="relative inline-flex cursor-pointer items-center">
- <input
- type="checkbox"
- className="sr-only peer"
- checked={checked}
- onChange={(event) =>
- onValueChange(event.target.checked ? 'true' : 'false')
- }
- />
- <div className="h-5 w-10 rounded-sm bg-surface-3 transition peer-checked:bg-primary dark:bg-surface-2" />
- <div className="pointer-events-none absolute left-0.5 h-4 w-4 rounded-sm border border-border/50 bg-card transition peer-checked:translate-x-5" />
- </label>
- );
- }
-
- return (
- <input
- type={entry.type === 'number' ? 'number' : 'text'}
- className={`${className} h-7 rounded-sm border border-border/60 bg-background/40 px-2 font-mono text-mini text-foreground transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 focus:outline-none`}
- value={entry.value}
- onChange={(event) => onValueChange(event.target.value)}
- placeholder={entry.key || t('tabs.configuration.valuePlaceholder')}
- />
- );
- };
-
  // ── JSX ──
  return (
  <div className="space-y-4">
@@ -840,9 +806,9 @@ export default function ServerConfigurationTab({
  </div>
  <div className="flex items-center gap-1.5">
  <div className="w-44 shrink-0 sm:w-56">
- {renderValueInput(
- child,
- (value) =>
+ <ConfigValueInput
+ entry={child}
+ onValueChange={(value) =>
  updateConfigEntry(
  fileIndexByPath.get(
  configFile.path,
@@ -851,8 +817,9 @@ export default function ServerConfigurationTab({
  entryIndex,
  { value },
  childIndex,
- ),
- )}
+ )
+ }
+ />
  </div>
  <button
  type="button"
@@ -887,9 +854,9 @@ export default function ServerConfigurationTab({
  </div>
  <div className="flex items-center gap-1.5">
  <div className="w-44 shrink-0 sm:w-56">
- {renderValueInput(
- entry,
- (value) =>
+ <ConfigValueInput
+ entry={entry}
+ onValueChange={(value) =>
  updateConfigEntry(
  fileIndexByPath.get(
  configFile.path,
@@ -897,8 +864,9 @@ export default function ServerConfigurationTab({
  sectionIndex,
  entryIndex,
  { value },
- ),
- )}
+ )
+ }
+ />
  </div>
  <button
  type="button"

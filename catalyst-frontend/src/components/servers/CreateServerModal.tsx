@@ -185,8 +185,15 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
 
   // Set default port from template when template is selected
   const [prevSelectedTemplate, setPrevSelectedTemplate] = useState(selectedTemplate);
-  if (selectedTemplate !== prevSelectedTemplate) {
+  const [prevTemplateId, setPrevTemplateId] = useState(templateId);
+  // #418: react to the template *id* changing, not the object. A query refetch
+  // or an SSE invalidation hands the form a fresh copy of the same template,
+  // and the object-identity check read that as a new selection: the memory and
+  // disk the operator had just typed reverted to the template defaults. The
+  // object check only remains for a template chosen before its list loaded.
+  if (templateId !== prevTemplateId || (!prevSelectedTemplate && selectedTemplate)) {
     setPrevSelectedTemplate(selectedTemplate);
+    setPrevTemplateId(templateId);
     if (selectedTemplate?.supportedPorts && selectedTemplate.supportedPorts.length > 0) {
       if (networkMode !== 'host' || !allocationId) {
         setPort(String(selectedTemplate.supportedPorts[0]));

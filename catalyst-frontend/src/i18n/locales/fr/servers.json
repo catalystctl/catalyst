@@ -442,7 +442,8 @@
     "last60Min": "60 dernières min",
     "live": "En direct",
     "offline": "Hors ligne",
-    "resourceUsage": "Utilisation des ressources"
+    "resourceUsage": "Utilisation des ressources",
+    "unavailable": "Télémétrie indisponible"
   },
   "networkModes": {
     "bridge": "Pont",

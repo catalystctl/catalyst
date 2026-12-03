@@ -403,6 +403,7 @@
     "locationNodeCount_other": "{{count}} 个节点",
     "locations": "位置",
     "manage": "管理",
+    "moreActions": "更多节点操作",
     "resultCount": "{{shown}}/{{total}}",
     "searchLabel": "搜索节点",
     "searchPlaceholder": "按名称或主机名搜索节点…",

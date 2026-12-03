@@ -247,16 +247,31 @@ export const filesApi = {
     return blob.text();
   },
 
+  /**
+   * Per-file upload lifecycle for a batch. `upload` starts every file in
+   * parallel and resolves when the whole batch settles, so a caller that only
+   * waits for the promise cannot tell when an individual file finished
+   * (issue #414: the "x of y" counter stayed at 1 while the byte bar moved).
+   */
   upload: async (
     serverId: string,
     path: string,
     files: File[],
     onProgress?: (fileIndex: number, progress: number, loaded?: number, total?: number) => void,
     signal?: AbortSignal,
+    hooks?: {
+      /** Fired as soon as one file's request succeeds — before the batch resolves. */
+      onFileDone?: (fileIndex: number) => void;
+      /** Fired when one file's request fails; the batch promise still rejects. */
+      onFileError?: (fileIndex: number, message: string) => void;
+    },
   ) => {
     // Demo is read-only — accept uploads without persisting them.
     if (isDemoMode) {
-      files.forEach((_, index) => onProgress?.(index, 100, 1, 1));
+      files.forEach((_, index) => {
+        onProgress?.(index, 100, 1, 1);
+        hooks?.onFileDone?.(index);
+      });
       return;
     }
     const normalizedPath = normalizePath(path);
@@ -270,6 +285,13 @@ export const filesApi = {
           const xhr = new XMLHttpRequest();
           xhr.timeout = 8 * 60 * 60 * 1000; // 8 hours — matches the upload transfer budget
 
+          const fail = (message: string) => {
+            // Tell the caller which file failed before the batch rejects, so
+            // files that already finished are not swept into the error state.
+            hooks?.onFileError?.(index, message);
+            reject(new Error(message));
+          };
+
           xhr.upload.addEventListener('progress', (e) => {
             if (e.lengthComputable && onProgress) {
               onProgress(index, Math.round((e.loaded / e.total) * 100), e.loaded, e.total);
@@ -278,6 +300,7 @@ export const filesApi = {
 
           xhr.addEventListener('load', () => {
             if (xhr.status >= 200 && xhr.status < 300) {
+              hooks?.onFileDone?.(index);
               resolve();
             } else {
               let message = `Upload failed: ${xhr.status}`;
@@ -289,47 +312,43 @@ export const filesApi = {
                   message = xhr.responseText;
                 }
               }
-              const err = new Error(message);
               reportSystemError({
                 level: 'error',
                 component: 'ApiFiles',
-                message: err.message,
-                stack: err.stack,
+                message,
+                stack: new Error(message).stack,
                 metadata: { action: 'upload', status: xhr.status },
               });
-              reject(err);
+              fail(message);
             }
           });
 
           xhr.addEventListener('error', () => {
-            const err = new Error(
-              'Upload failed — connection lost or server unreachable',
-            );
+            const message = 'Upload failed — connection lost or server unreachable';
             reportSystemError({
               level: 'error',
               component: 'ApiFiles',
-              message: err.message,
-              stack: err.stack,
+              message,
+              stack: new Error(message).stack,
               metadata: { action: 'upload' },
             });
-            reject(err);
+            fail(message);
           });
 
           xhr.addEventListener('timeout', () => {
-            const err = new Error(
-              'Upload timed out (server did not respond in 8 hours)',
-            );
+            const message = 'Upload timed out (server did not respond in 8 hours)';
             reportSystemError({
               level: 'error',
               component: 'ApiFiles',
-              message: err.message,
-              stack: err.stack,
+              message,
+              stack: new Error(message).stack,
               metadata: { action: 'upload' },
             });
-            reject(err);
+            fail(message);
           });
 
-          // An aborted XHR must reject, not hang forever.
+          // An aborted XHR must reject, not hang forever. The caller owns the
+          // canceled state for the whole session, so no per-file hook here.
           xhr.addEventListener('abort', () => {
             reject(new Error('Upload aborted'));
           });

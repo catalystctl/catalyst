@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectDroppedFiles, isFileDrag } from './droppedFiles';
+import {
+  collectDroppedFiles,
+  displayPath,
+  groupByTargetDir,
+  isFileDrag,
+  withRelativeDirs,
+  type DroppedFile,
+} from './droppedFiles';
 
 function fileItem(file: File, entry?: { isFile?: boolean; isDirectory?: boolean; name?: string }) {
   return {
@@ -103,5 +110,57 @@ describe('collectDroppedFiles', () => {
       files: [],
     } as unknown as DataTransfer;
     await expect(collectDroppedFiles(dt)).resolves.toEqual([{ file, relativeDir: '' }]);
+  });
+});
+
+describe('withRelativeDirs (#415)', () => {
+  const picked = (name: string, relative: string) => {
+    const file = new File(['x'], name);
+    Object.defineProperty(file, 'webkitRelativePath', { value: relative });
+    return file;
+  };
+
+  it('derives the relative folder from webkitRelativePath like a drop would', () => {
+    const files = [picked('fabric.jar', 'mods/sub/fabric.jar'), picked('readme.txt', 'readme.txt')];
+    expect(withRelativeDirs(files)).toEqual([
+      { file: files[0], relativeDir: 'mods/sub' },
+      { file: files[1], relativeDir: '' },
+    ]);
+  });
+
+  it('leaves bare files (no webkitRelativePath) at the drop target root', () => {
+    const file = new File(['x'], 'server.properties');
+    expect(withRelativeDirs([file])).toEqual([{ file, relativeDir: '' }]);
+  });
+});
+
+describe('groupByTargetDir (#415)', () => {
+  const dropped = (name: string, relativeDir: string): DroppedFile => ({
+    file: new File(['x'], name),
+    relativeDir,
+  });
+
+  it('groups files by their relative directory under the current path', () => {
+    const root = dropped('eula.txt', '');
+    const modA = dropped('a.jar', 'mods');
+    const modB = dropped('b.jar', 'mods');
+    const nested = dropped('c.yml', 'configs/sub');
+    const batches = groupByTargetDir([root, modA, nested, modB], '/server');
+    expect(batches.map((b) => b.targetPath)).toEqual(['/server', '/server/mods', '/server/configs/sub']);
+    expect(batches[0].files).toEqual([root.file]);
+    expect(batches[1].files).toEqual([modA.file, modB.file]);
+    expect(batches[2].files).toEqual([nested.file]);
+  });
+
+  it('uses the normalized current path for root files, including at /', () => {
+    expect(groupByTargetDir([dropped('a.txt', '')], '/')[0].targetPath).toBe('/');
+  });
+});
+
+describe('displayPath (#415)', () => {
+  it('prefixes the relative folder when present', () => {
+    const file = new File(['x'], 'a.jar');
+    expect(displayPath({ file, relativeDir: 'mods' })).toBe('mods/a.jar');
+    expect(displayPath({ file, relativeDir: '' })).toBe('a.jar');
   });
 });

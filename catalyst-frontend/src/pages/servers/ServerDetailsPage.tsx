@@ -45,7 +45,7 @@ import { databasesApi } from '../../services/api/databases';
 import { tasksApi } from '../../services/api/tasks';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';
-import { canShowServerDatabasesTab } from '../../utils/serverTabs';
+import { canShowServerDatabasesTab, canShowServerSftpTab } from '../../utils/serverTabs';
 import { reportSystemError } from '../../services/api/systemErrors';
 import type {
  ServerInvite,
@@ -941,6 +941,19 @@ function ServerDetailsPage() {
  // ── Tab visibility filter (BEFORE early returns so hook count is always the same) ──
  const modManagerConfig = server?.template?.features?.modManager;
  const pluginManagerConfig = server?.template?.features?.pluginManager;
+ // #420: SFTP is a node-level switch. The server payload carries
+ // node.sftpEnabled where the backend includes it; otherwise the SFTP
+ // connection-info endpoint (the same cache key the SFTP tab reads) is the
+ // only source of `enabled`. It reuses a cached temporary token until it
+ // expires rather than minting one per call.
+ const sftpNodeEnabled = server?.node?.sftpEnabled;
+ const { data: sftpInfo } = useQuery({
+ queryKey: qk.sftpConnectionInfo(serverId ?? ''),
+ queryFn: () => serversApi.getSftpConnectionInfo(serverId ?? ''),
+ enabled: Boolean(serverId) && hasServerPerm('file.read') && sftpNodeEnabled === undefined,
+ staleTime: 30_000,
+ });
+ const sftpEnabled = sftpNodeEnabled ?? sftpInfo?.enabled;
  const visibleTabs = useMemo(() => {
  return TAB_KEYS.filter((key) => {
  if (key === 'admin')
@@ -956,7 +969,8 @@ function ServerDetailsPage() {
  });
  // Tab key is `tasks` (not legacy `schedules`)
  if (key === 'tasks') return hasServerPerm('server.schedule');
- if (key === 'sftp') return hasServerPerm('file.read');
+ if (key === 'sftp')
+ return canShowServerSftpTab({ hasFileRead: hasServerPerm('file.read'), sftpEnabled });
  if (key === 'metrics') return hasServerPerm('server.read');
  if (key === 'alerts')
  return hasServerPerm('alert.read') || hasServerPerm('server.read');
@@ -995,6 +1009,7 @@ function ServerDetailsPage() {
  databaseAllocation,
  databaseHosts.length,
  tabLabels,
+ sftpEnabled,
  ]);
 
  // Plugin slot components declare their own `requiredPermissions`; evaluate
@@ -1204,6 +1219,7 @@ function ServerDetailsPage() {
             serverStatus={server?.status}
             hasPermission={pluginSlotHasPermission}
             live={metricsStreamConnected}
+            metricsStatus={metricsStreamStatus}
           />
         }
         actions={

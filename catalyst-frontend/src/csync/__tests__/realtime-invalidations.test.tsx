@@ -191,6 +191,25 @@ describe('useSseAdminEvents invalidations (A5/C3/C5)', () => {
     expect(keys).toContainEqual(['alerts-stats']);
     unmount();
   });
+
+  it('node_updated and node_flapping refresh the dashboard stats behind the fleet heartbeat (#413)', async () => {
+    // A node reconnecting arrives as node_updated. The shell heartbeat reads
+    // `nodesOnline` from ['dashboard-stats']; without this invalidation the
+    // counter next to Search stayed stale until the 60s poll or a reload.
+    for (const [type, data] of [
+      ['node_updated', { nodeId: 'n1' }],
+      ['node_flapping', { nodeId: 'n1' }],
+    ] as const) {
+      const fresh = makeClient();
+      const { keys } = recordInvalidations(fresh);
+      const { unmount } = renderHook(() => useSseAdminEvents(), { wrapper: wrapper(fresh) });
+      await fireAdmin(type, data as Record<string, unknown>);
+      expect(keys, `${type} must invalidate dashboard-stats`).toContainEqual(['dashboard-stats']);
+      // …and the node lists it already refreshed.
+      expect(keys).toContainEqual(['admin-nodes']);
+      unmount();
+    }
+  });
 });
 
 describe('useServerStateUpdates dashboard-resources patch (C2)', () => {
