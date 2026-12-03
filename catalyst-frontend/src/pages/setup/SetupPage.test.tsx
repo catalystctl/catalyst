@@ -18,8 +18,9 @@ vi.mock('../../components/shared/BrandFooter', () => ({ BrandFooter: () => null 
 
 import SetupPage from './SetupPage';
 
-function appearanceStep() {
+async function appearanceStep() {
   fireEvent.click(screen.getByRole('button', { name: 'common:actions.next' }));
+  fireEvent.change(await screen.findByLabelText('admin.setupToken'), { target: { value: 'test-setup-token' } });
   fireEvent.change(screen.getByLabelText('admin.email'), { target: { value: 'admin@example.com' } });
   fireEvent.change(screen.getByLabelText('admin.username'), { target: { value: 'admin' } });
   fireEvent.change(screen.getByLabelText('admin.password'), { target: { value: 'password123' } });
@@ -29,7 +30,7 @@ function appearanceStep() {
 
 describe('setup palette persistence', () => {
   beforeEach(() => {
-    post.mockReset(); get.mockReset().mockResolvedValue({ setupRequired: true });
+    post.mockReset(); get.mockReset().mockResolvedValue({ setupRequired: true, setupTokenRequired: true });
     previewColors.mockClear(); navigate.mockReset();
   });
   afterEach(cleanup);
@@ -37,7 +38,7 @@ describe('setup palette persistence', () => {
   it('previews and persists the palette generated from seed and harmony', async () => {
     post.mockResolvedValue({ success: true });
     render(<SetupPage />);
-    appearanceStep();
+    await appearanceStep();
     fireEvent.change(screen.getByLabelText('appearance.seedColor'), { target: { value: '#3388cc' } });
     fireEvent.click(screen.getByRole('button', { name: 'harmony.triadic' }));
     const palette = generatePalette('#3388cc', 'triadic');
@@ -45,6 +46,7 @@ describe('setup palette persistence', () => {
     expect(screen.getByText(palette.secondaryColor)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'submit.complete' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/setup/complete', expect.objectContaining({
+      setupToken: 'test-setup-token',
       primaryColor: palette.primaryColor,
       secondaryColor: palette.secondaryColor,
       accentColor: palette.accentColor,
@@ -52,9 +54,17 @@ describe('setup palette persistence', () => {
     })));
   });
 
-  it('explains malformed seed and does not submit it', () => {
+  it('does not ask for a setup token when the status does not require one', async () => {
+    get.mockResolvedValue({ setupRequired: true });
     render(<SetupPage />);
-    appearanceStep();
+    fireEvent.click(screen.getByRole('button', { name: 'common:actions.next' }));
+    await waitFor(() => expect(screen.getByLabelText('admin.email')).toBeInTheDocument());
+    expect(screen.queryByLabelText('admin.setupToken')).not.toBeInTheDocument();
+  });
+
+  it('explains malformed seed and does not submit it', async () => {
+    render(<SetupPage />);
+    await appearanceStep();
     fireEvent.change(screen.getByLabelText('appearance.seedColor'), { target: { value: '#xyz' } });
     expect(screen.getByText('errors.seedColorInvalid')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'submit.complete' })).toBeDisabled();

@@ -152,6 +152,10 @@ services:
       # Auth / Security
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET is required}
       BETTER_AUTH_URL: ${PUBLIC_URL:-http://localhost}
+      # One-time proof for the first-run setup wizard (empty database only).
+      # install.sh generates and persists it; an empty value fails closed in
+      # the backend rather than letting the first network caller claim admin.
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       # Passkey RP ID must be the bare hostname from PUBLIC_URL (no scheme, no port).
       # Defaults to localhost; override if PUBLIC_URL uses a real domain.
       PASSKEY_RP_ID: ${PASSKEY_RP_ID:-localhost}

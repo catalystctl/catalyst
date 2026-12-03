@@ -6,6 +6,9 @@
     "emailPlaceholder": "admin@example.com",
     "password": "Password",
     "passwordMismatch": "Passwords do not match",
+    "setupToken": "Setup Token",
+    "setupTokenHint": "Enter the one-time token printed by the installer or stored as SETUP_TOKEN in catalyst-docker/.env.",
+    "setupTokenPlaceholder": "Paste your setup token",
     "title": "Create Admin Account",
     "username": "Username",
     "usernamePlaceholder": "admin"
@@ -32,6 +35,7 @@
     "passwordRequired": "Password is required",
     "passwordTooShort": "Password must be at least {{min}} characters",
     "seedColorInvalid": "Enter a valid six-digit hex color, such as #c48d5a.",
+    "setupTokenRequired": "Setup token is required",
     "usernameRequired": "Username is required",
     "usernameTooShort": "Username must be at least {{min}} characters"
   },

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { createHash, timingSafeEqual } from "crypto";
 import { prisma } from "../db";
 import { auth } from "../auth";
 import { fromNodeHeaders } from "better-auth/node";
@@ -19,6 +20,10 @@ const setupSchema = z.object({
 	email: z.string().email("Invalid email format"),
 	username: z.string().min(2).max(32),
 	password: z.string().min(8, "Password must be at least 8 characters"),
+	// One-time proof for the empty-database branch. The partial-setup
+	// recovery branch authenticates with the existing account password
+	// instead, so this field is optional at the schema level.
+	setupToken: z.string().optional(),
 	panelName: z.string().min(1).max(50).default("Catalyst"),
 	primaryColor: z
 		.string()
@@ -71,6 +76,33 @@ function forwardAuthHeaders(response: any, reply: FastifyReply) {
 	for (const cookie of cookies) {
 		reply.header("set-cookie", cookie);
 	}
+}
+
+// ── First-run setup token ─────────────────────────────────────────────
+// GHSA-6v63-f57h-h6j6: on an empty database the setup wizard is reachable
+// by anyone who can reach the panel, so the first administrator must be
+// gated by a secret the operator received out-of-band (installer output or
+// the SETUP_TOKEN value in .env). The token is read at request time so a
+// test/rotation does not require rebuilding the route module.
+const SETUP_TOKEN_PLACEHOLDER = /^CHANGE_ME/;
+
+function readConfiguredSetupToken(): string | null {
+	const raw = process.env.SETUP_TOKEN;
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	// Empty values and the public .env.example placeholder are treated as
+	// "not configured" so a copied example can never provide a known token.
+	if (!trimmed || SETUP_TOKEN_PLACEHOLDER.test(trimmed)) return null;
+	return trimmed;
+}
+
+// Constant-time comparison. Hashing first gives both inputs a fixed length,
+// so timingSafeEqual never throws on a length mismatch and the comparison
+// does not leak the configured token's length.
+function setupTokensEqual(candidate: string, expected: string): boolean {
+	const candidateDigest = createHash("sha256").update(candidate, "utf8").digest();
+	const expectedDigest = createHash("sha256").update(expected, "utf8").digest();
+	return timingSafeEqual(candidateDigest, expectedDigest);
 }
 
 // F23: best-effort broadcasts once setup finalizes, so already-open admin
@@ -227,7 +259,7 @@ export async function setupRoutes(app: FastifyInstance) {
 				rememberSetupInstalled();
 				return reply.send({ setupRequired: false });
 			}
-			return reply.send({ setupRequired: true });
+			return reply.send({ setupRequired: true, setupTokenRequired: true });
 		},
 	);
 
@@ -244,6 +276,46 @@ export async function setupRoutes(app: FastifyInstance) {
 	);
 
 	// ── Complete initial setup ─────────────────────────────────────────
+	//
+	// Empty-database guard: with no users at all there is no account password
+	// that could prove operator control, so the caller must present the
+	// out-of-band SETUP_TOKEN. Returns true when the caller may proceed.
+	const verifyEmptyDatabaseSetupToken = (
+		reply: FastifyReply,
+		candidate: string | undefined,
+	): boolean => {
+		const expected = readConfiguredSetupToken();
+		if (!expected) {
+			// Fail closed: an unconfigured server must never accept an
+			// arbitrary caller-supplied token.
+			apiError(
+				reply,
+				503,
+				ErrorCodes.SETUP_TOKEN_NOT_CONFIGURED,
+				"Setup token is not configured on the server. Set SETUP_TOKEN in the backend environment before completing setup.",
+			);
+			return false;
+		}
+		if (!candidate) {
+			apiError(
+				reply,
+				400,
+				ErrorCodes.SETUP_TOKEN_REQUIRED,
+				"A setup token is required to complete first-run setup.",
+			);
+			return false;
+		}
+		if (!setupTokensEqual(candidate, expected)) {
+			apiError(
+				reply,
+				403,
+				ErrorCodes.SETUP_TOKEN_INVALID,
+				"The setup token is invalid.",
+			);
+			return false;
+		}
+		return true;
+	};
 	//
 	// Idempotency guard: if a user already exists but has no admin role
 	// (e.g. a previous attempt crashed after user creation but before
@@ -395,7 +467,7 @@ export async function setupRoutes(app: FastifyInstance) {
 	app.post(
 		"/complete",
 		{
-			schema: { summary: "Complete initial panel setup", tags: ["Setup"], body: { type: "object", required: ["email", "username", "password"], properties: { email: { type: "string", format: "email" }, username: { type: "string", minLength: 2, maxLength: 32 }, password: { type: "string", minLength: 8 }, panelName: { type: "string", minLength: 1, maxLength: 50 }, primaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, secondaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, accentColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, defaultTheme: { type: "string", enum: ["light", "dark"] }, logoUrl: { type: "string" }, metadata: { type: "object", additionalProperties: true }, environment: { type: "object", additionalProperties: { type: "string" } } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 409: { type: "object", additionalProperties: true } } },
+			schema: { summary: "Complete initial panel setup", tags: ["Setup"], body: { type: "object", required: ["email", "username", "password"], properties: { email: { type: "string", format: "email" }, username: { type: "string", minLength: 2, maxLength: 32 }, password: { type: "string", minLength: 8 }, setupToken: { type: "string" }, panelName: { type: "string", minLength: 1, maxLength: 50 }, primaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, secondaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, accentColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, defaultTheme: { type: "string", enum: ["light", "dark"] }, logoUrl: { type: "string" }, metadata: { type: "object", additionalProperties: true }, environment: { type: "object", additionalProperties: { type: "string" } } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 409: { type: "object", additionalProperties: true } } },
 			config: {
 				rateLimit: { max: 5, timeWindow: "1 minute" },
 			},
@@ -432,6 +504,18 @@ export async function setupRoutes(app: FastifyInstance) {
 				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Validation failed", {
 					details: formatZodIssues(parsed.error.issues),
 				});
+			}
+
+			// Empty database: no account exists whose password could prove
+			// operator control, so require the out-of-band setup token. The
+			// recovery branch below (users exist, no administrator) keeps its
+			// existing account-password proof.
+			let setupTokenVerified = false;
+			if (userCount === 0) {
+				if (!verifyEmptyDatabaseSetupToken(reply, parsed.data.setupToken)) {
+					return reply;
+				}
+				setupTokenVerified = true;
 			}
 
 			// Persist the environment variables captured by the wizard. Restricted
@@ -511,6 +595,15 @@ export async function setupRoutes(app: FastifyInstance) {
 				userCount = await prisma.user.count();
 				if (adminCount > 0) {
 					return apiError(reply, 409, ErrorCodes.SETUP_ALREADY_COMPLETED, "Setup has already been completed");
+				}
+				// The initial count was non-empty (recovery path) but the table
+				// emptied before the lock was acquired. This is now the
+				// empty-database branch, so it needs the same token proof.
+				if (userCount === 0 && !setupTokenVerified) {
+					if (!verifyEmptyDatabaseSetupToken(reply, parsed.data.setupToken)) {
+						return reply;
+					}
+					setupTokenVerified = true;
 				}
 				if (userCount > 0) {
 					const namedUser = await prisma.user.findUnique({

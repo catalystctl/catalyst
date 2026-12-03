@@ -6,6 +6,9 @@
     "emailPlaceholder": "admin@example.com",
     "password": "Пароль",
     "passwordMismatch": "Пароли не совпадают",
+    "setupToken": "Токен настройки",
+    "setupTokenHint": "Введите одноразовый токен, показанный установщиком или сохраненный как SETUP_TOKEN в catalyst-docker/.env.",
+    "setupTokenPlaceholder": "Вставьте токен настройки",
     "title": "Создать учетную запись администратора",
     "username": "Имя пользователя",
     "usernamePlaceholder": "администратор"
@@ -32,6 +35,7 @@
     "passwordRequired": "Требуется пароль",
     "passwordTooShort": "Пароль должен содержать не менее {{min}} символов",
     "seedColorInvalid": "Введите действительный шестизначный шестнадцатеричный цвет, например #c48d5a.",
+    "setupTokenRequired": "Требуется токен настройки",
     "usernameRequired": "Требуется имя пользователя",
     "usernameTooShort": "Имя пользователя должно содержать не менее {{min}} символов"
   },

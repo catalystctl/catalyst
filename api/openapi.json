@@ -8524,7 +8524,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:651"
+          "source": "src/routes/plugins.ts:668"
         }
       }
     },
@@ -8560,7 +8560,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:720",
+          "source": "src/routes/plugins.ts:737",
           "errorCodes": [
             "PLUGIN_NOT_FOUND"
           ]
@@ -8617,7 +8617,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:1021",
+          "source": "src/routes/plugins.ts:1051",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_NOT_FOUND",
@@ -8677,7 +8677,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:789",
+          "source": "src/routes/plugins.ts:806",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_ENABLE_FAILED"
@@ -8720,7 +8720,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:1078",
+          "source": "src/routes/plugins.ts:1108",
           "errorCodes": [
             "PLUGIN_NOT_FOUND",
             "PLUGIN_NO_FRONTEND"
@@ -8781,7 +8781,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:926",
+          "source": "src/routes/plugins.ts:956",
           "errorCodes": [
             "PLUGIN_INVALID_NAME",
             "VALIDATION_ERROR",
@@ -8824,7 +8824,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:880",
+          "source": "src/routes/plugins.ts:910",
           "errorCodes": [
             "PLUGIN_INVALID_NAME",
             "PLUGIN_RELOAD_FAILED"
@@ -8881,7 +8881,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:497",
+          "source": "src/routes/plugins.ts:514",
           "errorCodes": [
             "PLUGIN_INVALID_NAME",
             "VALIDATION_ERROR",
@@ -9166,7 +9166,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:433",
+          "source": "src/routes/plugins.ts:442",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_INSTALL_FAILED"
@@ -9228,7 +9228,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:241"
+          "source": "src/routes/plugins.ts:250"
         }
       }
     },
@@ -9272,7 +9272,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:270"
+          "source": "src/routes/plugins.ts:279"
         }
       },
       "post": {
@@ -9343,7 +9343,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:293",
+          "source": "src/routes/plugins.ts:302",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_MARKETPLACE_ALREADY_CONFIGURED",
@@ -9423,7 +9423,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:341",
+          "source": "src/routes/plugins.ts:350",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_MARKETPLACE_SOURCE_NOT_FOUND"
@@ -9465,7 +9465,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:384",
+          "source": "src/routes/plugins.ts:393",
           "errorCodes": [
             "PLUGIN_MARKETPLACE_SOURCE_MANAGED",
             "PLUGIN_MARKETPLACE_SOURCE_NOT_FOUND"
@@ -10256,7 +10256,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1490"
+          "source": "src/routes/servers/core.ts:1491"
         }
       }
     },
@@ -10554,7 +10554,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1793",
+          "source": "src/routes/servers/core.ts:1794",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED"
@@ -10633,7 +10633,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1890",
+          "source": "src/routes/servers/core.ts:1891",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -10703,7 +10703,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2567",
+          "source": "src/routes/servers/core.ts:2569",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_SUSPENDED",
@@ -11226,7 +11226,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:918",
+          "source": "src/routes/servers/admin-ops.ts:919",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_ALREADY_ARCHIVED"
@@ -11986,7 +11986,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1009",
+          "source": "src/routes/servers/core.ts:1010",
           "errorCodes": [
             "CLONE_PREFLIGHT_REQUIRED",
             "PERMISSION_DENIED",
@@ -12067,7 +12067,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1367",
+          "source": "src/routes/servers/core.ts:1368",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -12132,7 +12132,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:941",
+          "source": "src/routes/servers/core.ts:942",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -15688,7 +15688,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:988",
+          "source": "src/routes/servers/admin-ops.ts:989",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_NOT_ARCHIVED"
@@ -16017,7 +16017,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2414",
+          "source": "src/routes/servers/core.ts:2416",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -16540,7 +16540,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:747",
+          "source": "src/routes/servers/admin-ops.ts:748",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "VALIDATION_ERROR"
@@ -16598,7 +16598,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/admin-ops.ts:801",
+          "source": "src/routes/servers/admin-ops.ts:802",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND",
@@ -17227,6 +17227,7 @@
                 "email": "admin@example.com",
                 "username": "admin",
                 "password": "change-me-now",
+                "setupToken": "one-time-setup-token",
                 "panelName": "Catalyst",
                 "defaultTheme": "dark"
               }
@@ -17268,7 +17269,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:395",
+          "source": "src/routes/setup.ts:467",
           "errorCodes": [
             "SETUP_ALREADY_COMPLETED",
             "VALIDATION_ERROR",
@@ -17298,13 +17299,25 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
           "500": {
             "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           }
         },
         "x-catalyst": {
-          "source": "src/routes/setup.ts:237",
+          "source": "src/routes/setup.ts:269",
           "errorCodes": [
+            "SETUP_TOKEN_NOT_CONFIGURED",
+            "SETUP_TOKEN_REQUIRED",
+            "SETUP_TOKEN_INVALID",
             "INTERNAL_ERROR"
           ]
         }
@@ -17323,7 +17336,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/routes/setup.ts:161"
+          "source": "src/routes/setup.ts:193"
         }
       }
     },
@@ -19061,6 +19074,10 @@
             "type": "string",
             "minLength": 8
           },
+          "setupToken": {
+            "type": "string",
+            "description": "Required only for the empty-database first-run branch. The users-but-no-admin recovery path uses the existing account password instead."
+          },
           "panelName": {
             "type": "string",
             "minLength": 1,
@@ -19685,6 +19702,9 @@
           "SERVER_VARIABLE_VALIDATION_TIMEOUT",
           "SETUP_ALREADY_COMPLETED",
           "SETUP_OPERATOR_VERIFICATION_FAILED",
+          "SETUP_TOKEN_INVALID",
+          "SETUP_TOKEN_NOT_CONFIGURED",
+          "SETUP_TOKEN_REQUIRED",
           "SFTP_PERMANENT_TOKENS_DISABLED",
           "SSE_SUBSCRIBER_LIMIT_REACHED",
           "TASK_INVALID_ACTION",
@@ -19823,6 +19843,7 @@
                   "SERVER_VARIABLE_INVALID",
                   "SERVER_VARIABLE_PATTERN_INVALID",
                   "SERVER_VARIABLE_VALIDATION_TIMEOUT",
+                  "SETUP_TOKEN_REQUIRED",
                   "TASK_INVALID_ACTION",
                   "TASK_INVALID_CRON",
                   "UPDATE_FAILED",
@@ -19832,7 +19853,7 @@
             }
           }
         ],
-        "description": "ADMIN_EMAIL_ALREADY_VERIFIED: Admin Email Already Verified; ADMIN_LAST_AUTH_METHOD: Admin Last Auth Method; ADMIN_PASSWORD_UPDATE_FAILED: Admin Password Update Failed; ADMIN_TRANSFER_TARGET_INVALID: Admin Transfer Target Invalid; ADMIN_TWO_FACTOR_NOT_SET_UP: Admin Two Factor Not Set Up; ADMIN_USER_BANNED: Admin User Banned; ADMIN_USER_CREATE_FAILED: Admin User Create Failed; ADMIN_USER_NOT_BANNED: Admin User Not Banned; AGENT_CONFIG_REJECTED: Agent Config Rejected; AGENT_TIMEOUT: Agent Timeout; ALERT_RULE_SCOPE_UNSUPPORTED: Alert Rule Scope Unsupported; ALLOCATION_PRIMARY_IMMUTABLE: Allocation Primary Immutable; AUTH_ACCOUNT_OWNS_SERVERS: Auth Account Owns Servers; AUTH_INVALID_RESET_TOKEN: Auth Invalid Reset Token; AUTH_INVALID_USERNAME: Auth Invalid Username; AUTH_REGISTRATION_FAILED: Auth Registration Failed; BACKUP_CREATE_FAILED: Backup Create Failed; BACKUP_ENCRYPTION_KEY_MISSING: Backup Encryption Key Missing; BACKUP_SECONDARY_UNAVAILABLE: Backup Secondary Unavailable; CLONE_DATABASE_PROVISION_FAILED: Clone Database Provision Failed; CLONE_FILE_COPY_FAILED: Clone File Copy Failed; CLONE_INSUFFICIENT_DISK: Clone Insufficient Disk; CLONE_INTERRUPTED: Clone Interrupted; CLONE_MISSING_TEMPLATE_VARIABLES: Clone Missing Template Variables; CLONE_NETWORK_MODE_UNSUPPORTED: Clone Network Mode Unsupported; CLONE_NO_ALLOCATION_AVAILABLE: Clone No Allocation Available; CLONE_SOURCE_SUSPENDED: Clone Source Suspended; CLONE_SOURCE_TRANSITIONAL: Clone Source Transitional; CLONE_TARGET_NODE_INACCESSIBLE: Clone Target Node Inaccessible; CLONE_TEMPLATE_IMAGE_UNRESOLVED: Clone Template Image Unresolved; CLONE_TEMPLATE_MISSING: Clone Template Missing; CLONE_WARNINGS_UNACKNOWLEDGED: Clone Warnings Unacknowledged; CONTAINER_ERROR: Container Error; CPU_AFFINITY_BELOW_ALLOCATION: Cpu Affinity Below Allocation; CPU_AFFINITY_INVALID: Cpu Affinity Invalid; CPU_AFFINITY_UNAVAILABLE: Cpu Affinity Unavailable; CREDENTIAL_ENCRYPTION_KEY_MISSING: Credential Encryption Key Missing; DATABASE_NAME_INVALID: Database Name Invalid; FILE_INVALID_PATH: File Invalid Path; FILE_OPERATION_FAILED: File Operation Failed; FILE_TUNNEL_BUSY: File Tunnel Busy; FRAMEWORK_MISSING_DEPENDENCIES: Framework Missing Dependencies; IMPORT_CONVERSION_FAILED: Import Conversion Failed; IMPORT_INVALID_FORMAT: Import Invalid Format; IMPORT_PARTIAL_FAILURE: Import Partial Failure; INSUFFICIENT_RESOURCES: Insufficient Resources; INVITE_NOT_VALID_FOR_ACCOUNT: Invite Not Valid For Account; MIGRATION_IN_PROGRESS: Migration In Progress; MIGRATION_STEP_NOT_RETRYABLE: Migration Step Not Retryable; MIGRATION_TARGET_NODES_NOT_FOUND: Migration Target Nodes Not Found; MIGRATION_TARGET_NODES_OFFLINE: Migration Target Nodes Offline; MODPACK_FORMAT_UNSUPPORTED: Modpack Format Unsupported; MODPACK_INSTALL_FAILED: Modpack Install Failed; MOD_INSTALL_FAILED: Mod Install Failed; MOD_PROVIDER_ERROR: Mod Provider Error; MOD_PROVIDER_NOT_ENABLED: Mod Provider Not Enabled; MOD_PROVIDER_UNSUPPORTED: Mod Provider Unsupported; MOD_TARGET_NOT_ENABLED: Mod Target Not Enabled; MOD_UNINSTALL_FAILED: Mod Uninstall Failed; NETWORK_ERROR: Network Error; NODE_API_KEY_EXISTS: Node Api Key Exists; NODE_ASSIGNMENT_EXISTS: Node Assignment Exists; NODE_HAS_SERVERS: Node Has Servers; NODE_NAME_TAKEN: Node Name Taken; PLUGIN_CONFIG_UPDATE_FAILED: Plugin Config Update Failed; PLUGIN_ENABLE_FAILED: Plugin Enable Failed; PLUGIN_INSTALL_FAILED: Plugin Install Failed; PLUGIN_INVALID_NAME: Plugin Invalid Name; PLUGIN_MARKETPLACE_ALREADY_CONFIGURED: Plugin Marketplace Already Configured; PLUGIN_MARKETPLACE_SOURCE_INVALID: Plugin Marketplace Source Invalid; PLUGIN_MARKETPLACE_SOURCE_MANAGED: Plugin Marketplace Source Managed; PLUGIN_NO_FRONTEND: Plugin No Frontend; PLUGIN_RELOAD_FAILED: Plugin Reload Failed; PLUGIN_UNINSTALL_FAILED: Plugin Uninstall Failed; PORT_ALREADY_IN_USE: Port Already In Use; REGISTRATION_FAILED: Registration Failed; SERVER_ALREADY_ON_NODE: Server Already On Node; SERVER_ALREADY_RUNNING: Server Already Running; SERVER_CLONE_FAILED: Server Clone Failed; SERVER_IMAGE_VARIANT_INVALID: Server Image Variant Invalid; SERVER_MISSING_TEMPLATE_VARIABLES: Server Missing Template Variables; SERVER_NETWORK_IP_INVALID: Server Network Ip Invalid; SERVER_NETWORK_MODE_INVALID: Server Network Mode Invalid; SERVER_TEMPLATE_IMAGE_REQUIRED: Server Template Image Required; SERVER_TEMPLATE_MINIMUM_DISK: Server Template Minimum Disk; SERVER_TRANSFER_FAILED: Server Transfer Failed; SERVER_TRANSFER_STATE_CHANGED: Server Transfer State Changed; SERVER_VARIABLE_INVALID: Server Variable Invalid; SERVER_VARIABLE_PATTERN_INVALID: Server Variable Pattern Invalid; SERVER_VARIABLE_VALIDATION_TIMEOUT: Server Variable Validation Timeout; TASK_INVALID_ACTION: Task Invalid Action; TASK_INVALID_CRON: Task Invalid Cron; UPDATE_FAILED: Update Failed; VALIDATION_ERROR: Validation Error"
+        "description": "ADMIN_EMAIL_ALREADY_VERIFIED: Admin Email Already Verified; ADMIN_LAST_AUTH_METHOD: Admin Last Auth Method; ADMIN_PASSWORD_UPDATE_FAILED: Admin Password Update Failed; ADMIN_TRANSFER_TARGET_INVALID: Admin Transfer Target Invalid; ADMIN_TWO_FACTOR_NOT_SET_UP: Admin Two Factor Not Set Up; ADMIN_USER_BANNED: Admin User Banned; ADMIN_USER_CREATE_FAILED: Admin User Create Failed; ADMIN_USER_NOT_BANNED: Admin User Not Banned; AGENT_CONFIG_REJECTED: Agent Config Rejected; AGENT_TIMEOUT: Agent Timeout; ALERT_RULE_SCOPE_UNSUPPORTED: Alert Rule Scope Unsupported; ALLOCATION_PRIMARY_IMMUTABLE: Allocation Primary Immutable; AUTH_ACCOUNT_OWNS_SERVERS: Auth Account Owns Servers; AUTH_INVALID_RESET_TOKEN: Auth Invalid Reset Token; AUTH_INVALID_USERNAME: Auth Invalid Username; AUTH_REGISTRATION_FAILED: Auth Registration Failed; BACKUP_CREATE_FAILED: Backup Create Failed; BACKUP_ENCRYPTION_KEY_MISSING: Backup Encryption Key Missing; BACKUP_SECONDARY_UNAVAILABLE: Backup Secondary Unavailable; CLONE_DATABASE_PROVISION_FAILED: Clone Database Provision Failed; CLONE_FILE_COPY_FAILED: Clone File Copy Failed; CLONE_INSUFFICIENT_DISK: Clone Insufficient Disk; CLONE_INTERRUPTED: Clone Interrupted; CLONE_MISSING_TEMPLATE_VARIABLES: Clone Missing Template Variables; CLONE_NETWORK_MODE_UNSUPPORTED: Clone Network Mode Unsupported; CLONE_NO_ALLOCATION_AVAILABLE: Clone No Allocation Available; CLONE_SOURCE_SUSPENDED: Clone Source Suspended; CLONE_SOURCE_TRANSITIONAL: Clone Source Transitional; CLONE_TARGET_NODE_INACCESSIBLE: Clone Target Node Inaccessible; CLONE_TEMPLATE_IMAGE_UNRESOLVED: Clone Template Image Unresolved; CLONE_TEMPLATE_MISSING: Clone Template Missing; CLONE_WARNINGS_UNACKNOWLEDGED: Clone Warnings Unacknowledged; CONTAINER_ERROR: Container Error; CPU_AFFINITY_BELOW_ALLOCATION: Cpu Affinity Below Allocation; CPU_AFFINITY_INVALID: Cpu Affinity Invalid; CPU_AFFINITY_UNAVAILABLE: Cpu Affinity Unavailable; CREDENTIAL_ENCRYPTION_KEY_MISSING: Credential Encryption Key Missing; DATABASE_NAME_INVALID: Database Name Invalid; FILE_INVALID_PATH: File Invalid Path; FILE_OPERATION_FAILED: File Operation Failed; FILE_TUNNEL_BUSY: File Tunnel Busy; FRAMEWORK_MISSING_DEPENDENCIES: Framework Missing Dependencies; IMPORT_CONVERSION_FAILED: Import Conversion Failed; IMPORT_INVALID_FORMAT: Import Invalid Format; IMPORT_PARTIAL_FAILURE: Import Partial Failure; INSUFFICIENT_RESOURCES: Insufficient Resources; INVITE_NOT_VALID_FOR_ACCOUNT: Invite Not Valid For Account; MIGRATION_IN_PROGRESS: Migration In Progress; MIGRATION_STEP_NOT_RETRYABLE: Migration Step Not Retryable; MIGRATION_TARGET_NODES_NOT_FOUND: Migration Target Nodes Not Found; MIGRATION_TARGET_NODES_OFFLINE: Migration Target Nodes Offline; MODPACK_FORMAT_UNSUPPORTED: Modpack Format Unsupported; MODPACK_INSTALL_FAILED: Modpack Install Failed; MOD_INSTALL_FAILED: Mod Install Failed; MOD_PROVIDER_ERROR: Mod Provider Error; MOD_PROVIDER_NOT_ENABLED: Mod Provider Not Enabled; MOD_PROVIDER_UNSUPPORTED: Mod Provider Unsupported; MOD_TARGET_NOT_ENABLED: Mod Target Not Enabled; MOD_UNINSTALL_FAILED: Mod Uninstall Failed; NETWORK_ERROR: Network Error; NODE_API_KEY_EXISTS: Node Api Key Exists; NODE_ASSIGNMENT_EXISTS: Node Assignment Exists; NODE_HAS_SERVERS: Node Has Servers; NODE_NAME_TAKEN: Node Name Taken; PLUGIN_CONFIG_UPDATE_FAILED: Plugin Config Update Failed; PLUGIN_ENABLE_FAILED: Plugin Enable Failed; PLUGIN_INSTALL_FAILED: Plugin Install Failed; PLUGIN_INVALID_NAME: Plugin Invalid Name; PLUGIN_MARKETPLACE_ALREADY_CONFIGURED: Plugin Marketplace Already Configured; PLUGIN_MARKETPLACE_SOURCE_INVALID: Plugin Marketplace Source Invalid; PLUGIN_MARKETPLACE_SOURCE_MANAGED: Plugin Marketplace Source Managed; PLUGIN_NO_FRONTEND: Plugin No Frontend; PLUGIN_RELOAD_FAILED: Plugin Reload Failed; PLUGIN_UNINSTALL_FAILED: Plugin Uninstall Failed; PORT_ALREADY_IN_USE: Port Already In Use; REGISTRATION_FAILED: Registration Failed; SERVER_ALREADY_ON_NODE: Server Already On Node; SERVER_ALREADY_RUNNING: Server Already Running; SERVER_CLONE_FAILED: Server Clone Failed; SERVER_IMAGE_VARIANT_INVALID: Server Image Variant Invalid; SERVER_MISSING_TEMPLATE_VARIABLES: Server Missing Template Variables; SERVER_NETWORK_IP_INVALID: Server Network Ip Invalid; SERVER_NETWORK_MODE_INVALID: Server Network Mode Invalid; SERVER_TEMPLATE_IMAGE_REQUIRED: Server Template Image Required; SERVER_TEMPLATE_MINIMUM_DISK: Server Template Minimum Disk; SERVER_TRANSFER_FAILED: Server Transfer Failed; SERVER_TRANSFER_STATE_CHANGED: Server Transfer State Changed; SERVER_VARIABLE_INVALID: Server Variable Invalid; SERVER_VARIABLE_PATTERN_INVALID: Server Variable Pattern Invalid; SERVER_VARIABLE_VALIDATION_TIMEOUT: Server Variable Validation Timeout; SETUP_TOKEN_REQUIRED: Setup Token Required; TASK_INVALID_ACTION: Task Invalid Action; TASK_INVALID_CRON: Task Invalid Cron; UPDATE_FAILED: Update Failed; VALIDATION_ERROR: Validation Error"
       },
       "Error401": {
         "allOf": [
@@ -19884,13 +19905,14 @@
                   "SERVER_PERMISSIONS_NOT_GRANTABLE",
                   "SERVER_SUSPENDED",
                   "SETUP_OPERATOR_VERIFICATION_FAILED",
+                  "SETUP_TOKEN_INVALID",
                   "SFTP_PERMANENT_TOKENS_DISABLED"
                 ]
               }
             }
           }
         ],
-        "description": "ACCOUNT_BANNED: Account Banned; ACCOUNT_LOCKED: Account Locked; ADMIN_SELF_MODIFICATION: Admin Self Modification; CLONE_OWNER_PERMISSION: Clone Owner Permission; DATABASE_ALLOCATION_DISABLED: Database Allocation Disabled; DATABASE_HOST_NOT_AUTHORIZED: Database Host Not Authorized; EMAIL_VERIFICATION_REQUIRED: Email Verification Required; FILE_ACCESS_DENIED: File Access Denied; PASSKEY_REQUIRED: Passkey Required; PERMISSION_DENIED: Permission Denied; PLUGIN_PERMISSIONS_UPDATE_FAILED: Plugin Permissions Update Failed; PLUGIN_UNDECLARED_PERMISSIONS: Plugin Undeclared Permissions; REGISTRATION_DISABLED: Registration Disabled; SERVER_PERMISSIONS_NOT_GRANTABLE: Server Permissions Not Grantable; SERVER_SUSPENDED: Server Suspended; SETUP_OPERATOR_VERIFICATION_FAILED: Setup Operator Verification Failed; SFTP_PERMANENT_TOKENS_DISABLED: Sftp Permanent Tokens Disabled"
+        "description": "ACCOUNT_BANNED: Account Banned; ACCOUNT_LOCKED: Account Locked; ADMIN_SELF_MODIFICATION: Admin Self Modification; CLONE_OWNER_PERMISSION: Clone Owner Permission; DATABASE_ALLOCATION_DISABLED: Database Allocation Disabled; DATABASE_HOST_NOT_AUTHORIZED: Database Host Not Authorized; EMAIL_VERIFICATION_REQUIRED: Email Verification Required; FILE_ACCESS_DENIED: File Access Denied; PASSKEY_REQUIRED: Passkey Required; PERMISSION_DENIED: Permission Denied; PLUGIN_PERMISSIONS_UPDATE_FAILED: Plugin Permissions Update Failed; PLUGIN_UNDECLARED_PERMISSIONS: Plugin Undeclared Permissions; REGISTRATION_DISABLED: Registration Disabled; SERVER_PERMISSIONS_NOT_GRANTABLE: Server Permissions Not Grantable; SERVER_SUSPENDED: Server Suspended; SETUP_OPERATOR_VERIFICATION_FAILED: Setup Operator Verification Failed; SETUP_TOKEN_INVALID: Setup Token Invalid; SFTP_PERMANENT_TOKENS_DISABLED: Sftp Permanent Tokens Disabled"
       },
       "Error404": {
         "allOf": [
@@ -20134,6 +20156,7 @@
                   "CONSOLE_VIEWER_LIMIT_REACHED",
                   "NODE_AGENT_UNREACHABLE",
                   "NODE_OFFLINE",
+                  "SETUP_TOKEN_NOT_CONFIGURED",
                   "SSE_SUBSCRIBER_LIMIT_REACHED",
                   "WEBSOCKET_GATEWAY_UNAVAILABLE"
                 ]
@@ -20141,7 +20164,7 @@
             }
           }
         ],
-        "description": "AGENT_COMMAND_FAILED: Agent Command Failed; CLONE_TARGET_NODE_OFFLINE: Clone Target Node Offline; CONSOLE_VIEWER_LIMIT_REACHED: Console Viewer Limit Reached; NODE_AGENT_UNREACHABLE: Node Agent Unreachable; NODE_OFFLINE: Node Offline; SSE_SUBSCRIBER_LIMIT_REACHED: Sse Subscriber Limit Reached; WEBSOCKET_GATEWAY_UNAVAILABLE: Websocket Gateway Unavailable"
+        "description": "AGENT_COMMAND_FAILED: Agent Command Failed; CLONE_TARGET_NODE_OFFLINE: Clone Target Node Offline; CONSOLE_VIEWER_LIMIT_REACHED: Console Viewer Limit Reached; NODE_AGENT_UNREACHABLE: Node Agent Unreachable; NODE_OFFLINE: Node Offline; SETUP_TOKEN_NOT_CONFIGURED: Setup Token Not Configured; SSE_SUBSCRIBER_LIMIT_REACHED: Sse Subscriber Limit Reached; WEBSOCKET_GATEWAY_UNAVAILABLE: Websocket Gateway Unavailable"
       }
     }
   }

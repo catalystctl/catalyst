@@ -6,6 +6,9 @@
     "emailPlaceholder": "admin@example.com",
     "password": "密码",
     "passwordMismatch": "两次输入的密码不一致",
+    "setupToken": "初始化令牌",
+    "setupTokenHint": "请输入安装程序输出的令牌，或 catalyst-docker/.env 中的 SETUP_TOKEN。",
+    "setupTokenPlaceholder": "粘贴初始化令牌",
     "title": "创建管理员账号",
     "username": "用户名",
     "usernamePlaceholder": "admin"
@@ -32,6 +35,7 @@
     "passwordRequired": "请输入密码",
     "passwordTooShort": "密码至少需要 {{min}} 个字符",
     "seedColorInvalid": "请输入有效的六位十六进制颜色，例如 #c48d5a。",
+    "setupTokenRequired": "请输入初始化令牌",
     "usernameRequired": "请输入用户名",
     "usernameTooShort": "用户名至少需要 {{min}} 个字符"
   },

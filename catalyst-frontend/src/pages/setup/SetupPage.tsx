@@ -72,6 +72,10 @@ function SetupPage() {
  const [isSubmitting, setIsSubmitting] = useState(false);
  const [error, setError] = useState<string | null>(null);
  const [alreadySetup, setAlreadySetup] = useState(false);
+ // Only the empty-database branch requires the out-of-band SETUP_TOKEN.
+ // Default to false so the users-but-no-admin recovery path keeps using the
+ // existing account-password proof; the status endpoint opts in explicitly.
+ const [setupTokenRequired, setSetupTokenRequired] = useState(false);
 
  const stepLabels = [t('steps.welcome'), t('steps.adminAccount'), t('steps.appearance')];
 
@@ -85,6 +89,7 @@ function SetupPage() {
  );
 
  // ── Step 2 state ──
+ const [setupToken, setSetupToken] = useState('');
  const [email, setEmail] = useState('');
  const [username, setUsername] = useState('');
  const [password, setPassword] = useState('');
@@ -92,7 +97,7 @@ function SetupPage() {
  const [showPassword, setShowPassword] = useState(false);
  const [showConfirm, setShowConfirm] = useState(false);
  // Inline per-field hints for step 2 (same copy as the top banner).
- const [step2Errors, setStep2Errors] = useState<{ email?: string; username?: string; password?: string; confirmPassword?: string }>({});
+ const [step2Errors, setStep2Errors] = useState<{ setupToken?: string; email?: string; username?: string; password?: string; confirmPassword?: string }>({});
 
  // ── Step 3 state ──
  const [seedColor, setSeedColor] = useState('#c48d5a');
@@ -110,11 +115,14 @@ function SetupPage() {
  useEffect(() => {
  const checkStatus = async () => {
  try {
- const data = await apiClient.get<{ setupRequired: boolean }>('/api/setup/status', {
+ const data = await apiClient.get<{ setupRequired: boolean; setupTokenRequired?: boolean }>('/api/setup/status', {
   // Never trust a cached wizard answer — an installed panel must redirect off
   // /setup even if the browser stored an earlier response.
   cache: 'no-store',
  });
+ if (typeof data.setupTokenRequired === 'boolean') {
+  setSetupTokenRequired(data.setupTokenRequired);
+ }
  // Dev preview: `?preview=1` renders the wizard on an already-set-up panel
  // so its states can be reviewed. Submitting is unchanged.
  const previewWizard =
@@ -151,7 +159,10 @@ function SetupPage() {
  // ── Validation ──
 
  const validateStep2 = useCallback((): boolean => {
- const fieldErrors: { email?: string; username?: string; password?: string; confirmPassword?: string } = {};
+ const fieldErrors: { setupToken?: string; email?: string; username?: string; password?: string; confirmPassword?: string } = {};
+ if (setupTokenRequired && !setupToken.trim()) {
+ fieldErrors.setupToken = t('errors.setupTokenRequired');
+ }
  if (!email.trim()) {
  fieldErrors.email = t('errors.emailRequired');
  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -171,14 +182,14 @@ function SetupPage() {
  fieldErrors.confirmPassword = t('admin.passwordMismatch');
  }
  setStep2Errors(fieldErrors);
- const first = fieldErrors.email ?? fieldErrors.username ?? fieldErrors.password ?? fieldErrors.confirmPassword;
+ const first = fieldErrors.setupToken ?? fieldErrors.email ?? fieldErrors.username ?? fieldErrors.password ?? fieldErrors.confirmPassword;
  if (first) {
  setError(first);
  return false;
  }
  setError(null);
  return true;
- }, [email, username, password, confirmPassword, t]);
+ }, [setupToken, setupTokenRequired, email, username, password, confirmPassword, t]);
 
  // ── Navigation ──
 
@@ -262,6 +273,7 @@ function SetupPage() {
  email: email.trim(),
  username: username.trim(),
  password,
+ setupToken: setupTokenRequired ? setupToken.trim() : undefined,
  primaryColor: generatedPalette.primaryColor,
  secondaryColor: generatedPalette.secondaryColor,
  accentColor: generatedPalette.accentColor,
@@ -503,6 +515,34 @@ function SetupPage() {
  </div>
 
  <div className="mt-6 space-y-4">
+ {/* One-time setup token (empty-database installs only) */}
+ {setupTokenRequired && (
+ <div className="space-y-2">
+ <Label htmlFor="setupToken" className="text-mini text-muted-foreground">
+ {t('admin.setupToken')}
+ </Label>
+ <Input
+ id="setupToken"
+ type="text"
+ className={`h-8 bg-background/40 font-mono text-mini${step2Errors.setupToken ? ' border-danger/50' : ''}`}
+ value={setupToken}
+ onChange={(e) => {
+ setSetupToken(e.target.value);
+ setError(null);
+ setStep2Errors((prev) => ({ ...prev, setupToken: undefined }));
+ }}
+ placeholder={t('admin.setupTokenPlaceholder')}
+ autoComplete="off"
+ autoCapitalize="none"
+ spellCheck={false}
+ aria-invalid={step2Errors.setupToken ? true : undefined}
+ aria-describedby={step2Errors.setupToken ? 'setupToken-error' : undefined}
+ />
+ <p className="text-micro text-muted-foreground">{t('admin.setupTokenHint')}</p>
+ <FieldError id="setupToken-error" message={step2Errors.setupToken} />
+ </div>
+ )}
+
  {/* Email */}
  <div className="space-y-2">
  <Label htmlFor="adminEmail" className="text-mini text-muted-foreground">

@@ -88,10 +88,11 @@ generate_test_env() {
     done
 
     # Generate secrets
-    local better_auth_secret postgres_password redis_password
+    local better_auth_secret postgres_password redis_password setup_token
     better_auth_secret=$(_generate_secret 32)
     postgres_password=$(_generate_secret 24)
     redis_password=$(_generate_secret 24)
+    setup_token=$(_generate_secret 32)
 
     # Construct public URL (frontend port on localhost)
     local public_url
@@ -126,6 +127,7 @@ REDIS_PASSWORD=${redis_password}
 
 # --- Auth --------------------------------------------------------------------
 BETTER_AUTH_SECRET=${better_auth_secret}
+SETUP_TOKEN=${setup_token}
 PASSKEY_RP_ID=localhost
 
 # --- Public URL --------------------------------------------------------------

@@ -263,12 +263,21 @@ stage_bootstrap() {
   needed="$(printf '%s' "$status" | jq -r '.setupRequired')"
   if [[ "$needed" == "true" ]]; then
     e2e_log "Running first-run setup"
+    # The empty-database setup branch requires the one-time token that
+    # install.sh generated and persisted in the panel's .env.
+    local setup_token
+    setup_token="${E2E_SETUP_TOKEN:-}"
+    if [[ -z "$setup_token" ]]; then
+      setup_token="$(e2e_lxc_exec "$E2E_PANEL_LXC" bash -lc "grep '^SETUP_TOKEN=' /root/catalyst-docker/.env | cut -d= -f2-" | tr -d '\r\n')"
+    fi
+    [[ -n "$setup_token" ]] || e2e_fail "SETUP_TOKEN missing from panel .env — cannot complete setup"
     e2e_api POST /api/setup/complete "$(jq -n \
       --arg email "$E2E_ADMIN_EMAIL" \
       --arg username "$E2E_ADMIN_USERNAME" \
       --arg password "$E2E_ADMIN_PASSWORD" \
       --arg panelName "$E2E_APP_NAME" \
-      '{email:$email,username:$username,password:$password,panelName:$panelName,defaultTheme:"dark"}')" \
+      --arg setupToken "$setup_token" \
+      '{email:$email,username:$username,password:$password,setupToken:$setupToken,panelName:$panelName,defaultTheme:"dark"}')" \
       | tee "${E2E_LOG_DIR}/setup.json" >/dev/null
   else
     e2e_log "Setup already complete"
