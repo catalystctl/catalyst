@@ -534,7 +534,16 @@ function FileManagerImpl({
               uploadStore.setFileProgress(sessionId, fileIndex, loaded, total);
             },
             abortSignal,
+            {
+              // #414: the batch resolves only when every request settles, so a
+              // file must be counted the moment its own request succeeds —
+              // not after the slowest sibling finishes.
+              onFileDone: (fileIndex) => uploadStore.setFileDone(sessionId, fileIndex),
+              onFileError: (fileIndex, message) =>
+                uploadStore.setFileError(sessionId, fileIndex, message),
+            },
           );
+          // Backstop for requests that settle without a per-file event.
           batchFiles.forEach((_, fileIndex) => uploadStore.setFileDone(sessionId, fileIndex));
         } catch (error: any) {
           const aborted = abortSignal.aborted || error?.message === 'Upload aborted';
@@ -542,9 +551,13 @@ function FileManagerImpl({
             uploadStore.markSessionCanceled(sessionId);
           } else {
             const message = error?.message || t('files.manager.uploadError');
-            batchFiles.forEach((_, fileIndex) =>
-              uploadStore.setFileError(sessionId, fileIndex, message),
-            );
+            // Only files still in flight take the error; the ones that already
+            // finished keep their done state instead of all turning red.
+            const session = uploadStore.sessions.find((s) => s.id === sessionId);
+            batchFiles.forEach((_, fileIndex) => {
+              if (session?.files[fileIndex]?.status === 'done') return;
+              uploadStore.setFileError(sessionId, fileIndex, message);
+            });
           }
           throw error;
         }

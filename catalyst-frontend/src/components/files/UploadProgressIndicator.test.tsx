@@ -58,6 +58,26 @@ describe('UploadProgressIndicator', () => {
     expect(screen.getByText('Upload complete')).toBeInTheDocument();
   });
 
+  it('advances the file counter as each file finishes while siblings are still in flight (#414)', () => {
+    const id = useUploadStore.getState().beginSession([
+      { path: '/a.jar', name: 'a.jar', total: 100 },
+      { path: '/b.jar', name: 'b.jar', total: 900 },
+      { path: '/c.jar', name: 'c.jar', total: 900 },
+    ]);
+    render(<UploadProgressIndicator />);
+    expect(screen.getByText('Uploading 1/3')).toBeInTheDocument();
+
+    // The small file lands first; the byte bar is still near its start.
+    act(() => useUploadStore.getState().setFileDone(id, 0));
+    act(() => useUploadStore.getState().setFileProgress(id, 1, 100, 900));
+    expect(screen.getByText('Uploading 2/3')).toBeInTheDocument();
+    expect(useUploadStore.getState().sessions[0].status).toBe('active');
+
+    act(() => useUploadStore.getState().setFileDone(id, 1));
+    expect(screen.getByText('Uploading 3/3')).toBeInTheDocument();
+    expect(screen.queryByText('Upload complete')).not.toBeInTheDocument();
+  });
+
   it('shows error state with the error message', () => {
     const id = useUploadStore.getState().beginSession([
       { path: '/a.jar', name: 'a.jar', total: 10 },
