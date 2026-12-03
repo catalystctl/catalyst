@@ -352,6 +352,7 @@
     "lightMode": "浅色模式",
     "logout": "退出登录",
     "updateTooltip": "v{{current}} - 有新版本（最新：v{{latest}}）",
-    "versionTooltip": "Catalyst 面板 v{{version}}"
+    "versionTooltip": "Catalyst 面板 v{{version}}",
+    "viewProfile": "查看个人资料"
   }
 }

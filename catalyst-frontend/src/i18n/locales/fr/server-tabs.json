@@ -186,14 +186,19 @@
       "loadingEditor": "Chargement de l’éditeur…",
       "nextFile": "Fichier suivant",
       "nextFileNamed": "Fichier suivant ({{name}})",
+      "preview": "Aperçu",
+      "previewTitle": "Lire le document rendu",
       "previousFile": "Fichier précédent",
       "previousFileNamed": "Fichier précédent ({{name}})",
       "revert": "Rétablir",
       "revertTitle": "Rétablir les modifications (pile Ctrl+Z)",
       "saveTitle": "Enregistrer (Ctrl+S)",
+      "source": "Source",
+      "sourceTitle": "Modifier la source Markdown",
       "unsaved": "Non enregistré",
       "unsavedMessage": "Vous avez des modifications non enregistrées. Voulez-vous vraiment fermer ce fichier ? Vos modifications seront perdues.",
-      "unsavedTitle": "Modifications non enregistrées"
+      "unsavedTitle": "Modifications non enregistrées",
+      "viewMode": "Vue Markdown"
     },
     "list": {
       "emptyDescription": "Déposez des fichiers ici ou utilisez Téléverser pour ajouter des fichiers à ce dossier.",
@@ -281,6 +286,7 @@
       "newFile": "Nouveau fichier",
       "newFolder": "Nouveau dossier",
       "noDropFiles": "Aucun fichier trouvé dans les éléments déposés",
+      "noInlinePreview": "Ce fichier n’a pas de vue texte dans le panneau. Téléchargez-le pour l’ouvrir dans une application adaptée.",
       "noPermission": "Vous n’avez pas l’autorisation de modifier les fichiers",
       "pathCopied": "Chemin copié",
       "permissionsDescription": "Définir le mode octal pour ce chemin.",

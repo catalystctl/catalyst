@@ -17,6 +17,10 @@
  *     was recreated and the in-memory state reset.
  *  3. The boot `completed` state (durable result → SSE) also counts as
  *     confirmed, and close is not blocked once the update is confirmed.
+ *  4. Issue #427: the sticky watch used to outlive a dismissal. Close clears
+ *     the attempt (and so the target version) but kept polling /health, which
+ *     nothing could confirm any more. Dismissal now ends the watch; the
+ *     stickiness only spans phase flips of the same open attempt.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -347,6 +351,42 @@ describe('UpdateProgressModal post-update confirmation', () => {
 
     const close = await screen.findByRole('button');
     expect(close).toBeDisabled();
+  });
+
+  it('stops probing /health once the dialog is dismissed (#427)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    queryState.current = { state: 'restarting', message: null, logs: [], attempt: ATTEMPT };
+    const { rerender } = render(<UpdateProgressModal open onClose={() => {}} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    // Grace period elapses; the OLD panel answers healthy with its old release.
+    mockHealthVersion('1.92.0');
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(healthMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('update.progress.unconfirmed.title')).toBeInTheDocument();
+
+    // The admin dismisses the dialog (allowed: the old release is verifiably
+    // answering). The parent keeps the modal mounted.
+    await act(async () => {
+      rerender(<UpdateProgressModal open={false} onClose={() => {}} />);
+    });
+    const requestsAtDismissal = healthMock.mock.calls.length;
+    expect(requestsAtDismissal).toBeGreaterThan(0);
+
+    // Several probe intervals later: no further request was scheduled.
+    // Grace period (15s) + several probe intervals (3s) later: nothing more.
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000 + 5 * 3_000); });
+    expect(healthMock.mock.calls.length).toBe(requestsAtDismissal);
+    expect(reloadSpy()).not.toHaveBeenCalled();
+
+    // Reopened during the same restart: the watch starts over for the new
+    // open attempt and still confirms the requested release.
+    queryState.current = { state: 'restarting', message: null, logs: [], attempt: ATTEMPT };
+    await act(async () => {
+      rerender(<UpdateProgressModal open onClose={() => {}} />);
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000 + 1_000); });
+    expect(healthMock.mock.calls.length).toBeGreaterThan(requestsAtDismissal);
   });
 
   describe('"Started …" label (server clock skew)', () => {

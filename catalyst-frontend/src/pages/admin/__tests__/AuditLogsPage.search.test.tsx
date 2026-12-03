@@ -11,7 +11,7 @@
  *  - a search that returns nothing says so with the search-specific copy.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
@@ -137,5 +137,20 @@ describe('AuditLogsPage server-side search', () => {
       target: { value: 'nothing-matches' },
     });
     expect(await screen.findByText('audit.emptySearchDescription')).toBeInTheDocument();
+  });
+
+  it('labels the page with the Monitoring category like Alerts and System Errors (#436)', () => {
+    h.logs = [];
+    renderPage();
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent('audit.title');
+    // The category label sits in the same header block, above the heading.
+    const header = heading.closest('header');
+    expect(header).not.toBeNull();
+    const label = within(header!).getByText('layout:sections.monitoring');
+    expect(
+      label.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(header!).getByText('audit.description')).toBeInTheDocument();
   });
 });

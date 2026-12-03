@@ -136,3 +136,42 @@ export function getFileTypeInfo(name: string) {
   const ext = lower.split('.').pop() ?? '';
   return EXT_MAP[ext] ?? { icon: File, color: 'text-muted-foreground', label: 'File' };
 }
+
+/** Lower-cased extension, or '' for a name without one. */
+const extensionOf = (name: string) => {
+  const lower = name.toLowerCase();
+  return lower.includes('.') ? lower.split('.').pop() ?? '' : '';
+};
+
+/** `.md` / `.markdown` documents the editor can render as a preview (#449). */
+export function isMarkdownFile(name: string): boolean {
+  return extensionOf(name) === 'md' || extensionOf(name) === 'markdown';
+}
+
+/**
+ * Known binary formats: the text editor would only show their bytes, so the
+ * file manager offers Download instead of opening them (#419). Anything not
+ * listed keeps the editor — server configs come in too many extensions for
+ * an allow-list to be safe.
+ */
+const BINARY_EXTENSIONS = new Set([
+  // Documents
+  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+  // Executables and libraries
+  'exe', 'dll', 'so', 'dylib', 'class', 'jar', 'war', 'wasm', 'bin', 'msi', 'deb', 'rpm', 'apk', 'dmg', 'pkg',
+  // Images, audio, video
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp', 'tif', 'tiff', 'psd',
+  'mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus',
+  'mp4', 'avi', 'mov', 'mkv', 'webm', 'wmv', 'flv',
+  // Databases
+  'db', 'sqlite', 'sqlite3', 'mdb',
+  // Archives that are not browsed inline
+  'zip', 'tar', 'gz', 'tgz', 'rar', '7z', 'bz2', 'xz', 'zst', 'lz4',
+  // Disk images
+  'iso', 'img',
+]);
+
+/** True when the file manager can show the file's contents as text. */
+export function hasInlineTextPreview(name: string): boolean {
+  return !BINARY_EXTENSIONS.has(extensionOf(name));
+}

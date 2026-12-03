@@ -179,14 +179,19 @@
       "loadingEditor": "Loading editor…",
       "nextFile": "Next file",
       "nextFileNamed": "Next file ({{name}})",
+      "preview": "Preview",
+      "previewTitle": "Read the rendered document",
       "previousFile": "Previous file",
       "previousFileNamed": "Previous file ({{name}})",
       "revert": "Revert",
       "revertTitle": "Revert changes (Ctrl+Z stack)",
       "saveTitle": "Save (Ctrl+S)",
+      "source": "Source",
+      "sourceTitle": "Edit the Markdown source",
       "unsaved": "Unsaved",
       "unsavedMessage": "You have unsaved changes. Are you sure you want to close this file? Your edits will be lost.",
-      "unsavedTitle": "Unsaved changes"
+      "unsavedTitle": "Unsaved changes",
+      "viewMode": "Markdown view"
     },
     "list": {
       "emptyDescription": "Drop files here, or use Upload to add files to this folder.",
@@ -269,6 +274,7 @@
       "newFile": "New File",
       "newFolder": "New Folder",
       "noDropFiles": "No files found in that drop",
+      "noInlinePreview": "This file has no text view in the panel. Download it to open it in a suitable application.",
       "noPermission": "You do not have permission to modify files",
       "pathCopied": "Path copied",
       "permissionsDescription": "Set the octal mode for this path.",

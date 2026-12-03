@@ -114,3 +114,88 @@ describe('FileEditor file navigation', () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+describe('FileEditor Markdown preview (#449)', () => {
+  const readme = {
+    path: '/README.md',
+    name: 'README.md',
+    content: '# Valheim setup\n\n| Port | Protocol |\n|------|----------|\n| 2456 | UDP |\n\nRun `./start.sh`.',
+    originalContent: '',
+  };
+  const viewButton = (name: string) => screen.getByRole('button', { name });
+
+  it('opens a .md file on the rendered document, not the source', () => {
+    renderEditor({ file: readme });
+    expect(screen.getByTestId('markdown-preview')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Valheim setup');
+    // The port table is a real table, so a port can be looked up at a glance.
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '2456' })).toBeInTheDocument();
+    expect(screen.queryByTestId('monaco')).toBeNull();
+    expect(viewButton('files.editor.preview')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('switches to the source and back', () => {
+    renderEditor({ file: readme });
+    fireEvent.click(viewButton('files.editor.source'));
+    expect(screen.getByTestId('monaco')).toHaveValue(readme.content);
+    expect(screen.queryByTestId('markdown-preview')).toBeNull();
+    expect(viewButton('files.editor.source')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(viewButton('files.editor.preview'));
+    expect(screen.getByTestId('markdown-preview')).toBeInTheDocument();
+    expect(screen.queryByTestId('monaco')).toBeNull();
+  });
+
+  it('renders the current buffer, so unsaved edits preview live', () => {
+    const { rerender } = renderEditor({ file: readme });
+    fireEvent.click(viewButton('files.editor.source'));
+    fireEvent.change(screen.getByTestId('monaco'), { target: { value: 'typed' } });
+    fireEvent.click(viewButton('files.editor.preview'));
+    expect(screen.getByTestId('markdown-preview')).toHaveTextContent('Valheim setup');
+
+    // The parent feeds the edited buffer back in (controlled editor).
+    rerender(
+      <FileEditor
+        {...baseProps}
+        file={{ ...readme, content: '## Edited heading' }}
+        previousName="ops.json"
+        nextName="whitelist.json"
+        onPrevious={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Edited heading');
+  });
+
+  it('offers no view switch for other files and resets to the preview for the next document', () => {
+    const { rerender } = renderEditor();
+    expect(screen.queryByRole('button', { name: 'files.editor.preview' })).toBeNull();
+    expect(screen.getByTestId('monaco')).toBeInTheDocument();
+
+    rerender(
+      <FileEditor
+        {...baseProps}
+        file={readme}
+        previousName="ops.json"
+        nextName="whitelist.json"
+        onPrevious={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    fireEvent.click(viewButton('files.editor.source'));
+    expect(screen.getByTestId('monaco')).toBeInTheDocument();
+    // Another Markdown file: back on the rendered view, not the stale choice.
+    rerender(
+      <FileEditor
+        {...baseProps}
+        file={{ ...readme, path: '/docs/ports.markdown', name: 'ports.markdown' }}
+        previousName="ops.json"
+        nextName="whitelist.json"
+        onPrevious={vi.fn()}
+        onNext={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('markdown-preview')).toBeInTheDocument();
+  });
+});
