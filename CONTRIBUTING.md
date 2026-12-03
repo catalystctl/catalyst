@@ -12,6 +12,7 @@ Thank you for your interest in contributing to Catalyst! This guide will help yo
 - [Submitting Changes](#submitting-changes)
 - [Reporting Bugs](#reporting-bugs)
 - [Feature Requests](#feature-requests)
+- [Follow-ups on Closed Issues](#follow-ups-on-closed-issues)
 
 ---
 
@@ -576,6 +577,26 @@ Use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md) and include:
 Use the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md).
 Say what problem you are trying to solve and what you want instead, and search
 open issues first so duplicates can be merged.
+
+---
+
+## Follow-ups on Closed Issues
+
+A closed issue means its change has shipped; comments added afterwards are not
+tracked as pending work. Where a follow-up goes depends on what it is:
+
+- **The fix looks incomplete, or the same problem is back** — comment on the
+  original issue and name the version you tested. A maintainer reopens it when
+  it is the same defect, so the history stays in one place.
+- **A related proposal that needs its own decision** — a different behaviour,
+  a wider scope, a new option — open a **new issue** that links back to the
+  closed one. It gets its own discussion and can be tracked on its own.
+- **A question that is not about the fix** — open a new issue or ask on Discord.
+
+If a comment on a closed issue gets no reply within a week or so, open a new
+issue that links to it rather than letting the point sit unread. When closing
+an issue, maintainers name the obvious next step in the closing reply and
+where it should go (for example "the opt-in case belongs in a new issue").
 
 ---
 
