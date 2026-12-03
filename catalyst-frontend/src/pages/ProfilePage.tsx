@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { QRCodeSVG } from 'qrcode.react';
 import { useMutation, useQuery, useQueryClient } from '@/csync';
 import { qk } from '../lib/queryKeys';
 import { Link } from 'react-router-dom';
@@ -160,7 +161,10 @@ export default function ProfilePage() {
  onError: (e: any) => notifyError(e),
  });
 
- const qrValue = tfaSetup?.qrCode || (tfaSetup?.otpAuthUrl ? `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(tfaSetup.otpAuthUrl)}` : undefined);
+ // The otpauth URI contains the reusable TOTP secret. Never send it to a
+ // third-party QR service: render the QR locally unless the backend supplied
+ // its own image (a data URL generated server-side).
+ const backendQrCode = tfaSetup?.qrCode;
 
  const updateProfileMutation = useMutation({
  mutationFn: () => profileApi.updateProfile({ username: editUsername, firstName: editFirstName, lastName: editLastName }),
@@ -640,7 +644,11 @@ export default function ProfilePage() {
  </DialogHeader>
  <DialogBody>
  {!tfaEnrolled && (<>
- {qrValue && <div className="mb-4 flex justify-center"><img src={qrValue} alt={t('twoFactor.qrAlt')} className="rounded-sm border border-border/50 bg-surface-0 p-3" /></div>}
+ {backendQrCode ? (
+ <div className="mb-4 flex justify-center"><img src={backendQrCode} alt={t('twoFactor.qrAlt')} className="rounded-sm border border-border/50 bg-surface-0 p-3" /></div>
+ ) : tfaSetup?.otpAuthUrl ? (
+ <div className="mb-4 flex justify-center"><QRCodeSVG value={tfaSetup.otpAuthUrl} size={240} title={t('twoFactor.qrAlt')} className="rounded-sm border border-border/50 bg-surface-0 p-3" /></div>
+ ) : null}
  {tfaSetup?.otpAuthUrl && <a href={tfaSetup.otpAuthUrl} target="_blank" rel="noopener noreferrer" className="mb-3 flex items-center gap-1 text-mini font-medium text-primary hover:text-primary/80"><ExternalLink className="h-3.5 w-3.5" /> {t('twoFactor.openInApp')}</a>}
  {tfaSetup?.secret && (
  <div className="mb-3 rounded-sm border border-border/50 px-3 py-2 text-center">
