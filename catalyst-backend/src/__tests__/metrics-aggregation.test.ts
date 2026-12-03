@@ -195,3 +195,93 @@ describe('server metrics SQL aggregation', () => {
     expect(body.data.count).toBe(0);
   });
 });
+
+describe('server stats history disk IO columns', () => {
+  const MB = 1024 * 1024;
+
+  async function historyRowsFrom(message: Record<string, unknown>) {
+    await prisma.serverMetrics.deleteMany({ where: { serverId } });
+    const logger = { child: () => logger, info: () => {}, warn: vi.fn(), error: () => {}, debug: () => {} };
+    const db = Object.create(prisma);
+    const statRows: any[] = [];
+    db.serverStat = { create: async (args: any) => { statRows.push(args.data); return {}; } };
+    const gateway = new WebSocketGateway(db, logger as any);
+    (gateway as any).routeToClients = vi.fn(async () => {});
+    const socket = { send: () => {}, readyState: 1 };
+    (gateway as any).agents.set(nodeId, { socket, authenticated: true, lastHeartbeat: Date.now() });
+    try {
+      await (gateway as any).handleAgentMessage(nodeId, socket, JSON.stringify(message));
+      return statRows;
+    } finally {
+      gateway.destroy();
+    }
+  }
+
+  it('stores read and write separately on the batch path, zero included', async () => {
+    const startedAt = Date.now() - 10_000;
+    const rows = await historyRowsFrom({
+      type: 'resource_stats_batch',
+      metrics: [
+        { serverUuid: serverId, cpuPercent: 5, memoryUsageMb: 100, networkRxBytes: 1, networkTxBytes: 2, diskIoMb: 3, diskReadMb: 1, diskWriteMb: 2, diskUsageMb: 10, timestamp: startedAt },
+        { serverUuid: serverId, cpuPercent: 6, memoryUsageMb: 100, networkRxBytes: 1, networkTxBytes: 2, diskIoMb: 7, diskReadMb: 2, diskWriteMb: 5, diskUsageMb: 10, timestamp: startedAt + 5_000 },
+      ],
+      timestamp: Date.now(),
+    });
+    expect(rows).toHaveLength(1);
+    // 2 MiB read / 5 MiB written must not collapse into 7 MiB read.
+    expect(rows[0].blockRead).toBe(2 * MB);
+    expect(rows[0].blockWrite).toBe(5 * MB);
+  });
+
+  it('keeps a legacy total as a total on the batch path', async () => {
+    const rows = await historyRowsFrom({
+      type: 'resource_stats_batch',
+      metrics: [
+        { serverUuid: serverId, cpuPercent: 5, memoryUsageMb: 100, networkRxBytes: 1, networkTxBytes: 2, diskIoMb: 7, diskUsageMb: 10, timestamp: Date.now() - 10_000 },
+      ],
+      timestamp: Date.now(),
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].blockRead).toBe(7 * MB);
+    expect(rows[0].blockWrite).toBeNull();
+  });
+
+  it('stores read and write separately on the single-message path, zero included', async () => {
+    const rows = await historyRowsFrom({
+      type: 'resource_stats',
+      serverUuid: serverId,
+      cpuPercent: 5,
+      memoryUsageMb: 100,
+      networkRxBytes: 1,
+      networkTxBytes: 2,
+      diskIoMb: 5,
+      diskReadMb: 0,
+      diskWriteMb: 5,
+      diskUsageMb: 10,
+      diskTotalMb: 100,
+      timestamp: Date.now(),
+    });
+    expect(rows).toHaveLength(1);
+    // 0 MiB read / 5 MiB written must not become 5 MiB in both columns.
+    expect(rows[0].blockRead).toBe(0);
+    expect(rows[0].blockWrite).toBe(5 * MB);
+  });
+
+  it('keeps a legacy total as a total on the single-message path', async () => {
+    const rows = await historyRowsFrom({
+      type: 'resource_stats',
+      serverUuid: serverId,
+      cpuPercent: 5,
+      memoryUsageMb: 100,
+      networkRxBytes: 1,
+      networkTxBytes: 2,
+      diskIoMb: 5,
+      diskUsageMb: 10,
+      diskTotalMb: 100,
+      timestamp: Date.now(),
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].blockRead).toBe(5 * MB);
+    expect(rows[0].blockWrite).toBeNull();
+  });
+});

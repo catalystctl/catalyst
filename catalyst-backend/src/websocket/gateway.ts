@@ -160,6 +160,35 @@ export function sanitizeIntMetric(value: unknown, min: number, max: number, fall
 }
 
 /**
+ * Split disk IO halves from a newer agent. Absent or non-numeric on older
+ * agents, which only report the combined `diskIoMb`; returns null then so the
+ * caller keeps the total instead of guessing a split.
+ */
+export function parseSplitDiskIo(
+  readRaw: unknown,
+  writeRaw: unknown,
+): { diskReadMb: number; diskWriteMb: number } | null {
+  if (readRaw === undefined || writeRaw === undefined) return null;
+  if (!Number.isFinite(Number(readRaw)) || !Number.isFinite(Number(writeRaw))) return null;
+  return { diskReadMb: sanitizeIntMetric(readRaw, 0, INT4_MAX), diskWriteMb: sanitizeIntMetric(writeRaw, 0, INT4_MAX) };
+}
+
+/**
+ * History-row disk IO columns (ServerStat.blockRead/blockWrite, bytes). With a
+ * split, each half is stored on its own, zero included; with only a legacy
+ * total the total goes to blockRead and blockWrite stays null.
+ */
+export function toStatBlockIo(
+  split: { diskReadMb: number; diskWriteMb: number } | null,
+  totalMb: number,
+): { blockRead: number | null; blockWrite: number | null } {
+  if (split) {
+    return { blockRead: Math.round(split.diskReadMb * 1024 * 1024), blockWrite: Math.round(split.diskWriteMb * 1024 * 1024) };
+  }
+  return { blockRead: totalMb ? Math.round(totalMb * 1024 * 1024) : null, blockWrite: null };
+}
+
+/**
  * Byte counters arrive as u64 from the agent; numbers beyond 2^53 lose
  * precision in JS but remain positive. Non-numeric/NaN input becomes 0n —
  * BigInt(NaN) throws, which used to abort health-report processing entirely.
@@ -2185,21 +2214,12 @@ export class WebSocketGateway {
         const diskTotalMb = sanitizeIntMetric(message.diskTotalMb, 0, INT4_MAX);
         const networkRxBytes = toByteCounterBig(message.networkRxBytes);
         const networkTxBytes = toByteCounterBig(message.networkTxBytes);
-        // Split IO halves (newer agents). Absent on older agents → fall back
-        // to legacy behavior below rather than guessing.
-        const diskReadMbRaw = message.diskReadMb;
-        const diskWriteMbRaw = message.diskWriteMb;
-        const hasSplitIo =
-          diskReadMbRaw !== undefined &&
-          diskWriteMbRaw !== undefined &&
-          Number.isFinite(Number(diskReadMbRaw)) &&
-          Number.isFinite(Number(diskWriteMbRaw));
-        const diskReadMb = hasSplitIo
-          ? sanitizeIntMetric(diskReadMbRaw, 0, INT4_MAX)
-          : null;
-        const diskWriteMb = hasSplitIo
-          ? sanitizeIntMetric(diskWriteMbRaw, 0, INT4_MAX)
-          : null;
+        // Split IO halves (newer agents). Absent on older agents → keep the
+        // legacy total rather than guessing.
+        const splitIo = parseSplitDiskIo(message.diskReadMb, message.diskWriteMb);
+        const hasSplitIo = splitIo !== null;
+        const diskReadMb = splitIo?.diskReadMb ?? null;
+        const diskWriteMb = splitIo?.diskWriteMb ?? null;
 
         if (!this.allowServerMetrics(server.id)) {
           return;
@@ -2238,7 +2258,6 @@ export class WebSocketGateway {
         // Memory/disk columns are BIGINT bytes so 8GB+ allocations persist exactly.
         // Do NOT clamp to int4 max (2,147,483,647): that capped history at 2GiB.
         const toStatBytesBig = (mb: number) => BigInt(Math.round(mb * 1024 * 1024));
-        const toStatBytesNum = (mb: number) => Math.round(mb * 1024 * 1024);
         this.prisma.serverStat.create({
           data: {
             serverId: server.id,
@@ -2248,15 +2267,7 @@ export class WebSocketGateway {
             diskUsed: metricsData.diskUsageMb ? toStatBytesBig(metricsData.diskUsageMb) : null,
             netRx: Number(networkRxBytes) || null,
             netTx: Number(networkTxBytes) || null,
-            // Split halves when the agent provides them; otherwise legacy
-            // fallback writes the combined counter into blockRead.
-            blockRead:
-              hasSplitIo && (diskReadMb as number) > 0
-                ? toStatBytesNum(diskReadMb as number)
-                : metricsData.diskIoMb
-                  ? toStatBytesNum(metricsData.diskIoMb)
-                  : null,
-            blockWrite: hasSplitIo && (diskWriteMb as number) > 0 ? toStatBytesNum(diskWriteMb as number) : null,
+            ...toStatBlockIo(splitIo, metricsData.diskIoMb),
           },
         }).catch((err) => {
           this.logger.warn({ err, serverId: server.id }, 'Failed to persist ServerStat');
@@ -2330,6 +2341,8 @@ export class WebSocketGateway {
             networkTxBytes: toByteCounterBig(m.networkTxBytes),
             diskIoMb: sanitizeIntMetric(m.diskIoMb, 0, INT4_MAX),
             diskUsageMb: sanitizeIntMetric(m.diskUsageMb, 0, INT4_MAX),
+            // ServerMetrics has no split columns; kept for the history row below.
+            splitIo: parseSplitDiskIo(m.diskReadMb, m.diskWriteMb),
             timestamp: ts,
           });
         }
@@ -2462,6 +2475,13 @@ export class WebSocketGateway {
 
         // Broadcast latest metrics for affected servers
         const filteredIds = Array.from(new Set(filtered.map((i) => i.serverId)));
+        // Newest sample of this batch per server, for the split disk IO the
+        // ServerMetrics row does not carry.
+        const newestByServer = new Map<string, (typeof filtered)[number]>();
+        for (const it of filtered) {
+          const current = newestByServer.get(it.serverId);
+          if (!current || it.timestamp > current.timestamp) newestByServer.set(it.serverId, it);
+        }
         for (const sid of filteredIds) {
           // One live fan-out per window; no history rows are discarded.
           if (!this.allowServerMetrics(sid)) continue;
@@ -2498,8 +2518,7 @@ export class WebSocketGateway {
                   diskUsed: latest.diskUsageMb ? toStatBytesBig(latest.diskUsageMb) : null,
                   netRx: latest.networkRxBytes !== null && latest.networkRxBytes !== undefined ? Number(latest.networkRxBytes.toString()) || null : null,
                   netTx: latest.networkTxBytes !== null && latest.networkTxBytes !== undefined ? Number(latest.networkTxBytes.toString()) || null : null,
-                  blockRead: latest.diskIoMb ? Math.round(latest.diskIoMb * 1024 * 1024) : null,
-                  blockWrite: null,
+                  ...toStatBlockIo(newestByServer.get(sid)?.splitIo ?? null, latest.diskIoMb ?? 0),
                 },
               }).catch((err) => {
                 this.logger.warn({ err, serverId: sid }, 'Failed to persist ServerStat from batch');
