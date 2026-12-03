@@ -10,6 +10,7 @@ import {
 	buildPinPersistScript,
 	detectPinnedInstallation,
 	imagePinEnv,
+	isDigestImageRef,
 	resolveReleaseImagePins,
 } from "./release-images";
 import {
@@ -710,6 +711,26 @@ export function inspectComposePathFromDocker(): string | null {
 	return composePathFromLabels(inspectSelfLabels());
 }
 
+/**
+ * Image reference this backend container was created from.
+ *
+ * The compose project's `.env` is root-only on a versioned install, so the
+ * backend may not be able to read the digests there. Its own image reference is
+ * the next-best evidence that the installation is pinned (#423).
+ */
+export function inspectSelfImageRef(): string | null {
+	const id = readContainerId();
+	if (!id) return null;
+	const result = spawnSync(
+		dockerBin(),
+		["inspect", "--format", "{{.Config.Image}}", id],
+		{ encoding: "utf-8", timeout: 8000 },
+	);
+	if (result.status !== 0 || !result.stdout) return null;
+	const ref = result.stdout.trim();
+	return ref || null;
+}
+
 function inspectSelfLabels(): Record<string, string> | null {
 	const id = readContainerId();
 	if (!id) return null;
@@ -1028,7 +1049,10 @@ export async function performUpdate(
 		let imageOverrides: Record<string, string> = {};
 		let pinPersistScript: string | null = null;
 		const pinned = detectPinnedInstallation(context.composeDir);
-		if (pinned) {
+		// `.env` is root-only on a versioned install, so fall back to the image
+		// this container runs: a digest reference means the install is pinned.
+		const pinnedByImage = !pinned && isDigestImageRef(inspectSelfImageRef());
+		if (pinned || pinnedByImage) {
 			if (!targetVersion) {
 				const message =
 					"This installation pins its panel images to a release, so an in-panel update needs " +
@@ -1042,7 +1066,7 @@ export async function performUpdate(
 			if (!resolved.ok) {
 				const message = [
 					`Could not resolve the immutable images for release ${targetVersion}: ${resolved.detail}.`,
-					`This installation pins its images (currently ${pinned.version ?? "an earlier release"}),`,
+					`This installation pins its images (currently ${pinned?.version ?? "an earlier release"}),`,
 					`so updating from the host is the safe path: bash update.sh --version ${targetVersion}`,
 				].join(" ");
 				logger?.error?.({ reason: resolved.reason, detail: resolved.detail }, message);

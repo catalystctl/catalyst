@@ -188,7 +188,7 @@ describe("compose helper receives the requested release's images", () => {
 			// -e goes to `docker run`, i.e. before the image name.
 			expect(args.indexOf("-e")).toBeLessThan(args.indexOf("docker:cli"));
 		}
-		expect(pullArgs.at(-1)).toBe("pull");
+		expect(pullArgs[pullArgs.length - 1]).toBe("pull");
 		expect(upArgs.slice(-2)).toEqual(["up", "-d"]);
 	});
 
