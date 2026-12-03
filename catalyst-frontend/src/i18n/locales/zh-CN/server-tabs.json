@@ -172,14 +172,19 @@
       "loadingEditor": "正在加载编辑器…",
       "nextFile": "下一个文件",
       "nextFileNamed": "下一个文件（{{name}}）",
+      "preview": "预览",
+      "previewTitle": "阅读渲染后的文档",
       "previousFile": "上一个文件",
       "previousFileNamed": "上一个文件（{{name}}）",
       "revert": "还原",
       "revertTitle": "还原更改（Ctrl+Z 撤销栈）",
       "saveTitle": "保存（Ctrl+S）",
+      "source": "源码",
+      "sourceTitle": "编辑 Markdown 源码",
       "unsaved": "未保存",
       "unsavedMessage": "您有未保存的更改。确定要关闭此文件吗？您的修改将丢失。",
-      "unsavedTitle": "未保存的更改"
+      "unsavedTitle": "未保存的更改",
+      "viewMode": "Markdown 视图"
     },
     "list": {
       "emptyDescription": "将文件拖放到此处，或使用上传将文件添加到此文件夹。",

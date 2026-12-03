@@ -3,10 +3,14 @@ import { useTranslation } from 'react-i18next';
 import ConfirmDialog from '../shared/ConfirmDialog';
 
 const Editor = lazy(() => import('@monaco-editor/react'));
-import { ChevronLeft, ChevronRight, Download, RotateCcw, Save, X, FileCode, Circle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Eye, RotateCcw, Save, X, FileCode, Circle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useThemeStore } from '../../stores/themeStore';
-import { getFileTypeInfo } from './fileTypes';
+import { getFileTypeInfo, isMarkdownFile } from './fileTypes';
+import MarkdownPreview from './MarkdownPreview';
+
+/** Markdown files open rendered; the toggle returns to the source (#449). */
+type MarkdownView = 'preview' | 'source';
 
 type FileDraft = {
  path: string;
@@ -103,6 +107,14 @@ function FileEditor({
  const monacoTheme = theme === 'dark' ? 'vs-dark' : 'vs';
  const fileInfo = file ? getFileTypeInfo(file.name) : null;
  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+
+ // Markdown opens on the rendered document so a guide can be read as
+ // written; "Source" returns to the editor. The choice is keyed to the file
+ // so Prev/Next lands on the same view for every new document.
+ const isMarkdown = file ? isMarkdownFile(file.name) : false;
+ const [markdownChoice, setMarkdownChoice] = useState<{ path: string; view: MarkdownView } | null>(null);
+ const markdownView: MarkdownView =
+   markdownChoice && file && markdownChoice.path === file.path ? markdownChoice.view : 'preview';
 
  // Ctrl+S keyboard shortcut
  useEffect(() => {
@@ -209,6 +221,41 @@ const closeConfirmDialog = (
  </p>
  </div>
  <div className="flex items-center gap-1 sm:gap-2">
+ {/* Rendered / source switch, Markdown only. */}
+ {isMarkdown && (
+ <div className="flex items-center rounded-sm border border-border/60" role="group" aria-label={t('files.editor.viewMode')}>
+ <button
+ type="button"
+ aria-pressed={markdownView === 'preview'}
+ onClick={() => {
+ if (file) setMarkdownChoice({ path: file.path, view: 'preview' });
+ }}
+ className={`flex h-7 items-center gap-1.5 rounded-l-sm px-2 text-mini font-medium transition-colors disabled:opacity-50 ${
+ markdownView === 'preview' ? 'bg-surface-2 text-foreground' : 'text-muted-foreground hover:bg-surface-1/40 hover:text-foreground'
+ }`}
+ title={t('files.editor.previewTitle')}
+ disabled={isLoading}
+ >
+ <Eye className="h-3.5 w-3.5" />
+ <span className="hidden sm:inline">{t('files.editor.preview')}</span>
+ </button>
+ <button
+ type="button"
+ aria-pressed={markdownView === 'source'}
+ onClick={() => {
+ if (file) setMarkdownChoice({ path: file.path, view: 'source' });
+ }}
+ className={`flex h-7 items-center gap-1.5 rounded-r-sm border-l border-border/60 px-2 text-mini font-medium transition-colors disabled:opacity-50 ${
+ markdownView === 'source' ? 'bg-surface-2 text-foreground' : 'text-muted-foreground hover:bg-surface-1/40 hover:text-foreground'
+ }`}
+ title={t('files.editor.sourceTitle')}
+ disabled={isLoading}
+ >
+ <FileCode className="h-3.5 w-3.5" />
+ <span className="hidden sm:inline">{t('files.editor.source')}</span>
+ </button>
+ </div>
+ )}
  {/* File-to-file navigation, so two configs can be compared without
      closing (and re-finding) the first one. */}
  <div className="flex items-center rounded-sm border border-border/60">
@@ -285,6 +332,10 @@ const closeConfirmDialog = (
  {t('files.editor.loadingContents')}
  </div>
  </div>
+ ) : isMarkdown && markdownView === 'preview' ? (
+ // The preview follows the buffer, so unsaved edits render live and the
+ // Save / Revert buttons above keep working exactly as in the editor.
+ <MarkdownPreview source={file.content} className="h-full" />
  ) : (
  <Suspense
  fallback={

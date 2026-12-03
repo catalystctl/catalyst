@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getFileTypeInfo, hasInlineTextPreview } from './fileTypes';
+import { getFileTypeInfo, hasInlineTextPreview, isMarkdownFile } from './fileTypes';
 
 describe('fileTypes — inline text preview (issue #419)', () => {
   it('keeps the PDF icon/label and refuses an inline text view for it', () => {
@@ -24,5 +24,15 @@ describe('fileTypes — inline text preview (issue #419)', () => {
     ]) {
       expect(hasInlineTextPreview(name), name).toBe(true);
     }
+  });
+});
+
+describe('fileTypes — markdown detection (issue #449)', () => {
+  it('recognises .md and .markdown in any case, and nothing else', () => {
+    expect(isMarkdownFile('README.md')).toBe(true);
+    expect(isMarkdownFile('docs/Setup.MARKDOWN')).toBe(true);
+    expect(isMarkdownFile('README.mdown')).toBe(false);
+    expect(isMarkdownFile('notes.txt')).toBe(false);
+    expect(isMarkdownFile('md')).toBe(false);
   });
 });

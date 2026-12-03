@@ -143,6 +143,11 @@ const extensionOf = (name: string) => {
   return lower.includes('.') ? lower.split('.').pop() ?? '' : '';
 };
 
+/** `.md` / `.markdown` documents the editor can render as a preview (#449). */
+export function isMarkdownFile(name: string): boolean {
+  return extensionOf(name) === 'md' || extensionOf(name) === 'markdown';
+}
+
 /**
  * Known binary formats: the text editor would only show their bytes, so the
  * file manager offers Download instead of opening them (#419). Anything not
