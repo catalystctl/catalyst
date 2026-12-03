@@ -12,6 +12,11 @@ import {
 	imagePinEnv,
 	resolveReleaseImagePins,
 } from "./release-images";
+import {
+	hostUpdateServiceAvailable,
+	hostUpdateSocketPath,
+	requestHostUpdate,
+} from "./host-update-client";
 import { getWsGateway } from "../websocket/gateway";
 
 export { getCurrentVersion };
@@ -661,11 +666,22 @@ export function composeUpdateUnavailableReason(
 	socketPath: string = containerSocketPath(),
 ): string | null {
 	if (fs.existsSync(socketPath)) return null;
+	const hostService = hostUpdateSocketPath();
+	if (hostService) {
+		return (
+			`Neither the container engine socket (${socketPath}) nor the host update service ` +
+			`(${hostService}) is available in the backend container. Panel self-update is disabled ` +
+			"in this deployment, which is the default: it keeps the backend out of host-level " +
+			"control. Install the host update service (catalyst-docker/host-update/install.sh) to " +
+			"enable in-panel updates without the Docker socket, or run the deploy scripts on the host."
+		);
+	}
 	return (
 		`The container engine socket is not mounted in the backend container (${socketPath}). ` +
 		"Panel self-update is disabled in this deployment, which is the default: it keeps the " +
-		"backend out of host-level control. Start the stack with the auto-update override to " +
-		"enable in-panel updates, or run the deploy scripts on the host to update."
+		"backend out of host-level control. Install the host update service " +
+		"(catalyst-docker/host-update/install.sh) to enable in-panel updates without the Docker " +
+		"socket, start the stack with the auto-update override, or run the deploy scripts on the host."
 	);
 }
 
@@ -928,6 +944,53 @@ export async function performUpdate(
 	// so a retry does not mix with the previous run. Ongoing runs keep theirs.
 	if (updateState.state === "idle" || updateState.state === "failed") {
 		clearUpdateLogs();
+	}
+
+	// Preferred path (#437): a host-side, socket-activated update service owns
+	// the operation, so the backend never needs the Docker socket. When it is
+	// installed we use it even if a socket happens to be mounted.
+	if (hostUpdateServiceAvailable()) {
+		const targetVersion = normalizeReleaseVersion(
+			options.targetVersion ?? cachedStatus.latestVersion,
+		);
+		setUpdateState("pulling", "Asking the host update service to update this installation…");
+		appendUpdateLog(`Host update service: ${hostUpdateSocketPath()}`);
+		appendUpdateLog(`Target release: ${targetVersion ?? "latest"}`);
+		const attempt = beginUpdateAttempt(targetVersion);
+		appendUpdateLog(
+			`Attempt: ${attempt?.attemptId ?? "not recorded (state dir not writable)"}`,
+		);
+
+		const result = await requestHostUpdate({
+			release: targetVersion,
+			onFrame: (frame) => {
+				if (frame.phase === "pulling") setUpdateState("pulling", frame.message);
+				if (frame.phase === "restarting") setUpdateState("restarting", frame.message);
+				appendUpdateLog(frame.message ?? frame.phase);
+			},
+		});
+
+		if (result.ok) {
+			setUpdateState(
+				"restarting",
+				result.message ||
+					"Update started: the host service is recreating the panel containers.",
+			);
+			markUpdateInFlight();
+			emitPanelUpdateState(
+				"restarting",
+				result.message ||
+					"Update initiated by the host update service. The panel may be briefly unavailable.",
+			);
+			return { success: true, message: result.message };
+		}
+
+		// A broken service must not silently fall back to the socket path: the
+		// operator installed it precisely to keep the backend off the daemon.
+		clearUpdateAttempt();
+		setUpdateState("failed", result.message);
+		appendUpdateLog(`Update failed: ${result.message}`);
+		return { success: false, message: result.message };
 	}
 
 	if (inDocker) {

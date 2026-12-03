@@ -1,0 +1,34 @@
+# =============================================================================
+# Catalyst — in-panel updates via the host update service (OPT-IN)
+#
+# Instead of mounting /var/run/docker.sock into the web-facing backend, this
+# overlay mounts only a narrow request socket (issue #437). The backend can ask
+# for one operation — "update this installation" — and read its progress; the
+# update command, compose files and arguments stay operator-owned in the host
+# service (see catalyst-docker/host-update/).
+#
+# Usage:
+#   sudo bash catalyst-docker/host-update/install.sh --compose-dir /opt/catalyst-docker
+#   docker compose -f docker-compose.yml -f docker-compose.host-update.yml up -d
+#
+# The backend user must be able to open the socket:
+#   CATALYST_UPDATE_SOCKET_GROUP_ID=<gid of the socket group> docker compose ...
+# or add the backend uid to the group the service socket belongs to.
+#
+# Do NOT combine with docker-compose.auto-update.yml: that overlay mounts the
+# Docker socket into the backend and removes the separation this one provides.
+# =============================================================================
+
+services:
+  backend:
+    volumes:
+      - /run/catalyst-update/update.sock:/run/catalyst-update/update.sock
+    # The socket is root:<socket-group> 0660, so the container's user needs the
+    # matching supplementary group (the entrypoint keeps supplementary groups
+    # when it drops privileges).
+    group_add:
+      - "${CATALYST_UPDATE_SOCKET_GROUP_ID:-0}"
+    environment:
+      # Tells the backend which service to call instead of the Docker socket.
+      CATALYST_UPDATE_SERVICE_SOCKET: /run/catalyst-update/update.sock
+      AUTO_UPDATE_ENABLED: "true"
