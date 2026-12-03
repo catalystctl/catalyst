@@ -268,6 +268,35 @@ pub struct ContainerInfo {
     pub command: String,
     pub image: String,
     pub labels: HashMap<String, String>,
+    /// Task state as observed by the listing's per-container task lookup.
+    /// `Unknown` means containerd did not answer (deadline, transport error):
+    /// nothing may be concluded from it (#440).
+    pub liveness: ContainerLiveness,
+    /// Exit status reported by the same lookup for a stopped task.
+    pub exit_code: Option<i32>,
+}
+
+/// Task state of a container, three-valued so a failed lookup cannot be
+/// mistaken for a confirmed exit (#440).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerLiveness {
+    /// containerd reports the task's init process as running.
+    Running,
+    /// containerd reports no live task: exited, or never started.
+    Stopped,
+    /// The lookup failed (deadline, unavailable service, other RPC error).
+    Unknown,
+}
+
+impl ContainerLiveness {
+    /// Only an affirmative answer may drive a state report or recovery.
+    pub fn is_running(self) -> Option<bool> {
+        match self {
+            Self::Running => Some(true),
+            Self::Stopped => Some(false),
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// What a Force Kill observed from containerd (#442). A kill that found no

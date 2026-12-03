@@ -1561,33 +1561,57 @@ impl ContainerdRuntime {
                     ..Default::default()
                 };
                 let req = with_namespace!(req, &namespace);
-                let running = tokio::time::timeout(Duration::from_secs(5), tasks.get(req))
-                    .await
-                    .ok()
-                    .and_then(|r| r.ok())
-                    .and_then(|resp| resp.into_inner().process)
-                    .map(|p| p.status == 2)
-                    .unwrap_or(false);
-                (c, running)
+                // #440: a deadline or transport error here says nothing about
+                // the container. Only a reply may be turned into a state; a
+                // failed lookup stays Unknown so callers keep the last
+                // confirmed state and retry instead of reporting "stopped".
+                let (liveness, exit_code) =
+                    match tokio::time::timeout(Duration::from_secs(5), tasks.get(req)).await {
+                        Ok(Ok(resp)) => match resp.into_inner().process {
+                            Some(p) if p.status == 2 => (ContainerLiveness::Running, None),
+                            Some(p) if p.status == 3 => {
+                                (ContainerLiveness::Stopped, Some(p.exit_status as i32))
+                            }
+                            // Created/paused/other: no live init process.
+                            Some(_) => (ContainerLiveness::Stopped, None),
+                            // No task at all: exited and reaped, or never started.
+                            None => (ContainerLiveness::Stopped, None),
+                        },
+                        // A confirmed NotFound is an answer: there is no task.
+                        Ok(Err(e)) if e.code() == tonic::Code::NotFound => {
+                            (ContainerLiveness::Stopped, None)
+                        }
+                        Ok(Err(e)) => {
+                            warn!("task status lookup for {} failed: {}", c.id, e);
+                            (ContainerLiveness::Unknown, None)
+                        }
+                        Err(_) => {
+                            warn!("task status lookup for {} timed out after 5s", c.id);
+                            (ContainerLiveness::Unknown, None)
+                        }
+                    };
+                (c, liveness, exit_code)
             });
         }
         let mut result = Vec::new();
         while let Some(joined) = set.join_next().await {
-            let Ok((c, running)) = joined else {
+            let Ok((c, liveness, exit_code)) = joined else {
                 continue;
             };
             result.push(ContainerInfo {
                 id: c.id.clone(),
                 names: c.id.clone(),
                 managed: c.labels.contains_key("catalyst.managed"),
-                status: if running {
-                    "Up".to_string()
-                } else {
-                    "Exited".to_string()
+                status: match liveness {
+                    ContainerLiveness::Running => "Up".to_string(),
+                    ContainerLiveness::Stopped => "Exited".to_string(),
+                    ContainerLiveness::Unknown => "Unknown".to_string(),
                 },
                 image: c.image.clone(),
                 command: String::new(),
                 labels: c.labels.clone(),
+                liveness,
+                exit_code,
             });
         }
         // Keep listing order deterministic for consumers and tests.
@@ -1817,6 +1841,39 @@ impl ContainerdRuntime {
                 "is_container_running timed out for {}",
                 container_id
             ))),
+        }
+    }
+
+    /// Tri-state task liveness for callers that must never mistake a failed
+    /// lookup for an exit (#440): `Unknown` when containerd did not answer.
+    pub async fn container_liveness(&self, container_id: &str) -> ContainerLiveness {
+        let mut tasks = TasksClient::new(self.channel.clone());
+        let req = containerd_client::services::v1::GetRequest {
+            container_id: container_id.to_string(),
+            ..Default::default()
+        };
+        let req = with_namespace!(req, &self.namespace);
+        match tokio::time::timeout(Duration::from_secs(5), tasks.get(req)).await {
+            Ok(Ok(resp)) => match resp.into_inner().process {
+                Some(p) if p.status == 2 => ContainerLiveness::Running,
+                Some(_) => ContainerLiveness::Stopped,
+                None => ContainerLiveness::Stopped,
+            },
+            Ok(Err(e)) if e.code() == tonic::Code::NotFound => ContainerLiveness::Stopped,
+            Ok(Err(e)) => {
+                warn!(
+                    "Liveness lookup for {} failed: {} — keeping the last confirmed state",
+                    container_id, e
+                );
+                ContainerLiveness::Unknown
+            }
+            Err(_) => {
+                warn!(
+                    "Liveness lookup for {} timed out after 5s — keeping the last confirmed state",
+                    container_id
+                );
+                ContainerLiveness::Unknown
+            }
         }
     }
 

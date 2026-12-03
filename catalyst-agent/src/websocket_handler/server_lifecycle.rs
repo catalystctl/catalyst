@@ -2102,20 +2102,10 @@ impl WebSocketHandler {
                 })
                 .await?;
 
-            let is_running = match self.runtime.is_container_running(server_id).await {
-                Ok(value) => value,
-                Err(err) => {
-                    error!("Failed to check container state for {}: {}", server_id, err);
-                    self.report_error(
-                        ErrorLevel::Error,
-                        "agent:container_health",
-                        &format!("Failed to check container state for {}: {}", server_id, err),
-                        None,
-                        None,
-                    ).await;
-                    false
-                }
-            };
+            // #440: only an affirmative answer decides this check. A failed
+            // lookup is retried, and if it stays inconclusive the start
+            // continues — the exit monitor reports a real exit.
+            let is_running = self.confirm_container_running(server_id).await;
             if !is_running {
                 let exit_code = self
                     .runtime
@@ -2533,6 +2523,31 @@ impl WebSocketHandler {
         info!("Server {} deleted successfully", server_id);
         Ok(())
     }
+
+    /// Post-start liveness check that requires affirmative evidence (#440).
+    ///
+    /// `is_container_running` answers `Err` for a deadline or a containerd
+    /// transport error. Folding that into `false` reported a live server as an
+    /// immediate exit; the check now retries, and treats an unanswered lookup
+    /// as "keep going" because the exit monitor owns real exits.
+    async fn confirm_container_running(&self, server_id: &str) -> bool {
+        let (running, answer) =
+            confirm_post_start_liveness(|| self.runtime.container_liveness(server_id)).await;
+        if answer == ContainerLiveness::Unknown {
+            self.report_error(
+                ErrorLevel::Warn,
+                "agent:container_health",
+                &format!(
+                    "Container state for {} stayed unavailable after start; the exit monitor will report any exit",
+                    server_id
+                ),
+                None,
+                None,
+            )
+            .await;
+        }
+        running
+    }
 }
 
 /// Clamp panel-driven auto-restart knobs to safe ranges: delay 1..=3600s,
@@ -2541,6 +2556,58 @@ pub(crate) fn clamp_auto_restart_config(config: &mut AutoRestartConfig) {
     config.delay_secs = config.delay_secs.clamp(1, 3600);
     config.window_secs = config.window_secs.clamp(1, 86400);
     config.max_restarts = config.max_restarts.min(100);
+}
+
+/// How many times the post-start liveness check re-asks containerd before it
+/// gives up on getting an answer.
+pub(crate) const POST_START_LIVENESS_ATTEMPTS: u32 = 3;
+
+/// Decide the post-start check from affirmative evidence only (#440).
+///
+/// `attempts` are the liveness answers in order. A confirmed stop is an
+/// immediate "not running"; a confirmed running task is "running"; when every
+/// answer is inconclusive the check reports "running" — an unanswered lookup
+/// is not an exit, and the exit monitor reports a real one.
+pub(crate) fn decide_post_start_liveness(attempts: &[ContainerLiveness]) -> bool {
+    for attempt in attempts {
+        match attempt {
+            ContainerLiveness::Stopped => return false,
+            ContainerLiveness::Running => return true,
+            ContainerLiveness::Unknown => continue,
+        }
+    }
+    true
+}
+
+/// Ask for the container's liveness until containerd answers, at most
+/// `POST_START_LIVENESS_ATTEMPTS` times (#440).
+///
+/// Returns whether the container is running plus the answer that decided it;
+/// `Unknown` means every lookup failed and the start is left to the exit
+/// monitor. A timeout followed by a Running answer is running, and an exit is
+/// only reported after an affirmative Stopped.
+pub(crate) async fn confirm_post_start_liveness<F, Fut>(mut lookup: F) -> (bool, ContainerLiveness)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ContainerLiveness>,
+{
+    let mut attempts = Vec::new();
+    for _ in 0..POST_START_LIVENESS_ATTEMPTS {
+        let answer = lookup().await;
+        attempts.push(answer);
+        if answer != ContainerLiveness::Unknown {
+            return (decide_post_start_liveness(&attempts), answer);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    warn!(
+        "Container liveness unavailable after {} lookups; leaving the exit to the monitor",
+        POST_START_LIVENESS_ATTEMPTS
+    );
+    (
+        decide_post_start_liveness(&attempts),
+        ContainerLiveness::Unknown,
+    )
 }
 
 /// Reason text for a Force Kill (#442): say what happened, with the runtime
@@ -2588,6 +2655,86 @@ pub(crate) fn force_kill_report(
         _ => None,
     };
     (state, reason, exit_code)
+}
+
+#[cfg(test)]
+mod post_start_liveness_tests {
+    use super::{confirm_post_start_liveness, decide_post_start_liveness};
+    use crate::runtime_manager::ContainerLiveness;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_confirmed_exit_is_still_reported() {
+        assert!(!decide_post_start_liveness(&[ContainerLiveness::Stopped]));
+        // A stop after an inconclusive lookup is still a stop.
+        assert!(!decide_post_start_liveness(&[
+            ContainerLiveness::Unknown,
+            ContainerLiveness::Stopped
+        ]));
+    }
+
+    #[test]
+    fn an_unanswered_lookup_is_not_an_exit() {
+        assert!(decide_post_start_liveness(&[]));
+        assert!(decide_post_start_liveness(&[
+            ContainerLiveness::Unknown,
+            ContainerLiveness::Unknown
+        ]));
+        assert!(decide_post_start_liveness(&[
+            ContainerLiveness::Unknown,
+            ContainerLiveness::Running
+        ]));
+    }
+
+    /// #440: timeout followed by Running must be treated as running, in the
+    /// post-start path as in reconciliation.
+    #[tokio::test]
+    async fn timeout_then_running_starts_normally() {
+        let answers =
+            std::cell::RefCell::new(vec![ContainerLiveness::Unknown, ContainerLiveness::Running]);
+        let (running, answer) = confirm_post_start_liveness(|| {
+            let next = answers
+                .borrow_mut()
+                .drain(..1)
+                .next()
+                .unwrap_or(ContainerLiveness::Running);
+            std::future::ready(next)
+        })
+        .await;
+        assert!(running, "a timeout must not be read as an exit");
+        assert_eq!(answer, ContainerLiveness::Running);
+    }
+
+    /// A lookup that never answers leaves the exit to the exit monitor.
+    #[tokio::test]
+    async fn unanswered_lookups_keep_the_start() {
+        let calls = RefCell::new(0u32);
+        let (running, answer) = confirm_post_start_liveness(|| {
+            *calls.borrow_mut() += 1;
+            std::future::ready(ContainerLiveness::Unknown)
+        })
+        .await;
+        assert!(running);
+        assert_eq!(answer, ContainerLiveness::Unknown);
+        assert_eq!(*calls.borrow(), super::POST_START_LIVENESS_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_exit_after_a_timeout_fails_the_check() {
+        let answers =
+            std::cell::RefCell::new(vec![ContainerLiveness::Unknown, ContainerLiveness::Stopped]);
+        let (running, answer) = confirm_post_start_liveness(|| {
+            let next = answers
+                .borrow_mut()
+                .drain(..1)
+                .next()
+                .unwrap_or(ContainerLiveness::Stopped);
+            std::future::ready(next)
+        })
+        .await;
+        assert!(!running);
+        assert_eq!(answer, ContainerLiveness::Stopped);
+    }
 }
 
 #[cfg(test)]

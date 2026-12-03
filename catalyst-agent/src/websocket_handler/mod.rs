@@ -26,7 +26,7 @@ use crate::config::CniNetworkConfig;
 use crate::error_reporter::{ErrorLevel, DEDUP_WINDOW_SECS};
 use crate::shell_utils;
 use crate::{
-    runtime_manager::{parse_ctr_event_line, rotate_logs},
+    runtime_manager::{parse_ctr_event_line, rotate_logs, ContainerLiveness},
     AgentConfig, AgentError, AgentResult, ContainerdRuntime, FileManager, FirewallManager,
     NetworkManager, StorageManager,
 };

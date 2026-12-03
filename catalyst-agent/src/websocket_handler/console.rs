@@ -433,34 +433,45 @@ impl WebSocketHandler {
                         );
                         // Fallback to polling if event stream fails
                         loop {
-                            let running = monitor_handler
+                            // #440: a failed liveness lookup is not an exit.
+                            // Only a confirmed stop starts crash handling; an
+                            // inconclusive answer keeps polling.
+                            match monitor_handler
                                 .runtime
-                                .is_container_running(&monitor_container_id)
+                                .container_liveness(&monitor_container_id)
                                 .await
-                                .unwrap_or(false);
-                            if !running {
-                                let exit_code = monitor_handler
-                                    .runtime
-                                    .get_container_exit_code(&monitor_container_id)
-                                    .await
-                                    .unwrap_or(None);
-                                let evidence = oom.at_exit(
-                                    monitor_handler
+                            {
+                                ContainerLiveness::Running => {}
+                                ContainerLiveness::Unknown => {
+                                    debug!(
+                                        "Liveness of {} unknown; keeping the last confirmed state and retrying",
+                                        monitor_container_id
+                                    );
+                                }
+                                ContainerLiveness::Stopped => {
+                                    let exit_code = monitor_handler
                                         .runtime
-                                        .container_oom_kills(&monitor_container_id)
-                                        .await,
-                                );
-                                let reason = exit_reason_for(exit_code, evidence.as_deref());
-                                monitor_handler
-                                    .handle_container_exit(
-                                        &monitor_server_id,
-                                        &monitor_container_id,
-                                        &reason,
-                                        exit_code,
-                                        evidence.as_deref(),
-                                    )
-                                    .await;
-                                break;
+                                        .get_container_exit_code(&monitor_container_id)
+                                        .await
+                                        .unwrap_or(None);
+                                    let evidence = oom.at_exit(
+                                        monitor_handler
+                                            .runtime
+                                            .container_oom_kills(&monitor_container_id)
+                                            .await,
+                                    );
+                                    let reason = exit_reason_for(exit_code, evidence.as_deref());
+                                    monitor_handler
+                                        .handle_container_exit(
+                                            &monitor_server_id,
+                                            &monitor_container_id,
+                                            &reason,
+                                            exit_code,
+                                            evidence.as_deref(),
+                                        )
+                                        .await;
+                                    break;
+                                }
                             }
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }

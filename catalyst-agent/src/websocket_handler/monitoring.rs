@@ -135,6 +135,26 @@ async fn resolve_server_data_dir(
     }
 }
 
+/// The state to report for one reconciled container, or `None` to keep the
+/// panel's last confirmed state and retry (#440).
+///
+/// Only affirmative evidence may change a reported state: `Unknown` (a failed
+/// task lookup) proves nothing, a confirmed stop with a nonzero exit status is
+/// a crash, and any other confirmed stop is a clean stop.
+pub(crate) fn reconcile_state(
+    liveness: ContainerLiveness,
+    exit_code: Option<i32>,
+) -> Option<(&'static str, Option<i32>)> {
+    match liveness {
+        ContainerLiveness::Unknown => None,
+        ContainerLiveness::Running => Some(("running", None)),
+        ContainerLiveness::Stopped => match exit_code {
+            Some(code) if code != 0 => Some(("crashed", Some(code))),
+            other => Some(("stopped", other)),
+        },
+    }
+}
+
 impl WebSocketHandler {
     pub async fn send_health_report(&self) -> AgentResult<()> {
         debug!("Sending health report");
@@ -210,26 +230,16 @@ impl WebSocketHandler {
                 continue;
             }
 
-            let is_running = container.status.contains("Up");
-
-            // If container is stopped, try to get exit code to distinguish crashed vs stopped
-            let exit_code = if !is_running {
-                self.runtime
-                    .get_container_exit_code(&container.id)
-                    .await
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-
-            // A non-zero exit code means the container crashed, not a clean stop
-            let state = if is_running {
-                "running"
-            } else if exit_code.is_some_and(|code| code != 0) {
-                "crashed"
-            } else {
-                "stopped"
+            // #440: a failed task lookup is not an exit. Keep the last
+            // confirmed state, mark the freshness gap in the log, and retry on
+            // the next tick instead of telling the panel the server stopped.
+            let Some((state, exit_code)) = reconcile_state(container.liveness, container.exit_code)
+            else {
+                debug!(
+                    "Skipping reconciliation for {} ({}): task status unknown, keeping the last confirmed state and retrying",
+                    container.names, server_uuid
+                );
+                continue;
             };
 
             debug!(
@@ -984,5 +994,50 @@ impl WebSocketHandler {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reconcile_state_tests {
+    use super::reconcile_state;
+    use crate::runtime_manager::ContainerLiveness;
+
+    #[test]
+    fn failed_lookup_keeps_the_last_confirmed_state() {
+        // #440: a containerd status timeout must not be reported as stopped.
+        assert_eq!(reconcile_state(ContainerLiveness::Unknown, None), None);
+        // …even if a stale exit code is handed in.
+        assert_eq!(reconcile_state(ContainerLiveness::Unknown, Some(1)), None);
+    }
+
+    #[test]
+    fn running_control_reports_running() {
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Running, None),
+            Some(("running", None))
+        );
+    }
+
+    #[test]
+    fn confirmed_exit_still_reports_crashing_and_stopping() {
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Stopped, Some(1)),
+            Some(("crashed", Some(1)))
+        );
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Stopped, Some(0)),
+            Some(("stopped", Some(0)))
+        );
+        assert_eq!(
+            reconcile_state(ContainerLiveness::Stopped, None),
+            Some(("stopped", None))
+        );
+    }
+
+    #[test]
+    fn only_affirmative_answers_decide_liveness() {
+        assert_eq!(ContainerLiveness::Running.is_running(), Some(true));
+        assert_eq!(ContainerLiveness::Stopped.is_running(), Some(false));
+        assert_eq!(ContainerLiveness::Unknown.is_running(), None);
     }
 }
