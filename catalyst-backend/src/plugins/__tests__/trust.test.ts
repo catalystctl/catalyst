@@ -5,10 +5,10 @@
  * inherits the database connection and authentication secrets. These tests pin
  * the three properties the install/enable flows depend on:
  *
- *  - a plugin that ships `backend.entry` is reported as fully trusted;
+ *  - a plugin that ships `backend.entry` without isolation is fully trusted;
  *  - a plugin without one is reported as frontend-only;
- *  - no manifest can claim limited-trust backend execution, because no process
- *    boundary exists to enforce it (and the loader rejects `runtime: isolated`).
+ *  - `runtime: "isolated"` runs the plugin in a worker and is reported as NOT
+ *    full-process trust (issue #448).
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -24,7 +24,7 @@ describe('summarizeExecutionTrust', () => {
     expect(trust).toEqual({
       executionModel: 'in-process',
       fullProcessTrust: true,
-      limitedTrustEnforceable: false,
+      limitedTrustEnforceable: true,
       declaredRuntime: null,
       isolationRequested: false,
     });
@@ -35,7 +35,7 @@ describe('summarizeExecutionTrust', () => {
 
     expect(trust.executionModel).toBe('frontend-only');
     expect(trust.fullProcessTrust).toBe(false);
-    expect(trust.limitedTrustEnforceable).toBe(false);
+    expect(trust.limitedTrustEnforceable).toBe(true);
   });
 
   it('treats an empty or whitespace backend entry as no backend code', () => {
@@ -59,17 +59,17 @@ describe('summarizeExecutionTrust', () => {
     expect(trust.executionModel).toBe('in-process');
   });
 
-  it('reports an isolation request but never as an enforced restriction', () => {
+  it('reports an isolated backend plugin as limited trust', () => {
     const trust = summarizeExecutionTrust({
       backend: { entry: 'main.js' },
       runtime: 'isolated',
     });
 
     expect(trust.isolationRequested).toBe(true);
-    // The loader refuses this manifest; the disclosure must not read as if the
-    // requested boundary were in force.
-    expect(trust.limitedTrustEnforceable).toBe(false);
-    expect(trust.fullProcessTrust).toBe(true);
+    // The loader runs this plugin in a worker, so it does not inherit the
+    // panel process's database connection or secrets.
+    expect(trust.limitedTrustEnforceable).toBe(true);
+    expect(trust.fullProcessTrust).toBe(false);
   });
 
   it('ignores an unrecognised runtime value', () => {
@@ -82,7 +82,7 @@ describe('summarizeExecutionTrust', () => {
     expect(trust.isolationRequested).toBe(false);
   });
 
-  it('keeps limited trust unenforceable for every manifest shape', () => {
+  it('never reports full process trust for an isolated backend plugin', () => {
     const manifests: ExecutionTrustManifestInput[] = [
       {},
       { backend: { entry: 'a.js' } },
@@ -98,5 +98,9 @@ describe('summarizeExecutionTrust', () => {
       // never see "frontend-only" on a plugin the loader would import.
       expect(trust.fullProcessTrust).toBe(trust.executionModel === 'in-process');
     }
+    expect(
+      summarizeExecutionTrust({ backend: { entry: 'a.js' }, runtime: 'isolated' })
+        .fullProcessTrust,
+    ).toBe(false);
   });
 });

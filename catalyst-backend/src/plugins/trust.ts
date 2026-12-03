@@ -25,19 +25,26 @@
  */
 
 /** Where a plugin's code actually runs inside a Catalyst panel. */
-export type PluginExecutionModel = 'in-process' | 'frontend-only';
+export type PluginExecutionModel = 'in-process' | 'worker' | 'frontend-only';
 
 /**
- * Whether the panel can run backend plugin code with restrictions it can
- * enforce. Always false: a worker/process boundary would be required, and the
- * loader has none. Exported as a constant so it cannot be mistaken for a
- * per-manifest flag.
+ * Whether the panel has a backend runtime whose restrictions it can enforce.
+ *
+ * True since the isolated worker runtime (#448): a plugin whose manifest sets
+ * `runtime: "isolated"` runs in a worker thread with an empty environment, a
+ * bounded heap, and every panel interaction proxied through the host's
+ * permission gates. Plugins that do not ask for isolation still run
+ * in-process and keep full trust.
  */
-export const LIMITED_TRUST_ENFORCEABLE = false as const;
+export const LIMITED_TRUST_ENFORCEABLE = true as const;
 
 /** Reviewer-facing execution-trust disclosure for one plugin. */
 export interface PluginExecutionTrust {
-  /** `in-process` when backend code is imported into the panel process. */
+  /**
+   * `in-process` when backend code is imported into the panel process,
+   * `worker` when it runs in the isolated worker runtime, `frontend-only`
+   * when the plugin ships no backend code.
+   */
   executionModel: PluginExecutionModel;
   /**
    * True when the plugin's code runs in the panel process: it inherits the
@@ -50,8 +57,9 @@ export interface PluginExecutionTrust {
   /** `runtime` declared in plugin.json, or null when omitted/unrecognised. */
   declaredRuntime: 'legacy' | 'isolated' | null;
   /**
-   * True when the manifest requests worker isolation. The loader rejects such
-   * a manifest outright rather than silently running its code in-process.
+   * True when the manifest requests worker isolation and the loader can honour
+   * it (a backend entry exists). Such a plugin runs in the isolated worker
+   * runtime instead of the panel process.
    */
   isolationRequested: boolean;
 }
@@ -77,14 +85,16 @@ export function summarizeExecutionTrust(
       ? manifest.runtime
       : null;
 
+  const isolated = hasBackend && runtime === 'isolated';
+
   return {
-    executionModel: hasBackend ? 'in-process' : 'frontend-only',
-    fullProcessTrust: hasBackend,
+    executionModel: !hasBackend ? 'frontend-only' : isolated ? 'worker' : 'in-process',
+    // Only an isolated worker keeps the plugin out of the panel process; an
+    // in-process plugin still inherits the database connection, the auth
+    // secrets and every native Node API.
+    fullProcessTrust: hasBackend && !isolated,
     limitedTrustEnforceable: LIMITED_TRUST_ENFORCEABLE,
     declaredRuntime: runtime,
-    // Reported even though the loader refuses it: the manifest asked for a
-    // boundary that does not exist, and an admin should never read the request
-    // as a restriction that is in force.
-    isolationRequested: runtime === 'isolated',
+    isolationRequested: isolated,
   };
 }
