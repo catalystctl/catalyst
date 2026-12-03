@@ -353,6 +353,7 @@
     "lightMode": "Light mode",
     "logout": "Logout",
     "updateTooltip": "v{{current}} - out of date (latest: v{{latest}})",
-    "versionTooltip": "Catalyst Panel v{{version}}"
+    "versionTooltip": "Catalyst Panel v{{version}}",
+    "viewProfile": "View profile"
   }
 }

@@ -355,6 +355,7 @@
     "lightMode": "Светлый режим",
     "logout": "Выход из системы",
     "updateTooltip": "v{{current}} – устаревший (последний: v{{latest}})",
-    "versionTooltip": "Панель Catalyst v{{version}}"
+    "versionTooltip": "Панель Catalyst v{{version}}",
+    "viewProfile": "Открыть профиль"
   }
 }

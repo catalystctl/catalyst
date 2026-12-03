@@ -354,6 +354,7 @@
     "lightMode": "Mode clair",
     "logout": "Se déconnecter",
     "updateTooltip": "v{{current}} - non à jour (dernière version : v{{latest}})",
-    "versionTooltip": "Panneau Catalyst v{{version}}"
+    "versionTooltip": "Panneau Catalyst v{{version}}",
+    "viewProfile": "Voir le profil"
   }
 }

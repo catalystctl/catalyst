@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
-  ChevronRight,
   LayoutDashboard,
   Server,
   Network,
@@ -490,25 +489,30 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
           </RailButton>
 
           {expanded ? (
+            // Same row rhythm as Logout below it (#435): no outlined card and
+            // no hover-only chevron — the row says where it goes.
             <NavLink
               to="/profile"
-              className="group/me mt-1 flex w-full shrink-0 items-center gap-2.5 rounded-sm border border-border/60 bg-surface-1/60 px-2 py-2 text-muted-foreground transition-colors hover:border-border hover:bg-surface-2/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              title={`${displayName} · ${user?.role ? user.role : t('sidebar.fallbackRole')}`}
+              className="group/me flex h-[1.875rem] w-full shrink-0 items-center gap-2.5 rounded-sm px-2 text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
             >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm bg-surface-2 font-display text-micro font-semibold text-foreground ring-1 ring-border">
-                {user?.image ? (
-                  <img src={user.image} alt="" className="h-full w-full rounded-sm object-cover" />
-                ) : (
-                  initials
-                )}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col">
+              <IconSlot>
+                <span className="flex h-4 w-4 items-center justify-center overflow-hidden rounded-sm bg-surface-2 font-display text-[9px] font-semibold text-foreground ring-1 ring-border">
+                  {user?.image ? (
+                    <img src={user.image} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    initials
+                  )}
+                </span>
+              </IconSlot>
+              <span className="flex min-w-0 flex-1 flex-col leading-tight">
                 <span className="truncate text-mini font-medium text-foreground">{displayName}</span>
                 <span className="truncate text-micro uppercase tracking-[0.08em]">
                   {user?.role ? user.role : t('sidebar.fallbackRole')}
                 </span>
               </span>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover/me:opacity-70 group-focus-visible/me:opacity-70 group-focus-within/me:opacity-70" />
+              <span className="shrink-0 text-micro transition-colors group-hover/me:text-foreground group-focus-visible/me:text-foreground">
+                {t('sidebar.viewProfile')}
+              </span>
             </NavLink>
           ) : (
             <Tooltip>
