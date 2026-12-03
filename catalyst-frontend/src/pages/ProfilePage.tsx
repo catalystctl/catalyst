@@ -634,7 +634,13 @@ export default function ProfilePage() {
  <Dialog
  open={tfaModalOpen}
  onOpenChange={(next) => {
- if (!next) closeTfaModal();
+ if (next) return;
+ // Cancel is disabled while the first code is verified; the close button,
+ // Esc and the overlay must agree. Closing here dropped the staged
+ // recovery codes, and a successful verification then enrolled the
+ // account without ever showing them (#430).
+ if (verifyTfaMutation.isPending) return;
+ closeTfaModal();
  }}
  >
  <DialogContent size="md">
