@@ -96,7 +96,8 @@ interface RestartWatch {
  * the modal's 2s poll can flip `restarting → idle` before the grace period
  * ends. Deactivating on that flip used to cancel the probe entirely and the
  * page never reloaded (the popup stayed until a manual refresh). Once
- * `restarting` is seen, watching continues regardless of later phase flips.
+ * `restarting` is seen, watching continues regardless of later phase flips —
+ * but only until the dialog is dismissed (#427).
  */
 function usePanelRestartWatch(
   open: boolean,
@@ -106,11 +107,15 @@ function usePanelRestartWatch(
   const [confirmed, setConfirmed] = useState(false);
   const [reportedVersion, setReportedVersion] = useState<string | null>(null);
   const everActiveRef = useRef(false);
-  if (active) everActiveRef.current = true;
-  const watching = active || everActiveRef.current;
-  // A dismissed modal must not reopen with the previous attempt's verdict.
+  if (open && active) everActiveRef.current = true;
+  // Sticky across phase flips while OPEN; a dismissal ends the watch for good.
+  // Without a target (the modal clears it on close) no probe can ever
+  // confirm, so a sticky watch after dismissal polled /health forever (#427).
+  const watching = open && (active || everActiveRef.current);
   useEffect(() => {
     if (open) return;
+    everActiveRef.current = false;
+    // A dismissed modal must not reopen with the previous attempt's verdict.
     setConfirmed(false);
     setReportedVersion(null);
   }, [open]);
