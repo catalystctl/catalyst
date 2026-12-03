@@ -243,12 +243,16 @@ export async function metricsRoutes(app: FastifyInstance) {
         };
       });
 
-      // Calculate averages over non-empty buckets
+      // Calculate averages over non-empty buckets. Memory averages only count
+      // buckets with a reading: a missing one is a gap, not 0 (#443).
       const nonEmpty = normalizedMetrics.filter((m) => m.cpuPercent !== null);
+      const memoryReadings = normalizedMetrics.filter((m) => m.memoryUsageMb !== null && m.memoryUsageMb !== undefined);
       const avg = nonEmpty.length
         ? {
             cpuPercent: Math.round((nonEmpty.reduce((s, m) => s + (m.cpuPercent as number), 0) / nonEmpty.length) * 10) / 10,
-            memoryUsageMb: Math.round(nonEmpty.reduce((s, m) => s + (m.memoryUsageMb as number), 0) / nonEmpty.length),
+            memoryUsageMb: memoryReadings.length
+              ? Math.round(memoryReadings.reduce((s, m) => s + (m.memoryUsageMb as number), 0) / memoryReadings.length)
+              : null,
             diskIoMb: Math.round(nonEmpty.reduce((s, m) => s + (m.diskIoMb as number), 0) / nonEmpty.length),
             diskUsageMb: Math.round(nonEmpty.reduce((s, m) => s + (m.diskUsageMb as number), 0) / nonEmpty.length),
           }
@@ -389,9 +393,11 @@ export async function metricsRoutes(app: FastifyInstance) {
             cpuPercent: latest.cpuPercent,
             memoryUsageMb: latest.memoryUsageMb,
             memoryAllocatedMb: server.allocatedMemoryMb,
-            memoryPercentage: server.allocatedMemoryMb > 0
-              ? (latest.memoryUsageMb / server.allocatedMemoryMb) * 100
-              : 0,
+            // No memory reading (NULL, #443) reports 0% rather than NaN.
+            memoryPercentage:
+              server.allocatedMemoryMb > 0 && latest.memoryUsageMb !== null
+                ? (latest.memoryUsageMb / server.allocatedMemoryMb) * 100
+                : 0,
             diskIoMb: latest.diskIoMb ?? 0,
             diskUsageMb: latest.diskUsageMb,
             networkRxBytes: latest.networkRxBytes.toString(),

@@ -160,6 +160,19 @@ export function sanitizeIntMetric(value: unknown, min: number, max: number, fall
 }
 
 /**
+ * Like sanitizeIntMetric, but an absent or unreadable reading stays `null`
+ * instead of becoming 0 (#443): the agent omits `memoryUsageMb` when it
+ * cannot read the memory counter, and 0 is a legitimate measurement. An
+ * out-of-range or malformed value is still clamped to a number.
+ */
+export function sanitizeIntMetricOrNull(value: unknown, min: number, max: number): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(Math.min(Math.max(n, min), max));
+}
+
+/**
  * Byte counters arrive as u64 from the agent; numbers beyond 2^53 lose
  * precision in JS but remain positive. Non-numeric/NaN input becomes 0n —
  * BigInt(NaN) throws, which used to abort health-report processing entirely.
@@ -2179,7 +2192,9 @@ export class WebSocketGateway {
         const cpuPercent = sanitizeMetric(message.cpuPercent, 0, cpuCeiling);
         // int4 columns (ServerMetrics): clamp at the column ceiling. Values
         // beyond int4 max would make the write (or a whole batch INSERT) fail.
-        const memoryUsageMb = sanitizeIntMetric(message.memoryUsageMb, 0, INT4_MAX);
+        // Memory: a missing reading is stored as NULL so the history shows a
+        // gap instead of a drop to 0 MiB (#443); the rest of the sample is kept.
+        const memoryUsageMb = sanitizeIntMetricOrNull(message.memoryUsageMb, 0, INT4_MAX);
         const diskUsageMb = sanitizeIntMetric(message.diskUsageMb, 0, INT4_MAX);
         const diskIoMb = sanitizeIntMetric(message.diskIoMb, 0, INT4_MAX);
         const diskTotalMb = sanitizeIntMetric(message.diskTotalMb, 0, INT4_MAX);
@@ -2238,12 +2253,14 @@ export class WebSocketGateway {
         // Memory/disk columns are BIGINT bytes so 8GB+ allocations persist exactly.
         // Do NOT clamp to int4 max (2,147,483,647): that capped history at 2GiB.
         const toStatBytesBig = (mb: number) => BigInt(Math.round(mb * 1024 * 1024));
+        // A sample without a memory reading stores NULL (gap), not 0 (#443).
+        const toOptionalStatBytes = (mb: number | null) => (mb === null ? null : toStatBytesBig(mb));
         const toStatBytesNum = (mb: number) => Math.round(mb * 1024 * 1024);
         this.prisma.serverStat.create({
           data: {
             serverId: server.id,
             cpuPercent: metricsData.cpuPercent,
-            memoryUsed: toStatBytesBig(metricsData.memoryUsageMb),
+            memoryUsed: toOptionalStatBytes(metricsData.memoryUsageMb),
             memoryLimit: toStatBytesBig(server.allocatedMemoryMb),
             diskUsed: metricsData.diskUsageMb ? toStatBytesBig(metricsData.diskUsageMb) : null,
             netRx: Number(networkRxBytes) || null,
@@ -2324,8 +2341,9 @@ export class WebSocketGateway {
             // clamp in the filtered pass.
             cpuPercentRaw: sanitizeMetric(m.cpuPercent, 0, Number.MAX_SAFE_INTEGER),
             // int4 columns: clamp at the column ceiling so one poisoned
-            // sample cannot void the entire batch INSERT.
-            memoryUsageMb: sanitizeIntMetric(m.memoryUsageMb, 0, INT4_MAX),
+            // sample cannot void the entire batch INSERT. A missing memory
+            // reading stays NULL (gap) rather than 0 (#443).
+            memoryUsageMb: sanitizeIntMetricOrNull(m.memoryUsageMb, 0, INT4_MAX),
             networkRxBytes: toByteCounterBig(m.networkRxBytes),
             networkTxBytes: toByteCounterBig(m.networkTxBytes),
             diskIoMb: sanitizeIntMetric(m.diskIoMb, 0, INT4_MAX),
@@ -2359,6 +2377,8 @@ export class WebSocketGateway {
 
         // Use an upsert-style INSERT ... ON CONFLICT statement to dedupe and keep peaks
         // We use GREATEST(...) for memory / network to preserve spikes when backfilling
+        // (PostgreSQL's GREATEST ignores NULLs, so a backfilled sample without a
+        // memory reading keeps the stored peak instead of erasing it, #443).
         const tuples: Prisma.Sql[] = [];
         for (const it of filtered) {
           const cpu = Math.min(it.cpuPercentRaw, 100 * (coresByServer.get(it.serverId) ?? 1));
@@ -2426,7 +2446,11 @@ export class WebSocketGateway {
                   where: { id: existing.id },
                   data: {
                     cpuPercent: cpu, // replace cpu with latest sample
-                    memoryUsageMb: Math.max(existing.memoryUsageMb, mem),
+                    // A sample without a memory reading keeps the stored peak (#443).
+                    memoryUsageMb:
+                      existing.memoryUsageMb === null || mem === null
+                        ? (existing.memoryUsageMb ?? mem)
+                        : Math.max(existing.memoryUsageMb, mem),
                     networkRxBytes: (BigInt(existing.networkRxBytes.toString()) < rx) ? rx : BigInt(existing.networkRxBytes.toString()),
                     networkTxBytes: (BigInt(existing.networkTxBytes.toString()) < tx) ? tx : BigInt(existing.networkTxBytes.toString()),
                     diskIoMb: Math.max(existing.diskIoMb ?? 0, dio),
@@ -2493,7 +2517,7 @@ export class WebSocketGateway {
                 data: {
                   serverId: sid,
                   cpuPercent: latest.cpuPercent,
-                  memoryUsed: toStatBytesBig(latest.memoryUsageMb),
+                  memoryUsed: latest.memoryUsageMb === null ? null : toStatBytesBig(latest.memoryUsageMb),
                   memoryLimit: toStatBytesBig(allocMb),
                   diskUsed: latest.diskUsageMb ? toStatBytesBig(latest.diskUsageMb) : null,
                   netRx: latest.networkRxBytes !== null && latest.networkRxBytes !== undefined ? Number(latest.networkRxBytes.toString()) || null : null,

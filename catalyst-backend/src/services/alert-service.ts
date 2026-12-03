@@ -269,8 +269,9 @@ export class AlertService {
         }
       }
 
-      // Check memory threshold
-      if (conditions.memoryThreshold) {
+      // Check memory threshold. A sample without a memory reading (NULL,
+      // #443) has nothing to compare and is skipped.
+      if (conditions.memoryThreshold && metrics.memoryUsageMb !== null && metrics.memoryUsageMb !== undefined) {
         const memoryPercent =
           metrics.server.allocatedMemoryMb > 0
             ? (metrics.memoryUsageMb / metrics.server.allocatedMemoryMb) * 100

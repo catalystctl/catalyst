@@ -913,7 +913,9 @@ model ServerStat {
   id          String   @id @default(cuid())
   serverId    String
   cpuPercent  Float
-  memoryUsed  BigInt   // bytes (BigInt: 8GB+ allocations exceed int4 2GiB ceiling)
+  // NULL when the agent could not read the memory counter for this sample
+  // (the other metrics of the sample are kept); 0 means a measured zero (#443).
+  memoryUsed  BigInt?
   memoryLimit BigInt   // bytes (BigInt: 8GB+ allocations exceed int4 2GiB ceiling)
   diskUsed    BigInt?
   netRx       Float?   // bytes
@@ -937,7 +939,9 @@ model ServerMetrics {
   serverId       String
   server         Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
   cpuPercent     Float
-  memoryUsageMb  Int
+  // NULL when the agent could not read the memory counter for this sample
+  // (the other metrics of the sample are kept); 0 means a measured zero (#443).
+  memoryUsageMb  Int?
   networkRxBytes BigInt
   networkTxBytes BigInt
   diskIoMb       Int      @default(0)
