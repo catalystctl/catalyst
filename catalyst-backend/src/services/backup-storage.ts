@@ -8,6 +8,18 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import type { WebSocketGateway } from "../websocket/gateway";
 import { decryptBackupConfig } from "./backup-credentials";
 import { deleteSecondaryBackupCopy } from "./backup-secondary";
+import {
+  createSftpHostVerifier,
+  formatSshHostKeyFingerprint,
+  parseSshHostKeyFingerprint,
+} from "../lib/ssh-host-key";
+
+export {
+  createSftpHostVerifier,
+  fingerprintSshHostKey,
+  formatSshHostKeyFingerprint,
+  parseSshHostKeyFingerprint,
+} from "../lib/ssh-host-key";
 
 export type BackupStorageMode = "local" | "s3" | "sftp" | "stream";
 
@@ -144,12 +156,22 @@ const resolveSftpConfig = (server?: { backupSftpConfig?: any }) => {
     privateKey?: string | null;
     privateKeyPassphrase?: string | null;
     basePath?: string | null;
+    hostKeyFingerprint?: string | null;
   } | null;
   if (!config?.host || !config?.username) {
     throw new Error("SFTP backup configuration is missing");
   }
   if (!config.password && !config.privateKey) {
     throw new Error("SFTP backup configuration is missing credentials");
+  }
+  // Fail closed: SFTP backups must pin the server's SHA-256 host key. There is
+  // no trust-on-first-use or auto-accept fallback.
+  const hostKeyDigest = parseSshHostKeyFingerprint(config.hostKeyFingerprint);
+  if (!hostKeyDigest) {
+    throw new Error(
+      "SFTP backup configuration is missing a valid SHA256 host key fingerprint " +
+        "(expected SHA256:<base64>)",
+    );
   }
   return {
     host: config.host,
@@ -159,16 +181,20 @@ const resolveSftpConfig = (server?: { backupSftpConfig?: any }) => {
     privateKey: config.privateKey ?? undefined,
     privateKeyPassphrase: config.privateKeyPassphrase ?? undefined,
     basePath: config.basePath ?? "/",
+    hostKeyFingerprint: formatSshHostKeyFingerprint(hostKeyDigest),
   };
 };
 
-const connectSftp = async (config: ReturnType<typeof resolveSftpConfig>) =>
+export const connectSftp = async (config: ReturnType<typeof resolveSftpConfig>) =>
   await new Promise<any>((resolve, reject) => {
     const client = new SftpClient();
     const connectConfig: any = {
       host: config.host,
       port: config.port,
       username: config.username,
+      // ssh2 auto-accepts any host key when hostVerifier is absent. Always
+      // verify against the pinned SHA-256 fingerprint instead.
+      hostVerifier: createSftpHostVerifier(config.hostKeyFingerprint),
     };
     if (config.password) {
       connectConfig.password = config.password;

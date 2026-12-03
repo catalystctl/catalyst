@@ -7,7 +7,14 @@ import { buildBackupPaths } from "../services/backup-storage";
 
 const server = {
   backupS3Config: { bucket: "b", region: "us-east-1", accessKeyId: "k", secretAccessKey: "s" },
-  backupSftpConfig: { host: "h", port: 22, username: "u", password: "p", basePath: "/backups" },
+  backupSftpConfig: {
+    host: "h",
+    port: 22,
+    username: "u",
+    password: "p",
+    basePath: "/backups",
+    hostKeyFingerprint: "SHA256:qqlAJmTxpB9A67xSyZk+tmrrNmYClY/fqig7ceZNsSM",
+  },
 };
 
 describe("buildBackupPaths — compression flag", () => {

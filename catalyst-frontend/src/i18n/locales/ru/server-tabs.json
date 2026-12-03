@@ -120,11 +120,15 @@
         "s3SecretAccessKey": "Требуется секретный ключ доступа S3",
         "sftpCredentials": "Требуется пароль SFTP или закрытый ключ",
         "sftpHost": "Требуется SFTP-хост",
+        "sftpHostKeyFingerprint": "Требуется отпечаток ключа хоста SFTP",
+        "sftpHostKeyFingerprintFormat": "Отпечаток ключа хоста SFTP должен быть в формате SHA256:<base64>",
         "sftpPort": "Номер порта SFTP должен находиться в диапазоне от 1 до 65535",
         "sftpUsername": "Требуется имя пользователя SFTP"
       },
       "forcePathStyle": "Принудительная адресация в стиле пути",
       "host": "Хост",
+      "hostKeyFingerprint": "Отпечаток ключа хоста (SHA-256)",
+      "hostKeyFingerprintHint": "Обязательно. Формат OpenSSH: SHA256:<base64>. Получите его на сервере командой ssh-keyscan <host> | ssh-keygen -lf - или запросите у провайдера.",
       "keepLastN": "Сохраняйте последнюю N",
       "maxAgeDays": "Максимальный возраст (дни)",
       "mode": {

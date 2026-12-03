@@ -134,6 +134,7 @@ export interface Server {
     privateKey?: string | null;
     privateKeyPassphrase?: string | null;
     basePath?: string | null;
+    hostKeyFingerprint?: string | null;
   } | null;
   restartPolicy?: RestartPolicy;
   crashCount?: number;

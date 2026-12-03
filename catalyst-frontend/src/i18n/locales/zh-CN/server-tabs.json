@@ -102,11 +102,15 @@
         "s3SecretAccessKey": "必须填写 S3 私有访问密钥",
         "sftpCredentials": "必须填写 SFTP 密码或私钥",
         "sftpHost": "必须填写 SFTP 主机",
+        "sftpHostKeyFingerprint": "必须填写 SFTP 主机密钥指纹",
+        "sftpHostKeyFingerprintFormat": "SFTP 主机密钥指纹必须采用 SHA256:<base64> 格式",
         "sftpPort": "SFTP 端口必须介于 1 和 65535 之间",
         "sftpUsername": "必须填写 SFTP 用户名"
       },
       "forcePathStyle": "强制使用路径式寻址",
       "host": "主机",
+      "hostKeyFingerprint": "主机密钥指纹 (SHA-256)",
+      "hostKeyFingerprintHint": "必填。OpenSSH 格式：SHA256:<base64>。可在服务器上运行 ssh-keyscan <host> | ssh-keygen -lf - 获取，或向服务提供商索取。",
       "keepLastN": "保留最近 N 个",
       "maxAgeDays": "最长保留天数",
       "mode": {
