@@ -9,7 +9,7 @@ const invalidateQueries = vi.fn();
 const createAllocations = vi.fn();
 const allocationList = vi.fn();
 const setPermissions = { current: ['admin.write'] };
-const templates = [{ id: 'template-1', name: 'Minecraft' }];
+const templates: Array<{ id: string; name: string; allocatedMemoryMb?: number; allocatedDiskMb?: number }> = [{ id: 'template-1', name: 'Minecraft' }];
 const templateDetail = { id: 'template-1', variables: [] };
 const nodes = [{ id: 'node-1', name: 'Node', locationId: 'location-1', hostCpuSet: '0-3' }];
 
@@ -56,7 +56,7 @@ import CreateServerModal from './CreateServerModal';
 
 describe('server creation installation recovery', () => {
   beforeEach(() => { create.mockReset().mockResolvedValue({ id: 'created-1' }); install.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({}); navigate.mockReset(); setPermissions.current = ['admin.write']; allocationList.mockReset().mockResolvedValue([{ id: 'allocation-1', ip: '127.0.0.1', port: 25565, serverId: null }]); createAllocations.mockReset().mockResolvedValue({ created: 1 }); });
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); templates.splice(0, templates.length, { id: 'template-1', name: 'Minecraft' }); });
 
   it('retries installation on the created server without another create request', async () => {
     render(<CreateServerModal />);
@@ -164,5 +164,34 @@ describe('server creation installation recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: 'createServer.submit' }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0][0]).not.toHaveProperty('cpuAffinity');
+  });
+
+  it('keeps edited memory and disk when the same template is re-fetched (#418)', () => {
+    const defaults = { id: 'template-1', name: 'Minecraft', allocatedMemoryMb: 1024, allocatedDiskMb: 10240 };
+    templates.splice(0, templates.length, defaults);
+    const view = render(<CreateServerModal />);
+    fireEvent.click(screen.getByRole('button', { name: 'createServer.newServer' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'createServer.fields.templatePlaceholder' }));
+    const memory = screen.getByRole('spinbutton', { name: 'fields.memoryMb' });
+    const disk = screen.getByRole('spinbutton', { name: 'fields.diskMb' });
+    expect(memory).toHaveValue(1024);
+    expect(disk).toHaveValue(10240);
+
+    fireEvent.change(memory, { target: { value: '3072' } });
+    fireEvent.change(disk, { target: { value: '25000' } });
+
+    // A refetch/SSE invalidation hands the form a new copy of the same template.
+    templates.splice(0, templates.length, { ...defaults });
+    view.rerender(<CreateServerModal />);
+    expect(memory).toHaveValue(3072);
+    expect(disk).toHaveValue(25000);
+
+    // Selecting a different template still applies its defaults.
+    templates.splice(0, templates.length, { ...defaults, id: 'template-2', allocatedMemoryMb: 2048, allocatedDiskMb: 20480 }, defaults);
+    view.rerender(<CreateServerModal />);
+    fireEvent.click(screen.getByRole('combobox', { name: 'createServer.fields.templatePlaceholder' }));
+    expect(memory).toHaveValue(2048);
+    expect(disk).toHaveValue(20480);
+    templates.splice(0, templates.length, { id: 'template-1', name: 'Minecraft' });
   });
 });
