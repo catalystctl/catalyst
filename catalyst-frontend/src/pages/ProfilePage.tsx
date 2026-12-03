@@ -104,6 +104,56 @@ function DangerZone() {
  );
 }
 
+// ── Recovery codes ──
+/**
+ * The one-time codes the user must save before dismissing the dialog. Shown
+ * after a verified first enrollment and after regenerating the codes (#429).
+ */
+function RecoveryCodes({ codes }: { codes: string[] }) {
+ const { t } = useTranslation('profile');
+ const [copied, setCopied] = useState(false);
+
+ const copyAll = async () => {
+ try {
+ await navigator.clipboard.writeText(codes.join('\n'));
+ setCopied(true);
+ window.setTimeout(() => setCopied(false), 1500);
+ } catch {
+ // clipboard unavailable
+ }
+ };
+ const download = () => {
+ const blob = new Blob([`${codes.join('\n')}\n`], { type: 'text/plain' });
+ const url = URL.createObjectURL(blob);
+ const a = document.createElement('a');
+ a.href = url;
+ a.download = 'catalyst-recovery-codes.txt';
+ document.body.appendChild(a);
+ a.click();
+ a.remove();
+ URL.revokeObjectURL(url);
+ };
+
+ return (
+ <div className="rounded-sm border border-warning/30 bg-warning/5 px-3 py-2">
+ <div className="mb-2 flex items-center gap-1.5 text-mini font-semibold text-warning"><AlertTriangle className="h-3.5 w-3.5" /> {t('twoFactor.backupCodesWarning')}</div>
+ <div className="grid grid-cols-2 gap-1.5" data-testid="recovery-codes">
+ {codes.map((code) => <code key={code} className="rounded-sm border border-border/50 bg-surface-0 px-2 py-1 text-center font-mono text-micro tabular-nums select-all">{code}</code>)}
+ </div>
+ <div className="mt-2 flex flex-wrap gap-2">
+ <Button variant="outline" size="sm" onClick={copyAll} className="h-7 gap-1.5 px-2 text-micro">
+ {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+ {copied ? t('common:actions.copied') : t('twoFactor.copyAll')}
+ </Button>
+ <Button variant="outline" size="sm" onClick={download} className="h-7 gap-1.5 px-2 text-micro">
+ <Download className="h-3.5 w-3.5" />
+ {t('common:actions.download')}
+ </Button>
+ </div>
+ </div>
+ );
+}
+
 // ── Main Page ──
 export default function ProfilePage() {
  const { t } = useTranslation('profile');
@@ -137,7 +187,10 @@ export default function ProfilePage() {
  // authenticator: `enable` only returns the QR material.
  const [tfaCode, setTfaCode] = useState('');
  const [tfaVerifyError, setTfaVerifyError] = useState<string | null>(null);
- const [tfaEnrolled, setTfaEnrolled] = useState(false);
+ // Set once the server confirms enrollment (first setup) or replaces the
+ // codes (regeneration): the dialog switches to the recovery-code view and
+ // keeps the codes on screen until the user acknowledges them.
+ const [tfaRecoveryCodes, setTfaRecoveryCodes] = useState<{ codes: string[]; regenerated: boolean } | null>(null);
 
  const [pkName, setPkName] = useState('');
  const { data: passkeys = [], refetch: refetchPasskeys } = useQuery({
@@ -191,15 +244,18 @@ export default function ProfilePage() {
  // Do NOT report success here: better-auth has only staged the secret.
  // The account is still unenrolled until verifyTwoFactorSetup succeeds.
  setTfaSetup({ qrCode: p?.qrCode || p?.qr || p?.qrImage, secret: p?.secret, otpAuthUrl: p?.totpURI || p?.otpAuthUrl || p?.otpauthUrl, backupCodes: p?.backupCodes || [] });
- setTfaCode(''); setTfaVerifyError(null); setTfaEnrolled(false);
+ setTfaCode(''); setTfaVerifyError(null); setTfaRecoveryCodes(null);
  setTfaModalOpen(true); setTfaPw('');
  },
  onError: (e: any) => notifyError(e),
  });
  const verifyTfaMutation = useMutation({
  mutationFn: () => profileApi.verifyTwoFactorSetup({ code: tfaCode }),
- onSuccess: () => {
- setTfaEnrolled(true);
+ onSuccess: (data: any) => {
+ // Enrollment is now server-confirmed: reveal the codes staged at setup
+ // (or a fresh set returned with the verification) before reporting it.
+ const p = data?.data ?? data;
+ setTfaRecoveryCodes({ codes: p?.backupCodes || tfaSetup?.backupCodes || [], regenerated: false });
  setTfaCode(''); setTfaVerifyError(null);
  notifySuccess(t('toasts.twoFactorEnabled'));
  useAuthStore.getState().refresh().catch(() => {});
@@ -212,7 +268,7 @@ export default function ProfilePage() {
  });
  const closeTfaModal = () => {
  setTfaModalOpen(false); setTfaSetup(null);
- setTfaCode(''); setTfaVerifyError(null); setTfaEnrolled(false);
+ setTfaCode(''); setTfaVerifyError(null); setTfaRecoveryCodes(null);
  };
  const disableTfaMutation = useMutation({
  mutationFn: () => profileApi.disableTwoFactor({ password: tfaPw }),
@@ -222,7 +278,16 @@ export default function ProfilePage() {
  });
  const genCodesMutation = useMutation({
  mutationFn: () => profileApi.generateBackupCodes({ password: tfaPw }),
- onSuccess: (data: any) => { setTfaSetup((p) => ({ ...p, backupCodes: data?.data?.backupCodes || data?.backupCodes || [] })); notifySuccess(t('toasts.codesGenerated')); setTfaPw(''); },
+ // The old codes stop working the moment this returns. A toast alone left
+ // the user without the new set (#429): open the recovery-code view.
+ onSuccess: (data: any) => {
+ const p = data?.data ?? data;
+ setTfaSetup(null);
+ setTfaRecoveryCodes({ codes: p?.backupCodes || [], regenerated: true });
+ setTfaModalOpen(true);
+ notifySuccess(t('toasts.codesGenerated'));
+ setTfaPw('');
+ },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
  onError: (e: any) => notifyError(e),
  });
@@ -628,9 +693,10 @@ export default function ProfilePage() {
  {/* Danger Zone */}
  <DangerZone />
 
- {/* 2FA setup modal — staged enrollment. The account is NOT enrolled until
-     the authenticator code is verified server-side; only then do we show the
-     recovery codes and report success (GitHub #398). */}
+ {/* 2FA dialog — staged enrollment, then the recovery codes. The account is
+     NOT enrolled until the authenticator code is verified server-side; only
+     then do we show the recovery codes and report success (GitHub #398).
+     Regenerated codes open the same view (#429). */}
  <Dialog
  open={tfaModalOpen}
  onOpenChange={(next) => {
@@ -645,11 +711,19 @@ export default function ProfilePage() {
  >
  <DialogContent size="md">
  <DialogHeader icon={<ShieldCheck className="h-4 w-4" />} iconClassName="border-success/20 bg-success/10 text-success">
- <DialogTitle>{tfaEnrolled ? t('twoFactor.enrolledTitle') : t('twoFactor.setupTitle')}</DialogTitle>
- <DialogDescription>{tfaEnrolled ? t('twoFactor.enrolledDescription') : t('twoFactor.setupDescription')}</DialogDescription>
+ <DialogTitle>
+ {tfaRecoveryCodes
+ ? (tfaRecoveryCodes.regenerated ? t('twoFactor.recoveryCodesTitle') : t('twoFactor.enrolledTitle'))
+ : t('twoFactor.setupTitle')}
+ </DialogTitle>
+ <DialogDescription>
+ {tfaRecoveryCodes
+ ? (tfaRecoveryCodes.regenerated ? t('twoFactor.recoveryCodesDescription') : t('twoFactor.enrolledDescription'))
+ : t('twoFactor.setupDescription')}
+ </DialogDescription>
  </DialogHeader>
  <DialogBody>
- {!tfaEnrolled && (<>
+ {!tfaRecoveryCodes && (<>
  {backendQrCode ? (
  <div className="mb-4 flex justify-center"><img src={backendQrCode} alt={t('twoFactor.qrAlt')} className="rounded-sm border border-border/50 bg-surface-0 p-3" /></div>
  ) : tfaSetup?.otpAuthUrl ? (
@@ -679,15 +753,10 @@ export default function ProfilePage() {
  {tfaVerifyError && <p role="alert" className="text-mini font-medium text-danger">{tfaVerifyError}</p>}
  </div>
  </>)}
- {tfaEnrolled && (tfaSetup?.backupCodes?.length ?? 0) > 0 && (
- <div className="mb-3 rounded-sm border border-warning/30 bg-warning/5 px-3 py-2">
- <div className="mb-2 flex items-center gap-1.5 text-mini font-semibold text-warning"><AlertTriangle className="h-3.5 w-3.5" /> {t('twoFactor.backupCodesWarning')}</div>
- <div className="grid grid-cols-2 gap-1.5">{tfaSetup!.backupCodes!.map((code) => <code key={code} className="rounded-sm border border-border/50 px-2 py-1 text-center font-mono text-micro tabular-nums">{code}</code>)}</div>
- </div>
- )}
+ {tfaRecoveryCodes && <RecoveryCodes codes={tfaRecoveryCodes.codes} />}
  </DialogBody>
  <DialogFooter className="min-w-0 flex-wrap">
- {tfaEnrolled ? (
+ {tfaRecoveryCodes ? (
  <Button size="sm" className="h-8 px-3 text-mini" onClick={closeTfaModal}>{t('done')}</Button>
  ) : (<>
  <Button variant="outline" size="sm" className="h-8 px-3 text-mini" onClick={closeTfaModal} disabled={verifyTfaMutation.isPending}>{t('common:actions.cancel')}</Button>
