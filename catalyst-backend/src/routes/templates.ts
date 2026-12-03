@@ -2,7 +2,20 @@ import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { hasGrant } from "../lib/permissions";
 import { serialize } from "../utils/serialize";
-import { githubRawFileUrl, githubRepoTreeUrl, parseGithubOwnerRepo } from "../lib/github-repo";
+import {
+	fetchRepositoryText,
+	listRepositoryFiles,
+	parseGithubOwnerRepo,
+} from "../lib/github-repo";
+import { normalizeOverview } from "../lib/template-overview";
+import { importEggEntries, summarizeImport } from "../lib/template-import";
+import {
+	CATALYST_TEMPLATES_REPO,
+	DEFAULTS_MANIFEST_PATH,
+	isEggPath,
+	reposFor,
+	resolveDefaultEntries,
+} from "../lib/template-defaults";
 import { importPterodactylEggSafe } from "../utils/egg-import";
 import type { ImportError } from "../utils/egg-import";
 import { SimpleCache } from "../lib/cache.js";
@@ -81,6 +94,32 @@ const ensurePermission = (
 	apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
 	return false;
 };
+
+/**
+ * Reply shape shared by the batch importers: 207 when some entries failed,
+ * 200 otherwise, with per-entry source so the panel can show where a template
+ * came from (#451).
+ */
+function sendImportResult(
+	request: FastifyRequest,
+	reply: FastifyReply,
+	result: ReturnType<typeof summarizeImport>,
+	logMessage: string,
+) {
+	request.log.info(
+		{ imported: result.imported, skipped: result.skipped, failed: result.failed },
+		logMessage,
+	);
+	if (result.imported > 0) clearTemplateCache();
+	if (result.failed > 0) {
+		return reply.status(207).send({
+			success: false,
+			code: ErrorCodes.IMPORT_PARTIAL_FAILURE,
+			data: result,
+		});
+	}
+	return reply.send({ success: true, data: result });
+}
 
 export async function templateRoutes(app: FastifyInstance) {
 	// Using shared prisma instance from db.ts
@@ -217,6 +256,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo,
 				variables,
 				installScript,
+				overview,
 				configFile,
 				supportedPorts,
 				allocatedMemoryMb,
@@ -239,6 +279,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo: "SIGTERM" | "SIGINT" | "SIGKILL";
 				variables: any[];
 				installScript?: string;
+				overview?: string | null;
 				configFile?: string;
 				supportedPorts: number[];
 				allocatedMemoryMb: number;
@@ -249,6 +290,13 @@ export async function templateRoutes(app: FastifyInstance) {
 			};
 
 			const normalizedDiskMb = normalizeTemplateDiskMb(allocatedDiskMb);
+
+			let normalizedOverview: string | null;
+			try {
+				normalizedOverview = normalizeOverview(overview) ?? null;
+			} catch (err: any) {
+				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+			}
 
 			const existing = await prisma.serverTemplate.findUnique({
 				where: { name },
@@ -284,6 +332,7 @@ export async function templateRoutes(app: FastifyInstance) {
 								? variables
 								: [],
 					installScript,
+					overview: normalizedOverview,
 					supportedPorts,
 					allocatedMemoryMb,
 					allocatedCpuCores,
@@ -355,6 +404,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo,
 				variables,
 				installScript,
+				overview,
 				configFile,
 				supportedPorts,
 				allocatedMemoryMb,
@@ -375,6 +425,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo?: "SIGTERM" | "SIGINT" | "SIGKILL";
 				variables?: any[];
 				installScript?: string;
+				overview?: string | null;
 				configFile?: string;
 				supportedPorts?: number[];
 				allocatedMemoryMb?: number;
@@ -402,6 +453,13 @@ export async function templateRoutes(app: FastifyInstance) {
 							? variables
 							: [];
 			if (installScript !== undefined) nextData.installScript = installScript;
+			if (overview !== undefined) {
+				try {
+					nextData.overview = normalizeOverview(overview) ?? null;
+				} catch (err: any) {
+					return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+				}
+			}
 			if (supportedPorts !== undefined)
 				nextData.supportedPorts = supportedPorts;
 			if (allocatedMemoryMb !== undefined)
@@ -619,21 +677,12 @@ export async function templateRoutes(app: FastifyInstance) {
 	// Import all Pterodactyl game eggs from GitHub (batch with partial-failure)
 	app.post(
 		"/import-pterodactyl-batch",
-		{ schema: { summary: "Import Pterodactyl templates", description: "Import Pterodactyl templates.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Import Pterodactyl templates", description: "Import every egg from a Pterodactyl eggs repository.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			const has = ensurePermission(
-				request,
-				reply,
-				"template.create",
-			);
+			const has = ensurePermission(request, reply, "template.create");
 			if (!has) return reply;
 
-			const { nestId, repoUrl } = request.body as {
-				nestId?: string;
-				repoUrl?: string;
-			};
-
-			// Validate nestId if provided
+			const { nestId, repoUrl } = request.body as { nestId?: string; repoUrl?: string };
 			if (nestId) {
 				const nest = await prisma.nest.findUnique({ where: { id: nestId } });
 				if (!nest) {
@@ -641,228 +690,104 @@ export async function templateRoutes(app: FastifyInstance) {
 				}
 			}
 
-			let GITHUB_REPO: string;
+			let repo: string;
 			try {
-				GITHUB_REPO = parseGithubOwnerRepo(repoUrl);
+				repo = parseGithubOwnerRepo(repoUrl);
 			} catch {
 				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Invalid GitHub repository. Expected owner/repo (e.g. pterodactyl/game-eggs).");
 			}
-			const BRANCH = "main";
 
-			// 1. Fetch the repo tree — host is pinned to api.github.com
-			request.log.info({ repo: GITHUB_REPO }, "Fetching Pterodactyl eggs repo tree");
-			let treeEntries: Array<{ path: string }>;
-			try {
-				const treeUrl = githubRepoTreeUrl(GITHUB_REPO, BRANCH);
-				if (treeUrl.protocol !== "https:" || treeUrl.hostname !== "api.github.com") {
-					throw new Error("Refusing non-GitHub API URL");
-				}
-				const treeRes = await fetch(treeUrl, {
-					headers: {
-						"User-Agent": "Catalyst-Panel",
-						Accept: "application/vnd.github.v3+json",
-					},
-				});
-				if (!treeRes.ok) {
-					throw new Error(`GitHub API returned ${treeRes.status}`);
-				}
-				const treeData = (await treeRes.json()) as any;
-				treeEntries = (treeData.tree || [])
-					.filter((t: any) => t.type === "blob" && t.path.endsWith(".json") && /egg[._-]/i.test(t.path));
-			} catch (err: any) {
-				request.log.error({ err }, "Failed to fetch Pterodactyl eggs repo tree");
-				return apiError(reply, 502, ErrorCodes.IMPORT_FETCH_FAILED, `Failed to fetch egg list from GitHub: ${err.message}`, { params: { message: err.message } });
-			}
-
-			request.log.info({ count: treeEntries.length }, "Found eggs in repo");
-
-			// Guard against overlapping imports: a full repo takes minutes
-			// inline and burns the unauthenticated GitHub budget; a concurrent
-			// trigger would double both.
 			if (batchImportInFlight) {
 				return apiError(reply, 409, ErrorCodes.IMPORT_IN_PROGRESS, "A batch import is already in progress. Wait for it to finish.");
 			}
 			batchImportInFlight = true;
-
 			try {
-				// 2. Download and import each egg with partial-failure handling
-				const imported: Array<{ name: string; template: any }> = [];
-				const skipped: Array<{ name: string }> = [];
-				const failed: Array<{ egg: string; errors: ImportError[] }> = [];
+				let treePaths: string[];
+				try {
+					treePaths = await listRepositoryFiles(repo);
+				} catch (err: any) {
+					request.log.error({ err, repo }, "Failed to fetch the eggs repository tree");
+					return apiError(reply, 502, ErrorCodes.IMPORT_FETCH_FAILED, `Failed to fetch egg list from GitHub: ${err.message}`, { params: { message: err.message } });
+				}
+				const entries = treePaths
+					.filter((path) => isEggPath(path))
+					.map((path) => ({ source: "pterodactyl" as const, repo, path }));
 
-			// Process eggs in batches of 5 to avoid overwhelming GitHub or the DB
-			const BATCH_SIZE = 5;
-			for (let i = 0; i < treeEntries.length; i += BATCH_SIZE) {
-				const batch = treeEntries.slice(i, i + BATCH_SIZE);
-				const batchResults = await Promise.all(
-					batch.map(async (entry) => {
-						try {
-							const rawUrl = githubRawFileUrl(GITHUB_REPO, BRANCH, entry.path);
-							if (rawUrl.protocol !== "https:" || rawUrl.hostname !== "raw.githubusercontent.com") {
-								throw new Error("Refusing non-GitHub raw URL");
-							}
-							const eggRes = await fetch(rawUrl, {
-								headers: { "User-Agent": "Catalyst-Panel" },
-							});
-							if (!eggRes.ok) {
-								throw new Error(`HTTP ${eggRes.status}`);
-							}
-							const eggData = await eggRes.json() as Record<string, any>;
+				request.log.info({ repo, count: entries.length }, "Found eggs in repo");
 
-							// Derive category from directory path for nest auto-creation
-							const category = entry.path.split("/")[0]?.replace(/_/g, " ") || undefined;
-							if (category && !eggData._category) {
-								eggData._category = category;
-							}
+				const results = await importEggEntries(entries, {
+					nestId: nestId || null,
+					treePathsByRepo: { [repo]: treePaths },
+				});
+				return sendImportResult(request, reply, summarizeImport(results), "Batch import complete");
+			} finally {
+				batchImportInFlight = false;
+			}
+		},
+	);
 
-							return { egg: eggData, path: entry.path };
-						} catch (err: any) {
-							// Fetch/parse failure — record as import failure
-							return {
-								fetchError: {
-									egg: entry.path,
-									errors: [{
-										code: "FETCH_FAILED",
-										message: `Failed to fetch or parse egg from GitHub: ${err.message}`,
-										field: "",
-										severity: "error" as const,
-									}],
-								},
-							};
-						}
-					}),
-				);
+	// Import the Catalyst-maintained default set (#451). The templates
+	// repository may designate an upstream Pterodactyl egg for an entry it does
+	// not maintain itself; every entry reports which source it came from.
+	app.post(
+		"/import-defaults",
+		{ schema: { summary: "Import the default templates", description: "Import the Catalyst-maintained default template set, using a designated Pterodactyl egg where the repository names one.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		async (request: FastifyRequest, reply: FastifyReply) => {
+			const has = ensurePermission(request, reply, "template.create");
+			if (!has) return reply;
 
-				for (const r of batchResults) {
-					// Handle fetch failures
-					if ("fetchError" in r && r.fetchError) {
-						failed.push(r.fetchError);
-						continue;
-					}
-
-					const eggData = (r as any).egg;
-					const eggName = (eggData.name || (r as any).path || "").trim() || "(unnamed)";
-
-					// Use the safe import API for structured error handling
-					const safeResult = importPterodactylEggSafe(eggData, { nestId: nestId || null });
-
-					const blockingErrors = safeResult.errors.filter((e) => e.severity === "error");
-					if (blockingErrors.length > 0 || !safeResult.result) {
-						failed.push({ egg: eggName, errors: safeResult.errors });
-						continue;
-					}
-
-					const converted = safeResult.result;
-
-					try {
-						// Check for duplicate name (skip, not fail)
-						const existing = await prisma.serverTemplate.findUnique({
-							where: { name: converted.name },
-						});
-						if (existing) {
-							skipped.push({ name: converted.name });
-							continue;
-						}
-
-						// Determine nest — auto-create from egg category if no nestId provided.
-						// Upsert so concurrent batch imports do not duplicate nests.
-						let resolvedNestId = nestId || null;
-						if (!resolvedNestId && eggData._category) {
-							const nest = await prisma.nest.upsert({
-								where: { name: eggData._category },
-								create: { name: eggData._category },
-								update: {},
-								select: { id: true },
-							});
-							resolvedNestId = nest.id;
-						}
-
-						const template = await prisma.serverTemplate.create({
-							data: {
-								name: converted.name,
-								description: converted.description,
-								author: converted.author,
-								version: converted.version,
-								image: converted.image,
-								images: converted.images as any,
-								defaultImage: converted.defaultImage,
-								installImage: converted.installImage,
-								installEntrypoint: converted.installEntrypoint,
-								startup: converted.startup,
-								stopCommand: converted.stopCommand,
-								sendSignalTo: converted.sendSignalTo,
-								variables: converted.variables as any,
-								installScript: converted.installScript,
-								supportedPorts: converted.supportedPorts,
-								allocatedMemoryMb: converted.allocatedMemoryMb,
-								allocatedCpuCores: converted.allocatedCpuCores,
-								allocatedDiskMb: converted.allocatedDiskMb,
-								features: converted.features as any,
-								nestId: resolvedNestId,
-							},
-						});
-						imported.push({ name: converted.name, template });
-					} catch (dbErr: any) {
-						// Concurrent importers racing on the same name hit the
-						// unique constraint: treat as skip, not failure.
-						if (dbErr?.code === 'P2002') {
-							skipped.push({ name: converted.name });
-							continue;
-						}
-						failed.push({
-							egg: eggName,
-							errors: [{
-								code: "DB_WRITE_FAILED",
-								message: `Failed to write template to database: ${dbErr.message}`,
-								field: "",
-								severity: "error",
-							}],
-						});
-					}
+			const { nestId } = request.body as { nestId?: string };
+			if (nestId) {
+				const nest = await prisma.nest.findUnique({ where: { id: nestId } });
+				if (!nest) {
+					return apiError(reply, 400, ErrorCodes.NEST_NOT_FOUND, "Nest not found");
 				}
 			}
 
-			request.log.info(
-				{ imported: imported.length, skipped: skipped.length, failed: failed.length },
-				"Batch import complete",
-			);
-
-			// Invalidate template cache via WebSocket notification
-			const wsGateway = app.wsGateway;
-			if (wsGateway?.pushToAdminSubscribers) {
-				wsGateway.pushToAdminSubscribers("templates_batch_imported", {
-					type: "templates_batch_imported",
-					imported: imported.length,
-					skipped: skipped.length,
-					failed: failed.length,
-					importedBy: request.user.userId,
-					timestamp: new Date().toISOString(),
-				});
+			if (batchImportInFlight) {
+				return apiError(reply, 409, ErrorCodes.IMPORT_IN_PROGRESS, "A batch import is already in progress. Wait for it to finish.");
 			}
+			batchImportInFlight = true;
+			try {
+				let catalystTree: string[];
+				try {
+					catalystTree = await listRepositoryFiles(CATALYST_TEMPLATES_REPO);
+				} catch (err: any) {
+					request.log.error({ err }, "Failed to fetch the templates repository tree");
+					return apiError(reply, 502, ErrorCodes.IMPORT_FETCH_FAILED, `Failed to fetch the default template list from GitHub: ${err.message}`, { params: { message: err.message } });
+				}
 
-			const result = {
-				total: treeEntries.length,
-				imported: imported.length,
-				skipped: skipped.length,
-				failed: failed.length,
-				importedTemplates: imported.map((i) => i.name),
-				skippedTemplates: skipped.map((s) => s.name),
-				failedEggs: failed,
-			};
+				// The manifest is optional: the repository may not publish one yet.
+				let manifest: unknown = null;
+				if (catalystTree.includes(DEFAULTS_MANIFEST_PATH)) {
+					try {
+						manifest = JSON.parse(await fetchRepositoryText(CATALYST_TEMPLATES_REPO, DEFAULTS_MANIFEST_PATH));
+					} catch (err: any) {
+						request.log.warn({ err }, "Ignoring an unreadable default template manifest");
+					}
+				}
 
-			// Return 207 Multi-Status on partial failure, 200 on full success
-			if (imported.length > 0) clearTemplateCache();
-			if (failed.length > 0) {
-				return reply.status(207).send({
-					success: false,
-					code: ErrorCodes.IMPORT_PARTIAL_FAILURE,
-					data: result,
+				const entries = resolveDefaultEntries(manifest, catalystTree);
+				const treePathsByRepo: Record<string, readonly string[]> = { [CATALYST_TEMPLATES_REPO]: catalystTree };
+				for (const repo of reposFor(entries)) {
+					if (treePathsByRepo[repo]) continue;
+					try {
+						treePathsByRepo[repo] = await listRepositoryFiles(repo);
+					} catch (err: any) {
+						// Without the upstream tree every such entry fails with a
+						// fetch error below; the Catalyst half still imports.
+						request.log.warn({ err, repo }, "Failed to fetch a designated egg repository tree");
+					}
+				}
+
+				const results = await importEggEntries(entries, {
+					nestId: nestId || null,
+					treePathsByRepo,
 				});
+				return sendImportResult(request, reply, summarizeImport(results), "Default template import complete");
+			} finally {
+				batchImportInFlight = false;
 			}
-			return reply.send({ success: true, data: result });
-		} finally {
-			batchImportInFlight = false;
-		}
-	},
-);
+		},
+	);
 }

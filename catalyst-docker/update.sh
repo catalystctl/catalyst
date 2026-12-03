@@ -271,6 +271,14 @@ if [[ "$MODE" == "restore" ]]; then
     # overlays the backup (files added after the backup stay on disk; they
     # are inert unless the restored configs reference them).
     cp -a "$RESTORE_DIR/." "$COMPOSE_DIR/"
+    # The release manifest is updater-owned metadata, not operator
+    # configuration. Restoring a snapshot taken before it existed must also
+    # restore its absence; left behind, the next update would select the
+    # newer release again (#425). Operator files added after the snapshot stay.
+    if [[ ! -e "$RESTORE_DIR/.install-manifest.json" && -e "$COMPOSE_DIR/.install-manifest.json" ]]; then
+        rm -f "$COMPOSE_DIR/.install-manifest.json"
+        ok "Release manifest removed — the snapshot predates it"
+    fi
     ok "Restored. Review changes, then: docker compose up -d"
     exit 0
 fi

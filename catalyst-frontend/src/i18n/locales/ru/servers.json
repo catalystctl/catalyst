@@ -462,6 +462,10 @@
     "mcLanDynamic": "MC LAN Динамический",
     "mcLanStatic": "MC LAN Статический"
   },
+  "overview": {
+    "description": "Заметки по настройке и устранению неполадок из шаблона {{template}}.",
+    "title": "Руководство оператора"
+  },
   "page": {
     "access": {
       "all": "Все",
@@ -489,6 +493,7 @@
     "files": "Файлы",
     "metrics": "Метрики",
     "modManager": "Менеджер модов",
+    "overview": "Обзор",
     "pluginManager": "Менеджер плагинов",
     "settings": "Настройки",
     "sftp": "SFTP",

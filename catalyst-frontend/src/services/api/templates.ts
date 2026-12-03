@@ -8,12 +8,35 @@ type ApiResponse<T> = {
   error?: string;
 };
 
+/** Which side maintains an imported template (issue #451). */
+export type TemplateImportSource = 'catalyst' | 'pterodactyl';
+
+export type TemplateImportEntry = {
+  name: string;
+  source: TemplateImportSource;
+  path: string;
+};
+
+/**
+ * Result of a repository import. `importedEntries`/`skippedEntries`/`failedEggs`
+ * carry the per-entry source; the plain counts and `importedTemplates` stay for
+ * older callers.
+ */
 export type BatchImportResult = {
   total: number;
   imported: number;
   skipped: number;
-  errors: number;
-  errorDetails: Array<{ name: string; error: string }>;
+  failed: number;
+  importedTemplates: string[];
+  skippedTemplates: string[];
+  importedEntries: TemplateImportEntry[];
+  skippedEntries: TemplateImportEntry[];
+  failedEggs: Array<{
+    egg: string;
+    source: TemplateImportSource;
+    path: string;
+    errors: Array<{ code?: string; message?: string; field?: string; severity?: string }>;
+  }>;
 };
 
 export const templatesApi = {
@@ -39,6 +62,8 @@ export const templatesApi = {
     sendSignalTo: string;
     variables: Template['variables'];
     installScript?: string;
+    /** Operator guide (Markdown); null clears it (issue #450). */
+    overview?: string | null;
     supportedPorts: number[];
     allocatedMemoryMb: number;
     allocatedCpuCores: number;
@@ -65,6 +90,8 @@ export const templatesApi = {
       sendSignalTo: string;
       variables: Template['variables'];
       installScript?: string;
+      /** Operator guide (Markdown); null clears it (issue #450). */
+      overview?: string | null;
       supportedPorts: number[];
       allocatedMemoryMb: number;
       allocatedCpuCores: number;
@@ -86,6 +113,18 @@ export const templatesApi = {
   importPterodactylBatch: async (options?: { nestId?: string; repoUrl?: string }) => {
     const data = await apiClient.post<ApiResponse<BatchImportResult>>(
       '/api/templates/import-pterodactyl-batch',
+      options || {},
+    );
+    return data.data;
+  },
+  /**
+   * Import the Catalyst-maintained default set (#451): one recommended
+   * template per game, from the templates repository where Catalyst maintains
+   * it and from the designated Pterodactyl egg otherwise.
+   */
+  importDefaults: async (options?: { nestId?: string }) => {
+    const data = await apiClient.post<ApiResponse<BatchImportResult>>(
+      '/api/templates/import-defaults',
       options || {},
     );
     return data.data;

@@ -9,6 +9,7 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from '@prisma/adapter-pg';
 import { auth, initAuth } from "../src/auth";
 import { withRegistrationBypass } from "../src/lib/registration-gate.js";
+import { MINECRAFT_INSTALL_SCRIPT } from "../src/lib/seed-minecraft-installer.js";
 initAuth();
 import * as fs from 'fs';
 import * as path from 'path';
@@ -389,7 +390,9 @@ async function main() {
         "Universal Minecraft server template supporting all major server types via mcjars.app. " +
         "Choose from Vanilla, Paper, Fabric, Forge, NeoForge, Quilt, Spigot, Purpur, Folia, " +
         "Pufferfish, Mohist, Arclight, Sponge, Leaves, Canvas, Velocity, BungeeCord, and more. " +
-        "Server jars are automatically downloaded and installed from mcjars.app.",
+        "Server files are downloaded from the providers mcjars.app lists (a third-party service, " +
+        "not affiliated with Catalyst); the installation itself is run by Catalyst's bundled installer, " +
+        "which only applies that download plan and never executes a third-party script.",
       author: "Catalyst Maintainers",
       version: "1.0.0",
       image: "eclipse-temurin:21-jre",
@@ -452,128 +455,7 @@ async function main() {
           input: "text",
         },
       ],
-      installScript: `#!/bin/bash
-# Unified Minecraft Server Installer via mcjars.app
-# Supports: Vanilla, Paper, Fabric, Forge, NeoForge, Quilt, Spigot, Purpur,
-# Folia, Pufferfish, Mohist, Arclight, Sponge, Leaves, Canvas, Velocity, BungeeCord
-
-MCJARS_API="https://mcjars.app"
-TYPE="\${SERVER_TYPE}"
-VERSION="\${MINECRAFT_VERSION}"
-BUILD_NUM="\${BUILD_NUMBER}"
-
-echo "[mcjars] Starting installation for type=\${TYPE} version=\${VERSION} build=\${BUILD_NUM}"
-
-# Resolve 'latest' version to an actual version string
-if [ "\${VERSION}" = "latest" ] || [ -z "\${VERSION}" ]; then
-  echo "[mcjars] Resolving latest supported release for \${TYPE}..."
-  VERSION=$(curl -s "\${MCJARS_API}/api/v3/builds/types/\${TYPE}/versions" | python3 -c "
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    for v in data['versions']['data']:
-        if v.get('supported') and v.get('type') == 'RELEASE':
-            print(v['id'])
-            sys.exit(0)
-    for v in data['versions']['data']:
-        if v.get('supported'):
-            print(v['id'])
-            sys.exit(0)
-    print('ERROR: No supported versions found', file=sys.stderr)
-    sys.exit(1)
-except Exception as e:
-    print(f'ERROR: {e}', file=sys.stderr)
-    sys.exit(1)
-" 2>&1)
-  if echo "\${VERSION}" | grep -q '^ERROR'; then
-    echo "[mcjars] Failed to resolve version: \${VERSION}"
-    exit 1
-  fi
-  echo "[mcjars] Resolved latest version: \${VERSION}"
-fi
-
-# Get the required Java version from the mcjars API
-JAVA_VER=$(curl -s "\${MCJARS_API}/api/v1/version/\${VERSION}" | python3 -c "
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    print(data.get('version', {}).get('java', 21))
-except Exception:
-    print(21)
-" 2>/dev/null || echo 21)
-echo "[mcjars] Minecraft \${VERSION} requires Java \${JAVA_VER}"
-echo "[mcjars] Ensure you selected the correct Java image variant"
-
-# Resolve build UUID - latest or specific build number
-if [ "\${BUILD_NUM}" = "latest" ] || [ -z "\${BUILD_NUM}" ]; then
-  echo "[mcjars] Fetching latest build for \${TYPE} \${VERSION}..."
-  BUILD_UUID=$(curl -s "\${MCJARS_API}/api/v3/builds/types/\${TYPE}/versions/\${VERSION}/latest" | python3 -c "
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    print(data['build']['uuid'])
-except Exception as e:
-    print(f'ERROR: {e}', file=sys.stderr)
-    sys.exit(1)
-" 2>&1)
-else
-  echo "[mcjars] Fetching build \${BUILD_NUM} for \${TYPE} \${VERSION}..."
-  BUILD_UUID=$(curl -s "\${MCJARS_API}/api/v1/builds/\${TYPE}/\${VERSION}" | python3 -c "
-import json, sys
-try:
-    data = json.load(sys.stdin)
-    target = '\${BUILD_NUM}'
-    for b in data['builds']:
-        if str(b.get('buildNumber', '')) == target or b.get('name', '').lstrip('#') == target:
-            print(b['uuid'])
-            sys.exit(0)
-    if data['builds']:
-        print(data['builds'][0]['uuid'])
-    else:
-        print('ERROR: No builds found', file=sys.stderr)
-        sys.exit(1)
-except Exception as e:
-    print(f'ERROR: {e}', file=sys.stderr)
-    sys.exit(1)
-" 2>&1)
-fi
-
-if echo "\${BUILD_UUID}" | grep -q '^ERROR'; then
-  echo "[mcjars] Failed to resolve build: \${BUILD_UUID}"
-  exit 1
-fi
-echo "[mcjars] Build UUID: \${BUILD_UUID}"
-
-# Fetch and execute the mcjars-generated install script
-echo "[mcjars] Downloading install script from mcjars.app..."
-curl -sL "\${MCJARS_API}/api/v1/script/\${BUILD_UUID}/bash" -o /tmp/mcjars_install.sh
-if [ ! -s /tmp/mcjars_install.sh ]; then
-  echo "[mcjars] ERROR: Failed to download install script"
-  exit 1
-fi
-
-echo "[mcjars] Running mcjars install script..."
-bash /tmp/mcjars_install.sh
-rm -f /tmp/mcjars_install.sh
-
-# Accept EULA if set
-if [ "\${EULA}" = "true" ]; then
-  echo "[mcjars] Accepting Minecraft EULA"
-  echo "eula=true" > eula.txt
-fi
-
-# Verify installation
-if [ -f server.jar ]; then
-  SIZE=$(stat -c%s server.jar 2>/dev/null || stat -f%z server.jar 2>/dev/null || echo '?')
-  echo "[mcjars] server.jar installed (\${SIZE} bytes)"
-elif [ -f unix_args.txt ]; then
-  echo "[mcjars] Forge/NeoForge installation detected (unix_args.txt present)"
-else
-  echo "[mcjars] WARNING: No server.jar or unix_args.txt found after installation"
-fi
-
-echo "[mcjars] Installation complete"
-      `.trim(),
+      installScript: MINECRAFT_INSTALL_SCRIPT,
       supportedPorts: [25565, 25577],
       allocatedMemoryMb: 1024,
       allocatedCpuCores: 2,

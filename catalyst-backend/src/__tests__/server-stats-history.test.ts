@@ -78,4 +78,22 @@ describe('server stats history SQL aggregation', () => {
     expect(body.data[1].createdAt).toBe(new Date(from.getTime() + 61_000).toISOString());
     expect(body.data[0].createdAt < body.data[1].createdAt).toBe(true);
   });
+
+  it('returns a missing memory reading as null instead of 0 (#443)', async () => {
+    const from = new Date('2025-03-01T00:00:00.000Z');
+    const to = new Date('2025-03-01T00:05:00.000Z');
+    await prisma.serverStat.createMany({
+      data: [
+        { serverId, cpuPercent: 10, memoryUsed: null, memoryLimit: 1000n, diskUsed: null, netRx: null, netTx: null, blockRead: null, blockWrite: null, createdAt: new Date(from.getTime() + 1_000) },
+        { serverId, cpuPercent: 20, memoryUsed: 0n, memoryLimit: 1000n, diskUsed: 300n, netRx: 3, netTx: 4, blockRead: 5, blockWrite: 6, createdAt: new Date(from.getTime() + 61_000) },
+      ],
+    });
+    const body = (await getHistory(from.toISOString(), to.toISOString(), 60)).json();
+    expect(body.data).toHaveLength(2);
+    expect(body.data[0].cpuPercent).toBe(10);
+    expect(body.data[0].memoryUsed).toBeNull();
+    expect(body.data[0].memoryLimit).toBe(1000);
+    expect(body.data[1].cpuPercent).toBe(20);
+    expect(body.data[1].memoryUsed).toBe(0);
+  });
 });

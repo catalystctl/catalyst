@@ -22,6 +22,7 @@ import {
   AlertTriangle,
   Copy,
   Plug,
+  BookOpen,
 } from 'lucide-react';
 
 
@@ -78,6 +79,7 @@ import { SERVER_NAME_PATTERN, MAX_SERVER_NAME_LENGTH } from '../../lib/serverLim
 
 
 
+const ServerOverviewTab = lazy(() => import('../../components/servers/tabs/ServerOverviewTab'));
 const ServerConsoleTab = lazy(() => import('../../components/servers/ServerConsoleTab'));
 const ServerSftpTab = lazy(() => import('../../components/servers/tabs/ServerSftpTab'));
 const ServerTasksTab = lazy(() => import('../../components/servers/tabs/ServerTasksTab'));
@@ -93,6 +95,8 @@ const ServerActivityLogTab = lazy(() => import('../../components/servers/tabs/Se
 const AlertsPage = lazy(() => import('../alerts/AlertsPage'));
 
 const TAB_KEYS = [
+  // A template's operator guide (#450) leads when the template ships one.
+  'overview',
   'console',
   'files',
   'sftp',
@@ -116,6 +120,7 @@ const tabIcons: Record<
  TabKey,
  React.ComponentType<{ className?: string }>
 > = {
+ overview: BookOpen,
  console: Terminal,
  files: FolderOpen,
  sftp: FolderSync,
@@ -224,6 +229,7 @@ function ServerDetailsPage() {
  // ── Tab labels ──
  const tabLabels = useMemo<Record<TabKey, string>>(
  () => ({
+ overview: t('tabs.overview'),
  console: t('tabs.console'),
  files: t('tabs.files'),
  sftp: t('tabs.sftp'),
@@ -247,19 +253,6 @@ function ServerDetailsPage() {
  const isSuspended = server?.status === 'suspended';
  const isPluginTab = Boolean(tab?.startsWith('plugin:'));
 
- // Returning to a server always landed on Console, so operators who work in
- // Files/Backups/Tasks re-clicked their tab on every visit. The last built-in
- // tab is remembered per server and restored only when the URL names no tab —
- // an explicit link always wins (audit D7).
- useEffect(() => {
- if (!serverId || isPluginTab) return;
- if (tab) {
- writeLastServerTab(serverId, tab, TAB_KEYS);
- return;
- }
- const remembered = restoreServerTab(serverId, tab, TAB_KEYS);
- if (remembered) navigate(`/servers/${serverId}/${remembered}`, { replace: true });
- }, [serverId, tab, isPluginTab, navigate]);
 
  const activePluginTabId = isPluginTab ? tab!.slice('plugin:'.length) : null;
  const activeTab = useMemo(() => {
@@ -954,8 +947,12 @@ function ServerDetailsPage() {
  staleTime: 30_000,
  });
  const sftpEnabled = sftpNodeEnabled ?? sftpInfo?.enabled;
+ const templateOverview = server?.template?.overview ?? null;
+ const hasTemplateOverview = Boolean(templateOverview && templateOverview.trim());
  const visibleTabs = useMemo(() => {
  return TAB_KEYS.filter((key) => {
+ // The template's operator guide only exists when it has content (#450).
+ if (key === 'overview') return hasTemplateOverview;
  if (key === 'admin')
  return canAdminWrite || hasServerPerm('server.delete');
  if (key === 'console') return hasServerPerm('console.read');
@@ -1008,9 +1005,37 @@ function ServerDetailsPage() {
  pluginManagerConfig,
  databaseAllocation,
  databaseHosts.length,
+ hasTemplateOverview,
  tabLabels,
  sftpEnabled,
  ]);
+
+ // Tabs that can actually be shown for this server. A remembered or linked
+ // `overview` must not survive a template that has no guide (#450): the URL is
+ // corrected once the server (and its template) has loaded.
+ const availableTabKeys = useMemo(() => {
+ if (!server) return null;
+ return visibleTabs.map(([key]) => key);
+ }, [server, visibleTabs]);
+
+ // Returning to a server always landed on Console, so operators who work in
+ // Files/Backups/Tasks re-clicked their tab on every visit. The last built-in
+ // tab is remembered per server and restored only when the URL names no tab —
+ // an explicit link always wins (audit D7).
+ useEffect(() => {
+ if (!serverId || isPluginTab || !availableTabKeys) return;
+ if (tab && availableTabKeys.includes(tab as TabKey)) {
+ writeLastServerTab(serverId, tab, TAB_KEYS);
+ return;
+ }
+ if (tab && !availableTabKeys.includes(tab as TabKey)) {
+ // The template lost its guide (or the tab is not available to this user).
+ navigate(`/servers/${serverId}/console`, { replace: true });
+ return;
+ }
+ const remembered = restoreServerTab(serverId, tab, availableTabKeys);
+ if (remembered) navigate(`/servers/${serverId}/${remembered}`, { replace: true });
+ }, [serverId, tab, isPluginTab, navigate, availableTabKeys]);
 
  // Plugin slot components declare their own `requiredPermissions`; evaluate
  // them the same way as plugin tabs on this page — global grant, or a
@@ -1281,6 +1306,13 @@ function ServerDetailsPage() {
 
 
           <Suspense fallback={<TabSkeleton />}>
+            {!isPluginTab && activeTab === 'overview' && hasTemplateOverview && (
+              <ServerOverviewTab
+                overview={templateOverview}
+                templateName={server?.template?.name}
+              />
+            )}
+
             {!isPluginTab && activeTab === 'console' && (
               <ServerConsoleTab
                 liveMetrics={displayMetrics}

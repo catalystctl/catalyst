@@ -78,6 +78,8 @@ function TemplateEditModal({ template, open: controlledOpen, onOpenChange, creat
  const importFileRef = useRef<HTMLInputElement | null>(null);
  const [name, setName] = useState(template.name);
  const [description, setDescription] = useState(template.description ?? '');
+ // Operator guide (#450): Markdown shown as the Overview tab on the server.
+ const [overview, setOverview] = useState(template.overview ?? '');
  const [author, setAuthor] = useState(template.author);
  const [version, setVersion] = useState(template.version);
  const [image, setImage] = useState(template.image);
@@ -178,6 +180,7 @@ function TemplateEditModal({ template, open: controlledOpen, onOpenChange, creat
   setImportError('');
   setName(template.name);
   setDescription(template.description ?? '');
+  setOverview(template.overview ?? '');
   setAuthor(template.author);
   setVersion(template.version);
   setImage(template.image);
@@ -347,6 +350,7 @@ function TemplateEditModal({ template, open: controlledOpen, onOpenChange, creat
    templatesApi.update(template.id, {
     name,
     description: description || undefined,
+    overview: overview.trim() || null,
     author,
     version,
     image,
@@ -635,6 +639,20 @@ function TemplateEditModal({ template, open: controlledOpen, onOpenChange, creat
              value={description}
              onChange={(event) => setDescription(event.target.value)}
             />
+           </label>
+           <label className="mt-3 block space-y-1">
+            <span className="type-overline">{t('form.overview')}</span>
+            <textarea
+             className="min-h-[8rem] w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-2 font-mono text-micro text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-1 focus:ring-primary/40"
+             rows={6}
+             value={overview}
+             onChange={(event) => setOverview(event.target.value)}
+             placeholder={t('form.overviewPlaceholder')}
+             aria-describedby="template-overview-hint"
+            />
+            <span id="template-overview-hint" className="type-meta block">
+             {t('form.overviewHint')}
+            </span>
            </label>
           </div>
          </div>

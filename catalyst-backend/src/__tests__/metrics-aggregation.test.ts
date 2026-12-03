@@ -85,11 +85,12 @@ function sampleMetrics(count: number) {
   }));
 }
 
-async function ingestBatch(metrics: any[], failBatch = false) {
-  await prisma.serverMetrics.deleteMany({ where: { serverId } });
+async function ingestBatch(metrics: any[], failBatch = false, reset = true) {
+  if (reset) await prisma.serverMetrics.deleteMany({ where: { serverId } });
   const logger = { child: () => logger, info: () => {}, warn: vi.fn(), error: () => {}, debug: () => {} };
   const db = Object.create(prisma);
-  db.serverStat = { create: async () => ({}) };
+  const statWrites: any[] = [];
+  db.serverStat = { create: async (args: any) => { statWrites.push(args.data); return {}; } };
   if (failBatch) db.$executeRaw = async () => { throw new Error('forced batch write failure'); };
   const gateway = new WebSocketGateway(db, logger as any);
   (gateway as any).routeToClients = vi.fn(async () => {});
@@ -102,8 +103,33 @@ async function ingestBatch(metrics: any[], failBatch = false) {
     return {
       gateway,
       logger,
+      statWrites,
       saved: await prisma.serverMetrics.findMany({ where: { serverId }, orderBy: { timestamp: 'asc' } }),
     };
+  } catch (error) {
+    gateway.destroy();
+    throw error;
+  }
+}
+
+async function ingestLive(message: Record<string, unknown>) {
+  const logger = { child: () => logger, info: () => {}, warn: vi.fn(), error: () => {}, debug: () => {} };
+  const db = Object.create(prisma);
+  const statWrites: any[] = [];
+  db.serverStat = { create: async (args: any) => { statWrites.push(args.data); return {}; } };
+  const gateway = new WebSocketGateway(db, logger as any);
+  (gateway as any).routeToClients = vi.fn(async () => {});
+  const socket = { send: () => {}, readyState: 1 };
+  (gateway as any).agents.set(nodeId, { socket, authenticated: true, lastHeartbeat: Date.now() });
+  try {
+    await (gateway as any).handleAgentMessage(nodeId, socket, JSON.stringify({ type: 'resource_stats', ...message }));
+    // The live path persists fire-and-forget; wait for the row to land.
+    let saved: any[] = [];
+    for (let i = 0; i < 50 && saved.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      saved = await prisma.serverMetrics.findMany({ where: { serverId }, orderBy: { timestamp: 'asc' } });
+    }
+    return { gateway, statWrites, saved };
   } catch (error) {
     gateway.destroy();
     throw error;
@@ -193,6 +219,98 @@ describe('server metrics SQL aggregation', () => {
     expect(body.data.latest).toBeNull();
     expect(body.data.history).toEqual([]);
     expect(body.data.count).toBe(0);
+  });
+});
+
+describe('a missing memory reading is a gap, not 0 MiB (#443)', () => {
+  function samplesWithoutMemory() {
+    const now = Date.now();
+    return [
+      // The agent omits the counter it could not read...
+      { serverUuid: serverId, cpuPercent: 50, memoryUsageMb: undefined, networkRxBytes: 10, networkTxBytes: 20, diskIoMb: 3, diskUsageMb: 2_300, timestamp: now - 45 * 60_000 },
+      // ...sends 0 when it measured zero...
+      { serverUuid: serverId, cpuPercent: 60, memoryUsageMb: 0, networkRxBytes: 40, networkTxBytes: 50, diskIoMb: 6, diskUsageMb: 2_301, timestamp: now - 25 * 60_000 },
+      // ...or sends an explicit null.
+      { serverUuid: serverId, cpuPercent: 70, memoryUsageMb: null, networkRxBytes: 70, networkTxBytes: 80, diskIoMb: 9, diskUsageMb: 2_302, timestamp: now - 5 * 60_000 },
+    ];
+  }
+
+  it('stores NULL for a missing reading in a batch and keeps the rest of the sample', async () => {
+    const { gateway, saved, statWrites } = await ingestBatch(samplesWithoutMemory());
+    try {
+      expect(saved.map((row) => row.memoryUsageMb)).toEqual([null, 0, null]);
+      expect(saved.map((row) => row.cpuPercent)).toEqual([50, 60, 70]);
+      expect(saved.map((row) => row.diskUsageMb)).toEqual([2_300, 2_301, 2_302]);
+      expect(saved.map((row) => row.networkRxBytes)).toEqual([10n, 40n, 70n]);
+      // The latest sample (null memory) is what the history row and the live
+      // payload carry; neither is turned into 0.
+      expect(statWrites).toHaveLength(1);
+      expect(statWrites[0].memoryUsed).toBeNull();
+      expect(statWrites[0].cpuPercent).toBe(70);
+      expect((gateway as any).routeToClients.mock.calls[0][1].memoryUsageMb).toBeNull();
+    } finally {
+      gateway.destroy();
+      await prisma.serverMetrics.deleteMany({ where: { serverId } });
+    }
+  });
+
+  it('keeps a stored peak when a backfilled sample has no memory reading', async () => {
+    const now = Date.now();
+    const peak = [{ serverUuid: serverId, cpuPercent: 10, memoryUsageMb: 900, networkRxBytes: 10, networkTxBytes: 10, diskIoMb: 1, diskUsageMb: 10, timestamp: now - 30 * 60_000 }];
+    const backfill = [{ serverUuid: serverId, cpuPercent: 20, memoryUsageMb: undefined, networkRxBytes: 10, networkTxBytes: 10, diskIoMb: 1, diskUsageMb: 10, timestamp: now - 30 * 60_000 }];
+    for (const failBatch of [false, true]) {
+      // false: the INSERT ... ON CONFLICT path; true: the per-item fallback.
+      const first = await ingestBatch(peak, failBatch);
+      first.gateway.destroy();
+      const second = await ingestBatch(backfill, failBatch, false);
+      try {
+        expect(second.saved).toHaveLength(1);
+        expect(second.saved[0].memoryUsageMb).toBe(900);
+        expect(second.saved[0].cpuPercent).toBe(20);
+      } finally {
+        second.gateway.destroy();
+        await prisma.serverMetrics.deleteMany({ where: { serverId } });
+      }
+    }
+  });
+
+  it('stores NULL for a missing reading on the live path too', async () => {
+    await prisma.serverMetrics.deleteMany({ where: { serverId } });
+    const { gateway, saved, statWrites } = await ingestLive({
+      serverUuid: serverId, cpuPercent: 33, memoryUsageMb: undefined, networkRxBytes: 10, networkTxBytes: 20, diskIoMb: 3, diskUsageMb: 4, timestamp: Date.now(),
+    });
+    try {
+      expect(saved).toHaveLength(1);
+      expect(saved[0].memoryUsageMb).toBeNull();
+      expect(saved[0].cpuPercent).toBe(33);
+      expect(statWrites).toHaveLength(1);
+      expect(statWrites[0].memoryUsed).toBeNull();
+      expect((gateway as any).routeToClients.mock.calls[0][1].memoryUsageMb).toBeNull();
+    } finally {
+      gateway.destroy();
+      await prisma.serverMetrics.deleteMany({ where: { serverId } });
+    }
+  });
+
+  it('shows a gap for the missing reading and zero for the measured zero in the history', async () => {
+    const { gateway } = await ingestBatch(samplesWithoutMemory());
+    gateway.destroy();
+    try {
+      // 1 hour in 6 buckets of 10 minutes: one sample per bucket.
+      const body = await getHistory('?hours=1&limit=6');
+      const history = body.data.history;
+      const memory = history.map((item: any) => item.memoryUsageMb);
+      expect(memory.slice(-5)).toEqual([null, null, 0, null, null]);
+      expect(history[1].cpuPercent).toBe(50);
+      expect(history[3].cpuPercent).toBe(60);
+      expect(history[5].cpuPercent).toBe(70);
+      // Only the measured zero counts towards the memory average.
+      expect(body.data.averages.memoryUsageMb).toBe(0);
+      expect(body.data.latest.memoryUsageMb).toBeNull();
+      expect(body.data.latest.cpuPercent).toBe(70);
+    } finally {
+      await prisma.serverMetrics.deleteMany({ where: { serverId } });
+    }
   });
 });
 

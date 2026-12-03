@@ -58,7 +58,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
         id: string;
         serverId: string;
         cpuPercent: number;
-        memoryUsed: bigint;
+        memoryUsed: bigint | null;
         memoryLimit: bigint;
         diskUsed: bigint | null;
         netRx: number | null;

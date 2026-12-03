@@ -96,6 +96,8 @@ function TemplateCreateModal() {
  const importFileRef = useRef<HTMLInputElement | null>(null);
  const [name, setName] = useState('');
  const [description, setDescription] = useState('');
+ // Operator guide (#450): Markdown shown as the Overview tab on the server.
+ const [overview, setOverview] = useState('');
  const [author, setAuthor] = useState('');
  const [version, setVersion] = useState('');
  const [image, setImage] = useState('');
@@ -296,6 +298,7 @@ function TemplateCreateModal() {
  templatesApi.create({
  name,
  description: description || undefined,
+ overview: overview.trim() || null,
  author,
  version,
  image,
@@ -361,6 +364,7 @@ function TemplateCreateModal() {
  setOpen(false);
  setName('');
  setDescription('');
+ setOverview('');
  setAuthor('');
  setVersion('');
  setImage('');
@@ -413,6 +417,7 @@ function TemplateCreateModal() {
  setImportedFromEgg(true);
  setName(String(payload.name ?? ''));
  setDescription(String(payload.description ?? ''));
+ setOverview(typeof payload.overview === 'string' ? payload.overview : '');
  setAuthor(String(payload.author ?? ''));
  setVersion(String(payload.version ?? ''));
  setImage(String(payload.image ?? ''));
@@ -609,7 +614,10 @@ function TemplateCreateModal() {
  setBatchImportLoading(true);
  setBatchImportResult(null);
  try {
- const result = await templatesApi.importPterodactylBatch();
+ // One import for the set the panel recommends (#451): the Catalyst-
+ // maintained version of each template, or the Pterodactyl egg the
+ // templates repository designates for an entry it does not maintain.
+ const result = await templatesApi.importDefaults();
  setBatchImportResult(result ?? null);
  if (result) {
  queryClient.invalidateQueries({ queryKey: qk.templates() });
@@ -620,7 +628,7 @@ function TemplateCreateModal() {
  level: 'error',
  component: 'TemplateCreateModal',
  message: error?.message || 'Batch import failed',
- metadata: { context: 'handleBatchImport' },
+ metadata: { context: 'handleDefaultImport' },
  });
  notifyError(error, 'templates:create.batchError');
  } finally {
@@ -892,6 +900,20 @@ function TemplateCreateModal() {
  onChange={(event) => setDescription(event.target.value)}
  placeholder={t('form.descriptionPlaceholder')}
  />
+ </label>
+ <label className="mt-3 block space-y-1 md:col-span-2">
+ <span className="type-overline">{t('form.overview')}</span>
+ <textarea
+ className="min-h-[8rem] w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-2 font-mono text-micro text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-1 focus:ring-primary/40"
+ rows={6}
+ value={overview}
+ onChange={(event) => setOverview(event.target.value)}
+ placeholder={t('form.overviewPlaceholder')}
+ aria-describedby="create-template-overview-hint"
+ />
+ <span id="create-template-overview-hint" className="type-meta block">
+ {t('form.overviewHint')}
+ </span>
  </label>
  </div>
  </FormSection>
@@ -1540,16 +1562,16 @@ function TemplateCreateModal() {
  <span className="type-overline">{t('create.or')}</span>
  </div>
 
- {/* Pterodactyl Batch Import */}
+ {/* Current Defaults import (#451) */}
  <div className="space-y-2">
  <div className="flex items-center gap-2">
  <Download className="h-4 w-4 text-primary" />
  <span className="text-mini font-semibold text-foreground">
- {t('create.importAllEggs')}
+ {t('create.importDefaults')}
  </span>
  </div>
  <p className="type-meta">
- {t('create.importAllEggsHint')}
+ {t('create.importDefaultsHint')}
  </p>
  {batchImportResult ? (
  <div className="space-y-2 rounded-sm border border-border/50 px-3 py-2">
@@ -1566,26 +1588,49 @@ function TemplateCreateModal() {
  {t('create.skippedCount', { total: batchImportResult.skipped })}
  </span>
  )}
- {batchImportResult.errors > 0 && (
+ {batchImportResult.failed > 0 && (
  <span className="text-danger font-medium">
- {t('create.failedCount', { total: batchImportResult.errors })}
+ {t('create.failedCount', { total: batchImportResult.failed })}
  </span>
  )}
  </div>
- {batchImportResult.errors > 0 && batchImportResult.errorDetails.length > 0 && (
+ {(batchImportResult.importedEntries.length > 0 ||
+ batchImportResult.skippedEntries.length > 0) && (
+ <ul className="space-y-0.5" aria-label={t('create.importSources')}>
+ {[...batchImportResult.importedEntries, ...batchImportResult.skippedEntries]
+ .slice(0, 12)
+ .map((entry, i) => (
+ <li key={`${entry.path}-${i}`} className="flex items-center gap-2 text-micro">
+ <span className="truncate text-foreground/90">{entry.name}</span>
+ <span
+ className={`ml-auto shrink-0 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${
+ entry.source === 'catalyst'
+ ? 'border-primary/40 bg-primary/10 text-primary'
+ : 'border-border/60 bg-muted/40 text-muted-foreground'
+ }`}
+ >
+ {entry.source === 'catalyst'
+ ? t('create.sourceCatalyst')
+ : t('create.sourcePterodactyl')}
+ </span>
+ </li>
+ ))}
+ </ul>
+ )}
+ {batchImportResult.failed > 0 && batchImportResult.failedEggs.length > 0 && (
  <details className="text-micro text-muted-foreground">
  <summary className="cursor-pointer font-medium hover:text-foreground">
  {t('create.errorDetails')}
  </summary>
  <ul className="mt-1 space-y-0.5 pl-3">
- {batchImportResult.errorDetails.slice(0, 10).map((e, i) => (
+ {batchImportResult.failedEggs.slice(0, 10).map((e, i) => (
  <li key={i} className="truncate">
- {e.name}: {e.error}
+ {e.egg}: {e.errors?.[0]?.message ?? t('create.failedCount', { total: 1 })}
  </li>
  ))}
- {batchImportResult.errorDetails.length > 10 && (
+ {batchImportResult.failedEggs.length > 10 && (
  <li className="italic">
- {t('create.moreErrors', { total: batchImportResult.errorDetails.length - 10 })}
+ {t('create.moreErrors', { total: batchImportResult.failedEggs.length - 10 })}
  </li>
  )}
  </ul>
@@ -1603,19 +1648,19 @@ function TemplateCreateModal() {
  {batchImportLoading ? (
  <>
  <Loader2 className="h-4 w-4 animate-spin" />
- {t('create.importingAll')}
+ {t('create.importingDefaults')}
  </>
  ) : (
  <>
  <Download className="h-4 w-4" />
- {t('create.importAllButton')}
+ {t('create.importDefaultsButton')}
  </>
  )}
  </Button>
  )}
  {batchImportLoading && (
  <p className="type-meta">
- {t('create.batchHint')}
+ {t('create.importDefaultsProgress')}
  </p>
  )}
  </div>

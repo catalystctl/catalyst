@@ -452,6 +452,10 @@
     "mcLanDynamic": "MC LAN dynamique",
     "mcLanStatic": "MC LAN statique"
   },
+  "overview": {
+    "description": "Notes de configuration et de dépannage du modèle {{template}}.",
+    "title": "Guide de l'exploitant"
+  },
   "page": {
     "access": {
       "all": "Tous",
@@ -479,6 +483,7 @@
     "files": "Fichiers",
     "metrics": "Métriques",
     "modManager": "Gestionnaire de mods",
+    "overview": "Présentation",
     "pluginManager": "Gestionnaire de plugins",
     "settings": "Paramètres",
     "sftp": "SFTP",
