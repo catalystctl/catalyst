@@ -394,9 +394,10 @@
     "uploader": {
       "allUploaded": "All files uploaded successfully",
       "chooseFiles": "Choose Files",
+      "chooseFolder": "Choose Folder",
       "done": "Done",
-      "dragHere": "Drag files here",
-      "dropHere": "Drop files here",
+      "dragHere": "Drag files or folders here",
+      "dropHere": "Drop files or folders here",
       "orSelect": "or select from your device",
       "target": "Target:",
       "title": "Upload Files",

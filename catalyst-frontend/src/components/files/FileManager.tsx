@@ -46,7 +46,7 @@ import type { FileEntry } from '../../types/file';
 import { formatFileMode } from '../../utils/formatters';
 import { formatNumber } from '@/i18n/format';
 import { notifyError, notifyInfo, notifySuccess } from '../../utils/notify';
-import { collectDroppedFiles, isFileDrag } from '../../utils/droppedFiles';
+import { collectDroppedFiles, groupByTargetDir, isFileDrag, type DroppedFile } from '../../utils/droppedFiles';
 import { buildBreadcrumbs, getParentPath, joinPath, normalizePath } from '../../utils/filePaths';
 import { useUploadStore } from '../../stores/uploadStore';
 import { useDownloadStore } from '../../stores/downloadStore';
@@ -660,6 +660,22 @@ function FileManagerImpl({
     setIsFileDropActive(false);
   }, []);
 
+  /**
+   * Shared by both upload entry points (#415): a drop on the file list and a
+   * drop/pick inside the Upload dialog. Each relative folder becomes one batch
+   * under the current path, so the tree lands identically either way and the
+   * global progress indicator tracks the same sessions.
+   */
+  const uploadDropped = useCallback(
+    async (dropped: DroppedFile[]) => {
+      await uploadMutation.mutateAsync({
+        files: dropped.map((item) => item.file),
+        batches: groupByTargetDir(dropped, path),
+      });
+    },
+    [path, uploadMutation],
+  );
+
   const handleExplorerDragEnter = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       if (writeDisabled || !isFileDrag(event.dataTransfer)) return;
@@ -706,26 +722,12 @@ function FileManagerImpl({
           notifyError(t('files.manager.noDropFiles'));
           return;
         }
-        const groups = new Map<string, File[]>();
-        for (const item of dropped) {
-          const target = item.relativeDir ? joinPath(path, item.relativeDir) : path;
-          const list = groups.get(target) ?? [];
-          list.push(item.file);
-          groups.set(target, list);
-        }
-        const batches = [...groups.entries()].map(([targetPath, filesToUpload]) => ({
-          files: filesToUpload,
-          targetPath,
-        }));
-        await uploadMutation.mutateAsync({
-          files: dropped.map((item) => item.file),
-          batches,
-        });
+        await uploadDropped(dropped);
       } catch (error: unknown) {
         notifyError(error instanceof Error ? error.message : t('files.manager.uploadFailed'));
       }
     },
-    [isSuspended, path, resetFileDrop, uploadMutation, writeDisabled, t],
+    [isSuspended, path, resetFileDrop, uploadDropped, writeDisabled, t],
   );
 
   const handleOpen = (entry: FileEntry) => {
@@ -1589,9 +1591,17 @@ function FileManagerImpl({
             <FileUploader
               path={path}
               isUploading={uploadMutation.isPending}
-              onUpload={(filesToUpload, onProgress, signal) =>
-                uploadMutation.mutate({ files: filesToUpload, onProgress, signal })
-              }
+              onUpload={(dropped, onProgress, signal) => {
+                // Same grouping as a drop on the list (#415). `mutate` (not
+                // mutateAsync) because the uploader fires this without
+                // awaiting; the mutation's onError already reports failures.
+                uploadMutation.mutate({
+                  files: dropped.map((item) => item.file),
+                  batches: groupByTargetDir(dropped, path),
+                  onProgress,
+                  signal,
+                });
+              }}
               onClose={() => setShowUpload(false)}
               inModal
             />

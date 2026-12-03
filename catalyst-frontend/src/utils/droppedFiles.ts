@@ -6,6 +6,8 @@
  * and each file keeps a relative directory (uploaded under the current path).
  */
 
+import { joinPath, normalizePath } from './filePaths';
+
 export type DroppedFile = {
   file: File;
   /** Directory relative to the drop target, no leading slash. Empty for a bare file. */
@@ -110,4 +112,41 @@ export async function collectDroppedFiles(dt: DataTransfer): Promise<DroppedFile
   }
 
   return Array.from(dt.files ?? []).map((file) => ({ file, relativeDir: '' }));
+}
+
+/**
+ * Files picked through an `<input webkitdirectory>` carry the folder walk in
+ * `webkitRelativePath` (`mods/sub/fabric.jar`). Derive the same
+ * `relativeDir` a drop of that folder would produce so both upload entry
+ * points land the tree at the same place (issue #415).
+ */
+export function withRelativeDirs(files: File[]): DroppedFile[] {
+  return files.map((file) => {
+    const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? '';
+    const cut = relative.lastIndexOf('/');
+    return { file, relativeDir: cut > 0 ? relative.slice(0, cut) : '' };
+  });
+}
+
+export type UploadBatch = { files: File[]; targetPath: string };
+
+/**
+ * Group dropped/picked files by the directory they belong in, as absolute
+ * server paths under `basePath`. Files at the root of the drop share one
+ * batch; every nested folder gets its own.
+ */
+export function groupByTargetDir(dropped: DroppedFile[], basePath: string): UploadBatch[] {
+  const groups = new Map<string, File[]>();
+  for (const item of dropped) {
+    const target = item.relativeDir ? joinPath(basePath, item.relativeDir) : normalizePath(basePath);
+    const list = groups.get(target) ?? [];
+    list.push(item.file);
+    groups.set(target, list);
+  }
+  return [...groups.entries()].map(([targetPath, files]) => ({ files, targetPath }));
+}
+
+/** Display path for a dropped/picked file: `relativeDir/name`, or just the name. */
+export function displayPath(item: Pick<DroppedFile, 'file' | 'relativeDir'>): string {
+  return item.relativeDir ? `${item.relativeDir}/${item.file.name}` : item.file.name;
 }
