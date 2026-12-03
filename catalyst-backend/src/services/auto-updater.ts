@@ -6,6 +6,12 @@ import fetch from "node-fetch";
 import { captureSystemError } from "./error-logger";
 import { getCurrentVersion } from "../lib/panel-version";
 import { getAutoUpdateSettings, DEFAULT_AUTO_UPDATE_INTERVAL_MS } from "./auto-update-settings";
+import {
+	buildPinPersistScript,
+	detectPinnedInstallation,
+	imagePinEnv,
+	resolveReleaseImagePins,
+} from "./release-images";
 import { getWsGateway } from "../websocket/gateway";
 
 export { getCurrentVersion };
@@ -789,11 +795,16 @@ export function resolveComposeContext(
  * Every active file is passed as its own `-f`, in order; the project name is
  * pinned so the helper updates the SAME project instead of deriving a new one
  * from the directory name.
+ *
+ * `options.env` becomes `-e KEY=VALUE` on the helper container, which Compose
+ * interpolates into the stack. Shell/`-e` values take precedence over the
+ * project's `.env`, which is how a pinned installation is moved to another
+ * release's image digests (#423). Values must be non-secret (image refs are).
  */
 export function buildComposeHelperArgs(
 	context: ComposeContext,
 	args: string[],
-	options: { detached?: boolean } = {},
+	options: { detached?: boolean; env?: Record<string, string> } = {},
 ): string[] {
 	const fileArgs = context.composeFiles.flatMap((file) => ["-f", file]);
 	// Mount each directory that holds a compose file: overlays may live beside
@@ -803,6 +814,10 @@ export function buildComposeHelperArgs(
 		...context.composeFiles.map((file) => path.dirname(file)),
 	];
 	const mountArgs = [...new Set(mounts)].flatMap((dir) => ["-v", `${dir}:${dir}`]);
+	const envArgs = Object.entries(options.env ?? {}).flatMap(([key, value]) => [
+		"-e",
+		`${key}=${value}`,
+	]);
 	return [
 		"run",
 		...(options.detached ? ["-d"] : []),
@@ -811,6 +826,7 @@ export function buildComposeHelperArgs(
 		"-v",
 		"/var/run/docker.sock:/var/run/docker.sock",
 		...mountArgs,
+		...envArgs,
 		"-w",
 		context.composeDir,
 		"docker:cli",
@@ -828,12 +844,69 @@ export function buildComposeHelperArgs(
 function spawnComposeHelper(
 	context: ComposeContext,
 	args: string[],
-	options: { detached?: boolean } = {},
+	options: { detached?: boolean; env?: Record<string, string> } = {},
 ) {
 	return spawn(dockerBin(), buildComposeHelperArgs(context, args, options), {
 		stdio: "pipe",
 		detached: options.detached === true,
 		env: process.env,
+	});
+}
+
+/**
+ * argv for a throwaway `docker:cli` container that runs a shell script with the
+ * compose directory mounted writable. Used only to rewrite the project `.env`
+ * after a pinned-release pull: the backend's own mount is read-only by design.
+ */
+export function buildPersistHelperArgs(context: ComposeContext, script: string): string[] {
+	return [
+		"run",
+		"--rm",
+		"-v",
+		"/var/run/docker.sock:/var/run/docker.sock",
+		"-v",
+		`${context.composeDir}:${context.composeDir}`,
+		"-w",
+		context.composeDir,
+		"--entrypoint",
+		"sh",
+		"docker:cli",
+		"-c",
+		script,
+	];
+}
+
+/** Run the pin-persist script in a helper container; resolves false on failure. */
+async function persistPinnedImages(
+	context: ComposeContext,
+	script: string,
+	logger?: { error?: (obj: unknown, msg?: string) => void },
+): Promise<boolean> {
+	return new Promise<boolean>((resolve) => {
+		const helper = spawn(dockerBin(), buildPersistHelperArgs(context, script), {
+			stdio: "pipe",
+			env: process.env,
+		});
+		let stderr = "";
+		helper.stdout?.on("data", (data) => appendUpdateChunk(data.toString()));
+		helper.stderr?.on("data", (data) => {
+			stderr += data.toString();
+			appendUpdateChunk(data.toString());
+		});
+		helper.on("close", (code) => {
+			if (code === 0) {
+				resolve(true);
+				return;
+			}
+			logger?.error?.({ code, stderr }, "failed to persist pinned image references");
+			appendUpdateLog(`Could not record the new image pins (exit ${code}).`);
+			resolve(false);
+		});
+		helper.on("error", (err) => {
+			logger?.error?.({ err }, "failed to start pin-persist helper");
+			appendUpdateLog(`Could not record the new image pins: ${err.message}`);
+			resolve(false);
+		});
 	});
 }
 
@@ -882,6 +955,44 @@ export async function performUpdate(
 		const targetVersion = normalizeReleaseVersion(
 			options.targetVersion ?? cachedStatus.latestVersion,
 		);
+
+		// A versioned install pins the backend/frontend images by digest in
+		// `.env`, and Compose interpolates them into the `image:` keys. Pulling
+		// without overriding those values re-pulls the INSTALLED release, so the
+		// Update button would silently no-op (#423). Resolve the requested
+		// release's own digests and hand them to Compose instead.
+		let imageOverrides: Record<string, string> = {};
+		let pinPersistScript: string | null = null;
+		const pinned = detectPinnedInstallation(context.composeDir);
+		if (pinned) {
+			if (!targetVersion) {
+				const message =
+					"This installation pins its panel images to a release, so an in-panel update needs " +
+					"a concrete target release. Update from the host instead: bash update.sh --version <tag>";
+				logger?.warn?.(message);
+				setUpdateState("failed", message);
+				appendUpdateLog(`Update unavailable: ${message}`);
+				return { success: false, message };
+			}
+			const resolved = await resolveReleaseImagePins(targetVersion);
+			if (!resolved.ok) {
+				const message = [
+					`Could not resolve the immutable images for release ${targetVersion}: ${resolved.detail}.`,
+					`This installation pins its images (currently ${pinned.version ?? "an earlier release"}),`,
+					`so updating from the host is the safe path: bash update.sh --version ${targetVersion}`,
+				].join(" ");
+				logger?.error?.({ reason: resolved.reason, detail: resolved.detail }, message);
+				setUpdateState("failed", message);
+				appendUpdateLog(`Update failed: ${message}`);
+				return { success: false, message };
+			}
+			imageOverrides = imagePinEnv(resolved.refs);
+			pinPersistScript = buildPinPersistScript(resolved.refs);
+			appendUpdateLog(
+				`Pinned release: using ${resolved.refs.backendRef} / ${resolved.refs.frontendRef}`,
+			);
+		}
+
 		// Durable attempt: the next process compares its running version with
 		// `targetVersion` before it reports completion (#393).
 		const attempt = beginUpdateAttempt(targetVersion);
@@ -906,7 +1017,7 @@ export async function performUpdate(
 
 		try {
 			await new Promise<void>((resolve, reject) => {
-				const pull = spawnComposeHelper(context, ["pull"]);
+				const pull = spawnComposeHelper(context, ["pull"], { env: imageOverrides });
 
 				let stderr = "";
 
@@ -942,6 +1053,16 @@ export async function performUpdate(
 
 			// Recreating this container kills in-process compose. A sibling
 			// docker:cli container bind-mounts the host compose dir and survives.
+			// A pinned installation records the new release's digests first, so a
+			// later host-side `compose up -d` cannot revert to the old release.
+			if (pinPersistScript) {
+				const persisted = await persistPinnedImages(context, pinPersistScript, logger);
+				if (!persisted) {
+					appendUpdateLog(
+						`Images are pulled but the release pin could not be updated; run update.sh --version ${targetVersion ?? "<tag>"} from the host to finish.`,
+					);
+				}
+			}
 			setUpdateState(
 				"restarting",
 				"Images pulled. Restarting containers — the panel will be briefly unavailable.",
@@ -950,6 +1071,7 @@ export async function performUpdate(
 			appendUpdateLog("Restarting containers — the panel will go down briefly.");
 			const apply = spawnComposeHelper(context, ["up", "-d"], {
 				detached: true,
+				env: imageOverrides,
 			});
 			apply.stdout?.on("data", (data) => {
 				appendUpdateChunk(data.toString());
