@@ -1204,6 +1204,7 @@ function ServerDetailsPage() {
             serverStatus={server?.status}
             hasPermission={pluginSlotHasPermission}
             live={metricsStreamConnected}
+            metricsStatus={metricsStreamStatus}
           />
         }
         actions={
