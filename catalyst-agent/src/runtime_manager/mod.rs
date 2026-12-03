@@ -340,6 +340,10 @@ pub struct ContainerStats {
     /// Raw network bytes (rx, tx) — cumulative counters.
     pub network_rx_bytes: u64,
     pub network_tx_bytes: u64,
+    /// Where the network counters came from (#444): a container on host
+    /// networking has no counters of its own, so both are reported as 0 with
+    /// `Host` telling the panel the node totals are not this server's.
+    pub network_scope: NetNamespaceScope,
     /// Raw block I/O bytes (read, write) — cumulative counters.
     pub block_read_bytes: u64,
     pub block_write_bytes: u64,
@@ -694,13 +698,13 @@ pub mod helpers;
 
 pub use helpers::{
     calculate_ip_range_from_subnet, create_fifo, detect_default_route_interface,
-    detect_host_network, discover_cni_bin_dir, find_container_cgroup, grpc_err, is_not_found,
-    load_named_cni_plugin_config, open_fifo_rdwr, parse_ctr_event_line, parse_signal,
-    read_block_io, read_cgroup_cpu_throttling, read_cgroup_cpu_usage, read_cgroup_memory,
-    read_cgroup_memory_limit, read_cgroup_oom_kills, read_network_io, resolve_cni_plugin_path,
-    rotate_logs, set_dir_perms, write_container_bind_file,
+    detect_host_network, discover_cni_bin_dir, find_container_cgroup, get_container_pids, grpc_err,
+    is_not_found, load_named_cni_plugin_config, open_fifo_rdwr, parse_ctr_event_line, parse_signal,
+    pid_netns_scope, read_block_io, read_cgroup_cpu_throttling, read_cgroup_cpu_usage,
+    read_cgroup_memory, read_cgroup_memory_limit, read_cgroup_oom_kills, read_network_io,
+    resolve_cni_plugin_path, rotate_logs, set_dir_perms, write_container_bind_file,
+    NetNamespaceScope,
 };
-
 pub use image_and_spec::{
     base_mounts, build_installer_env, default_seccomp_profile, detect_install_interpreter,
     installer_capabilities, installer_namespaces, masked_paths, readonly_paths, MAX_CPU_CORES,

@@ -2030,13 +2030,26 @@ impl ContainerdRuntime {
         } else {
             format!("{}MiB / 0MiB", mem / (1024 * 1024))
         };
-        let (net_rx, net_tx, net_io) = if !cg.is_empty() {
-            read_network_io(&cg)
-                .await
-                .unwrap_or_else(|| (0, 0, "0B / 0B".to_string()))
+        // #444: report where the counters came from. A container on host
+        // networking has no interface counters of its own — the values below
+        // would be the node's — so they are zeroed and the scope says why.
+        let network_scope = if cg.is_empty() {
+            NetNamespaceScope::Unknown
         } else {
-            (0, 0, "0B / 0B".to_string())
+            let pids = get_container_pids(&cg).await.unwrap_or_default();
+            match pids.first() {
+                Some(pid) => pid_netns_scope(*pid),
+                None => NetNamespaceScope::Unknown,
+            }
         };
+        let (net_rx, net_tx, net_io) =
+            if !cg.is_empty() && network_scope == NetNamespaceScope::Isolated {
+                read_network_io(&cg)
+                    .await
+                    .unwrap_or_else(|| (0, 0, "0B / 0B".to_string()))
+            } else {
+                (0, 0, "0B / 0B".to_string())
+            };
         let (blk_read, blk_write, block_io) = if !cg.is_empty() {
             read_block_io(&cg)
                 .await
@@ -2053,6 +2066,7 @@ impl ContainerdRuntime {
             block_io,
             network_rx_bytes: net_rx,
             network_tx_bytes: net_tx,
+            network_scope,
             block_read_bytes: blk_read,
             block_write_bytes: blk_write,
             cpu_throttling: if cg.is_empty() {

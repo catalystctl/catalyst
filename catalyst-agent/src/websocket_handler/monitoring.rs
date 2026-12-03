@@ -155,6 +155,23 @@ pub(crate) fn reconcile_state(
     }
 }
 
+/// Wire label for the scope of a server's network counters (#444).
+///
+/// `None` (the key is omitted) means the counters are this server's own.
+/// `"node"` means the server shares the host network namespace, so no
+/// per-server throughput exists and the node totals are not this server's.
+/// `"unknown"` means the namespace could not be determined.
+pub(crate) fn network_scope_label(
+    scope: crate::runtime_manager::NetNamespaceScope,
+) -> Option<&'static str> {
+    use crate::runtime_manager::NetNamespaceScope;
+    match scope {
+        NetNamespaceScope::Isolated => None,
+        NetNamespaceScope::Host => Some("node"),
+        NetNamespaceScope::Unknown => Some("unknown"),
+    }
+}
+
 impl WebSocketHandler {
     pub async fn send_health_report(&self) -> AgentResult<()> {
         debug!("Sending health report");
@@ -780,6 +797,7 @@ impl WebSocketHandler {
                     memoryUsageMb: memory_usage_mb,
                     networkRxBytes: network_rx_bytes,
                     networkTxBytes: network_tx_bytes,
+                    networkScope: network_scope_label(stats.network_scope),
                     diskIoMb: disk_io_mb,
                     diskReadMb: Some(disk_read_mb),
                     diskWriteMb: Some(disk_write_mb),
@@ -924,6 +942,7 @@ impl WebSocketHandler {
                     memoryUsageMb: memory_usage_mb,
                     networkRxBytes: network_rx_bytes,
                     networkTxBytes: network_tx_bytes,
+                    networkScope: network_scope_label(stats.network_scope),
                     diskIoMb: disk_io_mb,
                     diskReadMb: Some(disk_read_mb),
                     diskWriteMb: Some(disk_write_mb),
@@ -1031,6 +1050,20 @@ mod reconcile_state_tests {
         assert_eq!(
             reconcile_state(ContainerLiveness::Stopped, None),
             Some(("stopped", None))
+        );
+    }
+
+    #[test]
+    fn network_counters_are_labelled_when_not_per_server() {
+        use super::network_scope_label;
+        use crate::runtime_manager::NetNamespaceScope;
+        // Own namespace: the counters are this server's, no label needed.
+        assert_eq!(network_scope_label(NetNamespaceScope::Isolated), None);
+        // Host network: only node totals exist, so say so.
+        assert_eq!(network_scope_label(NetNamespaceScope::Host), Some("node"));
+        assert_eq!(
+            network_scope_label(NetNamespaceScope::Unknown),
+            Some("unknown")
         );
     }
 

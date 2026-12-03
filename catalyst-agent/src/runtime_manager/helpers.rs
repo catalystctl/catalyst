@@ -57,6 +57,19 @@ pub async fn get_container_pids(cgroup_path: &str) -> Option<Vec<u32>> {
 
 pub async fn read_network_io(cgroup_path: &str) -> Option<(u64, u64, String)> {
     let pids = get_container_pids(cgroup_path).await?;
+    // #444: `/proc/<pid>/net/dev` counts every interface the process can see.
+    // A container on host networking sees the node's interfaces, so its
+    // "own" counters are the node's — including traffic from other workloads.
+    // Report nothing for such a container instead of attributing node traffic
+    // to it; the node totals are reported separately by the health report.
+    let scope = pid_netns_scope(pids[0]);
+    if scope != NetNamespaceScope::Isolated {
+        debug!(
+            "Container pid {} has scope {:?}; node-wide counters are not attributed to this server",
+            pids[0], scope
+        );
+        return None;
+    }
     let content = tokio::fs::read_to_string(format!("/proc/{}/net/dev", pids[0]))
         .await
         .ok()?;
@@ -82,6 +95,59 @@ pub async fn read_network_io(cgroup_path: &str) -> Option<(u64, u64, String)> {
             format_bytes(total_tx)
         ),
     ))
+}
+
+/// Which interface counters a process's network namespace exposes (#444).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetNamespaceScope {
+    /// The process has its own network namespace: its counters are its own.
+    Isolated,
+    /// The process shares the host's network namespace: the counters are
+    /// node-wide and cannot be attributed to a single workload.
+    Host,
+    /// The namespace could not be determined.
+    Unknown,
+}
+
+/// Compare one process's network namespace with the host's.
+///
+/// `process` is the `/proc/<pid>/ns/net` link target (`net:[4026532508]`);
+/// `host_references` are the same link for the host (pid 1 and this agent).
+/// Counters are attributable only when at least one host reference was
+/// readable and none of them matches.
+pub fn netns_scope(process: Option<&str>, host_references: &[Option<String>]) -> NetNamespaceScope {
+    let Some(process) = process else {
+        return NetNamespaceScope::Unknown;
+    };
+    let mut comparable = false;
+    for reference in host_references.iter().flatten() {
+        comparable = true;
+        if reference == process {
+            return NetNamespaceScope::Host;
+        }
+    }
+    if comparable {
+        NetNamespaceScope::Isolated
+    } else {
+        // Without a host reference there is nothing to compare against.
+        NetNamespaceScope::Unknown
+    }
+}
+
+fn read_netns_link(pid: u32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{}/ns/net", pid))
+        .ok()
+        .map(|target| target.to_string_lossy().to_string())
+}
+
+/// Network-namespace scope of `pid` relative to this node's host namespace.
+///
+/// pid 1 and the agent itself are used as host references: on a node the agent
+/// runs in the host namespace, and inside a container runtime (LXC) pid 1 is
+/// that runtime's init, which is still the "host" for the servers it runs.
+pub fn pid_netns_scope(pid: u32) -> NetNamespaceScope {
+    let host_references = [read_netns_link(1), read_netns_link(std::process::id())];
+    netns_scope(read_netns_link(pid).as_deref(), &host_references)
 }
 
 pub async fn read_block_io(cgroup_path: &str) -> Option<(u64, u64, String)> {
@@ -1256,6 +1322,97 @@ mod oom_kill_count_tests {
         assert_eq!(
             read_cgroup_oom_kills(dir.path().to_str().unwrap()).await,
             Some(7)
+        );
+    }
+}
+
+#[cfg(test)]
+mod netns_scope_tests {
+    use super::*;
+
+    #[test]
+    fn a_process_in_the_host_namespace_has_no_attributable_counters() {
+        // #444: same namespace as the host → node-wide counters.
+        assert_eq!(
+            netns_scope(Some("net:[4026531840]"), &[Some("net:[4026531840]".into())]),
+            NetNamespaceScope::Host
+        );
+        // Matching either host reference is enough (pid 1 or the agent).
+        assert_eq!(
+            netns_scope(
+                Some("net:[4026531840]"),
+                &[None, Some("net:[4026531840]".into())]
+            ),
+            NetNamespaceScope::Host
+        );
+    }
+
+    #[test]
+    fn a_private_namespace_is_attributable() {
+        assert_eq!(
+            netns_scope(
+                Some("net:[4026532508]"),
+                &[
+                    Some("net:[4026531840]".into()),
+                    Some("net:[4026531840]".into())
+                ]
+            ),
+            NetNamespaceScope::Isolated
+        );
+    }
+
+    #[test]
+    fn an_unknown_namespace_is_never_attributed() {
+        // No link for the process at all.
+        assert_eq!(
+            netns_scope(None, &[Some("net:[4026531840]".into())]),
+            NetNamespaceScope::Unknown
+        );
+        // No readable host reference to compare against.
+        assert_eq!(
+            netns_scope(Some("net:[4026532508]"), &[None, None]),
+            NetNamespaceScope::Unknown
+        );
+        assert_eq!(
+            netns_scope(Some("net:[4026532508]"), &[]),
+            NetNamespaceScope::Unknown
+        );
+    }
+
+    #[test]
+    fn this_test_process_is_in_the_host_namespace() {
+        // The test binary runs on the host (or in the CI container), which is
+        // the reference namespace, so its own counters are not attributable
+        // to any server.
+        assert_eq!(pid_netns_scope(std::process::id()), NetNamespaceScope::Host);
+        // A pid that cannot exist has no readable namespace link.
+        assert_eq!(pid_netns_scope(u32::MAX), NetNamespaceScope::Unknown);
+        // An unreadable link (another process's namespace needs ptrace access)
+        // fails safe as Unknown, never as "isolated": the agent runs as root
+        // and can read container pids, an unprivileged context must not
+        // attribute host counters to a server.
+        assert_eq!(
+            netns_scope(None, &[read_netns_link(std::process::id())]),
+            NetNamespaceScope::Unknown
+        );
+    }
+
+    #[tokio::test]
+    async fn host_networked_container_reports_no_throughput() {
+        // The test process shares the host namespace, exactly like a
+        // container started with host networking: a cgroup whose first pid
+        // is us must yield no network numbers.
+        let dir = tempfile::tempdir().unwrap();
+        tokio::fs::write(
+            dir.path().join("cgroup.procs"),
+            format!("{}\n", std::process::id()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            read_network_io(dir.path().to_str().unwrap()).await,
+            None,
+            "host-network counters must not be attributed to one server"
         );
     }
 }

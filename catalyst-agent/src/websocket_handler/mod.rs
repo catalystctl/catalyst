@@ -676,6 +676,12 @@ pub(crate) struct ResourceStats<'a> {
     memoryUsageMb: u64,
     networkRxBytes: u64,
     networkTxBytes: u64,
+    /// Additive wire field (#444): absent when the network counters belong to
+    /// this server, `"node"` when the server shares the host network
+    /// namespace and only node-wide totals exist, `"unknown"` when the
+    /// namespace could not be determined.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    networkScope: Option<&'static str>,
     diskIoMb: u64,
     /// Additive wire fields: split block read/write throughput in MiB.
     /// Older panels ignore unknown JSON keys; absent when None.
@@ -706,6 +712,9 @@ pub(crate) struct ResourceStatsEntry {
     memoryUsageMb: u64,
     networkRxBytes: u64,
     networkTxBytes: u64,
+    /// See ResourceStats: the scope of the network counters (#444).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    networkScope: Option<&'static str>,
     diskIoMb: u64,
     /// Additive wire fields: split block read/write throughput in MiB.
     /// Older panels ignore unknown JSON keys; absent when None.
@@ -5532,6 +5541,7 @@ mod memory_parse_tests {
             memoryUsageMb: 256,
             networkRxBytes: 10,
             networkTxBytes: 20,
+            networkScope: None,
             diskIoMb: 30,
             diskReadMb: Some(10),
             diskWriteMb: Some(20),
@@ -5578,6 +5588,7 @@ mod memory_parse_tests {
             memoryUsageMb: 256,
             networkRxBytes: 10,
             networkTxBytes: 20,
+            networkScope: None,
             diskIoMb: 30,
             diskReadMb: Some(7),
             diskWriteMb: Some(3),
@@ -5598,6 +5609,7 @@ mod memory_parse_tests {
             memoryUsageMb: 256,
             networkRxBytes: 10,
             networkTxBytes: 20,
+            networkScope: None,
             diskIoMb: 30,
             diskReadMb: None,
             diskWriteMb: None,
