@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serversApi } from '../servers';
 
+/**
+ * Rebuild/reinstall accept an optional "pull latest image" flag. The agent
+ * force-refreshes the cached image tag only when the flag is true, so the API
+ * client sends `{ pullLatestImage: true }` exactly when requested. When the
+ * flag is omitted or false, send `{}` because Fastify requires an object body.
+ */
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
