@@ -39,6 +39,8 @@ export const templatesApi = {
     sendSignalTo: string;
     variables: Template['variables'];
     installScript?: string;
+    /** Operator guide (Markdown); null clears it (issue #450). */
+    overview?: string | null;
     supportedPorts: number[];
     allocatedMemoryMb: number;
     allocatedCpuCores: number;
@@ -65,6 +67,8 @@ export const templatesApi = {
       sendSignalTo: string;
       variables: Template['variables'];
       installScript?: string;
+      /** Operator guide (Markdown); null clears it (issue #450). */
+      overview?: string | null;
       supportedPorts: number[];
       allocatedMemoryMb: number;
       allocatedCpuCores: number;

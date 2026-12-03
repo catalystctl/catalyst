@@ -124,6 +124,11 @@ export interface Template {
   sendSignalTo: 'SIGTERM' | 'SIGINT' | 'SIGKILL';
   variables: TemplateVariable[];
   installScript?: string;
+  /**
+   * Operator guide shown as the Overview tab on a server created from this
+   * template (Markdown, issue #450). Null/blank hides the tab.
+   */
+  overview?: string | null;
   supportedPorts: number[];
   allocatedMemoryMb: number;
   allocatedCpuCores: number;

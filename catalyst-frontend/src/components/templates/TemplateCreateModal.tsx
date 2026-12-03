@@ -96,6 +96,8 @@ function TemplateCreateModal() {
  const importFileRef = useRef<HTMLInputElement | null>(null);
  const [name, setName] = useState('');
  const [description, setDescription] = useState('');
+ // Operator guide (#450): Markdown shown as the Overview tab on the server.
+ const [overview, setOverview] = useState('');
  const [author, setAuthor] = useState('');
  const [version, setVersion] = useState('');
  const [image, setImage] = useState('');
@@ -296,6 +298,7 @@ function TemplateCreateModal() {
  templatesApi.create({
  name,
  description: description || undefined,
+ overview: overview.trim() || null,
  author,
  version,
  image,
@@ -361,6 +364,7 @@ function TemplateCreateModal() {
  setOpen(false);
  setName('');
  setDescription('');
+ setOverview('');
  setAuthor('');
  setVersion('');
  setImage('');
@@ -413,6 +417,7 @@ function TemplateCreateModal() {
  setImportedFromEgg(true);
  setName(String(payload.name ?? ''));
  setDescription(String(payload.description ?? ''));
+ setOverview(typeof payload.overview === 'string' ? payload.overview : '');
  setAuthor(String(payload.author ?? ''));
  setVersion(String(payload.version ?? ''));
  setImage(String(payload.image ?? ''));
@@ -892,6 +897,20 @@ function TemplateCreateModal() {
  onChange={(event) => setDescription(event.target.value)}
  placeholder={t('form.descriptionPlaceholder')}
  />
+ </label>
+ <label className="mt-3 block space-y-1 md:col-span-2">
+ <span className="type-overline">{t('form.overview')}</span>
+ <textarea
+ className="min-h-[8rem] w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-2 font-mono text-micro text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-1 focus:ring-primary/40"
+ rows={6}
+ value={overview}
+ onChange={(event) => setOverview(event.target.value)}
+ placeholder={t('form.overviewPlaceholder')}
+ aria-describedby="create-template-overview-hint"
+ />
+ <span id="create-template-overview-hint" className="type-meta block">
+ {t('form.overviewHint')}
+ </span>
  </label>
  </div>
  </FormSection>

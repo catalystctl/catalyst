@@ -73,6 +73,8 @@ export interface Server {
     name?: string;
     image?: string;
     startup?: string;
+    /** Operator guide for the Overview tab (Markdown, issue #450). */
+    overview?: string | null;
     images?: Array<{
       name: string;
       label?: string;

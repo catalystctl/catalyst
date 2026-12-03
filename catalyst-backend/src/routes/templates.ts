@@ -2,7 +2,14 @@ import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { hasGrant } from "../lib/permissions";
 import { serialize } from "../utils/serialize";
-import { githubRawFileUrl, githubRepoTreeUrl, parseGithubOwnerRepo } from "../lib/github-repo";
+import {
+	fetchRepositoryText,
+	githubRawFileUrl,
+	githubRepoTreeUrl,
+	listRepositoryFiles,
+	parseGithubOwnerRepo,
+} from "../lib/github-repo";
+import { findOverviewFile, normalizeOverview } from "../lib/template-overview";
 import { importPterodactylEggSafe } from "../utils/egg-import";
 import type { ImportError } from "../utils/egg-import";
 import { SimpleCache } from "../lib/cache.js";
@@ -217,6 +224,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo,
 				variables,
 				installScript,
+				overview,
 				configFile,
 				supportedPorts,
 				allocatedMemoryMb,
@@ -239,6 +247,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo: "SIGTERM" | "SIGINT" | "SIGKILL";
 				variables: any[];
 				installScript?: string;
+				overview?: string | null;
 				configFile?: string;
 				supportedPorts: number[];
 				allocatedMemoryMb: number;
@@ -249,6 +258,13 @@ export async function templateRoutes(app: FastifyInstance) {
 			};
 
 			const normalizedDiskMb = normalizeTemplateDiskMb(allocatedDiskMb);
+
+			let normalizedOverview: string | null;
+			try {
+				normalizedOverview = normalizeOverview(overview) ?? null;
+			} catch (err: any) {
+				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+			}
 
 			const existing = await prisma.serverTemplate.findUnique({
 				where: { name },
@@ -284,6 +300,7 @@ export async function templateRoutes(app: FastifyInstance) {
 								? variables
 								: [],
 					installScript,
+					overview: normalizedOverview,
 					supportedPorts,
 					allocatedMemoryMb,
 					allocatedCpuCores,
@@ -355,6 +372,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo,
 				variables,
 				installScript,
+				overview,
 				configFile,
 				supportedPorts,
 				allocatedMemoryMb,
@@ -375,6 +393,7 @@ export async function templateRoutes(app: FastifyInstance) {
 				sendSignalTo?: "SIGTERM" | "SIGINT" | "SIGKILL";
 				variables?: any[];
 				installScript?: string;
+				overview?: string | null;
 				configFile?: string;
 				supportedPorts?: number[];
 				allocatedMemoryMb?: number;
@@ -402,6 +421,13 @@ export async function templateRoutes(app: FastifyInstance) {
 							? variables
 							: [];
 			if (installScript !== undefined) nextData.installScript = installScript;
+			if (overview !== undefined) {
+				try {
+					nextData.overview = normalizeOverview(overview) ?? null;
+				} catch (err: any) {
+					return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+				}
+			}
 			if (supportedPorts !== undefined)
 				nextData.supportedPorts = supportedPorts;
 			if (allocatedMemoryMb !== undefined)
@@ -652,6 +678,8 @@ export async function templateRoutes(app: FastifyInstance) {
 			// 1. Fetch the repo tree — host is pinned to api.github.com
 			request.log.info({ repo: GITHUB_REPO }, "Fetching Pterodactyl eggs repo tree");
 			let treeEntries: Array<{ path: string }>;
+			// Whole tree (not just eggs): an egg's README becomes its overview (#450).
+			let treePaths: string[] = [];
 			try {
 				const treeUrl = githubRepoTreeUrl(GITHUB_REPO, BRANCH);
 				if (treeUrl.protocol !== "https:" || treeUrl.hostname !== "api.github.com") {
@@ -667,8 +695,12 @@ export async function templateRoutes(app: FastifyInstance) {
 					throw new Error(`GitHub API returned ${treeRes.status}`);
 				}
 				const treeData = (await treeRes.json()) as any;
-				treeEntries = (treeData.tree || [])
-					.filter((t: any) => t.type === "blob" && t.path.endsWith(".json") && /egg[._-]/i.test(t.path));
+				treePaths = (treeData.tree || [])
+					.filter((t: any) => t.type === "blob" && typeof t.path === "string")
+					.map((t: any) => t.path as string);
+				treeEntries = treePaths
+					.filter((p) => p.endsWith(".json") && /egg[._-]/i.test(p))
+					.map((p) => ({ path: p }));
 			} catch (err: any) {
 				request.log.error({ err }, "Failed to fetch Pterodactyl eggs repo tree");
 				return apiError(reply, 502, ErrorCodes.IMPORT_FETCH_FAILED, `Failed to fetch egg list from GitHub: ${err.message}`, { params: { message: err.message } });
@@ -686,8 +718,8 @@ export async function templateRoutes(app: FastifyInstance) {
 
 			try {
 				// 2. Download and import each egg with partial-failure handling
-				const imported: Array<{ name: string; template: any }> = [];
-				const skipped: Array<{ name: string }> = [];
+				const imported: Array<{ name: string; template: any; path?: string }> = [];
+				const skipped: Array<{ name: string; path?: string }> = [];
 				const failed: Array<{ egg: string; errors: ImportError[] }> = [];
 
 			// Process eggs in batches of 5 to avoid overwhelming GitHub or the DB
@@ -715,7 +747,19 @@ export async function templateRoutes(app: FastifyInstance) {
 								eggData._category = category;
 							}
 
-							return { egg: eggData, path: entry.path };
+							// The operator guide beside the egg (#450). A missing or
+							// unreadable README leaves the overview empty.
+							let overview: string | null = null;
+							const readmePath = findOverviewFile(treePaths, entry.path);
+							if (readmePath) {
+								try {
+									overview = normalizeOverview(await fetchRepositoryText(GITHUB_REPO, readmePath, BRANCH)) ?? null;
+								} catch {
+									overview = null;
+								}
+							}
+
+							return { egg: eggData, path: entry.path, overview };
 						} catch (err: any) {
 							// Fetch/parse failure — record as import failure
 							return {
@@ -760,7 +804,7 @@ export async function templateRoutes(app: FastifyInstance) {
 							where: { name: converted.name },
 						});
 						if (existing) {
-							skipped.push({ name: converted.name });
+							skipped.push({ name: converted.name, path: (r as any).path });
 							continue;
 						}
 
@@ -793,6 +837,7 @@ export async function templateRoutes(app: FastifyInstance) {
 								sendSignalTo: converted.sendSignalTo,
 								variables: converted.variables as any,
 								installScript: converted.installScript,
+								overview: (r as any).overview ?? null,
 								supportedPorts: converted.supportedPorts,
 								allocatedMemoryMb: converted.allocatedMemoryMb,
 								allocatedCpuCores: converted.allocatedCpuCores,
@@ -801,7 +846,7 @@ export async function templateRoutes(app: FastifyInstance) {
 								nestId: resolvedNestId,
 							},
 						});
-						imported.push({ name: converted.name, template });
+						imported.push({ name: converted.name, template, path: (r as any).path });
 					} catch (dbErr: any) {
 						// Concurrent importers racing on the same name hit the
 						// unique constraint: treat as skip, not failure.
@@ -846,6 +891,10 @@ export async function templateRoutes(app: FastifyInstance) {
 				skipped: skipped.length,
 				failed: failed.length,
 				importedTemplates: imported.map((i) => i.name),
+				// Name + source for each entry, so the panel can show where a
+				// template came from (#451).
+				importedEntries: imported.map((i) => ({ name: i.name, source: "pterodactyl", path: i.path })),
+				skippedEntries: skipped.map((s) => ({ name: s.name, source: "pterodactyl", path: s.path })),
 				skippedTemplates: skipped.map((s) => s.name),
 				failedEggs: failed,
 			};

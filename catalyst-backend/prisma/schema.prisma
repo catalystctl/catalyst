@@ -593,6 +593,9 @@ model ServerTemplate {
   sendSignalTo      String   @default("SIGTERM")
   variables         Json // Array of EnvironmentVariable
   installScript     String?
+  // Operator guide shown as the Overview tab on a server created from this
+  // template (Markdown, issue #450). Null/blank hides the tab.
+  overview          String?
   supportedPorts    Int[]
   allocatedMemoryMb Int
   allocatedCpuCores Int

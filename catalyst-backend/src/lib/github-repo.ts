@@ -46,3 +46,38 @@ export function githubRawFileUrl(
 	}
 	return url;
 }
+
+const GITHUB_HEADERS = {
+	"User-Agent": "Catalyst-Panel",
+	Accept: "application/vnd.github.v3+json",
+} as const;
+
+/**
+ * Every blob path in a repository's default-branch tree. Shared by the egg
+ * importers so a directory listing is fetched once per import run.
+ */
+export async function listRepositoryFiles(ownerRepo: string, branch = "main"): Promise<string[]> {
+	const treeUrl = githubRepoTreeUrl(ownerRepo, branch);
+	const res = await fetch(treeUrl, { headers: GITHUB_HEADERS });
+	if (!res.ok) {
+		throw new Error(`GitHub API returned ${res.status}`);
+	}
+	const data = (await res.json()) as { tree?: Array<{ type?: string; path?: string }> };
+	return (data.tree || [])
+		.filter((entry) => entry.type === "blob" && typeof entry.path === "string")
+		.map((entry) => entry.path as string);
+}
+
+/** The raw text of one repository file (e.g. a template's README). */
+export async function fetchRepositoryText(
+	ownerRepo: string,
+	filePath: string,
+	branch = "main",
+): Promise<string> {
+	const rawUrl = githubRawFileUrl(ownerRepo, branch, filePath);
+	const res = await fetch(rawUrl, { headers: { "User-Agent": "Catalyst-Panel" } });
+	if (!res.ok) {
+		throw new Error(`HTTP ${res.status}`);
+	}
+	return await res.text();
+}

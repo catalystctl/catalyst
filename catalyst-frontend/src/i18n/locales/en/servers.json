@@ -441,6 +441,10 @@
     "mcLanDynamic": "MC LAN Dynamic",
     "mcLanStatic": "MC LAN Static"
   },
+  "overview": {
+    "description": "Setup and troubleshooting notes from the {{template}} template.",
+    "title": "Operator guide"
+  },
   "page": {
     "access": {
       "all": "All",
@@ -468,6 +472,7 @@
     "files": "Files",
     "metrics": "Metrics",
     "modManager": "Mod Manager",
+    "overview": "Overview",
     "pluginManager": "Plugin Manager",
     "settings": "Settings",
     "sftp": "SFTP",
