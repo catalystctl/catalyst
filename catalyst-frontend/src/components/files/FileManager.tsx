@@ -727,7 +727,7 @@ function FileManagerImpl({
         notifyError(error instanceof Error ? error.message : t('files.manager.uploadFailed'));
       }
     },
-    [isSuspended, path, resetFileDrop, uploadDropped, writeDisabled, t],
+    [isSuspended, resetFileDrop, uploadDropped, writeDisabled, t],
   );
 
   const handleOpen = (entry: FileEntry) => {
