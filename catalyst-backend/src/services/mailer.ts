@@ -225,32 +225,10 @@ export const upsertSmtpSettings = async (payload: SmtpSettings) => {
 };
 
 export const getSecuritySettings = async (): Promise<SecuritySettings> => {
-  // Benchmark fair mode: return inflated limits to disable DB-driven throttles
-  const fairMode =
-    process.env.DISABLE_RATE_LIMIT === "1" ||
-    process.env.DISABLE_RATE_LIMIT === "true" ||
-    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
-    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
-    process.env.BENCHMARK_FAIR === "1" ||
-    process.env.BENCHMARK_FAIR === "true";
-  if (fairMode) {
-    return {
-      ...DEFAULT_SECURITY_SETTINGS,
-      authRateLimitMax: 1_000_000,
-      authRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
-      fileRateLimitMax: 1_000_000,
-      fileRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
-      consoleRateLimitMax: 1_000_000,
-      consoleRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
-      agentMessageMax: 1_000_000,
-      agentMetricsMax: 1_000_000,
-      serverMetricsMax: 1_000_000,
-      fileTunnelRateLimitMax: 1_000_000,
-      fileTunnelRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
-      fileTunnelMaxPendingPerNode: 500,
-      fileTunnelConcurrentMax: 100,
-    };
-  }
+  // The stored row is the source of truth for every policy field, so it is
+  // read (and cached) BEFORE the rate-limit overrides below. An override may
+  // only inflate throttles; it must never reset auditRetentionDays,
+  // registrationEnabled or any other operator setting (#453).
   const cached = await cachedConfig('security', async () => {
   const settings = await prisma.systemSetting.findUnique({ where: { id: SECURITY_SETTING_ID } });
   if (!settings) {
@@ -290,14 +268,45 @@ export const getSecuritySettings = async (): Promise<SecuritySettings> => {
     fileTunnelConcurrentMax: settings.fileTunnelConcurrentMax ?? DEFAULT_SECURITY_SETTINGS.fileTunnelConcurrentMax,
   };
   });
+  // A deployment-level registration switch still wins over the stored row.
   const env = process.env.REGISTRATION_ENABLED;
-  if (env !== undefined && env !== '') {
-    return {
-      ...cached,
-      registrationEnabled: !['0', 'false', 'no', 'off'].includes(env.toLowerCase()),
-    };
+  const stored: SecuritySettings =
+    env !== undefined && env !== ''
+      ? {
+          ...cached,
+          registrationEnabled: !['0', 'false', 'no', 'off'].includes(env.toLowerCase()),
+        }
+      : cached;
+
+  // Benchmark fair mode: inflate the throttle layer only, on top of the stored
+  // policy. The cache above keeps the real settings and inflation happens per
+  // call, so flipping the flag never poisons what other readers see.
+  const fairMode =
+    process.env.DISABLE_RATE_LIMIT === "1" ||
+    process.env.DISABLE_RATE_LIMIT === "true" ||
+    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
+    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
+    process.env.BENCHMARK_FAIR === "1" ||
+    process.env.BENCHMARK_FAIR === "true";
+  if (!fairMode) {
+    return stored;
   }
-  return cached;
+  return {
+    ...stored,
+    authRateLimitMax: 1_000_000,
+    authRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
+    fileRateLimitMax: 1_000_000,
+    fileRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
+    consoleRateLimitMax: 1_000_000,
+    consoleRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
+    agentMessageMax: 1_000_000,
+    agentMetricsMax: 1_000_000,
+    serverMetricsMax: 1_000_000,
+    fileTunnelRateLimitMax: 1_000_000,
+    fileTunnelRateLimitWindowMs: RATE_LIMIT_TIME_WINDOWS_MS.minute,
+    fileTunnelMaxPendingPerNode: 500,
+    fileTunnelConcurrentMax: 100,
+  };
 };
 
 export const getModManagerSettings = async (): Promise<ModManagerSettings> => {
