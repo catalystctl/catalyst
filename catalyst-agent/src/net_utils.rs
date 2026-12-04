@@ -952,29 +952,66 @@ mod tests {
 
     #[test]
     fn test_is_allowed_insecure_ws_host() {
-        // Loopback
+        // Issue #455: this test documents the accepted ranges so a change to
+        // the cleartext transport policy is deliberate rather than accidental.
+
+        // Loopback: `localhost` by name, all of 127.0.0.0/8, and IPv6 `::1`
+        // in both the bare and bracketed forms `Url::host_str()` may produce.
         assert!(is_allowed_insecure_ws_host("localhost"));
         assert!(is_allowed_insecure_ws_host("LOCALHOST"));
         assert!(is_allowed_insecure_ws_host("127.0.0.1"));
         assert!(is_allowed_insecure_ws_host("127.1.2.3"));
+        assert!(is_allowed_insecure_ws_host("127.255.255.254"));
         assert!(is_allowed_insecure_ws_host("::1"));
         assert!(is_allowed_insecure_ws_host("[::1]"));
+        assert!(is_allowed_insecure_ws_host("::ffff:127.0.0.1"));
 
-        // RFC1918 private LANs
+        // RFC1918 private LANs: 10/8, 172.16/12, 192.168/16, including the
+        // exact boundaries of the 172.16/12 block.
         assert!(is_allowed_insecure_ws_host("10.0.0.5"));
+        assert!(is_allowed_insecure_ws_host("10.255.255.255"));
+        assert!(is_allowed_insecure_ws_host("172.16.0.0"));
         assert!(is_allowed_insecure_ws_host("172.16.0.1"));
         assert!(is_allowed_insecure_ws_host("172.31.255.254"));
+        assert!(is_allowed_insecure_ws_host("172.31.255.255"));
+        assert!(is_allowed_insecure_ws_host("192.168.0.1"));
         assert!(is_allowed_insecure_ws_host("192.168.1.50"));
+        assert!(is_allowed_insecure_ws_host("192.168.255.255"));
 
-        // IPv6 ULA
+        // IPv4-mapped RFC1918 also counts.
+        assert!(is_allowed_insecure_ws_host("::ffff:10.0.0.5"));
+        assert!(is_allowed_insecure_ws_host("::ffff:192.168.1.1"));
+
+        // IPv6 ULA (fc00::/7) — the IPv6 equivalent of a private LAN.
         assert!(is_allowed_insecure_ws_host("fd12:3456:789a::1"));
+        assert!(is_allowed_insecure_ws_host("fc00::1"));
+        assert!(is_allowed_insecure_ws_host("[fd12:3456:789a::1]"));
 
-        // Public / non-private must still be blocked
+        // Public / non-private must still be blocked.
         assert!(!is_allowed_insecure_ws_host("8.8.8.8"));
         assert!(!is_allowed_insecure_ws_host("1.1.1.1"));
+        assert!(!is_allowed_insecure_ws_host("203.0.113.10")); // TEST-NET-3
         assert!(!is_allowed_insecure_ws_host("172.15.0.1")); // just outside 172.16/12
+        assert!(!is_allowed_insecure_ws_host("172.15.255.255"));
         assert!(!is_allowed_insecure_ws_host("172.32.0.1")); // just outside 172.16/12
+        assert!(!is_allowed_insecure_ws_host("172.32.0.0"));
+        assert!(!is_allowed_insecure_ws_host("9.255.255.255")); // just below 10/8
+        assert!(!is_allowed_insecure_ws_host("11.0.0.0")); // just above 10/8
+        assert!(!is_allowed_insecure_ws_host("192.167.255.255")); // just below 192.168/16
+        assert!(!is_allowed_insecure_ws_host("192.169.0.0")); // just above 192.168/16
+        assert!(!is_allowed_insecure_ws_host("2606:4700:4700::1111")); // public IPv6
+        assert!(!is_allowed_insecure_ws_host("2001:db8::1")); // documentation prefix
+
+        // Link-local is NOT allowlisted: it is not routable across a LAN in the
+        // way a panel is reached, so it needs wss:// or the explicit override.
+        assert!(!is_allowed_insecure_ws_host("169.254.1.1"));
+        assert!(!is_allowed_insecure_ws_host("fe80::1"));
+
+        // Hostnames are never allowlisted by name alone (a DNS name can point
+        // anywhere), so `panel.lan` needs wss:// like any public host.
         assert!(!is_allowed_insecure_ws_host("panel.example.com"));
+        assert!(!is_allowed_insecure_ws_host("panel.lan"));
+        assert!(!is_allowed_insecure_ws_host("10.0.0.5.nip.io"));
         assert!(!is_allowed_insecure_ws_host(""));
     }
 

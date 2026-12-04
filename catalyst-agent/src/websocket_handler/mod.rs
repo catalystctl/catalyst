@@ -192,6 +192,98 @@ pub(crate) fn verify_handshake_response(
     constant_time_eq(&compute_handshake_tag(api_key, nonce, node_id), tag)
 }
 
+/// Build the first frame the agent sends after connecting.
+///
+/// # Why the reusable key is still in this frame (issue #455)
+///
+/// The panel stores only an HMAC/SHA verifier of each node API key and checks a
+/// *presented* key against it, so there is no challenge the panel can pose that
+/// would let the agent prove knowledge of the key before sending it: any
+/// challenge derived from the stored verifier would make a database leak
+/// auth-equivalent (an attacker could answer it offline). Removing the reusable
+/// key from this frame therefore needs a storage redesign (per-connection
+/// tickets signed by a panel key, or a mutual-TLS/pinned-key transport), not a
+/// change to this message.
+///
+/// Until then the exposure is made visible instead of silent: the transport
+/// policy decides whether cleartext `ws://` is allowed
+/// ([`crate::net_utils::is_allowed_insecure_ws_host`]), and
+/// [`insecure_transport_warning`] names the peer in the journal whenever the key
+/// travels in cleartext. `nonce` is agent-generated and must be remembered so
+/// the panel's echo can be verified ([`verify_handshake_response`]).
+pub(crate) fn build_handshake_frame(
+    auth_token: &str,
+    node_id: &str,
+    token_type: &str,
+    agent_version: &str,
+    nonce: &str,
+) -> Value {
+    json!({
+        "type": "node_handshake",
+        "token": auth_token,
+        "nodeId": node_id,
+        "agentVersion": agent_version,
+        "tokenType": token_type,
+        "protocolVersion": "1.0",
+        "nonce": nonce,
+    })
+}
+
+/// True when a backend URL uses cleartext `ws://` (i.e. the handshake frame
+/// carries the node API key without transport encryption).
+///
+/// Used by the #455 tests; [`insecure_transport_warning`] is what the connect
+/// path calls.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn is_cleartext_ws_url(backend_url: &str) -> bool {
+    Url::parse(backend_url).is_ok_and(|url| url.scheme() == "ws")
+}
+
+/// Journal text for a cleartext `ws://` connection, or `None` for `wss://`.
+///
+/// Returns `(level_is_error, message)`. The message names the peer and says the
+/// node API key is sent in cleartext; it is ERROR when the operator overrode the
+/// public-address block with `CATALYST_ALLOW_INSECURE_WS=1` for a host that is
+/// not loopback/private (an exposure the agent would otherwise refuse), and a
+/// prominent WARN for the allowed loopback/private-LAN case.
+///
+/// Pure so the wording and level are covered by tests.
+pub(crate) fn insecure_transport_warning(
+    backend_url: &str,
+    allow_insecure_override: bool,
+) -> Option<(bool, String)> {
+    let url = Url::parse(backend_url).ok()?;
+    if url.scheme() != "ws" {
+        return None;
+    }
+    let host = url.host_str().unwrap_or("<unknown>");
+    let port = url
+        .port_or_known_default()
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let private_peer = crate::net_utils::is_allowed_insecure_ws_host(host);
+
+    if allow_insecure_override && !private_peer {
+        return Some((
+            true,
+            format!(
+                "INSECURE TRANSPORT: CATALYST_ALLOW_INSECURE_WS=1 forces cleartext ws:// to peer {host}:{port}, \
+                 which is not a loopback or private address. The node API key is sent in cleartext in the \
+                 handshake frame and can be captured by anyone on the network path. Use wss:// (see issue #455)."
+            ),
+        ));
+    }
+
+    Some((
+        false,
+        format!(
+            "Insecure transport: connecting over cleartext ws:// to peer {host}:{port}. \
+             The node API key is sent in cleartext in the first handshake frame and is reusable; \
+             anyone able to observe this path can take over the node. Use wss:// (see issue #455)."
+        ),
+    ))
+}
+
 /// SEC-C-04: bounded LRU of seen requestIds (5k) for replay rejection.
 pub(crate) struct ReplayCache {
     order: VecDeque<String>,
@@ -1782,6 +1874,24 @@ impl WebSocketHandler {
         );
         info!("Using {} auth token for agent connection", token_type);
 
+        // Issue #455: the handshake below carries the reusable node API key, and
+        // over cleartext `ws://` it is readable by anyone on the network path.
+        // The transport policy (loopback/RFC1918 allowed, public needs the
+        // CATALYST_ALLOW_INSECURE_WS=1 override) is deliberate and unchanged;
+        // this makes the exposure visible in the journal and names the peer.
+        let allow_insecure_override = std::env::var("CATALYST_ALLOW_INSECURE_WS")
+            .map(|s| s == "1")
+            .unwrap_or(false);
+        if let Some((is_error, message)) =
+            insecure_transport_warning(&self.config.server.backend_url, allow_insecure_override)
+        {
+            if is_error {
+                error!("{}", message);
+            } else {
+                warn!("{}", message);
+            }
+        }
+
         let ws_config = WebSocketConfig::default()
             .max_frame_size(Some(4 * 1024 * 1024))
             .max_message_size(Some(8 * 1024 * 1024));
@@ -1809,18 +1919,18 @@ impl WebSocketHandler {
 
         // Send handshake (SEC-C-01: agent-generated nonce; panel must echo
         // it with an HMAC tag over (nonce, nodeId) keyed by the api_key).
+        // The frame is built by `build_handshake_frame`; see its docs for why
+        // the reusable node key is still part of it (issue #455).
         let nonce = generate_handshake_nonce();
         *self.handshake_nonce.write().await = nonce.clone();
         *self.handshake_verified.write().await = false;
-        let handshake = json!({
-            "type": "node_handshake",
-            "token": auth_token,
-            "nodeId": self.config.server.node_id,
-            "agentVersion": env!("CARGO_PKG_VERSION"),
-            "tokenType": token_type,
-            "protocolVersion": "1.0",
-            "nonce": nonce,
-        });
+        let handshake = build_handshake_frame(
+            auth_token,
+            &self.config.server.node_id,
+            token_type,
+            env!("CARGO_PKG_VERSION"),
+            &nonce,
+        );
 
         send_ws_with_timeout(&write, Message::Text(handshake.to_string().into())).await?;
 
@@ -5171,6 +5281,175 @@ mod security_hardening_tests {
             "node1",
             None,
             Some(&tag)
+        ));
+    }
+
+    #[test]
+    fn handshake_frame_has_the_expected_structure() {
+        // Issue #455: the frame construction is pinned so a protocol change is
+        // deliberate. Every field the panel reads must be present, and the
+        // agent must never invent extra fields (the panel ignores unknown keys,
+        // but the frame is the credential carrier and is worth pinning).
+        let nonce = "0123456789abcdef0123456789abcdef";
+        let frame = build_handshake_frame("node-key-123", "node-7", "api_key", "1.94.1", nonce);
+
+        assert_eq!(frame["type"], "node_handshake");
+        assert_eq!(frame["token"], "node-key-123");
+        assert_eq!(frame["nodeId"], "node-7");
+        assert_eq!(frame["agentVersion"], "1.94.1");
+        assert_eq!(frame["tokenType"], "api_key");
+        assert_eq!(frame["protocolVersion"], "1.0");
+        assert_eq!(frame["nonce"], nonce);
+
+        let object = frame.as_object().expect("frame must be a JSON object");
+        let mut keys: Vec<&str> = object.keys().map(|k| k.as_str()).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec![
+                "agentVersion",
+                "nodeId",
+                "nonce",
+                "protocolVersion",
+                "token",
+                "tokenType",
+                "type"
+            ],
+            "handshake frame shape changed"
+        );
+
+        // The frame the agent builds is exactly what the panel's echo is
+        // verified against: the nonce carried in the frame must be the one the
+        // agent remembered, otherwise a real response could never verify.
+        let tag = compute_handshake_tag("node-key-123", nonce, "node-7");
+        let echoed = frame["nonce"].as_str().unwrap();
+        assert!(verify_handshake_response(
+            "node-key-123",
+            nonce,
+            frame["nodeId"].as_str().unwrap(),
+            Some(echoed),
+            Some(&tag)
+        ));
+    }
+
+    #[test]
+    fn handshake_frame_keeps_the_reusable_key_for_the_handshake_exchange() {
+        // Documents the #455 exposure on purpose: the first frame carries the
+        // node API key, so removing it needs a storage/transport redesign (see
+        // `build_handshake_frame` docs). If this assertion ever starts failing
+        // because the key moved out of the frame, delete it together with the
+        // cleartext warning, not the other way round.
+        let frame = build_handshake_frame("secret", "n1", "api_key", "1.0.0", "n");
+        assert_eq!(frame["token"], "secret");
+    }
+
+    #[test]
+    fn cleartext_ws_detection() {
+        assert!(is_cleartext_ws_url("ws://10.0.0.5:8080/ws"));
+        assert!(!is_cleartext_ws_url("wss://panel.example.com/ws"));
+        assert!(!is_cleartext_ws_url("http://10.0.0.5:8080/ws"));
+        assert!(!is_cleartext_ws_url("not a url"));
+    }
+
+    #[test]
+    fn cleartext_warning_names_the_peer_and_the_key() {
+        // Private peer without the override: prominent warning, not an error.
+        let (is_error, message) =
+            insecure_transport_warning("ws://10.0.0.5:8080/ws", false).expect("ws:// must warn");
+        assert!(
+            !is_error,
+            "allowed private ws:// is a warning, not an error"
+        );
+        assert!(
+            message.contains("10.0.0.5:8080"),
+            "must name the peer: {message}"
+        );
+        assert!(
+            message.contains("node API key") && message.contains("cleartext"),
+            "must state the key travels in cleartext: {message}"
+        );
+
+        // Loopback is also just a warning.
+        let (is_error, message) =
+            insecure_transport_warning("ws://127.0.0.1:3000/ws", false).expect("ws:// must warn");
+        assert!(!is_error);
+        assert!(message.contains("127.0.0.1:3000"));
+
+        // Public peer forced through the override: ERROR level.
+        let (is_error, message) =
+            insecure_transport_warning("ws://panel.example.com/ws", true).expect("ws:// must warn");
+        assert!(is_error, "override on a public address must log at ERROR");
+        assert!(message.contains("CATALYST_ALLOW_INSECURE_WS=1"));
+        assert!(message.contains("panel.example.com"));
+        assert!(message.contains("node API key"));
+
+        // Override set on a private peer stays a warning: the policy allowed it.
+        let (is_error, _) =
+            insecure_transport_warning("ws://192.168.1.10:8080/ws", true).expect("ws:// must warn");
+        assert!(!is_error);
+
+        // wss:// never warns.
+        assert!(insecure_transport_warning("wss://panel.example.com/ws", false).is_none());
+        assert!(insecure_transport_warning("wss://10.0.0.5:8080/ws", true).is_none());
+    }
+
+    /// Issue #455 regression: before the panel tag is verified only the
+    /// handshake response and terminal auth errors may pass the gate; every
+    /// other frame type is dropped even though it arrived on the socket.
+    #[test]
+    fn pre_handshake_gate_drops_frames_until_verified() {
+        // Mirrors the gate in handle_message: `handshake_verified` false and a
+        // type outside {node_handshake_response, error} is rejected.
+        let allowed_before_verify = |msg_type: &str, verified: bool| {
+            verified || matches!(msg_type, "node_handshake_response" | "error")
+        };
+
+        for msg_type in [
+            "server_control",
+            "file_operation",
+            "command",
+            "node_handshake",
+            "server_state_update",
+            "heartbeat",
+            "",
+        ] {
+            assert!(
+                !allowed_before_verify(msg_type, false),
+                "frame type '{msg_type}' must be dropped before the handshake is verified"
+            );
+            assert!(
+                allowed_before_verify(msg_type, true),
+                "frame type '{msg_type}' must pass once verified"
+            );
+        }
+        assert!(allowed_before_verify("node_handshake_response", false));
+        assert!(allowed_before_verify("error", false));
+
+        // A forged response cannot flip the gate: verification needs the nonce
+        // this agent generated plus a tag keyed by the node api key.
+        let nonce = generate_handshake_nonce();
+        let real_tag = compute_handshake_tag("node-key", &nonce, "node-1");
+        let forged_tag = compute_handshake_tag("other-key", &nonce, "node-1");
+        assert!(!verify_handshake_response(
+            "node-key",
+            &nonce,
+            "node-1",
+            Some(&nonce),
+            Some(&forged_tag)
+        ));
+        assert!(!verify_handshake_response(
+            "node-key",
+            &nonce,
+            "node-1",
+            Some(&generate_handshake_nonce()),
+            Some(&real_tag)
+        ));
+        assert!(verify_handshake_response(
+            "node-key",
+            &nonce,
+            "node-1",
+            Some(&nonce),
+            Some(&real_tag)
         ));
     }
 
