@@ -687,4 +687,37 @@ mod tests {
         assert!(line.contains("steamcmd-retry=off"), "{line}");
         assert!(line.contains("steam-compat-defaults=off"), "{line}");
     }
+
+    /// The profile the panel records on a template created without a runtime
+    /// policy (issue #433). It is stored explicitly, so it must select exactly
+    /// the behavior `RuntimePolicy::legacy()` applies for older templates —
+    /// the backend, agent and panel all read this one file.
+    const NEW_TEMPLATE_FIXTURE: &str =
+        include_str!("../../tests/shared/runtime-policy-legacy-defaults.json");
+
+    #[test]
+    fn new_template_fixture_selects_the_legacy_behavior_explicitly() {
+        let template: Map<String, Value> =
+            serde_json::from_str(NEW_TEMPLATE_FIXTURE).expect("fixture parses");
+        let policy = RuntimePolicy::from_template(&template);
+        let legacy = RuntimePolicy::legacy();
+
+        assert!(policy.declared, "the fixture records a declared policy");
+        assert_eq!(policy.directories, legacy.directories);
+        assert_eq!(policy.java_memory, legacy.java_memory);
+        assert_eq!(policy.eula, legacy.eula);
+        assert_eq!(policy.steamcmd, legacy.steamcmd);
+        assert_eq!(policy.steam_compat, legacy.steam_compat);
+
+        // Same choices, but the operator now sees that the template declared them.
+        let line = policy.describe(JavaMemoryState::Auto, 0);
+        assert!(line.contains("Runtime policy (template)"), "{line}");
+        assert!(line.contains("java-memory=auto"), "{line}");
+        assert!(line.contains("eula=on"), "{line}");
+        assert!(
+            line.contains("steamcmd-retry=on (max 2 attempts)"),
+            "{line}"
+        );
+        assert!(line.contains("steam-compat-defaults=on"), "{line}");
+    }
 }

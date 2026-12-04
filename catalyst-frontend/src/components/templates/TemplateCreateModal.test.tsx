@@ -216,6 +216,50 @@ describe('TemplateCreateModal inline nest create (D13)', () => {
   });
 });
 
+describe('TemplateCreateModal runtime behavior review (#433)', () => {
+  beforeEach(() => {
+    templateCreate.mockReset().mockResolvedValue({ id: 'created-1' });
+    nestCreate.mockReset();
+    invalidateQueries.mockReset();
+    nests.current = [{ id: 'nest-1', name: 'Minecraft' }];
+  });
+  afterEach(cleanup);
+
+  it('shows the effective runtime behavior a new template records', () => {
+    render(<TemplateCreateModal />);
+    fireEvent.click(screen.getByRole('button', { name: t('create.newTemplate') }));
+
+    expect(screen.getByText(t('create.runtimeBehaviourTitle'))).toBeInTheDocument();
+    expect(screen.getByText(t('create.runtimeJavaMemory'))).toBeInTheDocument();
+    expect(screen.getByText(t('create.runtimeEula'))).toBeInTheDocument();
+    expect(screen.getByText(t('create.runtimeSteamcmd'))).toBeInTheDocument();
+    expect(screen.getByText(t('create.runtimeSteamCompat'))).toBeInTheDocument();
+    // Java memory, EULA and Steam compatibility defaults are on; SteamCMD retries
+    // report the attempt ceiling the agent uses.
+    expect(screen.getAllByText(t('create.runtimeOn'))).toHaveLength(3);
+    expect(screen.getByText(tc('create.runtimeAttempts', { max: 2 }))).toBeInTheDocument();
+  });
+
+  it('reflects the runtime policy an imported egg declares', async () => {
+    render(<TemplateCreateModal />);
+    fireEvent.click(screen.getByRole('button', { name: t('create.newTemplate') }));
+    uploadEgg({
+      ...eggWithPorts,
+      catalyst: {
+        runtime: {
+          javaMemory: { enabled: false },
+          eula: { enabled: false },
+          steamcmd: { retryOnSelfUpdate: false },
+          steamCompat: { implicitDefaults: false },
+        },
+      },
+    });
+
+    await waitFor(() => expect(screen.getAllByText(t('create.runtimeOff'))).toHaveLength(4));
+    expect(screen.queryByText(tc('create.runtimeAttempts', { max: 2 }))).toBeNull();
+  });
+});
+
 describe('TemplateCreateModal default import (#451)', () => {
   beforeEach(() => {
     templateCreate.mockReset().mockResolvedValue({ id: 'created-1' });

@@ -1,0 +1,21 @@
+{
+  "$comment": "Explicit legacy-equivalent runtime profile recorded on templates created after issue #433. Read by catalyst-backend (src/lib/runtime-policy-defaults.ts and its tests), catalyst-agent (src/runtime_policy.rs tests) and catalyst-frontend (src/utils/runtimePolicy.test.ts) so the three implementations cannot drift.",
+  "features": {
+    "runtime": {
+      "directories": [],
+      "javaMemory": {
+        "enabled": true
+      },
+      "eula": {
+        "enabled": true
+      },
+      "steamcmd": {
+        "retryOnSelfUpdate": true,
+        "maxAttempts": 2
+      },
+      "steamCompat": {
+        "implicitDefaults": true
+      }
+    }
+  }
+}
