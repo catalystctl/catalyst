@@ -446,6 +446,20 @@ impl CatalystAgent {
 
 #[tokio::main]
 async fn main() -> AgentResult<()> {
+    // `--probe-openat2` is an installer-facing one-shot: report whether
+    // openat2(2) works in this process and exit. It runs before any config
+    // load or logging setup so `deploy-agent.sh` can call it on a node whose
+    // unit may be broken, and it exits with 0 (usable) or 1 (blocked).
+    if std::env::args().skip(1).any(|arg| arg == "--probe-openat2") {
+        let usable = systemd_compat::openat2_usable();
+        if usable {
+            println!("openat2: usable");
+        } else {
+            println!("openat2: blocked (ENOSYS; RestrictSUIDSGID or a pre-5.6 kernel)");
+        }
+        std::process::exit(if usable { 0 } else { 1 });
+    }
+
     // SEC-7: umask 027 — logs/buffers/dirs default to owner-only (0600/0700
     // after enforcement) even if created before explicit chmod paths run.
     #[cfg(unix)]

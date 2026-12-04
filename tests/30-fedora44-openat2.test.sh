@@ -65,10 +65,113 @@ for directive in \
 done
 
 # --- Static contract: drop-ins are self-healed -------------------------------
+# Issue #456: the rewrite is gated on the openat2 probe, so the log line is
+# emitted from the blocked branch only. Check both the message and the gate.
 if awk '/^write_systemd_unit\(\)/,/^}/' "$UNIT_SCRIPT" | grep -q 'Disabling RestrictSUIDSGID'; then
     pass "write_systemd_unit neutralizes drop-ins that re-enable RestrictSUIDSGID"
 else
     fail "write_systemd_unit does not self-heal RestrictSUIDSGID drop-ins"
+fi
+
+if awk '/^write_systemd_unit\(\)/,/^}/' "$UNIT_SCRIPT" | grep -q -- '--probe-openat2'; then
+    pass "write_systemd_unit probes openat2 before rewriting RestrictSUIDSGID (#456)"
+else
+    fail "write_systemd_unit rewrites RestrictSUIDSGID without probing openat2 (#456)"
+fi
+
+# The literal `${override_file}` is matched on purpose: it is script text, not
+# a value to expand.
+# shellcheck disable=SC2016
+if awk '/^write_systemd_unit\(\)/,/^}/' "$UNIT_SCRIPT" \
+    | grep -qF 'Leaving RestrictSUIDSGID in ${override_file} enabled'; then
+    pass "a usable probe leaves the operator's RestrictSUIDSGID=yes alone"
+else
+    fail "no branch keeps RestrictSUIDSGID enabled when openat2 works"
+fi
+
+# The main unit must keep its documented installer default regardless of the
+# probe: only stale drop-ins are conditional.
+if grep -qE '^[[:space:]]*RestrictSUIDSGID=no$' "$UNIT_SCRIPT"; then
+    pass "main unit still ships RestrictSUIDSGID=no (installer default)"
+else
+    fail "main unit lost its RestrictSUIDSGID=no default"
+fi
+
+# --- Behavioural contract: the probe gate with a stubbed agent binary --------
+# Extract the drop-in migration loop and run it against a fake agent binary that
+# reports "usable" (exit 0) or "blocked" (exit 1), so the branch is exercised
+# without root or systemd. The block runs from `local override_dir=` through the
+# matching `fi` of the `if [ -d ... ]` guard; `fi` lines inside the block are
+# counted so a nested `fi` (the probe's own `if`) does not end the extraction.
+# The `local override_dir=` line itself is dropped: the harness supplies
+# override_dir (and AGENT_BINARY_PATH) so the loop runs against a temp tree.
+MIGRATION="$(awk '/^write_systemd_unit\(\)/,/^}/' "$UNIT_SCRIPT" | awk '
+    /^[[:space:]]*local override_dir=/ { f = 1; next }
+    f {
+        print
+        if ($0 ~ /^[[:space:]]*if[[:space:]]/) depth++
+        if ($0 ~ /^[[:space:]]*fi[[:space:]]*$/) {
+            if (depth > 0) depth--
+            else exit
+        }
+    }' | grep -v '^}$')"
+if [ -n "$MIGRATION" ] && command -v sed >/dev/null 2>&1; then
+    PROBE_WORK="$(mktemp -d)"
+
+    # run_migration <probe binary path or "">  — evaluates the extracted loop in
+    # a function scope (the loop uses `local`) with the harness globals set.
+    run_migration() {
+        local probe_binary="$1"
+        # Read by the extracted loop, which the shellcheck linter cannot see.
+        # shellcheck disable=SC2034
+        AGENT_BINARY_PATH="$probe_binary"
+        # shellcheck disable=SC2034
+        override_dir="$MIGRATION_DIR/dropins"
+        # The real script's logger; silenced so the test output stays readable.
+        # shellcheck disable=SC2317
+        log() { :; }
+        # shellcheck disable=SC2034 # assigned by the extracted loop
+        local override_file
+        eval "$MIGRATION"
+    }
+
+    # probe_case <probe exit code> <expected: rewritten|kept> <label>
+    probe_case() {
+        local probe_exit="$1" expected="$2" label="$3"
+        MIGRATION_DIR="$PROBE_WORK/$label"
+        rm -rf "$MIGRATION_DIR"
+        mkdir -p "$MIGRATION_DIR/dropins"
+        printf '[Service]\nRestrictSUIDSGID=yes\n' > "$MIGRATION_DIR/dropins/99-hardening.conf"
+        printf '#!/bin/sh\nexit %s\n' "$probe_exit" > "$MIGRATION_DIR/catalyst-agent"
+        chmod +x "$MIGRATION_DIR/catalyst-agent"
+        run_migration "$MIGRATION_DIR/catalyst-agent"
+        if grep -qE '^[[:space:]]*RestrictSUIDSGID=no' "$MIGRATION_DIR/dropins/99-hardening.conf"; then
+            got="rewritten"
+        else
+            got="kept"
+        fi
+        if [ "$got" = "$expected" ]; then
+            pass "probe exit $probe_exit -> drop-in $got ($label)"
+        else
+            fail "probe exit $probe_exit -> drop-in $got, expected $expected ($label)"
+        fi
+    }
+    probe_case 0 kept "probe-usable"
+    probe_case 1 rewritten "probe-blocked"
+
+    # No executable binary: the installer keeps its documented rewrite.
+    MIGRATION_DIR="$PROBE_WORK/no-binary"
+    mkdir -p "$MIGRATION_DIR/dropins"
+    printf '[Service]\nRestrictSUIDSGID=yes\n' > "$MIGRATION_DIR/dropins/99-hardening.conf"
+    run_migration "$MIGRATION_DIR/missing-binary"
+    if grep -qE '^[[:space:]]*RestrictSUIDSGID=no' "$MIGRATION_DIR/dropins/99-hardening.conf"; then
+        pass "probe unavailable -> drop-in rewritten (installer default)"
+    else
+        fail "probe unavailable -> drop-in kept; the documented default was lost"
+    fi
+    rm -rf "$PROBE_WORK"
+else
+    skip "could not extract the drop-in migration loop from deploy-agent.sh"
 fi
 
 if grep -q 'systemd/systemd/issues/43314' "$UNIT_SCRIPT"; then

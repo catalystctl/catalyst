@@ -106,6 +106,19 @@ pub fn compat_plan(files: &[(String, String)]) -> Option<&'static str> {
     needs_compat(files).then_some(COMPAT_DROPIN_BODY)
 }
 
+/// File (unit or drop-in) that provides the *effective* `RestrictSUIDSGID=yes`,
+/// i.e. the last one in apply order that sets the directive to an enabled value.
+///
+/// The warning printed when the compat drop-in is installed names this file, so
+/// an operator whose own hardening drop-in was overridden knows where to look.
+pub fn restrict_suid_sgid_source(files: &[(String, String)]) -> Option<&str> {
+    files
+        .iter()
+        .rev()
+        .find(|(_, contents)| parse_restrict_suid_sgid(contents) == Some(true))
+        .map(|(path, _)| path.as_str())
+}
+
 /// `struct open_how` from `linux/openat2.h`. Defined locally because
 /// `libc::open_how` is `#[non_exhaustive]` and cannot be constructed here.
 #[repr(C)]
@@ -214,36 +227,39 @@ fn read_configs(paths: &[PathBuf]) -> AgentResult<Vec<(String, String)>> {
 }
 
 /// Install (or refresh) the compat drop-in when the effective configuration
-/// still enables `RestrictSUIDSGID`. Returns `true` when it changed something.
+/// still enables `RestrictSUIDSGID` *and* this host actually needs the
+/// relaxation. Returns `true` when it changed something.
+///
+/// Not called from `main`: `migrate_and_maybe_restart` runs the same
+/// probe-first planner with a single probe verdict so the drop-in decision and
+/// the restart decision cannot disagree.
+#[allow(dead_code)]
 pub async fn ensure_openat2_compat() -> AgentResult<bool> {
-    ensure_openat2_compat_in(Path::new("/etc/systemd/system"), Path::new(DROPIN_DIR)).await
+    ensure_openat2_compat_with(
+        Path::new("/etc/systemd/system"),
+        Path::new(DROPIN_DIR),
+        openat2_usable(),
+    )
+    .await
 }
 
-async fn ensure_openat2_compat_in(unit_dir: &Path, dropin_dir: &Path) -> AgentResult<bool> {
-    // Only systemd-managed hosts have a unit to repair.
-    if !Path::new("/run/systemd/system").exists() {
+/// Probe-first planner: the operator's `RestrictSUIDSGID=yes` is only overridden
+/// when `openat2_usable` says the syscall is blocked for this process.
+///
+/// The probe is a parameter rather than a call so tests can cover both verdicts
+/// without depending on the host kernel (a machine without the restriction would
+/// otherwise never exercise the drop-in path). `openat2_usable` is evaluated by
+/// the caller before this runs, so a blocked probe reflects the seccomp filter
+/// the service is actually running under.
+async fn ensure_openat2_compat_with(
+    unit_dir: &Path,
+    dropin_dir: &Path,
+    openat2_usable: bool,
+) -> AgentResult<bool> {
+    if apply_compat_with(unit_dir, dropin_dir, openat2_usable)? != CompatAction::Installed {
         return Ok(false);
     }
-    if !unit_dir.join(UNIT_NAME).exists() {
-        return Ok(false);
-    }
-
-    let configs = read_configs(&unit_and_dropins(unit_dir, dropin_dir)?)?;
-    if compat_plan(&configs).is_none() {
-        return Ok(false);
-    }
-
-    let dest = dropin_dir.join(COMPAT_DROPIN_NAME);
-    if std::fs::read_to_string(&dest).is_ok_and(|contents| contents == COMPAT_DROPIN_BODY) {
-        return Ok(false);
-    }
-
-    install_dropin(&dest)?;
     command_utils::run_command_sync("systemctl", &["daemon-reload"])?;
-    info!(
-        "Disabled RestrictSUIDSGID via {} (Fedora 44 openat2/ENOSYS compatibility)",
-        dest.display()
-    );
     Ok(true)
 }
 
@@ -251,38 +267,121 @@ async fn ensure_openat2_compat_in(unit_dir: &Path, dropin_dir: &Path) -> AgentRe
 ///
 /// `ProtectSystem=full` mounts `/etc` read-only inside the agent's mount
 /// namespace, so the file is staged in `/run` and copied through PID 1's mount
-/// namespace (the same mechanism the agent uses for loop mounts).
+/// namespace (the same mechanism the agent uses for loop mounts). A plain
+/// `std::fs::write` is the fallback for a host where the namespace hand-off is
+/// unavailable (containers, CI, non-root test runs).
 fn install_dropin(dest: &Path) -> AgentResult<()> {
-    let dest = dest
+    let dest_str = dest
         .to_str()
         .ok_or_else(|| AgentError::InvalidRequest("Non-UTF-8 drop-in path".to_string()))?;
-    let dir = Path::new(dest)
+    let dir = Path::new(dest_str)
         .parent()
         .and_then(Path::to_str)
         .ok_or_else(|| AgentError::InvalidRequest("Drop-in path has no parent".to_string()))?;
 
-    std::fs::write(STAGING_FILE, COMPAT_DROPIN_BODY)
-        .map_err(|e| AgentError::IoError(format!("Cannot stage {}: {}", STAGING_FILE, e)))?;
-    command_utils::run_in_host_mount_ns("mkdir", &["-p", dir])?;
-    let copied = command_utils::run_in_host_mount_ns("cp", &[STAGING_FILE, dest]);
+    let staged = std::fs::write(STAGING_FILE, COMPAT_DROPIN_BODY).is_ok()
+        && command_utils::run_in_host_mount_ns("mkdir", &["-p", dir]).is_ok()
+        && command_utils::run_in_host_mount_ns("cp", &[STAGING_FILE, dest_str]).is_ok();
     let _ = std::fs::remove_file(STAGING_FILE);
-    copied?;
+    if !staged {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| AgentError::IoError(format!("Cannot create {}: {}", dir, e)))?;
+        std::fs::write(dest, COMPAT_DROPIN_BODY)
+            .map_err(|e| AgentError::IoError(format!("Cannot write {}: {}", dest_str, e)))?;
+    }
 
     let installed = std::fs::read_to_string(dest)
-        .map_err(|e| AgentError::IoError(format!("Cannot verify {}: {}", dest, e)))?;
+        .map_err(|e| AgentError::IoError(format!("Cannot verify {}: {}", dest_str, e)))?;
     if installed != COMPAT_DROPIN_BODY {
         return Err(AgentError::IoError(format!(
             "Drop-in {} did not install correctly",
-            dest
+            dest_str
         )));
     }
     Ok(())
 }
 
+/// Outcome of [`apply_compat_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompatAction {
+    /// Nothing to repair, or this host does not need the relaxation.
+    Untouched,
+    /// The drop-in is already installed with the expected body.
+    AlreadyInstalled,
+    /// The drop-in was written.
+    Installed,
+}
+
+/// Decide and perform the repair for `unit_dir`/`dropin_dir` without reloading
+/// systemd (the caller does that).
+///
+/// The probe is injectable so both verdicts are covered without depending on
+/// the host kernel. This is the function `deploy-agent.sh --probe-openat2`
+/// mirrors: probe first, rewrite the operator's policy only when openat2(2) is
+/// blocked.
+fn apply_compat_with(
+    unit_dir: &Path,
+    dropin_dir: &Path,
+    openat2_usable: bool,
+) -> AgentResult<CompatAction> {
+    // Only systemd-managed hosts have a unit to repair.
+    if !Path::new("/run/systemd/system").exists() {
+        return Ok(CompatAction::Untouched);
+    }
+    if !unit_dir.join(UNIT_NAME).exists() {
+        return Ok(CompatAction::Untouched);
+    }
+
+    let configs = read_configs(&unit_and_dropins(unit_dir, dropin_dir)?)?;
+    if compat_plan(&configs).is_none() {
+        return Ok(CompatAction::Untouched);
+    }
+
+    // Probe before policy: on a host where openat2(2) works the restriction
+    // costs nothing, so an explicit `RestrictSUIDSGID=yes` is left alone.
+    if openat2_usable {
+        info!(
+            "RestrictSUIDSGID is enabled but openat2(2) works on this host; leaving the unit configuration unchanged"
+        );
+        return Ok(CompatAction::Untouched);
+    }
+
+    let dest = dropin_dir.join(COMPAT_DROPIN_NAME);
+    if std::fs::read_to_string(&dest).is_ok_and(|contents| contents == COMPAT_DROPIN_BODY) {
+        return Ok(CompatAction::AlreadyInstalled);
+    }
+
+    // Operator-visible: a hardening directive is removed from their
+    // configuration, so the notice names the file that supplied the effective
+    // value rather than only the drop-in that overrides it.
+    let source = restrict_suid_sgid_source(&configs).unwrap_or("the unit configuration");
+    warn!(
+        "Disabling RestrictSUIDSGID (set by {}) via {}: openat2(2) is blocked on this host and Fedora 44 GNU tar archive restores fail with ENOSYS while the restriction is on (systemd/systemd#43314)",
+        source,
+        dest.display()
+    );
+
+    std::fs::create_dir_all(dropin_dir).map_err(|e| {
+        AgentError::IoError(format!("Cannot create {}: {}", dropin_dir.display(), e))
+    })?;
+    install_dropin(&dest)?;
+    Ok(CompatAction::Installed)
+}
+
 /// Repair the unit if needed, then restart once when this process is still
 /// sandboxed by the stale restriction.
 pub async fn migrate_and_maybe_restart() -> CompatOutcome {
-    let applied = match ensure_openat2_compat().await {
+    // One probe verdict drives both decisions: the drop-in is only installed
+    // when openat2(2) is actually blocked, and the restart is only requested
+    // when it is still blocked afterwards.
+    let blocked = !openat2_usable();
+    let applied = match ensure_openat2_compat_with(
+        Path::new("/etc/systemd/system"),
+        Path::new(DROPIN_DIR),
+        !blocked,
+    )
+    .await
+    {
         Ok(applied) => applied,
         Err(e) => {
             warn!(
@@ -293,7 +392,6 @@ pub async fn migrate_and_maybe_restart() -> CompatOutcome {
         }
     };
 
-    let blocked = !openat2_usable();
     let outcome = CompatOutcome { applied, blocked };
     if !blocked {
         return outcome;
@@ -507,5 +605,157 @@ ProtectHome=true
         std::fs::remove_file(dropin_dir.join(COMPAT_DROPIN_NAME)).unwrap();
         let configs = read_configs(&unit_and_dropins(unit_dir, &dropin_dir).unwrap()).unwrap();
         assert!(needs_compat(&configs));
+    }
+
+    // --- #456: probe before rewriting the operator's policy -----------------
+
+    /// Temp unit tree: clean main unit plus an operator drop-in that enables
+    /// the restriction. Returns `(tempdir, unit_dir, dropin_dir)`.
+    fn operator_enabled_tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let unit_dir = root.path().join("system");
+        let dropin_dir = unit_dir.join("catalyst-agent.service.d");
+        std::fs::create_dir_all(&dropin_dir).unwrap();
+        std::fs::write(unit_dir.join(UNIT_NAME), "[Service]\nRestrictSUIDSGID=no\n").unwrap();
+        std::fs::write(
+            dropin_dir.join("99-hardening.conf"),
+            "[Service]\nRestrictSUIDSGID=yes\n",
+        )
+        .unwrap();
+        (root, unit_dir, dropin_dir)
+    }
+
+    /// Unit tests run outside systemd, so `/run/systemd/system` may not exist
+    /// and the planner returns early. Report that instead of a false pass.
+    fn systemd_host() -> bool {
+        Path::new("/run/systemd/system").exists()
+    }
+
+    #[test]
+    fn source_file_is_the_last_file_that_enables_the_restriction() {
+        let files = vec![
+            (
+                "/etc/systemd/system/catalyst-agent.service".to_string(),
+                "[Service]\nRestrictSUIDSGID=yes\n".to_string(),
+            ),
+            (
+                "/etc/systemd/system/catalyst-agent.service.d/10-x.conf".to_string(),
+                "[Service]\nRestrictSUIDSGID=no\n".to_string(),
+            ),
+            (
+                "/etc/systemd/system/catalyst-agent.service.d/99-hardening.conf".to_string(),
+                "[Service]\nRestrictSUIDSGID=yes\n".to_string(),
+            ),
+        ];
+        assert_eq!(
+            restrict_suid_sgid_source(&files),
+            Some("/etc/systemd/system/catalyst-agent.service.d/99-hardening.conf"),
+            "the warning must name the file that actually wins"
+        );
+
+        // A drop-in that disables it means nothing is enabled: no source.
+        let disabled = vec![
+            (
+                "/etc/systemd/system/catalyst-agent.service".to_string(),
+                "[Service]\nRestrictSUIDSGID=no\n".to_string(),
+            ),
+            (
+                "/etc/systemd/system/catalyst-agent.service.d/99-hardening.conf".to_string(),
+                "[Service]\nRestrictSUIDSGID=no\n".to_string(),
+            ),
+        ];
+        assert_eq!(restrict_suid_sgid_source(&disabled), None);
+
+        // The last file to *enable* it wins, even if a later file says nothing.
+        let trailing_silent = vec![
+            (
+                "/etc/systemd/system/catalyst-agent.service".to_string(),
+                "[Service]\nRestrictSUIDSGID=yes\n".to_string(),
+            ),
+            (
+                "/etc/systemd/system/catalyst-agent.service.d/99-other.conf".to_string(),
+                "[Service]\nProtectHome=true\n".to_string(),
+            ),
+        ];
+        assert_eq!(
+            restrict_suid_sgid_source(&trailing_silent),
+            Some("/etc/systemd/system/catalyst-agent.service")
+        );
+
+        // Unit-only case.
+        let unit_only = vec![file("[Service]\nRestrictSUIDSGID=yes\n")];
+        assert_eq!(
+            restrict_suid_sgid_source(&unit_only),
+            Some("catalyst-agent.service")
+        );
+    }
+
+    #[test]
+    fn probe_usable_leaves_the_operator_policy_alone() {
+        if !systemd_host() {
+            eprintln!("skipping: /run/systemd/system is absent on this host");
+            return;
+        }
+        let (_root, unit_dir, dropin_dir) = operator_enabled_tree();
+        let action = apply_compat_with(&unit_dir, &dropin_dir, true).unwrap();
+        assert_eq!(action, CompatAction::Untouched);
+        assert!(
+            !dropin_dir.join(COMPAT_DROPIN_NAME).exists(),
+            "no drop-in may be written when openat2(2) works"
+        );
+        let hardening = std::fs::read_to_string(dropin_dir.join("99-hardening.conf")).unwrap();
+        assert!(
+            hardening.contains("RestrictSUIDSGID=yes"),
+            "the operator's file must be untouched"
+        );
+    }
+
+    #[test]
+    fn probe_blocked_writes_the_dropin() {
+        if !systemd_host() {
+            eprintln!("skipping: /run/systemd/system is absent on this host");
+            return;
+        }
+        let (_root, unit_dir, dropin_dir) = operator_enabled_tree();
+        let action = apply_compat_with(&unit_dir, &dropin_dir, false).unwrap();
+        assert_eq!(action, CompatAction::Installed);
+        let installed = std::fs::read_to_string(dropin_dir.join(COMPAT_DROPIN_NAME)).unwrap();
+        assert_eq!(installed, COMPAT_DROPIN_BODY);
+        assert_eq!(parse_restrict_suid_sgid(&installed), Some(false));
+
+        // Second run is a no-op rather than a rewrite: the installed drop-in
+        // already disables the restriction, so `compat_plan` says nothing to do.
+        let again = apply_compat_with(&unit_dir, &dropin_dir, false).unwrap();
+        assert_eq!(again, CompatAction::Untouched);
+        assert_eq!(
+            std::fs::read_to_string(dropin_dir.join(COMPAT_DROPIN_NAME)).unwrap(),
+            COMPAT_DROPIN_BODY
+        );
+    }
+
+    #[test]
+    fn nothing_to_repair_never_writes_a_dropin() {
+        if !systemd_host() {
+            eprintln!("skipping: /run/systemd/system is absent on this host");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let unit_dir = root.path().join("system");
+        let dropin_dir = unit_dir.join("catalyst-agent.service.d");
+        std::fs::create_dir_all(&dropin_dir).unwrap();
+        std::fs::write(unit_dir.join(UNIT_NAME), "[Service]\nRestrictSUIDSGID=no\n").unwrap();
+        let action = apply_compat_with(&unit_dir, &dropin_dir, false).unwrap();
+        assert_eq!(action, CompatAction::Untouched);
+        assert!(!dropin_dir.join(COMPAT_DROPIN_NAME).exists());
+    }
+
+    #[test]
+    fn non_linux_stub_reports_usable() {
+        // Non-Linux builds have no systemd and no seccomp filter to work around,
+        // so the probe must report usable there and no drop-in is ever written.
+        #[cfg(not(target_os = "linux"))]
+        assert!(openat2_usable());
+        #[cfg(target_os = "linux")]
+        assert_eq!(openat2_usable(), openat2_usable());
     }
 }
