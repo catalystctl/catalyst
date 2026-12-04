@@ -578,6 +578,16 @@ export interface ComposeContext {
 	composeFiles: string[];
 	/** Active Compose project name, when the engine labels expose it. */
 	projectName: string | null;
+	/**
+	 * Configured `AUTO_UPDATE_DOCKER_COMPOSE_PATH` entries the backend cannot
+	 * see, resolved and deduplicated (#454).
+	 *
+	 * Empty when nothing is configured or every configured file exists. When it
+	 * is not empty the update path must refuse to run: `composeFiles` only holds
+	 * what was visible, so recreating the stack from it silently drops whatever
+	 * the missing overlay contributed (a `security_opt`, a port binding, …).
+	 */
+	missingFiles: string[];
 }
 
 export function composePathFromLabels(
@@ -626,6 +636,19 @@ function uniqueExisting(files: string[]): string[] {
 	for (const file of files) {
 		const resolved = path.resolve(file);
 		if (seen.has(resolved) || !fs.existsSync(resolved)) continue;
+		seen.add(resolved);
+		out.push(resolved);
+	}
+	return out;
+}
+
+/** The mirror of `uniqueExisting`: resolved, deduplicated files that are absent. */
+function uniqueMissing(files: string[]): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const file of files) {
+		const resolved = path.resolve(file);
+		if (seen.has(resolved) || fs.existsSync(resolved)) continue;
 		seen.add(resolved);
 		out.push(resolved);
 	}
@@ -758,6 +781,10 @@ function inspectSelfLabels(): Record<string, string> | null {
  *     `envPath` shortcut silently dropped the TLS/self-update overlays and
  *     `compose up -d` recreated services without them (#382).
  *  3. The single installer-recorded base file, then the image-baked defaults.
+ *
+ * Files the backend cannot see are never silently dropped from the report:
+ * every branch carries them in `missingFiles` so the update path can abort
+ * instead of recreating the stack without a configured overlay (#454).
  */
 export function resolveComposeContext(
 	options: {
@@ -769,6 +796,12 @@ export function resolveComposeContext(
 		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH,
 	);
 	const envExisting = uniqueExisting(envFiles);
+	// #454: `uniqueExisting` drops whatever the backend cannot see, so a
+	// configured overlay that is not mounted into this container would vanish
+	// from the `-f` list and the recreated stack would silently lose it. Keep
+	// the absent entries instead of losing them; `composeContextError` turns a
+	// non-empty list into an abort before anything is pulled or recreated.
+	const envMissing = uniqueMissing(envFiles);
 	const labels =
 		options.labels === undefined ? inspectSelfLabels() : options.labels;
 	const labeledFiles = uniqueExisting(composeFilesFromLabels(labels));
@@ -783,6 +816,7 @@ export function resolveComposeContext(
 			composeDir: labeledDir || path.dirname(envExisting[0]),
 			composeFiles: envExisting,
 			projectName: labeledProject,
+			missingFiles: envMissing,
 		};
 	}
 
@@ -794,6 +828,7 @@ export function resolveComposeContext(
 			composeDir: labeledDir || path.dirname(labeledFiles[0]),
 			composeFiles: labeledFiles,
 			projectName: labeledProject,
+			missingFiles: envMissing,
 		};
 	}
 
@@ -810,20 +845,46 @@ export function resolveComposeContext(
 			composeDir: path.dirname(existing[0]),
 			composeFiles: [existing[0]],
 			projectName: null,
+			missingFiles: envMissing,
 		};
 	}
 
 	// Keep the historical behaviour for a configured path that does not exist
-	// yet: report it so the failure names the operator's setting.
+	// yet: report it so the failure names the operator's setting. The update
+	// path never gets this far with an absent file — `composeContextError`
+	// aborts first (#454); `getComposePath` and diagnostics still resolve it.
 	if (envFiles[0]) {
 		return {
 			composePath: path.resolve(envFiles[0]),
 			composeDir: path.dirname(path.resolve(envFiles[0])),
 			composeFiles: [path.resolve(envFiles[0])],
 			projectName: null,
+			missingFiles: envMissing,
 		};
 	}
 	return null;
+}
+
+/**
+ * Why an update must not run against this context, or `null` when it may.
+ *
+ * Pure: it reads the context only, never the filesystem. A configured compose
+ * file the backend cannot see is a hard error for the update path (#454) —
+ * `composeFiles` is built from what was visible, so recreating the stack from
+ * it drops the overlay's settings without a trace. The message names every
+ * missing file so the operator knows what to mount or fix.
+ */
+export function composeContextError(
+	context: ComposeContext | null | undefined,
+): string | null {
+	const missing = context?.missingFiles ?? [];
+	if (missing.length === 0) return null;
+	const single = missing.length === 1;
+	return (
+		`Update aborted: configured compose ${single ? "overlay" : "overlays"} ` +
+		`${missing.join(", ")} ${single ? "is" : "are"} not visible to the backend. ` +
+		`Fix AUTO_UPDATE_DOCKER_COMPOSE_PATH or mount the ${single ? "file" : "files"}, then retry.`
+	);
 }
 
 /**
@@ -1036,6 +1097,27 @@ export async function performUpdate(
 			appendUpdateLog(`Update failed: ${message}`);
 			return { success: false, message };
 		}
+
+		// #454: refuse before any pin resolution, image pull or `compose up -d`.
+		// The context only carries the compose files this container can see, so
+		// recreating the stack from it would drop a configured-but-invisible
+		// overlay — and whatever restriction it supplied — without a trace.
+		// The host-update-service path above is deliberately untouched: it runs
+		// on the host, where the operator's own files are visible.
+		const contextError = composeContextError(context);
+		if (contextError) {
+			logger?.error?.(
+				{
+					composeFiles: context.composeFiles,
+					missingFiles: context.missingFiles,
+				},
+				contextError,
+			);
+			setUpdateState("failed", contextError);
+			appendUpdateLog(`Update failed: ${contextError}`);
+			return { success: false, message: contextError };
+		}
+
 		const { composePath, composeFiles } = context;
 		const targetVersion = normalizeReleaseVersion(
 			options.targetVersion ?? cachedStatus.latestVersion,
