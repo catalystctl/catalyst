@@ -987,11 +987,28 @@ EOF
     #     reinstall that rewrote the main unit.
     #  2. Any drop-in that sets RestrictSUIDSGID=yes re-breaks archive handling
     #     on Fedora 44 (openat2 -> ENOSYS, systemd/systemd#43314) even though
-    #     the main unit above now says "no".
+    #     the main unit above now says "no". This is only rewritten when the
+    #     host actually demonstrates the failure: the installed agent binary
+    #     reports it through --probe-openat2, so a node where openat2 works
+    #     keeps the operator's hardening. When the probe cannot be run (no
+    #     binary yet, old binary) the previous unconditional rewrite is kept,
+    #     because the main unit already ships RestrictSUIDSGID=no and that is
+    #     the documented installer default.
     #
     # Patch both in place. start_services_systemd() runs daemon-reload after.
     local override_dir="/etc/systemd/system/catalyst-agent.service.d"
     local override_file
+    local openat2_blocked="unknown"
+    if [ -x "${AGENT_BINARY_PATH}" ]; then
+        if "${AGENT_BINARY_PATH}" --probe-openat2 >/dev/null 2>&1; then
+            openat2_blocked="no"
+        else
+            openat2_blocked="yes"
+        fi
+        log "openat2 probe: $([ "${openat2_blocked}" = "yes" ] && echo 'blocked (RestrictSUIDSGID compatibility needed)' || echo 'usable (no unit change needed)')"
+    else
+        log "openat2 probe unavailable (${AGENT_BINARY_PATH} not executable); assuming the relaxation is needed"
+    fi
     if [ -d "${override_dir}" ]; then
         for override_file in "${override_dir}"/*.conf; do
             [ -e "${override_file}" ] || continue
@@ -1001,8 +1018,12 @@ EOF
                 sed -i 's|^[[:space:]]*SystemCallFilter=.*|SystemCallFilter=@system-service @mount|' "${override_file}"
             fi
             if grep -qiE '^[[:space:]]*RestrictSUIDSGID=[[:space:]]*(yes|true|1|on)' "${override_file}"; then
-                log "Disabling RestrictSUIDSGID in ${override_file} (Fedora 44 openat2 compatibility)"
-                sed -i 's|^[[:space:]]*RestrictSUIDSGID=.*|RestrictSUIDSGID=no|' "${override_file}"
+                if [ "${openat2_blocked}" = "no" ]; then
+                    log "Leaving RestrictSUIDSGID in ${override_file} enabled: openat2 works on this host"
+                else
+                    log "Disabling RestrictSUIDSGID in ${override_file} (openat2 blocked; Fedora 44 compatibility, systemd/systemd#43314)"
+                    sed -i 's|^[[:space:]]*RestrictSUIDSGID=.*|RestrictSUIDSGID=no|' "${override_file}"
+                fi
             fi
             # ReadWritePaths is a list setting that ACCUMULATES across drop-ins,
             # so a stale /tmp path re-adds itself even after the main unit is
