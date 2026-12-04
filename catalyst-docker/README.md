@@ -117,7 +117,7 @@ nano .env
 | Variable | Default | When to Change |
 |---|---|---|
 | `PASSKEY_RP_ID` | `localhost` | Set to hostname from `PUBLIC_URL` for passkeys |
-| `FRONTEND_PORT` | `0.0.0.0:8080` (installed `.env`; bare compose fallback is `0.0.0.0:80`) | Change to `127.0.0.1:8080` to block external access |
+| `FRONTEND_PORT` | `0.0.0.0:8080` (installed `.env`; bare compose fallback is `0.0.0.0:80`) | Change to `127.0.0.1:8080` to block external access. Ignored when a Caddy/Traefik overlay is active on Compose v2 — the overlay resets the frontend `ports` list (see [TLS / HTTPS](#tls--https-automatic)) |
 | `PORT` | `80` | Nginx listen port inside the frontend container (same mechanism as the backend's `PORT`). Advanced use — to move the panel for users, change `FRONTEND_PORT` instead. |
 | `BACKEND_PORT` | `127.0.0.1:3000` | Already loopback-only. Set the host side to `0.0.0.0:3000` only if an external client must reach the API directly |
 | `BACKEND_INTERNAL_PORT` | `3000` | Port the backend listens on inside its container. Advanced use — the frontend nginx upstream, backend healthcheck, and published mapping all follow it. |
@@ -252,7 +252,7 @@ Both Docker and Podman are fully supported. The workflow is identical — just r
 
 1. **Privileged ports:** Rootless Podman cannot bind below 1024. Use port 8080 (default) or allow privileged ports (see [What You Need](#what-you-need)).
 
-2. **Port merging:** `podman-compose` merges port lists instead of replacing them. When using a TLS overlay, set `FRONTEND_PORT=127.0.0.1:8080` in `.env` to prevent double exposure.
+2. **TLS overlays:** the Caddy/Traefik overlays reset the frontend `ports` list with the Compose-spec `!reset` tag, which `podman-compose` does not understand — it refuses to load those overlays. Run them through a Compose v2 binary instead (`podman compose` prefers an installed `docker-compose`; force one with `PODMAN_COMPOSE_PROVIDER=/path/to/docker-compose`), or drop the `ports: !reset []` line from your copy of the overlay and set `FRONTEND_PORT=127.0.0.1:8080` in `.env` so the merged mapping binds loopback only. See [TLS / HTTPS](#tls--https-automatic).
 
 3. **Docker socket path:** If running the agent on the same host, adjust the socket path:
    ```yaml
@@ -272,10 +272,28 @@ Two compose overlay files provide automatic HTTPS with Let's Encrypt. Choose one
 | **Traefik** | Advanced — Docker-native discovery, dashboard | `docker-compose.traefik.yml` |
 
 Both overlays:
-- Remove direct frontend host exposure
+- Remove direct frontend host exposure (the frontend is reachable only through the proxy)
 - Auto-obtain and renew Let's Encrypt certificates (ACME HTTP-01)
 - Redirect HTTP → HTTPS automatically
 - Persist certificates across restarts
+
+> **Frontend exposure and Compose versions:** Compose *merges* multi-value
+> options such as `ports`, so the `ports: []` these overlays used to set did not
+> remove the base mapping — the panel's plain HTTP port stayed published on
+> `0.0.0.0` (issue #452). Both overlays now reset the inherited list with the
+> Compose-spec `!reset` tag, so on **Docker Compose v2.24+** (verified working
+> on v2.20–v2.24 and v5.8.1) the frontend publishes **no host port at all**:
+> only Caddy/Traefik listen on 80/443, `FRONTEND_PORT` is ignored, and the
+> Traefik dashboard's `127.0.0.1:8080` can no longer collide with the panel
+> port. Confirm with
+> `docker compose -f docker-compose.yml -f docker-compose.caddy.yml config`.
+>
+> **Older engines:** `docker-compose` 1.x and `podman-compose` parse the
+> overlays with a plain YAML parser that rejects `!reset`, so they cannot load
+> them at all. On such an engine, delete the `ports: !reset []` line from your
+> copy of the overlay and set `FRONTEND_PORT=127.0.0.1:8080` in `.env`, so the
+> merged base mapping binds loopback only — otherwise the panel's HTTP port
+> stays reachable on every interface.
 
 ### Prerequisites for TLS
 
@@ -322,6 +340,8 @@ docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
 **3. (Optional) Access the Traefik dashboard:**
 
 Open `http://127.0.0.1:8080` on the server (localhost only by default).
+
+The overlay no longer publishes the frontend, so the dashboard's `127.0.0.1:8080` cannot collide with the panel's `FRONTEND_PORT` (which used to keep a `0.0.0.0:8080` mapping alive — issue #452).
 
 > **Security:** Never expose the Traefik dashboard on `0.0.0.0` without authentication. Set `TRAEFIK_DASHBOARD_PORT=` to disable it entirely.
 
