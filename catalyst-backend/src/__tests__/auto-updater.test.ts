@@ -4,6 +4,7 @@ import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	buildComposeHelperArgs,
+	composeContextError,
 	composeFileListFromOverride,
 	composeFilesFromLabels,
 	composePathFromLabels,
@@ -18,6 +19,8 @@ const originalEnv = {
 	compose: process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH,
 	force: process.env.AUTO_UPDATE_FORCE_DOCKER,
 	docker: process.env.DOCKER_BIN,
+	dockerSocket: process.env.DOCKER_SOCKET_PATH,
+	updateSocket: process.env.CATALYST_UPDATE_SERVICE_SOCKET,
 };
 
 afterEach(() => {
@@ -35,6 +38,16 @@ afterEach(() => {
 		delete process.env.DOCKER_BIN;
 	} else {
 		process.env.DOCKER_BIN = originalEnv.docker;
+	}
+	if (originalEnv.dockerSocket === undefined) {
+		delete process.env.DOCKER_SOCKET_PATH;
+	} else {
+		process.env.DOCKER_SOCKET_PATH = originalEnv.dockerSocket;
+	}
+	if (originalEnv.updateSocket === undefined) {
+		delete process.env.CATALYST_UPDATE_SERVICE_SOCKET;
+	} else {
+		process.env.CATALYST_UPDATE_SERVICE_SOCKET = originalEnv.updateSocket;
 	}
 });
 
@@ -128,6 +141,9 @@ describe("compose context resolution (#382)", () => {
 		expect(context!.composePath).toBe(files[0]);
 		expect(context!.composeDir).toBe(dir);
 		expect(context!.projectName).toBe("catalyst");
+		// The labels-based resolution is untouched: every configured file exists.
+		expect(context!.missingFiles).toEqual([]);
+		expect(composeContextError(context)).toBeNull();
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -172,7 +188,7 @@ describe("compose context resolution (#382)", () => {
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("splits a comma-separated override and drops files that do not exist", () => {
+	it("keeps the visible files and records a configured file that is missing", () => {
 		const { dir, files } = makeProject();
 		const missing = path.join(dir, "docker-compose.missing.yml");
 		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = `${files[0]},${missing},${files[2]}`;
@@ -182,11 +198,64 @@ describe("compose context resolution (#382)", () => {
 			files[2],
 		]);
 		expect(composeFileListFromOverride(undefined)).toEqual([]);
-		expect(resolveComposeContext({ labels: null })!.composeFiles).toEqual([
-			files[0],
-			files[2],
-		]);
+
+		const context = resolveComposeContext({ labels: null })!;
+		// Order is preserved for what the backend can see (#382/#423)…
+		expect(context.composeFiles).toEqual([files[0], files[2]]);
+		// …and the entry it cannot see is reported instead of silently dropped.
+		expect(context.missingFiles).toEqual([missing]);
+		expect(composeContextError(context)).toContain(missing);
 		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("reports a configured overlay the backend cannot see (#454)", () => {
+		const { dir, files } = makeProject();
+		// Configured base,overlay — only the base is visible to this process.
+		const overlay = path.join(dir, "docker-compose.hardening.yml");
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = `${files[0]},${overlay}`;
+
+		const context = resolveComposeContext({ labels: null })!;
+		// Only the base survives in the `-f` list…
+		expect(context.composeFiles).toEqual([files[0]]);
+		// …so the overlay is reported rather than dropped without a trace.
+		expect(context.missingFiles).toEqual([overlay]);
+
+		const error = composeContextError(context);
+		expect(error).toMatch(/Update aborted/);
+		expect(error).toContain(overlay);
+		expect(error).toMatch(/AUTO_UPDATE_DOCKER_COMPOSE_PATH/);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("deduplicates a missing entry that is configured twice", () => {
+		const { dir, files } = makeProject();
+		const overlay = path.join(dir, "docker-compose.hardening.yml");
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = `${files[0]},${overlay},${overlay}`;
+
+		const context = resolveComposeContext({ labels: null })!;
+		expect(context.missingFiles).toEqual([overlay]);
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("accepts a configured list whose files are all present", () => {
+		const { dir, files } = makeProject();
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = files.join(",");
+
+		const context = resolveComposeContext({ labels: null })!;
+		expect(context.composeFiles).toEqual(files);
+		expect(context.missingFiles).toEqual([]);
+		expect(composeContextError(context)).toBeNull();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("keeps the empty-config fallback usable", () => {
+		delete process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH;
+
+		const context = resolveComposeContext({ labels: null });
+		// Whatever the image-baked defaults resolve to (or nothing at all), an
+		// unconfigured deployment is never refused for a missing overlay.
+		expect(composeContextError(context)).toBeNull();
+		if (context) expect(context.missingFiles).toEqual([]);
 	});
 });
 
@@ -219,6 +288,33 @@ describe("performUpdate", () => {
 		expect(result.message).toMatch(/host update service/i);
 		expect(result.message).toMatch(/default/i);
 		expect(getUpdateState().state).toBe("failed");
+	});
+
+	it("aborts when a configured compose overlay is not visible (#454)", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "catalyst-missing-"));
+		const base = path.join(dir, "docker-compose.yml");
+		const overlay = path.join(dir, "docker-compose.hardening.yml");
+		fs.writeFileSync(base, "services: {}\n");
+		// The overlay is configured but never mounted into this process.
+
+		process.env.AUTO_UPDATE_FORCE_DOCKER = "true";
+		process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH = `${base},${overlay}`;
+		// Keep the resolver off the docker CLI and off the host update service.
+		process.env.DOCKER_BIN = "/tmp/catalyst-no-such-docker";
+		process.env.CATALYST_UPDATE_SERVICE_SOCKET = "";
+		process.env.DOCKER_SOCKET_PATH = path.join(dir, "fake.sock");
+		fs.writeFileSync(process.env.DOCKER_SOCKET_PATH, "");
+
+		const result = await performUpdate();
+		fs.rmSync(dir, { recursive: true, force: true });
+
+		expect(result.success).toBe(false);
+		expect(result.message).toMatch(/Update aborted/);
+		expect(result.message).toContain(overlay);
+		expect(result.message).toMatch(/AUTO_UPDATE_DOCKER_COMPOSE_PATH/);
+		const state = getUpdateState();
+		expect(state.state).toBe("failed");
+		expect(state.logs.join("\n")).toContain(overlay);
 	});
 });
 
