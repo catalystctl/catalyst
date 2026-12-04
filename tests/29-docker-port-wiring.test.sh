@@ -7,6 +7,12 @@
 # #250: nginx proxying to :3000 while the backend listened elsewhere, i.e. 502
 # on every proxied /api/ request.
 #
+# It also pins the TLS overlays' frontend exposure (issue #452): Compose merges
+# multi-value options like `ports`, so the `ports: []` the Caddy/Traefik
+# overlays used to set left the panel's plain HTTP port published on 0.0.0.0.
+# The static assertions below always run; the rendered-config check needs a
+# Compose that implements the spec merge tags and SKIPs cleanly without one.
+#
 # Offline-safe: reads and renders config files only; no containers required.
 set -euo pipefail
 
@@ -15,6 +21,10 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 COMPOSE="$REPO_ROOT/catalyst-docker/docker-compose.yml"
 COMPOSE_TEST="$REPO_ROOT/catalyst-docker/docker-compose.test.yml"
+COMPOSE_CADDY="$REPO_ROOT/catalyst-docker/docker-compose.caddy.yml"
+COMPOSE_TRAEFIK="$REPO_ROOT/catalyst-docker/docker-compose.traefik.yml"
+COMPOSE_DIR="$REPO_ROOT/catalyst-docker"
+DOCKER_README="$REPO_ROOT/catalyst-docker/README.md"
 ENV_EXAMPLE="$REPO_ROOT/catalyst-docker/.env.example"
 NGINX_IMAGE="$REPO_ROOT/catalyst-frontend/nginx.conf"
 NGINX_COMPOSE="$REPO_ROOT/catalyst-docker/nginx/default.conf.template"
@@ -240,6 +250,122 @@ STUB
         fail "entrypoint invented a resolver (got '${got:-<empty>}')"
     fi
     rm -rf "$tmp"
+fi
+
+# --- TLS overlays must drop the inherited frontend HTTP mapping (#452) ------
+# Compose MERGES multi-value options such as `ports`, so the `ports: []` both
+# overlays used to set left the base `${FRONTEND_PORT:-0.0.0.0:80}:80` mapping
+# in place: the panel stayed reachable over plain HTTP on every interface, and
+# with Traefik it collided with the dashboard's 127.0.0.1:8080. The overlays now
+# reset the inherited list with the Compose-spec `!reset` tag instead.
+for ov in "$COMPOSE_CADDY" "$COMPOSE_TRAEFIK"; do
+    name="${ov#"$REPO_ROOT"/}"
+    expect_absent "$ov" 'correctly replaces the base ports list' \
+        "$name: no false claim that Compose replaces the ports list"
+    expect "$ov" 'ports: !reset []' \
+        "$name: frontend ports list is reset, not merely emptied"
+    # A bare empty list is what reintroduces the bug, on any engine.
+    expect_absent "$ov" '^[[:space:]]+ports:[[:space:]]*\[\][[:space:]]*$' \
+        "$name: no service relies on an empty ports list"
+    # The override must not silently come back as a merge-only hint.
+    expect "$ov" 'Compose MERGES multi-value options' \
+        "$name: comment states what Compose actually does with ports"
+done
+
+# The operator-facing fallback for engines that cannot parse `!reset`
+# (docker-compose 1.x, podman-compose) is a loopback FRONTEND_PORT.
+expect "$ENV_EXAMPLE" 'FRONTEND_PORT=127.0.0.1:8080' \
+    ".env.example documents the loopback FRONTEND_PORT fallback for older engines"
+expect "$ENV_EXAMPLE" '!reset' \
+    ".env.example explains the TLS overlay port reset"
+expect "$DOCKER_README" '!reset' \
+    "catalyst-docker/README.md explains the TLS overlay port reset"
+
+# --- rendered compose config: frontend publishes no host port (#452) --------
+# Needs a Compose that implements the spec merge tags: Docker Compose v2.24+
+# documents `!reset` (it also works on v2.20-v2.23 and on v5.x, but v2.24 is the
+# supported floor). Docker is not installed everywhere — this repo's offline
+# environments included — so the whole block SKIPs cleanly without it. A
+# v1 `docker-compose`/podman-compose is NOT a substitute: those parsers reject
+# the `!reset` tag outright.
+COMPOSE_ARGS=()
+compose_raw_version=""
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    COMPOSE_ARGS=(docker compose)
+    # First line only: v1 appends a CPython/OpenSSL banner after the version.
+    compose_raw_version="$(docker compose version 2>/dev/null | head -1 || true)"
+elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE_ARGS=(docker-compose)
+    compose_raw_version="$(docker-compose version 2>/dev/null | head -1 || true)"
+fi
+
+compose_ver="$(printf '%s' "$compose_raw_version" | grep -oE '[0-9]+\.[0-9]+' | head -1 || true)"
+compose_major="${compose_ver%%.*}"
+compose_minor="${compose_ver##*.}"
+compose_ok=false
+if [ -n "$compose_major" ] && [ -n "$compose_minor" ]; then
+    # Compose jumped from v2 to v5, so compare (major, minor) rather than minor.
+    if [ "$compose_major" -gt 2 ] || { [ "$compose_major" -eq 2 ] && [ "$compose_minor" -ge 24 ]; }; then
+        compose_ok=true
+    fi
+fi
+
+if [ "${#COMPOSE_ARGS[@]}" -eq 0 ]; then
+    echo "  SKIP: no docker compose available (rendered TLS overlay config)"
+elif [ "$compose_ok" != true ]; then
+    echo "  SKIP: ${COMPOSE_ARGS[*]} ${compose_raw_version:-<unknown version>} predates the !reset merge tag (needs v2.24+)"
+else
+    # Render with the .env.example defaults plus a deliberately public
+    # FRONTEND_PORT: a regression that only merges would publish 0.0.0.0:8080.
+    render_config() { # render_config <compose-file>... (relative to catalyst-docker)
+        (
+            cd "$COMPOSE_DIR"
+            export DOMAIN=panel.example.com
+            export PUBLIC_URL=https://panel.example.com
+            export POSTGRES_PASSWORD=render-check REDIS_PASSWORD=render-check
+            export BETTER_AUTH_SECRET=render-check FRONTEND_PORT=0.0.0.0:8080
+            file_args=()
+            for f in "$@"; do file_args+=(-f "$f"); done
+            "${COMPOSE_ARGS[@]}" "${file_args[@]}" config
+        )
+    }
+    frontend_block() { # frontend_block <rendered-config>: the frontend service only
+        awk '
+            /^  frontend:/ { f = 1; print; next }
+            f && (/^  [^ ]/ || /^[^ ]/) { f = 0 }
+            f { print }
+        '
+    }
+
+    # Control: without an overlay the frontend must still publish on 0.0.0.0,
+    # otherwise the overlay assertions below would pass for the wrong reason.
+    if base_rendered="$(render_config docker-compose.yml 2>/dev/null)"; then
+        if printf '%s\n' "$base_rendered" | frontend_block | grep -q '0\.0\.0\.0'; then
+            pass "base compose alone still publishes the frontend on 0.0.0.0 (control)"
+        else
+            fail "base compose alone does not publish the frontend on 0.0.0.0 — render/control broken"
+        fi
+    else
+        fail "base compose config failed to render with ${COMPOSE_ARGS[*]}"
+    fi
+
+    for overlay in docker-compose.caddy.yml docker-compose.traefik.yml; do
+        if rendered="$(render_config docker-compose.yml "$overlay" 2>/dev/null)"; then
+            block="$(printf '%s\n' "$rendered" | frontend_block)"
+            if printf '%s\n' "$block" | grep -q '0\.0\.0\.0'; then
+                fail "$overlay: frontend still publishes a 0.0.0.0 host binding"
+            else
+                pass "$overlay: frontend publishes no 0.0.0.0 host binding"
+            fi
+            if printf '%s\n' "$block" | grep -qE '^[[:space:]]+ports:'; then
+                fail "$overlay: frontend still publishes host ports (inherited ports list survived)"
+            else
+                pass "$overlay: frontend publishes no host ports at all"
+            fi
+        else
+            fail "$overlay: config failed to render with ${COMPOSE_ARGS[*]}"
+        fi
+    done
 fi
 
 echo ""

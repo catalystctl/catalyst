@@ -9,22 +9,34 @@
 # Requires:
 #   - Port 80 reachable from the internet (for ACME HTTP-01 challenge)
 #   - DNS A record pointing DOMAIN to this host
+#   - A Compose engine that understands the `!reset` merge tag (see below)
 #
 # Traefik automatically:
 #   - Discovers the frontend service via Docker labels
 #   - Obtains and renews Let's Encrypt certificates
 #   - Redirects HTTP → HTTPS
 #
-# podman-compose note: if ports aren't removed (merge instead of replace),
-# set FRONTEND_PORT=127.0.0.1:8080 in .env to restrict direct access.
+# Frontend host exposure (issue #452):
+#   Compose MERGES multi-value options such as `ports`, so `ports: []` does not
+#   remove the base mapping — the panel's plain HTTP port stayed published on
+#   0.0.0.0 and collided with the dashboard's 127.0.0.1:8080 below. Both TLS
+#   overlays therefore discard the inherited list with the Compose-spec
+#   `!reset` merge tag, which Docker Compose honours (documented from v2.24;
+#   verified working on v2.20-v2.24 and v5.8.1).
+#   Compose v1 (`docker-compose` 1.x) and `podman-compose` parse these files
+#   with a plain YAML parser that rejects the tag, so they cannot load this
+#   overlay at all. On such an engine, delete the `ports: !reset []` line from
+#   your copy of this file and set FRONTEND_PORT=127.0.0.1:8080 in .env, so the
+#   merged base mapping binds loopback only. Always confirm with:
+#     <compose> -f docker-compose.yml -f docker-compose.traefik.yml config
 # =============================================================================
 
 services:
   frontend:
     # Remove direct host exposure — Traefik proxies to this instead.
-    # Note: Docker Compose v2 correctly replaces the base ports list.
-    # podman-compose merges instead — set FRONTEND_PORT=127.0.0.1:8080 in .env to restrict.
-    ports: []
+    # `!reset` drops the inherited `ports` list; an empty list would only be
+    # merged with the base mapping (see the note at the top of this file).
+    ports: !reset []
     labels:
       - "traefik.enable=true"
       # HTTPS router
@@ -50,6 +62,8 @@ services:
       - "${HTTP_PORT:-0.0.0.0:80}:80"
       - "${HTTPS_PORT:-0.0.0.0:443}:443"
       # Dashboard — localhost only. Set TRAEFIK_DASHBOARD_PORT= to disable.
+      # The frontend is no longer published (see the `!reset` above), so this
+      # default cannot collide with the panel's FRONTEND_PORT mapping.
       # WARNING: Never expose on 0.0.0.0 without authentication.
       - "${TRAEFIK_DASHBOARD_PORT:-127.0.0.1:8080}:8080"
     volumes:
