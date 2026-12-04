@@ -8,6 +8,7 @@ import {
 	parseGithubOwnerRepo,
 } from "../lib/github-repo";
 import { normalizeOverview } from "../lib/template-overview";
+import { withExplicitRuntimePolicy } from "../lib/runtime-policy-defaults";
 import { importEggEntries, summarizeImport } from "../lib/template-import";
 import {
 	CATALYST_TEMPLATES_REPO,
@@ -338,7 +339,10 @@ export async function templateRoutes(app: FastifyInstance) {
 					allocatedCpuCores,
 					allocatedDiskMb: normalizedDiskMb,
 					features: {
-						...(features || {}),
+						// #433: a template created without a runtime policy records the
+						// legacy-equivalent profile explicitly instead of inheriting it
+						// implicitly from the agent's migration defaults.
+						...withExplicitRuntimePolicy(features),
 						...(configFile ? { configFile } : {}),
 					},
 					nestId: nestId || null,

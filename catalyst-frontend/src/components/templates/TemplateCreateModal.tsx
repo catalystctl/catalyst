@@ -13,11 +13,16 @@ import {
  Plus,
 } from 'lucide-react';
 import Combobox from '../../components/ui/combobox';
-import type { TemplateImageOption, TemplateVariable } from '../../types/template';
+import type {
+ TemplateImageOption,
+ TemplateRuntimePolicy,
+ TemplateVariable,
+} from '../../types/template';
 import { templatesApi, type BatchImportResult } from '../../services/api/templates';
 import { nestsApi } from '../../services/api/nests';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { normalizeTemplateImport, parseEggContent } from '../../utils/pterodactylImport';
+import { effectiveRuntimePolicy } from '../../utils/runtimePolicy';
 import TemplateProviderEditor, { extractProviderIds } from './TemplateProviderEditor';
 import {
  Dialog,
@@ -688,6 +693,12 @@ function TemplateCreateModal() {
  const selectedNest = nests.find((nest) => nest.id === nestId);
  const validImageOptions = imageOptions.filter((option) => option.name && option.image);
  const definedVariables = buildVariables();
+ // What the agent will actually apply for this template (#433). An imported
+ // egg may declare its own runtime policy; anything it leaves unset falls back
+ // to the profile a new template records explicitly.
+ const runtimePolicy = effectiveRuntimePolicy(
+ templateFeatures.runtime as TemplateRuntimePolicy | undefined,
+ );
 
  return (
  <div>
@@ -1435,6 +1446,47 @@ function TemplateCreateModal() {
  <SummaryRow label={t('details.ports')}>
  <span className="truncate text-micro text-foreground">
  {parsedPorts.length ? parsedPorts.join(', ') : '—'}
+ </span>
+ </SummaryRow>
+ </div>
+
+ {/* ── Effective runtime behavior (#433): read-only, so the author sees
+ the optional agent behavior this template selects before creating it. ── */}
+ <div className="overflow-hidden rounded-sm border border-border bg-card">
+ <div className="border-b border-border/70 px-3 py-2.5">
+ <span className="block text-data font-semibold text-foreground">
+ {t('create.runtimeBehaviourTitle')}
+ </span>
+ <p className="mt-1 text-micro text-muted-foreground">
+ {t('create.runtimeBehaviourHint')}
+ </p>
+ </div>
+
+ <SummaryRow label={t('create.runtimeJavaMemory')}>
+ <span className="text-micro text-foreground">
+ {runtimePolicy.javaMemory.enabled ? t('create.runtimeOn') : t('create.runtimeOff')}
+ </span>
+ </SummaryRow>
+
+ <SummaryRow label={t('create.runtimeEula')}>
+ <span className="text-micro text-foreground">
+ {runtimePolicy.eula.enabled ? t('create.runtimeOn') : t('create.runtimeOff')}
+ </span>
+ </SummaryRow>
+
+ <SummaryRow label={t('create.runtimeSteamcmd')}>
+ <span className="text-micro text-foreground">
+ {runtimePolicy.steamcmd.retryOnSelfUpdate
+ ? t('create.runtimeAttempts', { max: runtimePolicy.steamcmd.maxAttempts })
+ : t('create.runtimeOff')}
+ </span>
+ </SummaryRow>
+
+ <SummaryRow label={t('create.runtimeSteamCompat')}>
+ <span className="text-micro text-foreground">
+ {runtimePolicy.steamCompat.implicitDefaults
+ ? t('create.runtimeOn')
+ : t('create.runtimeOff')}
  </span>
  </SummaryRow>
  </div>

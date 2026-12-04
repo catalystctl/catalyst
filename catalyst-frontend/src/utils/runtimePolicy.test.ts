@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { TemplateRuntimePolicy } from '../types/template';
 import { effectiveRuntimePolicy } from './runtimePolicy';
 
 /** The importer stores `features.runtime` verbatim, so sections can be bare booleans. */
 const shorthand = (runtime: Record<string, unknown>) => runtime as TemplateRuntimePolicy;
+
+/** The profile new templates record, shared with the backend and agent tests (#433). */
+const NEW_TEMPLATE_FIXTURE = JSON.parse(
+  readFileSync(
+    resolve(__dirname, '../../../tests/shared/runtime-policy-legacy-defaults.json'),
+    'utf8',
+  ),
+) as { features: { runtime: TemplateRuntimePolicy } };
 
 describe('effectiveRuntimePolicy (issue #394)', () => {
   it('uses the agent migration defaults when the template declares nothing', () => {
@@ -95,5 +105,13 @@ describe('effectiveRuntimePolicy (issue #394)', () => {
       effectiveRuntimePolicy(shorthand({ javaMemory: { xmsMb: '512', xmsPercent: '0' } }))
         .javaMemory,
     ).toEqual({ enabled: true, xmsMb: 512 });
+  });
+
+  it('shows the same behavior for the profile new templates record (issue #433)', () => {
+    const explicit = NEW_TEMPLATE_FIXTURE.features.runtime;
+    // Recording the legacy profile explicitly must not change what the agent does.
+    expect(effectiveRuntimePolicy(explicit)).toEqual(effectiveRuntimePolicy(undefined));
+    // The recorded profile is already effective, so nothing is filled in on top.
+    expect(effectiveRuntimePolicy(explicit)).toEqual(explicit);
   });
 });
