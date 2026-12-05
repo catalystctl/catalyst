@@ -393,6 +393,7 @@
     "unknownError": "Неизвестная ошибка"
   },
   "nodes": {
+    "agentUpdateShort": "Агент v{{current}} → v{{latest}}",
     "agentVersionShort": "Агент v{{version}}",
     "allLocations": "Все",
     "clearAll": "Очистить все",

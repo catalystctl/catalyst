@@ -48,6 +48,7 @@ import { locationsApi } from '../../services/api/locations';
 import type { Location } from '../../services/api/locations';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { formatDateTime } from '@/i18n/format';
+import { isVersionBehind, stripVersionPrefix } from '../../lib/version';
 // ── Helpers ──
 const formatMemory = (mb: number) => {
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
@@ -135,9 +136,7 @@ function NodeRow({
   const lastSeen = node.lastSeenAt ? formatDateTime(node.lastSeenAt) : 'n/a';
 
   const outdated = Boolean(
-    latestAgentVersion &&
-    node.agentVersion &&
-    compareVersions(node.agentVersion, latestAgentVersion),
+    latestAgentVersion && node.agentVersion && isVersionBehind(node.agentVersion, latestAgentVersion),
   );
 
   return (
@@ -167,7 +166,7 @@ function NodeRow({
         )}
         <StatusLed tone={node.isOnline ? 'go' : 'idle'} pulse={node.isOnline} />
         <div className="flex min-w-0 flex-col leading-tight">
-          <span className="flex min-w-0 items-baseline gap-2">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <Link
               to={`/admin/nodes/${node.id}`}
               title={node.name}
@@ -183,16 +182,24 @@ function NodeRow({
             >
               {node.isOnline ? t('common:status.online') : t('common:status.offline')}
             </span>
-            {/* Agent version — warning only when outdated */}
+            {/* Agent version — the warning tone and the arrow only appear when
+                outdated. It stays visible at every width: hiding it below sm
+                left the list silently disagreeing with the desktop view and
+                the node page about a pending agent update. */}
             {node.agentVersion && (
               <span
                 className={cn(
-                  'hidden shrink-0 items-center gap-1 font-mono text-micro sm:flex',
+                  'flex shrink-0 items-center gap-1 font-mono text-micro',
                   outdated ? 'text-warning' : 'text-muted-foreground/70',
                 )}
               >
                 {outdated && <AlertTriangle className="h-2.5 w-2.5" />}
-                {t('nodes.agentVersionShort', { version: node.agentVersion })}
+                {outdated && latestAgentVersion
+                  ? t('nodes.agentUpdateShort', {
+                      current: stripVersionPrefix(node.agentVersion),
+                      latest: stripVersionPrefix(latestAgentVersion),
+                    })
+                  : t('nodes.agentVersionShort', { version: stripVersionPrefix(node.agentVersion) })}
               </span>
             )}
           </span>
@@ -981,17 +988,3 @@ function RailTab({
 }
 
 export default AdminNodesPage;
-
-/** Compare semver-like versions. Returns true if `current` < `latest`. */
-function compareVersions(current: string, latest: string): boolean {
-  const cur = current.replace(/^v/, '').split('.').map(Number);
-  const lat = latest.replace(/^v/, '').split('.').map(Number);
-  const maxLen = Math.max(cur.length, lat.length);
-  for (let i = 0; i < maxLen; i++) {
-    const c = cur[i] || 0;
-    const l = lat[i] || 0;
-    if (l > c) return true;
-    if (l < c) return false;
-  }
-  return false;
-}

@@ -4,6 +4,7 @@ import { formatDateTime } from '@/i18n/format';
 import { AlertTriangle, CheckCircle, ExternalLink } from 'lucide-react';
 import { StatusLed, Segmented } from '../deck/primitives';
 import { cn } from '@/lib/utils';
+import { formatVersionTag, isVersionBehind } from '@/lib/version';
 import type { NodeInfo } from '../../types/node';
 
 type Props = {
@@ -30,9 +31,7 @@ function NodeCard({ node, latestAgentVersion }: Props) {
   const memoryGB = node.maxMemoryMb ? (node.maxMemoryMb / 1024).toFixed(1) : '0';
 
   const agentVersion = node.agentVersion;
-  const agentOutdated = agentVersion && latestAgentVersion
-    ? compareVersions(agentVersion, latestAgentVersion)
-    : false;
+  const agentOutdated = isVersionBehind(agentVersion, latestAgentVersion);
 
   return (
     <div
@@ -72,9 +71,11 @@ function NodeCard({ node, latestAgentVersion }: Props) {
                   ) : (
                     <CheckCircle className="h-2.5 w-2.5 text-muted-foreground/60" />
                   )}
-                  v{agentVersion.replace(/^v/i, '')}
+                  {formatVersionTag(agentVersion)}
                   {agentOutdated && latestAgentVersion && (
-                    <span className="text-muted-foreground/70">→ v{latestAgentVersion.replace(/^v/i, '')}</span>
+                    <span className="text-muted-foreground/70">
+                      → {formatVersionTag(latestAgentVersion)}
+                    </span>
                   )}
                 </span>
               </>
@@ -134,20 +135,6 @@ function NodeCard({ node, latestAgentVersion }: Props) {
       </span>
     </div>
   );
-}
-
-/** Compare semver-like versions. Returns true if `current` < `latest`. */
-function compareVersions(current: string, latest: string): boolean {
-  const cur = current.replace(/^v/, '').split('.').map(Number);
-  const lat = latest.replace(/^v/, '').split('.').map(Number);
-  const maxLen = Math.max(cur.length, lat.length);
-  for (let i = 0; i < maxLen; i++) {
-    const c = cur[i] || 0;
-    const l = lat[i] || 0;
-    if (l > c) return true;
-    if (l < c) return false;
-  }
-  return false;
 }
 
 export default NodeCard;

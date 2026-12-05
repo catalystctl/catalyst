@@ -28,6 +28,7 @@ import { PANEL_VERSION } from '../../utils/version';
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
 import { useDashboardStats } from '../../hooks/useDashboard';
 import { cn } from '@/lib/utils';
+import { stripVersionPrefix } from '@/lib/version';
 import { StatusLed } from '../deck/primitives';
 import NavSectionsMenu from './NavSectionsMenu';
 import { buildGroups, buildMain, type NavLinkItem } from './navSections';
@@ -549,8 +550,9 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
               title={
                 updateData?.updateAvailable
                   ? t('sidebar.updateTooltip', {
-                      current: updateData.currentVersion,
-                      latest: updateData.latestVersion,
+                      // The catalog renders both `v` prefixes itself.
+                      current: stripVersionPrefix(updateData.currentVersion),
+                      latest: stripVersionPrefix(updateData.latestVersion),
                     })
                   : t('sidebar.versionTooltip', { version: PANEL_VERSION })
               }

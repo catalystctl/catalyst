@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/select';
 import { qk } from '@/lib/queryKeys';
 import { formatDateTime } from '@/i18n/format';
+import { formatVersionTag, isVersionBehind } from '@/lib/version';
 import { adminApi } from '../../services/api/admin';
 import { nodesApi } from '../../services/api/nodes';
 import { notifyError, notifySuccess } from '../../utils/notify';
@@ -64,20 +65,6 @@ function InfoRow({
       </div>
     </div>
   );
-}
-
-/** Compare two dotted versions; true when `latest` is newer than `current`. */
-function isVersionBehind(current: string | null | undefined, latest: string | null | undefined): boolean {
-  if (!current || !latest) return false;
-  const cur = current.replace(/^v/i, '').split('.').map(Number);
-  const lat = latest.replace(/^v/i, '').split('.').map(Number);
-  for (let i = 0; i < Math.max(cur.length, lat.length); i++) {
-    const a = cur[i] || 0;
-    const b = lat[i] || 0;
-    if (b > a) return true;
-    if (b < a) return false;
-  }
-  return false;
 }
 
 export default function UpdateSettings() {
@@ -283,12 +270,12 @@ export default function UpdateSettings() {
             <InfoRow
               icon={<Tag className="h-3.5 w-3.5" />}
               label={t('update.currentVersion')}
-              value={status?.currentVersion ?? t('common:actions.unknown')}
+              value={formatVersionTag(status?.currentVersion) || t('common:actions.unknown')}
             />
             <InfoRow
               icon={<Tag className="h-3.5 w-3.5" />}
               label={t('update.latestVersion')}
-              value={status?.latestVersion ?? t('common:actions.unknown')}
+              value={formatVersionTag(status?.latestVersion) || t('common:actions.unknown')}
               badge={
                 status?.updateAvailable ? (
                   <Badge variant="success" className="text-micro">
@@ -456,7 +443,7 @@ export default function UpdateSettings() {
                     <div className="min-w-0">
                       <div className="truncate text-mini text-foreground">{node.name}</div>
                       <div className="font-mono text-micro tabular-nums text-muted-foreground">
-                        v{String(node.agentVersion ?? '?').replace(/^v/i, '')}
+                        {formatVersionTag(node.agentVersion) || '?'}
                       </div>
                     </div>
                   </div>

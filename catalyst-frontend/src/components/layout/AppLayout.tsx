@@ -210,7 +210,10 @@ function AppLayout() {
         inert={isMobile && isMobileSidebarOpen}
         id="main-content"
         className={cn(
-          'relative flex min-h-0 flex-1 flex-col overflow-hidden pb-4 pt-[calc(3rem+env(safe-area-inset-top))]',
+          // The mobile header is fixed and exactly 3rem tall; the extra 0.5rem
+          // is the gutter below it. Without it the marquee's status chip (the
+          // freshness LED) butts straight against the header's bottom border.
+          'relative flex min-h-0 flex-1 flex-col overflow-hidden pb-4 pt-[calc(3.5rem+env(safe-area-inset-top))]',
           isServerWorkspace ? 'pb-3 lg:pb-3 lg:pt-3' : 'lg:pb-6 lg:pt-4',
           isServerWorkspace ? 'gap-2' : 'gap-3',
         )}

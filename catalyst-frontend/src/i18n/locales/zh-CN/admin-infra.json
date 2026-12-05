@@ -369,6 +369,7 @@
     "unknownError": "未知错误"
   },
   "nodes": {
+    "agentUpdateShort": "代理 v{{current}} → v{{latest}}",
     "agentVersionShort": "代理 v{{version}}",
     "allLocations": "全部",
     "clearAll": "全部清除",

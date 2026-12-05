@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient, useVirtualizer } from '@/csync';
 import { qk } from '../../lib/queryKeys';
 import { buildDeployCommand } from '../../lib/deploy-command';
+import { stripVersionPrefix } from '../../lib/version';
 import {
   Server,
   ArrowLeft,
@@ -285,8 +286,15 @@ function NodeDetailsPage() {
             </Badge>
             {node.agentVersion && stats?.agentUpdateAvailable && (
               <Badge variant="warning" className="shrink-0 gap-1 font-mono text-micro">
-                <AlertTriangle className="h-2.5 w-2.5" />v{node.agentVersion} → v
-                {stats.latestAgentVersion}
+                {/* `latestAgentVersion` is a GitHub tag ("v1.93.7") while the
+                    agent reports a bare version; the key renders both `v`
+                    prefixes itself, so hand it the stripped values or the
+                    tag renders as `vv1.93.7`. */}
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {t('details.agentUpdate', {
+                  current: stripVersionPrefix(node.agentVersion),
+                  latest: stripVersionPrefix(stats.latestAgentVersion),
+                })}
               </Badge>
             )}
           </>
@@ -299,7 +307,7 @@ function NodeDetailsPage() {
             ? t('details.seen', { time: formatDateTime(node.lastSeenAt) })
             : t('details.neverSeen'),
           node.agentVersion && !stats?.agentUpdateAvailable
-            ? t('details.agentVersion', { version: node.agentVersion })
+            ? t('details.agentVersion', { version: stripVersionPrefix(node.agentVersion) })
             : null,
         ]
           .filter(Boolean)

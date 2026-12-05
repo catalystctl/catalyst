@@ -9,12 +9,13 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
+  update: undefined as { latestVersion: string } | undefined,
 }));
 
 vi.mock('../../../hooks/useAdmin', () => ({
   useAdminNodes: () => ({ data: h.isError ? undefined : { nodes: h.nodes }, isLoading: false, isError: h.isError, refetch: h.refetch }),
 }));
-vi.mock('../../../hooks/useUpdateCheck', () => ({ useUpdateCheck: () => ({ data: undefined }) }));
+vi.mock('../../../hooks/useUpdateCheck', () => ({ useUpdateCheck: () => ({ data: h.update }) }));
 vi.mock('../../../services/api/locations', () => ({ locationsApi: { list: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../../services/api/nodes', () => ({ nodesApi: { remove: h.remove } }));
 vi.mock('../../../components/nodes/LocationsManagerModal', () => ({ default: () => null }));
@@ -46,6 +47,7 @@ describe('Admin nodes list access and failures', () => {
   beforeEach(() => {
     h.nodes = [];
     h.isError = false;
+    h.update = undefined;
     h.remove.mockReset();
     h.refetch.mockReset();
     h.success.mockReset();
@@ -145,5 +147,34 @@ describe('Admin nodes list access and failures', () => {
     // …while the duplicate Manage entry is scoped to the compact layout only.
     const menuManage = within(menu).getByText('Manage').closest('[role="menuitem"]');
     expect(menuManage).toHaveClass('sm:hidden');
+  });
+
+  // The list is the only place a phone user sees the fleet, so a pending agent
+  // update has to be readable there. It used to be `hidden ... sm:flex`, which
+  // meant the mobile list agreed with nothing: the desktop list and the node
+  // page both showed the agent as outdated while this one showed no version.
+  it('flags an outdated agent at every width, naming the release it is behind', () => {
+    h.nodes = [{ ...node('node-1'), agentVersion: '1.93.6' }];
+    h.update = { latestVersion: 'v1.94.0' };
+    useAuthStore.setState({ user: { id: 'admin', permissions: ['admin.write'] } as never });
+    page();
+
+    const chip = within(screen.getByRole('row')).getByText('Agent v1.93.6 → v1.94.0');
+    expect(chip).toBeInTheDocument();
+    // Exactly one `v` per side: `latestVersion` is a GitHub tag ("v1.94.0").
+    expect(chip.textContent).not.toContain('vv');
+    expect(chip).toHaveClass('text-warning');
+    expect(chip.className).not.toMatch(/\bhidden\b/);
+  });
+
+  it('shows the current agent version without an arrow when the agent is current', () => {
+    h.nodes = [{ ...node('node-1'), agentVersion: '1.95.0' }];
+    h.update = { latestVersion: 'v1.95.0' };
+    useAuthStore.setState({ user: { id: 'admin', permissions: ['admin.write'] } as never });
+    page();
+
+    const chip = within(screen.getByRole('row')).getByText('Agent v1.95.0');
+    expect(chip.textContent).not.toContain('→');
+    expect(chip).toHaveClass('text-muted-foreground/70');
   });
 });

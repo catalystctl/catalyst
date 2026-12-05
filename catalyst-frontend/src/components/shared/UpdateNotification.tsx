@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
 import { PANEL_VERSION } from '../../utils/version';
+import { formatVersionTag } from '../../lib/version';
 import { useAuthStore } from '../../stores/authStore';
 import { hasAnyPermission } from '../auth/ProtectedRoute';
 import { adminApi } from '../../services/api/admin';
@@ -220,7 +221,7 @@ export default function UpdateNotification() {
  <DialogTitle>{t('updateNotification.dismissTitle')}</DialogTitle>
  <DialogDescription>
  {t('updateNotification.dismissDescription', {
- version: `v${updateData?.latestVersion}`,
+ version: formatVersionTag(updateData?.latestVersion),
  })}
  </DialogDescription>
  </DialogHeader>
@@ -252,7 +253,7 @@ export default function UpdateNotification() {
  <span className="text-sm font-medium text-foreground">{t('updateNotification.dismissVersionTitle')}</span>
  <span className="type-meta">
  {t('updateNotification.dismissVersionDescription', {
- version: `v${updateData?.latestVersion}`,
+ version: formatVersionTag(updateData?.latestVersion),
  })}
  </span>
  </div>

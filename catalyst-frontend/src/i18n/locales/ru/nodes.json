@@ -179,6 +179,7 @@
     "tokenExpires": "Срок действия токена истекает: {{time}}"
   },
   "details": {
+    "agentUpdate": "v{{current}} → v{{latest}}",
     "agentVersion": "Агент v{{version}}",
     "allocations": "Выделенные порты",
     "backToNodes": "Вернуться к узлам",

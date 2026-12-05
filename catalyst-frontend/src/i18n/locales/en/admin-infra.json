@@ -377,6 +377,7 @@
     "unknownError": "Unknown error"
   },
   "nodes": {
+    "agentUpdateShort": "Agent v{{current}} → v{{latest}}",
     "agentVersionShort": "Agent v{{version}}",
     "allLocations": "All",
     "clearAll": "Clear all",

@@ -51,13 +51,6 @@
       "reason": "Unit symbol rendered next to a number."
     },
     {
-      "file": "src/components/nodes/NodeCard.tsx",
-      "type": "hardcoded",
-      "text": "→ v",
-      "count": 1,
-      "reason": "Symbol separating an arrow from a version number."
-    },
-    {
       "file": "src/components/nodes/NodeCreateModal.tsx",
       "type": "concatenation",
       "text": "Avoid splitting text across multiple translations (<Trans> or t()). Use a single translation with placeholders instead.",

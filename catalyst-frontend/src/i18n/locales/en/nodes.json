@@ -177,6 +177,7 @@
     "tokenExpires": "Token expires: {{time}}"
   },
   "details": {
+    "agentUpdate": "v{{current}} → v{{latest}}",
     "agentVersion": "Agent v{{version}}",
     "allocations": "Allocations",
     "backToNodes": "Back to Nodes",

@@ -176,6 +176,7 @@
     "tokenExpires": "令牌过期时间：{{time}}"
   },
   "details": {
+    "agentUpdate": "v{{current}} → v{{latest}}",
     "agentVersion": "代理 v{{version}}",
     "allocations": "分配",
     "backToNodes": "返回节点列表",

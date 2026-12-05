@@ -178,6 +178,7 @@
     "tokenExpires": "Expiration du jeton : {{time}}"
   },
   "details": {
+    "agentUpdate": "v{{current}} → v{{latest}}",
     "agentVersion": "Version {{version}} de l’agent",
     "allocations": "Allocations",
     "backToNodes": "Retour aux nœuds",
