@@ -188,6 +188,36 @@ build-configuration assessment, **not an exploitability claim**.
   keys for the agent. Track russh/ssh-key releases that move to rsa >= 0.10.0
   final and upgrade then; do not treat 0.10.0-rc.18 as fixed.
 
+## Extraction permission scope (GHSA-vj8c-vrm8-492r)
+
+Archive extraction in the agent (`catalyst-agent/src/file_manager.rs`,
+`decompress_to`) only changes the permission bits of the entries it produced.
+It never rewrites modes anywhere else in the destination, so extracting an
+unrelated archive into a folder leaves the files already there exactly as they
+were — an owner-only `0600` file or `0700` directory stays owner-only. This
+matters on multi-user nodes, where other local accounts can read anything the
+agent makes world-readable.
+
+What extraction does guarantee:
+
+- **Entries it produced get a usable mode.** The archive is unpacked into a
+  staging directory outside every server directory and normalised *there*; the
+  merge then carries those modes into the destination. Regular files become
+  `0644`, entries with a recorded execute bit become `0755`, and directories
+  are always traversable. This exists because Modrinth packs routinely record
+  entries as mode `000`, which would otherwise extract unreadable.
+- **setuid, setgid and sticky are always stripped** from everything extraction
+  writes.
+- **Archive symlinks are never created.** A same-name destination directory is
+  merged into and keeps its own mode; only a directory the merge created takes
+  the extracted mode.
+- **A same-name file that an archive entry replaces takes the extracted mode.**
+  Its content is now the archive's, so nothing pre-existing is exposed by it.
+
+Operator implication: extraction is not a way to fix the modes of existing
+files. To tighten or loosen files that are already in a server directory, use
+the file manager's explicit permission tool or the container user's own chmod.
+
 ## Tracked separately
 
 `ws` 8.21.3 (GHSA-37g9-w4hg-h9qr) was confirmed on the v1.92.0 backend

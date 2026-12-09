@@ -1,3 +1,17 @@
+//! File system operations for the agent: reads, writes, SFTP paths and archive
+//! extraction.
+//!
+//! Permission semantics for extraction (GHSA-vj8c-vrm8-492r): a decompress
+//! normalises the modes of the entries it produced — Modrinth packs record
+//! entries as mode 000, which would otherwise extract unreadable — and nothing
+//! else. Files and directories that already existed in the destination keep
+//! their modes, so extracting an archive into a populated directory can never
+//! widen an owner-only (0600/0700) file or directory. setuid/setgid/sticky are
+//! stripped from everything the extraction writes. A same-name file that an
+//! archive entry replaces takes the extracted mode: its content is now the
+//! archive's, so no pre-existing data is exposed. Archives never contribute
+//! symlinks.
+
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -196,6 +210,65 @@ fn entry_kind_at(dir: &OwnedFd, name: &str) -> std::io::Result<Option<EntryKind>
     }))
 }
 
+/// Permission bits recorded on `name` inside `dir`, with setuid/setgid/sticky
+/// stripped; `None` when nothing is there.
+///
+/// Descriptor-relative and `AT_SYMLINK_NOFOLLOW`, like [`entry_kind_at`]: the
+/// staging tree is handed to the container user before the merge, so a
+/// path-based stat could be redirected by a same-name swap.
+fn entry_permissions_at(dir: &OwnedFd, name: &str) -> std::io::Result<Option<u32>> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component and `st` is a
+    // valid out-parameter for fstatat.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc != 0 {
+        let e = std::io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENOENT) {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    Ok(Some((st.st_mode as u32) & 0o7777 & !FORBIDDEN_MODE_BITS))
+}
+
+/// Apply `mode` to the directory `dir` refers to.
+///
+/// `fchmod` on the pinned descriptor rather than a path: the merge resolved
+/// the destination by walking descriptors, and a path-based chmod could be
+/// redirected by a component swapped for a symlink afterwards.
+fn chmod_dir_fd(dir: &OwnedFd, mode: u32) -> std::io::Result<()> {
+    let mode = mode & 0o7777 & !FORBIDDEN_MODE_BITS;
+    // SAFETY: `dir` is a live directory descriptor.
+    let rc = unsafe { libc::fchmod(dir.as_raw_fd(), mode as libc::mode_t) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Normalised mode for the staged entry `name`, falling back to the
+/// default for the entry's kind when it cannot be stat'ed.
+///
+/// `is_dir` also picks the fallback: `extracted_entry_mode(true, 0)` is a
+/// traversable directory, `extracted_entry_mode(false, 0)` is a readable file.
+fn extracted_mode_at(dir: &OwnedFd, name: &str, is_dir: bool) -> u32 {
+    entry_permissions_at(dir, name)
+        .ok()
+        .flatten()
+        .map(|recorded| extracted_entry_mode(is_dir, recorded))
+        .unwrap_or_else(|| extracted_entry_mode(is_dir, 0))
+}
+
 fn mkdir_at(dir: &OwnedFd, name: &str, mode: u32) -> std::io::Result<()> {
     let c = std::ffi::CString::new(name)
         .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
@@ -296,11 +369,19 @@ fn create_temp_at(dir: &OwnedFd) -> std::io::Result<(std::fs::File, String)> {
 
 /// Copy a staged regular file into `dest_dir` via an exclusive temp file and
 /// an atomic rename. Used when `renameat` cannot cross a filesystem boundary.
+///
+/// `mode` is the staging file's mode (already normalised and free of
+/// setuid/setgid/sticky). It is applied to the temp file before the rename
+/// because a copy does not inherit the source's permissions the way
+/// `renameat(2)` does — without it a cross-filesystem merge would publish 0600
+/// files and the extracted archive would be unreadable
+/// (GHSA-vj8c-vrm8-492r).
 fn copy_regular_file_at(
     src_dir: &OwnedFd,
     src_name: &str,
     dest_dir: &OwnedFd,
     dest_name: &str,
+    mode: u32,
 ) -> AgentResult<()> {
     use std::os::unix::fs::MetadataExt;
 
@@ -322,8 +403,9 @@ fn copy_regular_file_at(
     })?;
     let copied = (|| -> std::io::Result<()> {
         std::io::copy(&mut src, &mut tmp)?;
-        let mode = meta.permissions().mode() & 0o7777 & !FORBIDDEN_MODE_BITS;
-        tmp.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        tmp.set_permissions(std::fs::Permissions::from_mode(
+            mode & 0o7777 & !FORBIDDEN_MODE_BITS,
+        ))?;
         // Best-effort ownership handoff; the post-merge chown_tree covers it
         // when not running as root.
         let _ = unsafe { libc::fchown(tmp.as_raw_fd(), meta.uid(), meta.gid()) };
@@ -350,10 +432,16 @@ fn copy_regular_file_at(
 
 /// Ensure `name` inside `dest_dir` is a real directory (never a symlink) and
 /// return a pinned descriptor for it. A same-name non-directory entry is
-/// replaced; an existing directory is merged into, preserving its contents.
-fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str) -> AgentResult<OwnedFd> {
-    match entry_kind_at(dest_dir, name) {
-        Ok(Some(EntryKind::Dir)) => {}
+/// replaced; an existing directory is merged into, preserving its contents
+/// *and its mode* (GHSA-vj8c-vrm8-492r: a 0700 destination directory must stay
+/// 0700 when an unrelated archive is extracted into it).
+///
+/// A directory created here is stamped with `mode` — the mode normalised onto
+/// the corresponding staged directory — so a newly extracted directory is
+/// traversable instead of the 0700 it would get from `mkdir`.
+fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str, mode: u32) -> AgentResult<OwnedFd> {
+    let existed = match entry_kind_at(dest_dir, name) {
+        Ok(Some(EntryKind::Dir)) => true,
         Ok(Some(_)) => {
             unlink_at(dest_dir, name).map_err(|e| {
                 AgentError::FileSystemError(format!(
@@ -364,11 +452,13 @@ fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str) -> AgentResult<OwnedFd> {
             mkdir_at(dest_dir, name, 0o700).map_err(|e| {
                 AgentError::FileSystemError(format!("Failed to create dir '{}': {}", name, e))
             })?;
+            false
         }
         Ok(None) => {
             mkdir_at(dest_dir, name, 0o700).map_err(|e| {
                 AgentError::FileSystemError(format!("Failed to create dir '{}': {}", name, e))
             })?;
+            false
         }
         Err(e) => {
             return Err(AgentError::FileSystemError(format!(
@@ -376,10 +466,20 @@ fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str) -> AgentResult<OwnedFd> {
                 name, e
             )))
         }
-    }
-    open_dir_at(dest_dir, name).map_err(|e| {
+    };
+    let child = open_dir_at(dest_dir, name).map_err(|e| {
         AgentError::FileSystemError(format!("Cannot open destination dir '{}': {}", name, e))
-    })
+    })?;
+    // Only a directory this call created takes the extracted mode; an existing
+    // one keeps whatever mode it already had (0700 must stay 0700).
+    if !existed {
+        if let Err(e) = chmod_dir_fd(&child, mode) {
+            // Not fatal: an unprivileged agent cannot chmod a directory the
+            // container user owns, and the post-merge chown covers ownership.
+            warn!("Failed to set mode {:o} on new dir '{}': {}", mode, name, e);
+        }
+    }
+    Ok(child)
 }
 
 /// An exclusively-created temp file, held together with the *pinned directory
@@ -731,16 +831,45 @@ fn is_zip_archive_name(path: &str) -> bool {
     lower.ends_with(".zip") || lower.ends_with(".mrpack") || lower.ends_with(".mr")
 }
 
-/// Give every extracted entry a usable mode, discarding archive-supplied bits.
+/// Mode an extracted entry must end up with, given the bits the archive
+/// recorded.
 ///
 /// `unzip` restores the permission bits recorded in the archive; the tar branch
-/// avoids that with `--no-same-permissions`. Modrinth packs routinely record
-/// entries as mode 000, so without this every extracted file lands unreadable
-/// and the installed pack cannot be opened. Directories keep their execute bit
-/// (a mode-000 directory cannot even be traversed) and setuid/setgid/sticky are
-/// stripped, matching [`resolve_written_file_mode`].
+/// avoids that with `--no-same-permissions`, but `unzip` has no equivalent
+/// flag. Modrinth packs routinely record entries as mode 000, so without this
+/// every extracted file lands unreadable and the installed pack cannot be
+/// read back or used by the container. Directories always gain the execute bit
+/// (a mode-000 directory cannot even be traversed), archive-declared execute
+/// bits are preserved so bundled scripts still run, and setuid/setgid/sticky
+/// are stripped, matching [`resolve_written_file_mode`].
 ///
-/// Archive-declared execute bits are preserved so bundled scripts still run.
+/// This is the policy for entries the extraction *produced*. It is never
+/// applied to a file or directory that merely already lived in the
+/// destination (GHSA-vj8c-vrm8-492r).
+fn extracted_entry_mode(is_dir: bool, recorded: u32) -> u32 {
+    let recorded = recorded & 0o7777;
+    let mode = if is_dir {
+        // A mode-000 directory cannot even be traversed, so always grant owner
+        // rwx *and* group/other r-x. (`| 0o500` would only ever touch the owner
+        // bits — 0o500 is the owner's r-x — leaving a mode-000 directory at
+        // 0700 and unreadable to the container user.)
+        (recorded & 0o777) | 0o755
+    } else if recorded & 0o111 != 0 {
+        // Bundled scripts keep their execute bits.
+        0o755
+    } else {
+        DEFAULT_WRITTEN_FILE_MODE
+    };
+    mode & !FORBIDDEN_MODE_BITS
+}
+
+/// Give every entry in the freshly extracted staging tree a usable mode.
+///
+/// Only ever called on the staging directory, which by definition holds
+/// nothing but what the archive produced, and before the merge, so the merged
+/// destination inherits exactly these modes through `renameat` (mode-preserving)
+/// or [`copy_regular_file_at`] (explicitly mode-copying). See
+/// [`extracted_entry_mode`] for the policy.
 async fn normalize_extracted_modes(root: &Path) -> std::io::Result<()> {
     let mut stack = vec![root.to_path_buf()];
     while let Some(current) = stack.pop() {
@@ -754,17 +883,7 @@ async fn normalize_extracted_modes(root: &Path) -> std::io::Result<()> {
         }
 
         let recorded = meta.permissions().mode() & 0o7777;
-        let mode = if meta.is_dir() {
-            // A mode-000 directory cannot even be traversed, so always grant
-            // owner rwx and let group/other keep at least r-x.
-            let perms = (recorded & 0o777) | 0o700;
-            perms | 0o500
-        } else if recorded & 0o111 != 0 {
-            // Bundled scripts keep their execute bits.
-            0o755
-        } else {
-            DEFAULT_WRITTEN_FILE_MODE
-        } & !FORBIDDEN_MODE_BITS;
+        let mode = extracted_entry_mode(meta.is_dir(), recorded);
 
         if mode != recorded {
             let _ = fs::set_permissions(&current, std::fs::Permissions::from_mode(mode)).await;
@@ -1971,6 +2090,13 @@ impl FileManager {
         // Make the staged tree traversable before validation/merge. unzip
         // restores archive modes (Modrinth packs ship mode 000); tar already
         // used --no-same-permissions.
+        //
+        // This staging-only pass is the *only* permission normalisation: the
+        // staging tree contains nothing but what the archive produced, so
+        // applying it here and letting the merge carry the modes into the
+        // destination gives extracted entries a usable mode without ever
+        // touching a file that already existed there
+        // (GHSA-vj8c-vrm8-492r).
         if let Err(e) = normalize_extracted_modes(&staging_path).await {
             warn!("Failed to normalize staged archive modes: {}", e);
         }
@@ -1993,16 +2119,16 @@ impl FileManager {
         // validated regular files/directories into it. Existing unrelated
         // entries survive; same-name files are replaced.
         let target_full = self.resolve_path_creating(server_id, target_path)?;
-        match std::fs::create_dir(&target_full) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        let target_was_created = match std::fs::create_dir(&target_full) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
             Err(e) => {
                 return Err(AgentError::FileSystemError(format!(
                     "Failed to create target directory: {}",
                     e
                 )))
             }
-        }
+        };
         let target_meta = std::fs::symlink_metadata(&target_full).map_err(|e| {
             AgentError::FileSystemError(format!("Cannot access target directory: {}", e))
         })?;
@@ -2011,15 +2137,25 @@ impl FileManager {
                 "Target path is not a directory".to_string(),
             ));
         }
+        // A destination this call created is an extracted entry like any other,
+        // so the merge gives it the same traversable mode (`mkdir` only gave it
+        // `0777 & !umask`, which is 0750 under a tight umask). A destination
+        // that already existed keeps its own mode.
+        let new_root_mode = target_was_created.then(|| extracted_entry_mode(true, 0));
 
         debug!(
             "Merging staged archive {:?} into {:?}",
             staging_path, target_full
         );
-        self.merge_staged_tree(&staging_path, &target_full, &canonical_base)?;
+        self.merge_staged_tree(&staging_path, &target_full, &canonical_base, new_root_mode)?;
 
         // Extraction runs as root: hand the merged tree to the container user
         // (#237). This also covers files copied across filesystems.
+        //
+        // The `chown_tree` walk visits the whole destination because ownership
+        // repair legitimately covers pre-existing game data; unlike a mode pass
+        // it never changes a permission bit, so it cannot widen an owner-only
+        // file.
         if let Err(e) = crate::ownership::chown_tree(&target_full).await {
             warn!(
                 "Failed to hand extracted archive to the container user: {}",
@@ -2027,15 +2163,15 @@ impl FileManager {
             );
         }
 
-        // Never keep archive-supplied permission bits. The tar branch already
-        // passes `--no-same-permissions`, but unzip has no equivalent flag and
-        // restores whatever mode the archive recorded. Real Modrinth packs ship
-        // entries as mode 000, which extracts every file unreadable — the pack
-        // installs "successfully" and then cannot be read back or used by the
-        // container. Re-apply a sane mode after the merge instead.
-        if let Err(e) = normalize_extracted_modes(&target_full).await {
-            warn!("Failed to normalize extracted archive modes: {}", e);
-        }
+        // SECURITY (GHSA-vj8c-vrm8-492r): no permission pass runs over
+        // `target_full`. The destination may already hold game data —
+        // including owner-only files — and rewriting modes for the whole tree
+        // turned a 0600 file into 0644 the moment an unrelated archive was
+        // extracted into the same folder. Every extracted entry was already
+        // normalised in the staging tree above, and the merge carries those
+        // modes across (`renameat` preserves the mode; the `EXDEV` copy sets it
+        // explicitly), so entries the archive produced still end up readable
+        // while pre-existing entries keep their modes untouched.
 
         info!(
             "Archive decompressed: {:?} -> {:?}",
@@ -2046,16 +2182,42 @@ impl FileManager {
 
     /// Merge a validated staging tree into `target` (both absolute). `jail` is
     /// the canonical server directory used to pin the destination walk.
-    fn merge_staged_tree(&self, staging: &Path, target: &Path, jail: &Path) -> AgentResult<()> {
+    ///
+    /// `new_root_mode` is applied to the destination itself when — and only
+    /// when — this extraction created it. It runs on the pinned descriptor, so
+    /// a component swapped for a symlink afterwards cannot redirect the chmod.
+    fn merge_staged_tree(
+        &self,
+        staging: &Path,
+        target: &Path,
+        jail: &Path,
+        new_root_mode: Option<u32>,
+    ) -> AgentResult<()> {
         let staging_fd = open_dir_nofollow(staging)
             .map_err(|e| AgentError::FileSystemError(format!("Cannot open staging dir: {}", e)))?;
         let target_fd = open_dir_tree_nofollow(jail, target)?;
+        if let Some(mode) = new_root_mode {
+            if let Err(e) = chmod_dir_fd(&target_fd, mode) {
+                warn!("Failed to set mode {:o} on destination: {}", mode, e);
+            }
+        }
         self.merge_staged_dir(staging, &staging_fd, &target_fd)
     }
 
     /// Recursively merge one staging directory into a pinned destination
     /// directory descriptor. Only regular files and directories are copied;
     /// symlinks are skipped and special files are rejected.
+    ///
+    /// Modes: the staging tree has already been normalised
+    /// ([`normalize_extracted_modes`]), and this merge carries those modes onto
+    /// the extracted entries without ever rewriting a mode the destination
+    /// already had (GHSA-vj8c-vrm8-492r):
+    ///
+    /// - a file moved by `renameat(2)` keeps its staging mode;
+    /// - a file copied across a filesystem boundary (`EXDEV`) gets the staging
+    ///   mode applied explicitly by [`copy_regular_file_at`];
+    /// - a directory created by this merge takes the staged directory's mode;
+    /// - a directory that already existed keeps its own mode.
     fn merge_staged_dir(
         &self,
         staging_path: &Path,
@@ -2079,7 +2241,10 @@ impl FileManager {
             }
 
             if file_type.is_dir() {
-                let child_dest = ensure_merge_dir_at(dest_fd, &name)?;
+                // The extracted directory's mode: owner rwx plus at least
+                // group/other r-x, so the container can always traverse it.
+                let dir_mode = extracted_mode_at(staging_fd, &name, true);
+                let child_dest = ensure_merge_dir_at(dest_fd, &name, dir_mode)?;
                 let child_staging = open_dir_at(staging_fd, &name).map_err(|e| {
                     AgentError::FileSystemError(format!(
                         "Cannot open staged directory '{}': {}",
@@ -2088,10 +2253,14 @@ impl FileManager {
                 })?;
                 self.merge_staged_dir(&entry.path(), &child_staging, &child_dest)?;
             } else if file_type.is_file() {
+                // The staged file's normalised mode. `renameat` carries it onto
+                // the destination by itself; the cross-filesystem copy cannot,
+                // so it applies the mode explicitly.
+                let file_mode = extracted_mode_at(staging_fd, &name, false);
                 match rename_at(staging_fd, &name, dest_fd, &name) {
                     Ok(()) => {}
                     Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                        copy_regular_file_at(staging_fd, &name, dest_fd, &name)?;
+                        copy_regular_file_at(staging_fd, &name, dest_fd, &name, file_mode)?;
                     }
                     Err(e) => {
                         return Err(AgentError::FileSystemError(format!(
@@ -2506,6 +2675,97 @@ mod tests {
         u16_le(&mut zip, 0); // central dir disk
         u16_le(&mut zip, 1); // entries on this disk
         u16_le(&mut zip, 1); // total entries
+        u32_le(&mut zip, cd_size);
+        u32_le(&mut zip, cd_offset);
+        u16_le(&mut zip, 0); // comment len
+        std::fs::write(path, zip).unwrap();
+    }
+
+    /// Write a stored zip whose entries declare `mode` in their external
+    /// attributes, exactly like a Modrinth pack built by a tool that forgets
+    /// to record permissions. `unzip` honours those bits, so an entry written
+    /// here with mode 000 extracts unreadable unless the agent normalises it.
+    ///
+    /// `entries` is `(name, data, recorded_mode)`; a name ending in `/` is a
+    /// directory entry (data is ignored).
+    fn write_zip_with_modes(path: &std::path::Path, entries: &[(&str, &[u8], u32)]) {
+        fn u16_le(buf: &mut Vec<u8>, v: u16) {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        fn u32_le(buf: &mut Vec<u8>, v: u32) {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &byte in data {
+                crc ^= byte as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+                }
+            }
+            !crc
+        }
+
+        let mut body = Vec::new();
+        let mut central = Vec::new();
+        for (name, data, mode) in entries {
+            let is_dir = name.ends_with('/');
+            let payload: &[u8] = if is_dir { b"" } else { data };
+            let crc = crc32(payload);
+            let name = name.as_bytes();
+            // Unix external attributes: mode in the high 16 bits, plus the
+            // MS-DOS directory bit for directories.
+            let mut external_attrs = (mode & 0o7777) << 16;
+            if is_dir {
+                external_attrs |= 0x10;
+            }
+            let offset = body.len() as u32;
+
+            u32_le(&mut body, 0x0403_4b50);
+            u16_le(&mut body, 20); // version needed
+            u16_le(&mut body, 0); // flags
+            u16_le(&mut body, 0); // method: stored
+            u16_le(&mut body, 0); // mod time
+            u16_le(&mut body, 0x21); // mod date (1980-01-01)
+            u32_le(&mut body, crc);
+            u32_le(&mut body, payload.len() as u32);
+            u32_le(&mut body, payload.len() as u32);
+            u16_le(&mut body, name.len() as u16);
+            u16_le(&mut body, 0); // extra len
+            body.extend_from_slice(name);
+            body.extend_from_slice(payload);
+
+            u32_le(&mut central, 0x0201_4b50);
+            u16_le(&mut central, (3 << 8) | 20); // made by: Unix, v2.0
+            u16_le(&mut central, 20); // version needed
+            u16_le(&mut central, 0); // flags
+            u16_le(&mut central, 0); // method
+            u16_le(&mut central, 0); // mod time
+            u16_le(&mut central, 0x21); // mod date
+            u32_le(&mut central, crc);
+            u32_le(&mut central, payload.len() as u32);
+            u32_le(&mut central, payload.len() as u32);
+            u16_le(&mut central, name.len() as u16);
+            u16_le(&mut central, 0); // extra len
+            u16_le(&mut central, 0); // comment len
+            u16_le(&mut central, 0); // disk
+            u16_le(&mut central, 0); // internal attrs
+            u32_le(&mut central, external_attrs);
+            u32_le(&mut central, offset);
+            central.extend_from_slice(name);
+        }
+
+        let mut zip = body;
+        let cd_offset = zip.len() as u32;
+        let count = entries.len() as u16;
+        zip.extend_from_slice(&central);
+        let cd_size = central.len() as u32;
+        u32_le(&mut zip, 0x0605_4b50);
+        u16_le(&mut zip, 0); // disk
+        u16_le(&mut zip, 0); // central dir disk
+        u16_le(&mut zip, count); // entries on this disk
+        u16_le(&mut zip, count); // total entries
         u32_le(&mut zip, cd_size);
         u32_le(&mut zip, cd_offset);
         u16_le(&mut zip, 0); // comment len
@@ -3557,5 +3817,375 @@ mod tests {
         temp.persist().await.unwrap();
         drop(temp);
         assert_eq!(std::fs::read(&dest).unwrap(), b"uploaded-bytes");
+    }
+
+    // ---- GHSA-vj8c-vrm8-492r: extraction must not widen pre-existing modes --
+
+    /// Regression: extraction used to run a mode-normalisation walk over the
+    /// WHOLE destination after merging. Any owner-only file already sitting
+    /// there was rewritten to 0644, so extracting an unrelated archive into a
+    /// populated folder silently published its secrets to every local user.
+    #[tokio::test]
+    async fn extraction_keeps_preexisting_owner_only_file_private() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let out = srv.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let secret = out.join("token.env");
+        std::fs::write(&secret, b"DB_PASSWORD=hunter2").unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let archive = srv.join("pack.zip");
+        write_zip_with_modes(&archive, &[("unrelated.txt", b"nothing secret", 0o644)]);
+        fm.decompress_to("srv1", "pack.zip", "out")
+            .await
+            .expect("extraction into a populated target must succeed");
+
+        assert_eq!(
+            mode_of(&secret),
+            0o600,
+            "extraction must not widen a pre-existing owner-only file"
+        );
+        assert_eq!(
+            std::fs::read(&secret).unwrap(),
+            b"DB_PASSWORD=hunter2",
+            "pre-existing content must be untouched"
+        );
+        assert_eq!(
+            std::fs::read(out.join("unrelated.txt")).unwrap(),
+            b"nothing secret"
+        );
+    }
+
+    /// The same guarantee for a directory: a 0700 directory already in the
+    /// destination keeps 0700 instead of being relaxed to 0755.
+    #[tokio::test]
+    async fn extraction_keeps_preexisting_owner_only_directory_private() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let out = srv.join("out");
+        let private = out.join("private");
+        std::fs::create_dir_all(&private).unwrap();
+        let key = private.join("key.pem");
+        std::fs::write(&key, b"-----BEGIN").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let archive = srv.join("pack.zip");
+        write_zip_with_modes(&archive, &[("world.txt", b"world", 0o644)]);
+        fm.decompress_to("srv1", "pack.zip", "out")
+            .await
+            .expect("extraction must succeed");
+
+        assert_eq!(
+            mode_of(&private),
+            0o700,
+            "extraction must not widen a pre-existing owner-only directory"
+        );
+        assert_eq!(
+            mode_of(&key),
+            0o640,
+            "a file below a pre-existing directory keeps its own mode"
+        );
+    }
+
+    /// The Modrinth case the normalisation exists for: entries recorded as mode
+    /// 000 must still land readable (0644), and a recorded execute bit must
+    /// still land executable (0755).
+    #[tokio::test]
+    async fn extraction_still_normalizes_mode_zero_entries() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+        let archive = srv.join("modrinth-pack.zip");
+        write_zip_with_modes(
+            &archive,
+            &[
+                ("mods/", b"", 0o000),
+                ("mods/example.jar", b"jar bytes", 0o000),
+                ("start.sh", b"#!/bin/sh\n", 0o755),
+                ("mode000.sh", b"#!/bin/sh\n", 0o000),
+            ],
+        );
+
+        fm.decompress_to("srv1", "modrinth-pack.zip", "server")
+            .await
+            .expect("mode-000 archive must extract successfully");
+
+        let server = srv.join("server");
+        assert_eq!(
+            mode_of(&server.join("mods/example.jar")),
+            0o644,
+            "a mode-000 regular file must extract readable"
+        );
+        assert_eq!(
+            std::fs::read(server.join("mods/example.jar")).unwrap(),
+            b"jar bytes"
+        );
+        assert_eq!(
+            mode_of(&server.join("start.sh")),
+            0o755,
+            "a recorded execute bit must survive normalisation"
+        );
+        assert_eq!(
+            mode_of(&server.join("mode000.sh")),
+            0o644,
+            "a mode-000 file with no execute bit must not become executable"
+        );
+    }
+
+    /// A directory the extraction created must stay traversable (0755), even
+    /// when the archive recorded it as mode 000.
+    #[tokio::test]
+    async fn extraction_leaves_extracted_directories_traversable() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+        let archive = srv.join("pack.zip");
+        write_zip_with_modes(
+            &archive,
+            &[
+                ("mods/", b"", 0o000),
+                ("mods/nested/", b"", 0o000),
+                ("mods/nested/mod.jar", b"mod", 0o000),
+            ],
+        );
+
+        fm.decompress_to("srv1", "pack.zip", "server")
+            .await
+            .expect("extraction must succeed");
+
+        let server = srv.join("server");
+        for dir in [server.join("mods"), server.join("mods/nested")] {
+            let mode = mode_of(&dir);
+            assert_eq!(
+                mode,
+                0o755,
+                "{} must be traversable: {mode:o}",
+                dir.display()
+            );
+            // Traversability in practice, not just in the bit pattern.
+            assert!(
+                std::fs::read_dir(&dir).is_ok(),
+                "{} must be listable",
+                dir.display()
+            );
+        }
+        assert_eq!(
+            std::fs::read(server.join("mods/nested/mod.jar")).unwrap(),
+            b"mod"
+        );
+    }
+
+    /// The `EXDEV` fallback is what runs on a cross-filesystem server mount, so
+    /// it must carry the staged mode across too. `renameat` cannot be forced to
+    /// return `EXDEV` on one filesystem, so this exercises
+    /// `copy_regular_file_at` directly with the mode the merge would pass.
+    #[test]
+    fn cross_filesystem_copy_preserves_the_staged_mode() {
+        let fm = make_fm();
+        let staging = fm.data_dir.join("staging-exdev");
+        let target = fm.data_dir.join("target-exdev");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(staging.join("readable.txt"), b"readable").unwrap();
+        std::fs::write(staging.join("bundle.sh"), b"#!/bin/sh\n").unwrap();
+        std::fs::write(target.join("keep.txt"), b"keep").unwrap();
+        std::fs::set_permissions(
+            target.join("keep.txt"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+
+        // Staged modes as normalize_extracted_modes leaves them: 0644 for a
+        // plain file, 0755 for a script.
+        std::fs::set_permissions(
+            staging.join("readable.txt"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            staging.join("bundle.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+
+        let staging_fd = open_dir_nofollow(&staging).unwrap();
+        let target_fd = open_dir_nofollow(&target).unwrap();
+        copy_regular_file_at(
+            &staging_fd,
+            "readable.txt",
+            &target_fd,
+            "readable.txt",
+            extracted_mode_at(&staging_fd, "readable.txt", false),
+        )
+        .unwrap();
+        copy_regular_file_at(
+            &staging_fd,
+            "bundle.sh",
+            &target_fd,
+            "bundle.sh",
+            extracted_mode_at(&staging_fd, "bundle.sh", false),
+        )
+        .unwrap();
+
+        assert_eq!(
+            mode_of(&target.join("readable.txt")),
+            0o644,
+            "the EXDEV copy must publish the staged mode, not the 0600 temp mode"
+        );
+        assert_eq!(
+            std::fs::read(target.join("readable.txt")).unwrap(),
+            b"readable"
+        );
+        assert_eq!(
+            mode_of(&target.join("bundle.sh")),
+            0o755,
+            "the EXDEV copy must keep the staged execute bit"
+        );
+        assert_eq!(
+            mode_of(&target.join("keep.txt")),
+            0o600,
+            "a cross-filesystem copy must not touch unrelated destination files"
+        );
+        // No merge temp files left behind.
+        let leftovers: Vec<_> = std::fs::read_dir(&target)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".catalyst-merge-")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "temp leftovers: {leftovers:?}");
+    }
+
+    /// A same-name file replaced by an archive entry takes the extracted mode:
+    /// its content is now the archive's, so nothing pre-existing is exposed and
+    /// a stale 0600 must not keep the new content unreadable.
+    ///
+    /// The directory it lives in keeps its own mode, which is the boundary of
+    /// this guarantee.
+    #[tokio::test]
+    async fn extraction_replacing_a_file_applies_the_extracted_mode() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let out = srv.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let replaced = out.join("server.properties");
+        std::fs::write(&replaced, b"old").unwrap();
+        std::fs::set_permissions(&replaced, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let archive = srv.join("pack.zip");
+        write_zip_with_modes(&archive, &[("server.properties", b"new", 0o000)]);
+        fm.decompress_to("srv1", "pack.zip", "out")
+            .await
+            .expect("extraction must succeed");
+
+        assert_eq!(std::fs::read(&replaced).unwrap(), b"new");
+        assert_eq!(
+            mode_of(&replaced),
+            0o644,
+            "replaced content is archive content, so it takes the extracted mode"
+        );
+    }
+
+    /// A destination directory created for an extracted directory must be
+    /// traversable rather than the 0700 `mkdir` would leave, and a staged file
+    /// must land with the mode the staging tree gave it (the merge relies on
+    /// `renameat` carrying the mode across).
+    ///
+    /// setuid/setgid stripping is asserted on the pure policy function
+    /// (`extracted_entry_mode_policy`) instead: this test tree lives under
+    /// `/tmp`, which is often mounted `nosuid`, so the bits cannot even be set
+    /// — unlike the real server data directory.
+    #[test]
+    fn merge_applies_the_staged_mode_and_keeps_dirs_traversable() {
+        let fm = make_fm();
+        let staging = fm.data_dir.join("staging-modes");
+        let target = fm.data_dir.join("target-modes");
+        std::fs::create_dir_all(staging.join("mods")).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(staging.join("elevate.sh"), b"#!/bin/sh\n").unwrap();
+        std::fs::write(staging.join("mods/mod.jar"), b"mod").unwrap();
+        std::fs::set_permissions(
+            staging.join("elevate.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        std::fs::set_permissions(staging.join("mods"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+
+        let staging_fd = open_dir_nofollow(&staging).unwrap();
+        let target_fd = open_dir_nofollow(&target).unwrap();
+        fm.merge_staged_dir(&staging, &staging_fd, &target_fd)
+            .unwrap();
+
+        assert_eq!(
+            mode_of(&target.join("elevate.sh")),
+            0o755,
+            "the merge must carry the staged execute bit across"
+        );
+        assert_eq!(
+            mode_of(&target.join("mods")),
+            0o755,
+            "a directory created for an extracted directory must be traversable"
+        );
+        assert_eq!(std::fs::read(target.join("mods/mod.jar")).unwrap(), b"mod");
+    }
+
+    /// A destination directory the caller already had keeps its own mode: the
+    /// extraction must not relax a 0700 install directory, and a directory it
+    /// created itself is left traversable.
+    #[tokio::test]
+    async fn extraction_keeps_the_destination_root_mode() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let out = srv.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let archive = srv.join("pack.zip");
+        write_zip_with_modes(&archive, &[("world.txt", b"world", 0o000)]);
+        fm.decompress_to("srv1", "pack.zip", "out")
+            .await
+            .expect("extraction must succeed");
+        assert_eq!(
+            mode_of(&out),
+            0o700,
+            "an existing destination root keeps its mode"
+        );
+
+        // A destination the extraction created is traversable for the
+        // container user, not merely for the agent.
+        fm.decompress_to("srv1", "pack.zip", "fresh").await.unwrap();
+        assert_eq!(
+            mode_of(&srv.join("fresh")),
+            0o755,
+            "a destination the extraction created must be traversable"
+        );
+    }
+
+    #[test]
+    fn extracted_entry_mode_policy() {
+        // Regular files: readable, never executable unless recorded so.
+        assert_eq!(extracted_entry_mode(false, 0o000), 0o644);
+        assert_eq!(extracted_entry_mode(false, 0o600), 0o644);
+        assert_eq!(extracted_entry_mode(false, 0o644), 0o644);
+        // Recorded execute bits mean a script.
+        assert_eq!(extracted_entry_mode(false, 0o755), 0o755);
+        assert_eq!(extracted_entry_mode(false, 0o700), 0o755);
+        // Directories are always traversable by owner and by group/other.
+        assert_eq!(extracted_entry_mode(true, 0o000), 0o755);
+        assert_eq!(extracted_entry_mode(true, 0o700), 0o755);
+        assert_eq!(extracted_entry_mode(true, 0o644), 0o755);
+        // A wider recorded directory mode is kept.
+        assert_eq!(extracted_entry_mode(true, 0o777), 0o777);
+        // No privilege bits ever.
+        assert_eq!(extracted_entry_mode(false, 0o4755), 0o755);
+        assert_eq!(extracted_entry_mode(false, 0o2755), 0o755);
+        assert_eq!(extracted_entry_mode(true, 0o1777), 0o777);
+        assert_eq!(extracted_entry_mode(true, 0o4777), 0o777);
     }
 }

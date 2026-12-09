@@ -231,6 +231,28 @@ describe("plugin config redaction (static contract)", () => {
     expect(src).toContain("isAdminCaller");
     expect(src).not.toMatch(/config:\s*ensureAdmin/);
   });
+
+  it("only admin.write (or *) reveals the stored config (GHSA-35wg-f6pg-pwwh)", async () => {
+    const fs = await import("fs");
+    const src = await fs.promises.readFile(
+      new URL("../routes/plugins.ts", import.meta.url),
+      "utf8",
+    );
+    // Both projections — plugin detail and frontend manifest — must gate the
+    // plaintext config on the write tier; admin.read is read-only delegated.
+    expect(src).not.toMatch(
+      /isAdminCaller\(request, 'admin\.read'\)\s*\?\s*plugin\.manifest\.config/,
+    );
+    const writeGates = (
+      src.match(/isAdminCaller\(request, 'admin\.write'\)/g) ?? []
+    ).length;
+    expect(writeGates).toBeGreaterThanOrEqual(2); // plugin detail + frontend manifest
+    // The save route itself stays admin.write.
+    expect(src).toContain("ensureAdmin(request, reply, 'admin.write')");
+    // Masked secrets are write-only on the save path.
+    expect(src).toContain("PLUGIN_SECRET_MASK");
+    expect(src).toContain("isPasswordConfigKey");
+  });
 });
 
 describe("role assignment scoped-grant authority (static contract)", () => {

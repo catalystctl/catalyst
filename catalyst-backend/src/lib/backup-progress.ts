@@ -13,6 +13,14 @@ import type { Prisma } from "@prisma/client";
 export const BACKUP_STATUS_KEY = "backupStatus";
 export const BACKUP_ERROR_KEY = "backupError";
 export const BACKUP_FAILED_AT_KEY = "backupFailedAt";
+/**
+ * Durable record of the encryption the operator asked for when the backup was
+ * created. `encrypted` only says what the agent reported for the finished
+ * archive, so the two together are the only way to tell "plaintext archive
+ * nobody wanted encrypted" apart from "plaintext archive we promised to
+ * encrypt" (GHSA-hg89-9qpg-jx76).
+ */
+export const BACKUP_ENCRYPTION_REQUESTED_KEY = "encryptionRequested";
 
 export type BackupLifecycleStatus = "completed" | "failed";
 
@@ -55,6 +63,32 @@ export function markBackupCompletedMetadata(metadata: unknown): Prisma.InputJson
   delete next[BACKUP_FAILED_AT_KEY];
   next[BACKUP_STATUS_KEY] = "completed" satisfies BackupLifecycleStatus;
   return asJsonObject(next);
+}
+
+/** Merge a patch onto the metadata as it is stored right now. */
+export function mergeBackupMetadata(
+  metadata: unknown,
+  patch: Record<string, unknown>,
+): Prisma.InputJsonObject {
+  return asJsonObject({ ...asMetadataObject(metadata), ...patch });
+}
+
+/**
+ * True when the finished archive contradicts the encryption the backup was
+ * created with: the operator asked for an encrypted archive and the agent
+ * reported a plaintext one.
+ *
+ * Such an archive must never be published to S3/SFTP or recorded as encrypted
+ * — a storage reader without the Catalyst key would get the server's files in
+ * the clear, and every restore would then fail (GHSA-hg89-9qpg-jx76).
+ */
+export function backupEncryptionContradicted(
+  metadata: unknown,
+  verifiedEncrypted: boolean,
+): boolean {
+  const next = asMetadataObject(metadata);
+  const requested = next[BACKUP_ENCRYPTION_REQUESTED_KEY] === true;
+  return requested && verifiedEncrypted !== true;
 }
 
 /**

@@ -78,14 +78,35 @@ const isAdminCaller = (
 };
 
 /**
+ * Mask substituted for a stored password-typed plugin config value when the
+ * caller may read plugin config but not write it (GHSA-35wg-f6pg-pwwh). It is
+ * the same "********" mask the panel already uses for backup and SMTP
+ * credentials (routes/servers/admin-ops.ts), so a settings form shows "a secret
+ * is stored" without ever holding the value, and PUT /api/plugins/:name/config
+ * reads the mask back as "keep the stored value".
+ */
+const PLUGIN_SECRET_MASK = '********';
+
+/** Whether a config entry holds a stored value (used to report masked state). */
+function hasStoredValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return true;
+}
+
+/**
  * SECURITY: strip runtime config VALUES of password-typed fields from plugin
- * manifests before returning them to non-admins. After loader rehydration
- * `manifest.config` maps field keys to plain runtime values (e.g.
- * `ghToken: "ghp_…"`), so password-typed entries (egg-explorer's ghToken)
- * would otherwise leak live secrets to any authenticated user via the detail
- * / frontend-manifest endpoints. The schema (originalConfig) declares which
- * keys are password-typed; keys absent from the schema are also dropped
- * (fail closed) since their sensitivity is unknown.
+ * manifests before returning them to callers that may not write plugin config.
+ * After loader rehydration `manifest.config` maps field keys to plain runtime
+ * values (e.g. `ghToken: "ghp_…"`), so password-typed entries (egg-explorer's
+ * ghToken) would otherwise leak live secrets. The schema (originalConfig)
+ * declares which keys are password-typed; keys absent from the schema are also
+ * dropped (fail closed) since their sensitivity is unknown.
+ *
+ * Password-typed keys are NOT dropped outright: each is reported as the mask
+ * when a value is stored and as `null` when it is not, so an admin with only
+ * `admin.read` can still see that a token is set (GHSA-35wg-f6pg-pwwh). The
+ * mask never carries any part of the secret.
  */
 function redactPluginConfigForNonAdmin(
   config: unknown,
@@ -114,14 +135,76 @@ function redactPluginConfigForNonAdmin(
   }
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config as Record<string, unknown>)) {
-    if (passwordKeys.has(key)) continue;
+    if (passwordKeys.has(key)) {
+      // Configured or not — never the value itself.
+      safe[key] = hasStoredValue(value) ? PLUGIN_SECRET_MASK : null;
+      continue;
+    }
     // Not declared in the schema → unknown sensitivity, fail closed.
     if (!(key in (configSchema as Record<string, unknown>))) {
       continue;
     }
     safe[key] = value;
   }
+  // A declared password field the runtime config does not carry at all is
+  // "not set" too — report it so the settings form can say so.
+  for (const key of passwordKeys) {
+    if (!(key in safe)) safe[key] = null;
+  }
   return safe;
+}
+
+/**
+ * True when the plugin declares `key` as a password-typed config field, i.e. a
+ * field whose value is write-only for callers that cannot write plugin config.
+ * Reads the immutable schema snapshot (`context.originalConfig`), never the
+ * rehydrated runtime values.
+ */
+function isPasswordConfigKey(plugin: { context?: { originalConfig?: unknown } }, key: string): boolean {
+  const schema = plugin.context?.originalConfig;
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return false;
+  const field = (schema as Record<string, unknown>)[key];
+  return (
+    !!field &&
+    typeof field === 'object' &&
+    !Array.isArray(field) &&
+    (field as Record<string, unknown>).type === 'password'
+  );
+}
+
+/**
+ * Config schema projection for a caller that may read plugin config but not
+ * write it (`admin.read`).
+ *
+ * Deliberate decision (GHSA-35wg-f6pg-pwwh): the schema is plugin.json metadata
+ * — field names, types, options, descriptions and defaults — and carries no
+ * stored secret, so a read-only admin may receive it. Without it the settings
+ * form cannot render the plugin's fields at all, which is worse for operators
+ * than the disclosure of a field name. Password-typed `default` values are
+ * still dropped: the loader persists plugin.json defaults as the initial stored
+ * value on first load, so such a default can BE the live secret. Everything
+ * else is passed through unchanged. Callers below `admin.read` never reach this
+ * function — they get no schema at all.
+ */
+function readOnlyPluginConfigSchema(schema: unknown): Record<string, unknown> | undefined {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+    return undefined;
+  }
+  const projected: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(schema as Record<string, unknown>)) {
+    if (
+      field &&
+      typeof field === 'object' &&
+      !Array.isArray(field) &&
+      (field as Record<string, unknown>).type === 'password'
+    ) {
+      const { default: _ignoredDefault, ...metadata } = field as Record<string, unknown>;
+      projected[key] = metadata;
+      continue;
+    }
+    projected[key] = field;
+  }
+  return projected;
 }
 
 /** Safety-relevant columns from the Plugin table. */
@@ -757,7 +840,11 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
 
       const row = await prisma.plugin.findUnique({ where: { name }, select: SAFETY_SELECT });
 
-      const isAdminUser = isAdminCaller(request, 'admin.read');
+      // GHSA-35wg-f6pg-pwwh: `admin.read` is the read-only delegated tier and
+      // must not receive reusable credentials. Only a caller holding
+      // `admin.write` (or `*`) gets the fully merged runtime config.
+      const canWriteConfig = isAdminCaller(request, 'admin.write');
+      const canReadConfig = isAdminCaller(request, 'admin.read');
 
       return {
         success: true,
@@ -775,14 +862,23 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
           error: plugin.error?.message,
           hasBackend: !!plugin.manifest.backend,
           hasFrontend: !!plugin.manifest.frontend,
-          // SECURITY: password-typed config values are only revealed to admins.
-          config: isAdminUser
+          // SECURITY: password-typed config values (live secrets after loader
+          // rehydration) are only revealed to config writers. A read-only
+          // admin gets the mask instead and still sees that a secret is set.
+          config: canWriteConfig
             ? plugin.manifest.config
             : redactPluginConfigForNonAdmin(
                 plugin.manifest.config,
                 plugin.context.originalConfig,
               ),
-          configSchema: isAdminUser ? plugin.context.originalConfig : undefined,
+          // The schema is plugin.json metadata, not secret material, so a
+          // read-only admin receives it (minus password defaults) — see
+          // readOnlyPluginConfigSchema. Writers get it byte-identically.
+          configSchema: canWriteConfig
+            ? plugin.context.originalConfig
+            : canReadConfig
+              ? readOnlyPluginConfigSchema(plugin.context.originalConfig)
+              : undefined,
           capabilities: {
             routes: plugin.routes.map((r) => ({ method: r.method, url: r.url })),
             tasks: Array.from(plugin.tasks.values()).map((t) => ({ cron: t.cron })),
@@ -1077,9 +1173,25 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       }
 
       try {
-        // Update each config key
+        // Write-only secrets (GHSA-35wg-f6pg-pwwh): a masked value means "keep
+        // the stored secret". The mask can only come back to a caller that may
+        // read the config, and re-sending it (or a settings form round-trip)
+        // must never overwrite the real credential with '********'. Only
+        // password-typed fields are affected — a non-password field legitimately
+        // holding the mask literal is stored verbatim.
+        const skippedMasked = new Set<string>();
         for (const [key, value] of Object.entries(body.config)) {
+          if (value === PLUGIN_SECRET_MASK && isPasswordConfigKey(plugin, key)) {
+            skippedMasked.add(key);
+            continue;
+          }
           await plugin.context.setConfig(key, value);
+        }
+        if (skippedMasked.size > 0) {
+          request.log.info(
+            { plugin: name, fields: [...skippedMasked] },
+            'Plugin config save carried masked secrets — kept stored values',
+          );
         }
 
         try {
@@ -1140,9 +1252,10 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
           name: plugin.manifest.name,
           displayName: plugin.manifest.displayName,
           entry: plugin.manifest.frontend.entry,
-          // SECURITY: see redactPluginConfigForNonAdmin — do not leak stored
-          // secret values (password fields) to non-admin callers.
-          config: isAdminCaller(request, 'admin.read')
+          // SECURITY: see redactPluginConfigForNonAdmin — stored secret values
+          // (password fields) are masked unless the caller may write plugin
+          // config (GHSA-35wg-f6pg-pwwh).
+          config: isAdminCaller(request, 'admin.write')
             ? plugin.manifest.config
             : redactPluginConfigForNonAdmin(
                 plugin.manifest.config,

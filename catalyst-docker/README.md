@@ -111,6 +111,19 @@ nano .env
 | `BETTER_AUTH_SECRET` | ✅ Yes | `openssl rand -base64 32` | Session encryption key |
 | `REDIS_PASSWORD` | ✅ Yes | `openssl rand -base64 24 \| tr -d '/+='` | Redis auth password — the stack starts Redis with `--requirepass` |
 | `BACKUP_CREDENTIALS_ENCRYPTION_KEY` | ✅ Yes (backups) | `openssl rand -base64 32` | Encrypts stored S3/SFTP backup credentials; the backend refuses to save them unencrypted |
+| `BACKUP_ENCRYPTION_KEY` | Optional | `openssl rand -base64 32` | Encrypts backup archives on the node before they are stored; see [Backup encryption](#backup-encryption) |
+
+#### Backup encryption
+
+With `BACKUP_ENCRYPTION_KEY` set, the node agent encrypts every backup archive
+before it is stored. Keep the key stable — an archive encrypted under a previous
+key cannot be decrypted (and therefore cannot be restored).
+
+Encryption is all-or-nothing. If the agent cannot encrypt an archive, the backup
+**fails**: the plaintext archive stays on the node but is never uploaded to S3 or
+SFTP and is never recorded as encrypted (GHSA-hg89-9qpg-jx76). Backups recorded
+as "encrypted" *before* that fix may be plaintext, so treat them as untrusted
+until a restore has proved they decrypt; create the backup again if it does not.
 
 #### Recommended Variables
 

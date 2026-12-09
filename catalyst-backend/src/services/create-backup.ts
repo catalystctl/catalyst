@@ -20,6 +20,7 @@ import {
 import { ServerState } from "../shared-types";
 import type { ErrorCode } from "../shared-types";
 import { getWsGateway } from "../websocket/gateway";
+import { BACKUP_ENCRYPTION_REQUESTED_KEY } from "../lib/backup-progress";
 
 export type BackupServer = Server & {
   node: Node;
@@ -283,6 +284,11 @@ export async function createServerBackup(
           agentPath,
           storageKey,
           encrypted: !!encryptionKey,
+          // What the operator asked for, kept separately from `encrypted`:
+          // the agent's completion overwrites `encrypted` with what it actually
+          // produced, and "plaintext although encryption was requested" must
+          // never be published as a finished backup (GHSA-hg89-9qpg-jx76).
+          [BACKUP_ENCRYPTION_REQUESTED_KEY]: !!encryptionKey,
           // Absolute path on the panel host; re-validated against the configured
           // root whenever it is read, written or deleted.
           ...(secondaryPath ? { secondaryPath } : {}),

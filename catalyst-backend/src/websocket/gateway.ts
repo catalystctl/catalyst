@@ -20,9 +20,11 @@ import { broadcastCacheInvalidate } from "../lib/cache-bus.js";
 import { parseStoredPortBindings } from "../lib/template-runtime.js";
 import { captureSystemError } from "../services/error-logger";
 import {
+  backupEncryptionContradicted,
   isFailedBackupMetadata,
   markBackupCompletedMetadata,
   markBackupFailedMetadata,
+  mergeBackupMetadata,
 } from "../lib/backup-progress";
 import { isNodeAutoUpdateEnabled } from "../services/node-update-policy";
 import { getSecuritySettings, maxUploadBytesFromMb } from "../services/mailer";
@@ -3192,22 +3194,31 @@ export class WebSocketGateway {
             ? message.encrypted
             : (backupRecord.metadata as any)?.encrypted ?? false;
 
+        const completedMetadata = {
+          // A late success clears any failure marker recorded earlier.
+          ...markBackupCompletedMetadata(backupRecord.metadata),
+          encrypted: resolvedEncrypted,
+        };
+
         const updated = await this.prisma.backup.update({
           where: { id: backupRecord.id },
           data: {
             sizeMb: resolvedSizeMb,
             checksum: resolvedChecksum,
-            metadata: {
-              // A late success clears any failure marker recorded earlier.
-              ...markBackupCompletedMetadata(backupRecord.metadata),
-              encrypted: resolvedEncrypted,
-            },
+            metadata: completedMetadata,
           },
         });
         this.logger.info(
           { backupId: backupRecord.id, sizeMb: updated.sizeMb },
           "Backup updated from agent",
         );
+
+        // Every later metadata write (remote upload status, secondary copy)
+        // must merge onto the row as the completion above left it. Spreading
+        // `backupRecord.metadata` — the snapshot read before this update —
+        // restored the create-time `encrypted` flag, so a plaintext archive
+        // was recorded (and published) as encrypted (GHSA-hg89-9qpg-jx76).
+        let currentMetadata: any = (updated.metadata as any) ?? completedMetadata;
 
         await this.routeToClients(message.serverId, {
           ...message,
@@ -3228,10 +3239,25 @@ export class WebSocketGateway {
           });
         }
 
-        if (mode === "s3") {
+        // Defence in depth (GHSA-hg89-9qpg-jx76): when the row says encryption
+        // was requested but the completion reports a plaintext archive, the
+        // archive must not leave the agent. A storage reader without the
+        // Catalyst key would read the server files and every restore would
+        // fail, so refuse the upload and record why.
+        const remoteUploadRefused = (mode === "s3" || mode === "sftp") &&
+          backupEncryptionContradicted(currentMetadata, resolvedEncrypted === true);
+
+        if (remoteUploadRefused) {
+          currentMetadata = await this.refusePlaintextRemoteUpload(
+            message.serverId,
+            backupRecord.id,
+            mode,
+            currentMetadata,
+          );
+        } else if (mode === "s3") {
           try {
             const { streamAgentBackupToS3 } = await import("../services/backup-storage");
-            const storageKey = (backupRecord.metadata as any)?.storageKey;
+            const storageKey = currentMetadata?.storageKey;
             if (storageKey) {
               await streamAgentBackupToS3(
                 this,
@@ -3242,9 +3268,12 @@ export class WebSocketGateway {
                 storageKey,
                 server as any,
               );
+              currentMetadata = mergeBackupMetadata(currentMetadata, {
+                remoteUploadStatus: "completed",
+              });
               await this.prisma.backup.update({
                 where: { id: backupRecord.id },
-                data: { metadata: { ...(backupRecord.metadata as any), remoteUploadStatus: "completed" } },
+                data: { metadata: currentMetadata },
               });
               // remoteUploadStatus changed — tell viewers to refresh backup metadata.
               await this.routeToClients(message.serverId, {
@@ -3263,15 +3292,13 @@ export class WebSocketGateway {
               metadata: { backupId: backupRecord.id },
             }).catch(() => {});
             this.logger.error({ err: error, backupId: backupRecord.id }, "Failed to upload backup to S3");
+            currentMetadata = mergeBackupMetadata(currentMetadata, {
+              remoteUploadStatus: "failed",
+              remoteUploadError: error instanceof Error ? error.message : "S3 upload failed",
+            });
             await this.prisma.backup.update({
               where: { id: backupRecord.id },
-              data: {
-                metadata: {
-                  ...(backupRecord.metadata as any),
-                  remoteUploadStatus: "failed",
-                  remoteUploadError: error instanceof Error ? error.message : "S3 upload failed",
-                },
-              },
+              data: { metadata: currentMetadata },
             });
             await this.routeToClients(message.serverId, {
               type: "backup_updated",
@@ -3290,7 +3317,7 @@ export class WebSocketGateway {
         } else if (mode === "sftp") {
           try {
             const { streamAgentBackupToSftp } = await import("../services/backup-storage");
-            const storageKey = (backupRecord.metadata as any)?.storageKey;
+            const storageKey = currentMetadata?.storageKey;
             if (storageKey) {
               await streamAgentBackupToSftp(
                 this,
@@ -3301,9 +3328,12 @@ export class WebSocketGateway {
                 storageKey,
                 server as any,
               );
+              currentMetadata = mergeBackupMetadata(currentMetadata, {
+                remoteUploadStatus: "completed",
+              });
               await this.prisma.backup.update({
                 where: { id: backupRecord.id },
-                data: { metadata: { ...(backupRecord.metadata as any), remoteUploadStatus: "completed" } },
+                data: { metadata: currentMetadata },
               });
               // remoteUploadStatus changed — tell viewers to refresh backup metadata.
               await this.routeToClients(message.serverId, {
@@ -3322,15 +3352,13 @@ export class WebSocketGateway {
               metadata: { backupId: backupRecord.id },
             }).catch(() => {});
             this.logger.error({ err: error, backupId: backupRecord.id }, "Failed to upload backup to SFTP");
+            currentMetadata = mergeBackupMetadata(currentMetadata, {
+              remoteUploadStatus: "failed",
+              remoteUploadError: error instanceof Error ? error.message : "SFTP upload failed",
+            });
             await this.prisma.backup.update({
               where: { id: backupRecord.id },
-              data: {
-                metadata: {
-                  ...(backupRecord.metadata as any),
-                  remoteUploadStatus: "failed",
-                  remoteUploadError: error instanceof Error ? error.message : "SFTP upload failed",
-                },
-              },
+              data: { metadata: currentMetadata },
             });
             await this.routeToClients(message.serverId, {
               type: "backup_updated",
@@ -3374,10 +3402,15 @@ export class WebSocketGateway {
         // root at creation time. Re-validate now and copy the archive so the
         // extra copy never exists as a half-written file.
         if (mode === "local" || mode === "stream") {
-          const secondaryPath = (backupRecord.metadata as any)?.secondaryPath;
+          const secondaryPath = currentMetadata?.secondaryPath;
           if (typeof secondaryPath === "string" && secondaryPath) {
             const secondaryMetadata = (status: string, failure?: string) => {
-              const next = { ...(backupRecord.metadata as any), secondaryStatus: status };
+              // Merged onto the completion's metadata, not the pre-completion
+              // snapshot: the snapshot still carries the create-time
+              // `encrypted` flag (GHSA-hg89-9qpg-jx76).
+              const next: Record<string, any> = {
+                ...mergeBackupMetadata(currentMetadata, { secondaryStatus: status }),
+              };
               if (failure) next.secondaryError = failure.slice(0, 500);
               else delete next.secondaryError;
               return next;
@@ -5141,6 +5174,60 @@ export class WebSocketGateway {
     }).catch(err => {
       this.logger.error({ err, nodeId }, "Failed to revert stuck states on node disconnect");
     });
+  }
+
+  /**
+   * Refuse to publish a backup whose finished archive contradicts the
+   * encryption it was created with (GHSA-hg89-9qpg-jx76).
+   *
+   * The row asked for an encrypted archive and the agent reported a plaintext
+   * one — an archive that already passed the panel's verification must never
+   * reach S3/SFTP: a storage reader without the Catalyst key would get the
+   * server's files in the clear and every restore would fail. The agent-local
+   * archive is kept so no data is lost; the operator sees a failed remote
+   * upload with the reason.
+   */
+  private async refusePlaintextRemoteUpload(
+    serverId: string,
+    backupId: string,
+    mode: string,
+    metadata: unknown,
+  ): Promise<Prisma.InputJsonObject> {
+    const reason =
+      `Refusing the ${mode.toUpperCase()} upload: encryption was requested for this backup ` +
+      `but the agent finished without encrypting the archive`;
+    this.logger.error(
+      { serverId, backupId, mode },
+      "Refusing to publish a plaintext backup archive",
+    );
+    captureSystemError({
+      level: 'error',
+      component: 'WebSocketGateway',
+      message: reason,
+      metadata: { serverId, backupId, mode },
+    }).catch(() => {});
+
+    const next = mergeBackupMetadata(metadata, {
+      remoteUploadStatus: "failed",
+      remoteUploadError: reason,
+    });
+    await this.prisma.backup
+      .update({ where: { id: backupId }, data: { metadata: next } })
+      .catch((err) => {
+        this.logger.warn({ err, backupId }, "Failed to record the refused remote upload");
+      });
+    await this.prisma.serverLog
+      .create({
+        data: { serverId, stream: "system", data: `[Backup] ${reason}.` },
+      })
+      .catch(() => {});
+    await this.routeToClients(serverId, {
+      type: "backup_updated",
+      serverId,
+      backupId,
+      timestamp: Date.now(),
+    }).catch(() => {});
+    return next;
   }
 
   /**

@@ -130,6 +130,28 @@ export default {
 };
 ```
 
+## Config fields and secrets
+
+Declare secret settings as `type: 'password'` in `plugin.json` config. The host
+then treats the field as **write-only for anyone who cannot write plugin config**:
+
+- A caller holding `admin.write` (or `*`) reads the full runtime config, secret
+  included — the panel's settings form needs it to show and edit the field.
+- A caller holding only `admin.read` (the delegated read-only admin tier) gets
+  `'********'` when a value is stored and `null` when it is not. It can show
+  "a token is set" but never the value.
+- Saving a config whose password field still holds `'********'` keeps the stored
+  secret: the mask is never persisted over a real credential. Send a new value
+  to replace the secret; send the mask (or omit the key) to leave it alone.
+  Only password-typed fields get this treatment — other fields store the
+  literal string.
+
+`getConfig('mySecret')` inside your plugin always returns the real stored value;
+the mask exists only on the HTTP surface. Do not ship a real credential as a
+`password` field's `default` in `plugin.json` — put the default in the plugin
+author's install docs and have the operator paste it in the settings form, since
+the loader persists declared defaults as the initial stored value.
+
 ## Quick start (frontend)
 
 ```typescript
@@ -212,7 +234,7 @@ await harness.enable();
 
 ## Known host contracts
 
-1. **Config** — `getConfig` returns plain values; admin UI still gets the schema via `configSchema`.
+1. **Config** — `getConfig` returns plain values; admin UI still gets the schema via `configSchema`. `password` fields are masked (`'********'` / `null`) for `admin.read`-only callers — see [Config fields and secrets](#config-fields-and-secrets).
 2. **Auth** — `request.user.userId` (use `context.getUserId`).
 3. **Routes** — registered relative (`/hello`); host prefixes `/api/plugins/<name>/`.
 4. **Cron** — re-register in `onEnable`; host stops + clears on disable.

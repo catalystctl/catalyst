@@ -178,6 +178,59 @@ fn restore_failure_event(msg: &Value, error: &str) -> Option<Value> {
     Some(event)
 }
 
+/// Outcome of the optional encryption step of a create-backup request.
+#[derive(Debug, PartialEq, Eq)]
+enum BackupEncryption {
+    /// The panel sent no key: a plaintext archive is exactly what was asked for.
+    NotRequested,
+    /// The archive on disk is ciphertext.
+    Encrypted,
+    /// A key was sent and encryption failed, so the archive on disk is still
+    /// plaintext. The file is kept — a failed encryption must not destroy the
+    /// operator's data — but the backup must fail.
+    Failed(String),
+}
+
+impl BackupEncryption {
+    /// The `encrypted` flag a finished (`backup_complete`) backup carries.
+    fn is_encrypted(&self) -> bool {
+        matches!(self, Self::Encrypted)
+    }
+
+    /// Why this backup must be reported as failed, when it must.
+    ///
+    /// A key in the request means the panel asked for an encrypted archive. If
+    /// that step failed, announcing `backup_complete` (even with
+    /// `encrypted: false`) let the panel publish the plaintext file to S3/SFTP
+    /// and record it as encrypted: a storage reader without the Catalyst key
+    /// could read the server's files, and every restore then failed
+    /// (GHSA-hg89-9qpg-jx76). Encryption that was never requested is not a
+    /// failure and keeps reporting a plain backup.
+    fn failure(&self) -> Option<&str> {
+        match self {
+            Self::Failed(reason) => Some(reason.as_str()),
+            Self::NotRequested | Self::Encrypted => None,
+        }
+    }
+}
+
+/// Event the panel keys off to fail a backup outright, instead of a
+/// `backup_complete` that would publish the archive. `None` when the request
+/// names no server to attribute the failure to.
+fn backup_failure_event(msg: &Value, backup_name: &str, error: &str) -> Option<Value> {
+    let server_id = msg.get("serverId").and_then(|value| value.as_str())?;
+    let mut event = json!({
+        "type": "backup_failed",
+        "serverId": server_id,
+        "backupName": backup_name,
+        "error": error,
+    });
+    if let Some(backup_id) = msg.get("backupId").and_then(|value| value.as_str()) {
+        event["backupId"] = json!(backup_id);
+    }
+    Some(event)
+}
+
 /// Pre-list a backup tarball (buffered restore path): reject absolute paths,
 /// `..`, link targets that escape the archive, and device/fifo/socket entries,
 /// then enforce count/size/ratio caps.
@@ -554,8 +607,11 @@ impl WebSocketHandler {
             )));
         }
 
-        // Optionally encrypt the backup if an encryption key is provided
-        let encrypted = if let Some(enc_key_b64) = msg.get("encryptionKey").and_then(|v| v.as_str())
+        // Optionally encrypt the backup if an encryption key is provided.
+        // A key in the request means the operator asked for an encrypted
+        // archive; its absence means a plaintext archive is the deliverable.
+        let encryption = if let Some(enc_key_b64) =
+            msg.get("encryptionKey").and_then(|v| v.as_str())
         {
             // Wrap the decoded key in Zeroizing so it is cleared from memory
             // on drop, preventing persistence in memory/swap/core dumps (UF-09/14).
@@ -595,7 +651,7 @@ impl WebSocketHandler {
                         "Backup {} encrypted successfully ({} bytes)",
                         backup_name, total
                     );
-                    true
+                    BackupEncryption::Encrypted
                 }
                 Err(e) => {
                     // Encryption failure should not destroy the unencrypted backup
@@ -608,12 +664,29 @@ impl WebSocketHandler {
                         None,
                     )
                     .await;
-                    false
+                    BackupEncryption::Failed(e)
                 }
             }
         } else {
-            false
+            BackupEncryption::NotRequested
         };
+
+        // GHSA-hg89-9qpg-jx76: the panel asked for an encrypted archive and did
+        // not get one. The plaintext file stays on disk (a failed encryption
+        // must not destroy the operator's data), but the job must not report
+        // success — the panel would upload that file to S3/SFTP and record it
+        // as encrypted. Report the failure instead and stop here.
+        if let Some(reason) = encryption.failure() {
+            self.report_backup_failure(
+                msg,
+                backup_name,
+                &format!("Backup encryption failed for {}: {}", backup_name, reason),
+            )
+            .await;
+            return Ok(());
+        }
+
+        let encrypted = encryption.is_encrypted();
 
         // Compute checksum on the FINAL on-disk file (after encryption if applicable)
         let mut file = tokio::fs::File::open(&backup_path).await?;
@@ -910,6 +983,20 @@ impl WebSocketHandler {
         };
         if let Err(e) = self.send_or_buffer_event(&event.to_string()).await {
             warn!("Failed to report restore failure to the panel: {}", e);
+        }
+    }
+
+    /// Best-effort: tell the panel a backup failed so the pending row is failed
+    /// and the server released instead of waiting out the stuck-state watchdog
+    /// (see [`backup_failure_event`]). This is the only outcome a backup whose
+    /// requested encryption failed may report (GHSA-hg89-9qpg-jx76).
+    pub(crate) async fn report_backup_failure(&self, msg: &Value, backup_name: &str, error: &str) {
+        let event = match backup_failure_event(msg, backup_name, error) {
+            Some(event) => event,
+            None => return,
+        };
+        if let Err(e) = self.send_or_buffer_event(&event.to_string()).await {
+            warn!("Failed to report backup failure to the panel: {}", e);
         }
     }
 
@@ -2728,6 +2815,77 @@ mod restore_failure_event_tests {
         let event = restore_failure_event(&msg, "boom").unwrap();
         assert!(event.get("backupId").is_none());
         assert!(restore_failure_event(&json!({ "backupId": "b" }), "boom").is_none());
+    }
+}
+
+/// A requested encryption that failed must never be reported as a finished
+/// backup (GHSA-hg89-9qpg-jx76).
+#[cfg(test)]
+mod backup_encryption_failure_tests {
+    use super::*;
+
+    fn create_backup_request() -> Value {
+        json!({
+            "serverId": "srv-1",
+            "serverUuid": "uuid-1",
+            "backupName": "nightly",
+            "backupId": "bkp-9",
+            "backupPath": "/var/lib/catalyst/backups/uuid-1/nightly.tar.gz",
+            "encryptionKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        })
+    }
+
+    #[test]
+    fn required_encryption_failure_fails_the_backup() {
+        // The panel sent a key, so the archive was supposed to be ciphertext.
+        let failed = BackupEncryption::Failed("cipher init failed".to_string());
+        assert_eq!(failed.failure(), Some("cipher init failed"));
+        // Never announced as an encrypted archive.
+        assert!(!failed.is_encrypted());
+    }
+
+    #[test]
+    fn required_encryption_failure_reports_backup_failed_not_backup_complete() {
+        let msg = create_backup_request();
+        let event = backup_failure_event(
+            &msg,
+            "nightly",
+            "Backup encryption failed for nightly: cipher init failed",
+        )
+        .expect("a create_backup request names its server");
+        assert_eq!(event["type"], json!("backup_failed"));
+        // The regression: no completion, so nothing is uploaded or recorded as
+        // an encrypted backup.
+        assert_ne!(event["type"], json!("backup_complete"));
+        assert_eq!(event["serverId"], json!("srv-1"));
+        assert_eq!(event["backupId"], json!("bkp-9"));
+        assert_eq!(event["backupName"], json!("nightly"));
+        assert!(event["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("encryption failed"));
+        // A failure claims nothing about the archive itself.
+        assert!(event.get("sizeMb").is_none());
+        assert!(event.get("checksum").is_none());
+        assert!(event.get("encrypted").is_none());
+    }
+
+    #[test]
+    fn encryption_that_was_not_requested_still_reports_a_plain_backup() {
+        // No key: a plaintext archive is the deliverable, as before.
+        let not_requested = BackupEncryption::NotRequested;
+        assert_eq!(not_requested.failure(), None);
+        assert!(!not_requested.is_encrypted());
+
+        // A successful encryption reports completion with `encrypted: true`.
+        let encrypted = BackupEncryption::Encrypted;
+        assert_eq!(encrypted.failure(), None);
+        assert!(encrypted.is_encrypted());
+    }
+
+    #[test]
+    fn a_failure_event_needs_a_server() {
+        assert!(backup_failure_event(&json!({ "backupId": "b" }), "nightly", "boom").is_none());
     }
 }
 
