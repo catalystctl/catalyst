@@ -603,7 +603,6 @@ export async function setupRoutes(app: FastifyInstance) {
 					if (!verifyEmptyDatabaseSetupToken(reply, parsed.data.setupToken)) {
 						return reply;
 					}
-					setupTokenVerified = true;
 				}
 				if (userCount > 0) {
 					const namedUser = await prisma.user.findUnique({

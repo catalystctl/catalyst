@@ -5290,8 +5290,11 @@ mod security_hardening_tests {
         // deliberate. Every field the panel reads must be present, and the
         // agent must never invent extra fields (the panel ignores unknown keys,
         // but the frame is the credential carrier and is worth pinning).
-        let nonce = "0123456789abcdef0123456789abcdef";
-        let frame = build_handshake_frame("node-key-123", "node-7", "api_key", "1.94.1", nonce);
+        // Generated rather than pinned: the nonce is agent-generated at runtime,
+        // so a random value keeps every assertion below meaningful (it is still
+        // compared field-for-field against the frame and the tag).
+        let nonce = generate_handshake_nonce();
+        let frame = build_handshake_frame("node-key-123", "node-7", "api_key", "1.94.1", &nonce);
 
         assert_eq!(frame["type"], "node_handshake");
         assert_eq!(frame["token"], "node-key-123");
@@ -5321,11 +5324,12 @@ mod security_hardening_tests {
         // The frame the agent builds is exactly what the panel's echo is
         // verified against: the nonce carried in the frame must be the one the
         // agent remembered, otherwise a real response could never verify.
-        let tag = compute_handshake_tag("node-key-123", nonce, "node-7");
+        let tag = compute_handshake_tag("node-key-123", &nonce, "node-7");
         let echoed = frame["nonce"].as_str().unwrap();
+        assert_eq!(echoed, nonce);
         assert!(verify_handshake_response(
             "node-key-123",
-            nonce,
+            &nonce,
             frame["nodeId"].as_str().unwrap(),
             Some(echoed),
             Some(&tag)
@@ -5339,7 +5343,8 @@ mod security_hardening_tests {
         // `build_handshake_frame` docs). If this assertion ever starts failing
         // because the key moved out of the frame, delete it together with the
         // cleartext warning, not the other way round.
-        let frame = build_handshake_frame("secret", "n1", "api_key", "1.0.0", "n");
+        let nonce = generate_handshake_nonce();
+        let frame = build_handshake_frame("secret", "n1", "api_key", "1.0.0", &nonce);
         assert_eq!(frame["token"], "secret");
     }
 

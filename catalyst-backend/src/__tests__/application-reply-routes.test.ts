@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyCompress from "@fastify/compress";
+import fastifyRateLimit from "@fastify/rate-limit";
 import { gunzipSync } from "node:zlib";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,8 +26,6 @@ import { pluginRoutes } from "../routes/plugins";
 import { nestRoutes } from "../routes/nests";
 import { createAuthenticate } from "../middleware/authenticate";
 
-const BODY_CHARS = 8000;
-
 function decode(res: { headers: Record<string, unknown>; rawPayload: Buffer }): string {
 	expect(res.headers["content-encoding"]).toBe("gzip");
 	return gunzipSync(res.rawPayload).toString("utf8");
@@ -40,6 +39,14 @@ async function buildApp(permissions: string[] = ["*"]): Promise<FastifyInstance>
 		threshold: 1,
 		syncThreshold: 0,
 	} as never);
+	// Mirror the real server (server.ts) so routes that run an authorization
+	// preHandler are rate-limited here too. `global: false` keeps every existing
+	// assertion unchanged: only routes that opt in via `config.rateLimit` count.
+	await app.register(fastifyRateLimit, {
+		global: false,
+		max: 1000,
+		timeWindow: "1 minute",
+	});
 	app.decorate("authenticate", async (request) => {
 		(request as { user?: unknown }).user = {
 			userId: "user-1",

@@ -213,6 +213,10 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
       }
 
+      // Explicit JSON content type: this route reflects request-derived ids in
+      // its body, and the header pins the response to JSON so no browser can
+      // sniff it as HTML (CodeQL js/reflected-xss).
+      reply.header('content-type', 'application/json; charset=utf-8');
       return reply.send(serialize({
         success: true,
         data: result,
@@ -376,6 +380,10 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
       }
 
+      // Explicit JSON content type: this route reflects request-derived ids in
+      // its body, and the header pins the response to JSON so no browser can
+      // sniff it as HTML (CodeQL js/reflected-xss).
+      reply.header('content-type', 'application/json; charset=utf-8');
       return reply.send(serialize({
         success: true,
         data: result,
@@ -567,6 +575,10 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
       }
 
+      // Explicit JSON content type: this route reflects request-derived ids in
+      // its body, and the header pins the response to JSON so no browser can
+      // sniff it as HTML (CodeQL js/reflected-xss).
+      reply.header('content-type', 'application/json; charset=utf-8');
       return reply.send(serialize({
         success: true,
         data: result,

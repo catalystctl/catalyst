@@ -73,7 +73,6 @@ function loader(pluginsDir: string, prisma = dependencies()) {
 }
 
 afterEach(async () => {
-  delete process.env.CATALYST_TEST_MARKER;
   delete process.env.BETTER_AUTH_SECRET;
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -84,18 +83,25 @@ describe('PluginLoader runtime isolation (#448)', () => {
     dirs.push(root);
     const pluginDir = path.join(root, 'test-plugin');
     await mkdir(pluginDir);
+    // The loader stages the plugin into a private copy before importing it, so
+    // the fixture cannot address `dump` by absolute path — and interpolating
+    // that path into the generated source is code construction from data
+    // (CodeQL js/bad-code-sanitization). It reads the destination from a
+    // sibling file instead, which staging copies along with the entry.
     const dump = path.join(root, 'env.json');
     process.env.BETTER_AUTH_SECRET = 'panel-secret-should-not-leak';
+    await writeFile(path.join(pluginDir, 'target.txt'), dump);
     await writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify(manifest({
       runtime: 'isolated',
       backend: { entry: 'backend.mjs' },
     })));
     await writeFile(
       path.join(pluginDir, 'backend.mjs'),
-      `import { writeFile } from 'node:fs/promises';
+      `import { readFile, writeFile } from 'node:fs/promises';
        export default {
          onLoad: async (ctx) => {
-           await writeFile(${JSON.stringify(dump)}, JSON.stringify({
+           const target = await readFile(new URL('./target.txt', import.meta.url), 'utf8');
+           await writeFile(target, JSON.stringify({
              secret: process.env.BETTER_AUTH_SECRET ?? null,
              databaseUrl: process.env.DATABASE_URL ?? null,
              manifestName: ctx.manifest.name,
@@ -125,11 +131,18 @@ describe('PluginLoader runtime isolation (#448)', () => {
     const pluginDir = path.join(root, 'test-plugin');
     await mkdir(pluginDir);
     const marker = path.join(root, 'loaded');
+    // Same staging caveat as the isolated fixture above: the destination travels
+    // through a data file, never through the generated source.
+    await writeFile(path.join(pluginDir, 'target.txt'), marker);
     await writeFile(path.join(pluginDir, 'plugin.json'), JSON.stringify(manifest({
       runtime: 'legacy',
       backend: { entry: 'backend.mjs' },
     })));
-    await writeFile(path.join(pluginDir, 'backend.mjs'), `export default { onLoad: async () => { await import('node:fs/promises').then(({ writeFile }) => writeFile(${JSON.stringify(marker)}, 'loaded')); } }`);
+    await writeFile(path.join(pluginDir, 'backend.mjs'), `import { readFile, writeFile } from 'node:fs/promises';
+export default { onLoad: async () => {
+  const target = await readFile(new URL('./target.txt', import.meta.url), 'utf8');
+  await writeFile(target, 'loaded');
+} };`);
 
     const instance = loader(root, consentedDeps());
     await instance.loadPlugin(pluginDir);

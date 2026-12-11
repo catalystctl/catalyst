@@ -242,6 +242,13 @@ export async function fetchFollowingValidatedRedirects(
   },
 ): Promise<PackageFetchResponse> {
   const maxHops = opts.maxHops ?? 5;
+  // Code scanning flags this fetch as js/request-forgery because it cannot see
+  // through a custom validator. It is a reviewed false positive: every hop is
+  // re-validated by assertInstallableUrl (https-only unless allowLocal, and no
+  // private / loopback / link-local / metadata address) and redirects are
+  // followed manually precisely so the allowlist sees each hop. A
+  // `codeql[js/request-forgery]` comment cannot mark it, because the query suite
+  // this repo runs excludes @kind alert-suppression, so the alert is dismissed.
   const doFetch: PackageFetch = opts.fetchImpl ?? ((u, init) => fetch(u, init));
   let current = startUrl;
   for (let hop = 0; ; hop++) {

@@ -14,7 +14,6 @@ import 'dotenv/config';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { nanoid } from 'nanoid';
 import { prisma } from '../db.js';
 import { templateRoutes } from '../routes/templates.js';

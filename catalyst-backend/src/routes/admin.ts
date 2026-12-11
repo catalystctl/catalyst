@@ -4349,6 +4349,10 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('system_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
+      // Explicit JSON content type: this route echoes the saved settings back,
+      // and the header pins the response to JSON so no browser can sniff it as
+      // HTML (CodeQL js/reflected-xss).
+      reply.header('content-type', 'application/json; charset=utf-8');
       return reply.send(serialize({ success: true, data: next }));
     }
   );

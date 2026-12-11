@@ -2282,7 +2282,6 @@ export class WebSocketGateway {
         const toStatBytesBig = (mb: number) => BigInt(Math.round(mb * 1024 * 1024));
         // A sample without a memory reading stores NULL (gap), not 0 (#443).
         const toOptionalStatBytes = (mb: number | null) => (mb === null ? null : toStatBytesBig(mb));
-        const toStatBytesNum = (mb: number) => Math.round(mb * 1024 * 1024);
         this.prisma.serverStat.create({
           data: {
             serverId: server.id,
