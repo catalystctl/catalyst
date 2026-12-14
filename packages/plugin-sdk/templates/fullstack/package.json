@@ -1,6 +1,6 @@
 {
 	"name": "{{name}}",
-	"version": "1.95.3",
+	"version": "1.95.4",
 	"description": "{{description}}",
 	"type": "module",
 	"main": "dist/index.js",
