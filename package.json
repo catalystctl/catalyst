@@ -54,8 +54,8 @@
 		"prepare": "husky"
 	},
 	"devDependencies": {
-		"@commitlint/cli": "^21.2.4",
-		"@commitlint/config-conventional": "^21.2.4",
+		"@commitlint/cli": "^21.3.0",
+		"@commitlint/config-conventional": "^21.3.0",
 		"@typescript/native": "npm:typescript@~7.0.2",
 		"autocannon": "^9.0.0",
 		"husky": "^9.1.7",
