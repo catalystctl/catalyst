@@ -27,6 +27,14 @@ const frontendTrust: PluginExecutionTrust = {
   isolationRequested: false,
 };
 
+const workerTrust: PluginExecutionTrust = {
+  executionModel: 'worker',
+  fullProcessTrust: false,
+  limitedTrustEnforceable: true,
+  declaredRuntime: 'isolated',
+  isolationRequested: true,
+};
+
 function renderDialog(execution: PluginExecutionTrust | null) {
   const onAccept = vi.fn();
   const onOpenChange = vi.fn();
@@ -92,10 +100,11 @@ describe('SafetyConsentDialog — execution trust', () => {
     expect(screen.getByText(/runs only in the browser/i)).toBeInTheDocument();
   });
 
-  it('warns when the manifest requested isolation the loader cannot provide', () => {
-    renderDialog({ ...backendTrust, declaredRuntime: 'isolated', isolationRequested: true });
+  it('no longer claims Catalyst refuses isolated plugins (#448 shipped the worker)', () => {
+    renderDialog(workerTrust);
 
-    expect(screen.getByText(/runtime="isolated"/i)).toBeInTheDocument();
+    expect(screen.queryByText(/refuses to load/i)).toBeNull();
+    expect(screen.queryByTestId('plugin-consent-grants-not-sandbox')).toBeNull();
   });
 
   it('falls back to the generic disclaimer when the server sent no trust data', () => {
@@ -106,5 +115,25 @@ describe('SafetyConsentDialog — execution trust', () => {
     expect(
       screen.getByText(/I understand the risks of enabling this plugin/i),
     ).toBeInTheDocument();
+  });
+
+  it('describes a worker-runtime plugin as server-side code, not browser-only (#459)', () => {
+    renderDialog(workerTrust);
+
+    const panel = screen.getByTestId('plugin-consent-execution');
+    expect(panel).toHaveAttribute('data-execution-model', 'worker');
+    expect(screen.queryByText(/Frontend only/i)).toBeNull();
+    expect(screen.queryByText(/runs only in the browser/i)).toBeNull();
+    expect(screen.queryByText(/Full process trust/i)).toBeNull();
+    expect(screen.getByTestId('plugin-consent-execution-worker-title')).toHaveTextContent(
+      /panel host/i,
+    );
+    expect(panel).toHaveTextContent(/empty environment/i);
+    expect(panel).toHaveTextContent(/file, network and process access/i);
+    // No stale "Catalyst refuses to load" claim for an isolated plugin.
+    expect(screen.queryByText(/refuses to load/i)).toBeNull();
+    expect(screen.getByTestId('plugin-safety-checkbox').closest('label')).toHaveTextContent(
+      /worker on the panel host/i,
+    );
   });
 });

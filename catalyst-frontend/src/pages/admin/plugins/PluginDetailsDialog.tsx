@@ -259,24 +259,30 @@ export function PluginDetailsDialog({
                           <Badge
                             variant="outline"
                             className={
-                              details.execution.fullProcessTrust
+                              details.execution.executionModel === 'in-process'
                                 ? 'gap-1 border-danger/40 text-danger text-micro'
-                                : 'gap-1 text-micro'
+                                : details.execution.executionModel === 'worker'
+                                  ? 'gap-1 border-warning/40 text-warning text-micro'
+                                  : 'gap-1 text-micro'
                             }
                           >
-                            {details.execution.fullProcessTrust ? (
-                              <Server className="h-3 w-3" />
-                            ) : (
+                            {details.execution.executionModel === 'frontend-only' ? (
                               <Globe className="h-3 w-3" />
+                            ) : (
+                              <Server className="h-3 w-3" />
                             )}
-                            {details.execution.fullProcessTrust
+                            {details.execution.executionModel === 'in-process'
                               ? t('pluginsAdmin.executionBackendBadge')
-                              : t('pluginsAdmin.executionFrontendBadge')}
+                              : details.execution.executionModel === 'worker'
+                                ? t('pluginsAdmin.executionWorkerBadge')
+                                : t('pluginsAdmin.executionFrontendBadge')}
                           </Badge>
                           <span className="text-micro leading-snug text-muted-foreground">
-                            {details.execution.fullProcessTrust
+                            {details.execution.executionModel === 'in-process'
                               ? t('pluginsAdmin.executionBackendShort')
-                              : t('pluginsAdmin.executionFrontendShort')}
+                              : details.execution.executionModel === 'worker'
+                                ? t('pluginsAdmin.executionWorkerShort')
+                                : t('pluginsAdmin.executionFrontendShort')}
                           </span>
                         </span>
                       }

@@ -145,25 +145,31 @@ function PluginRow({
                 variant="outline"
                 className={cn(
                   'gap-1 text-micro',
-                  plugin.execution.fullProcessTrust
+                  plugin.execution.executionModel === 'in-process'
                     ? 'border-danger/40 text-danger'
-                    : 'border-border/60 text-muted-foreground',
+                    : plugin.execution.executionModel === 'worker'
+                      ? 'border-warning/40 text-warning'
+                      : 'border-border/60 text-muted-foreground',
                 )}
                 title={
-                  plugin.execution.fullProcessTrust
+                  plugin.execution.executionModel === 'in-process'
                     ? t('pluginsAdmin.executionBackendTitle')
-                    : t('pluginsAdmin.executionFrontendTitle')
+                    : plugin.execution.executionModel === 'worker'
+                      ? t('pluginsAdmin.executionWorkerTitle')
+                      : t('pluginsAdmin.executionFrontendTitle')
                 }
                 data-testid={`plugin-execution-${plugin.name}`}
               >
-                {plugin.execution.fullProcessTrust ? (
-                  <Server className="h-3 w-3" />
-                ) : (
+                {plugin.execution.executionModel === 'frontend-only' ? (
                   <Globe className="h-3 w-3" />
+                ) : (
+                  <Server className="h-3 w-3" />
                 )}
-                {plugin.execution.fullProcessTrust
+                {plugin.execution.executionModel === 'in-process'
                   ? t('pluginsAdmin.executionBackendBadge')
-                  : t('pluginsAdmin.executionFrontendBadge')}
+                  : plugin.execution.executionModel === 'worker'
+                    ? t('pluginsAdmin.executionWorkerBadge')
+                    : t('pluginsAdmin.executionFrontendBadge')}
               </Badge>
             )}
             {updateAvailable && latestVersion && (
@@ -622,6 +628,11 @@ export default function PluginsPage() {
           t('pluginsAdmin.toastPluginEnabledFullTrust', { name: plugin.displayName }),
           { duration: 8000 },
         );
+      } else if (!plugin.enabled && result.execution?.executionModel === 'worker') {
+        toast.warning(
+          t('pluginsAdmin.toastPluginEnabledWorker', { name: plugin.displayName }),
+          { duration: 8000 },
+        );
       } else {
         toast.success(plugin.enabled ? t('pluginsAdmin.toastPluginDisabled') : t('pluginsAdmin.toastPluginEnabled'));
       }
@@ -663,6 +674,11 @@ export default function PluginsPage() {
       if (execution?.fullProcessTrust) {
         toast.warning(
           t('pluginsAdmin.toastPluginEnabledFullTrust', { name: consentRequest.displayName }),
+          { duration: 8000 },
+        );
+      } else if (execution?.executionModel === 'worker') {
+        toast.warning(
+          t('pluginsAdmin.toastPluginEnabledWorker', { name: consentRequest.displayName }),
           { duration: 8000 },
         );
       } else {

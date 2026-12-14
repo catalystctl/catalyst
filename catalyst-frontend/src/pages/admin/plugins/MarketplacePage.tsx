@@ -211,6 +211,11 @@ export default function MarketplacePage() {
           description: t('pluginsAdmin.toastPluginInstalledFullTrust'),
           duration: 10000,
         });
+      } else if (result.execution?.executionModel === 'worker') {
+        toast.warning(installed, {
+          description: t('pluginsAdmin.toastPluginInstalledWorker'),
+          duration: 10000,
+        });
       } else {
         toast.success(installed, { duration: 6000 });
       }

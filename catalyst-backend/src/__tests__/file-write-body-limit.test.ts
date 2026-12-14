@@ -45,6 +45,8 @@ let app: FastifyInstance;
 
 /** The operator's gate before the suite ran, restored in afterAll. */
 let originalMaxUploadMb: number | null = null;
+/** True when no stored row existed and this suite created one. */
+let createdSecurityRow = false;
 
 function buildApp(): FastifyInstance {
   const instance = Fastify({ logger: false });
@@ -111,6 +113,17 @@ beforeAll(async () => {
     select: { fileTunnelMaxUploadMb: true },
   });
   originalMaxUploadMb = current?.fileTunnelMaxUploadMb ?? null;
+
+  // Nothing seeds this row: it is created by whoever saves the security
+  // settings first, and a fresh `db:push --force-reset && db:seed` leaves the
+  // table empty. The gate this suite exercises lives on that row, so create it
+  // at the shipped defaults when it is absent (mailer.ts:getSecuritySettings
+  // reads a missing row as DEFAULT_SECURITY_SETTINGS) and remove it again in
+  // afterAll. An existing row is left exactly as it was found.
+  if (!current) {
+    await prisma.systemSetting.create({ data: { id: SECURITY_SETTING_ID } });
+    createdSecurityRow = true;
+  }
 
   const role = await prisma.role.create({
     data: { name: `test-file-write-limit-${nanoid(8)}`, permissions: ['*'] },
@@ -191,6 +204,12 @@ afterAll(async () => {
   // max-upload gate, and a stale low value would break every later file write.
   if (originalMaxUploadMb !== null) {
     await setMaxUploadMb(originalMaxUploadMb);
+  }
+  // Leave no row behind when the suite was the one that created it, so the
+  // database matches how it looked before.
+  if (createdSecurityRow) {
+    await prisma.systemSetting.deleteMany({ where: { id: SECURITY_SETTING_ID } });
+    await invalidateConfig('security');
   }
   // Guard every id: a failed beforeAll leaves these undefined, and
   // `deleteMany({ where: { id: undefined } })` means "no filter" — which would

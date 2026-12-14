@@ -115,12 +115,17 @@ export interface LicensingDisclosure {
  * code can do. `frontend-only` means no server-side code is loaded at all.
  */
 export interface PluginExecutionTrust {
-  executionModel: 'in-process' | 'frontend-only';
+  /**
+   * `worker`: backend code runs on the panel host in a worker thread with an
+   * empty environment, so it cannot read the database connection or auth
+   * secrets, but it keeps native file, network and process access.
+   */
+  executionModel: 'in-process' | 'worker' | 'frontend-only';
+  /** True only for `in-process`; branch on `executionModel`, not this. */
   fullProcessTrust: boolean;
-  /** Always false today: a limited-trust backend runtime does not exist. */
   limitedTrustEnforceable: boolean;
   declaredRuntime: 'legacy' | 'isolated' | null;
-  /** A manifest asking for isolation; the loader refuses it rather than downgrading. */
+  /** The manifest sets runtime="isolated" and ships backend code. */
   isolationRequested: boolean;
 }
 

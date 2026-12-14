@@ -12,7 +12,7 @@
  *    timestamp but no user id marks a legacy/backfill acceptance (grandfathered).
  */
 
-export const DISCLAIMER_VERSION = '1';
+export const DISCLAIMER_VERSION = '2';
 
 /** Reason consent must be (re-)accepted before enabling. */
 export type ConsentReason = 'never_accepted' | 'plugin_updated' | 'permissions_grew' | 'disclaimer_updated';
