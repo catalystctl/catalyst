@@ -133,6 +133,31 @@ test.describe('frontend audit flows', () => {
     const requests: string[] = [];
     page.on('request', (request) => requests.push(request.url()));
 
+    const serverRecord = {
+      id: FILES_SERVER_ID,
+      name: 'E2E Files Server',
+      status: 'stopped',
+      nodeId: 'node-1',
+      nodeName: 'development-1',
+      templateId: 'tpl-1',
+      ownerId: 'owner-1',
+      primaryPort: 25565,
+      allocatedMemoryMb: 2048,
+      allocatedCpuCores: 2,
+      allocatedDiskMb: 10240,
+      // Empty means "fall back to the admin role" in ServerDetailsPage.
+      effectivePermissions: [],
+      environment: {},
+    };
+    // Portable across databases: the server record itself is stubbed; only the
+    // file listing/download are served so the editor can mount.
+    await page.route(new RegExp(`/api/servers/${FILES_SERVER_ID}$`), (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: serverRecord }),
+      }),
+    );
     await page.route(`**/api/servers/${FILES_SERVER_ID}/files?**`, (route) =>
       route.fulfill({
         status: 200,

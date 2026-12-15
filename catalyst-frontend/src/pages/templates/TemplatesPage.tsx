@@ -23,6 +23,8 @@ import TemplateCreateModal from '../../components/templates/TemplateCreateModal'
 import TemplateEditModal from '../../components/templates/TemplateEditModal';
 import NestsManagerModal from '../../components/templates/NestsManagerModal';
 import TabLoadingState from '../../components/servers/tabs/TabLoadingState';
+import { DataList, DataListHeader } from '../../components/shared/DataList';
+import { useRowSelection } from '../../components/shared/useRowSelection';
 import ConfirmDialog from '../../components/shared/ConfirmDialog';
 import EmptyState from '../../components/shared/EmptyState';
 import { BracketLabel, Segmented } from '../../components/deck/primitives';
@@ -412,7 +414,16 @@ function TemplatesPage({ hideHeader }: Props) {
   const [authorFilter, setAuthorFilter] = useState('');
   const [sort, setSort] = useState('name-asc');
   const [selectedNestId, setSelectedNestId] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const currentTemplateIds = useMemo(() => templates.map((tpl) => tpl.id), [templates]);
+  // F25: shared selection hook (prunes deleted ids, select-all on the visible page).
+  const {
+    selectedIds,
+    setSelectedIds,
+    allSelected,
+    toggleAll,
+    toggleMany,
+    clear: clearSelection,
+  } = useRowSelection(currentTemplateIds);
   const [showFilters, setShowFilters] = useState(false);
   const [deleteTargets, setDeleteTargets] = useState<{
     templateIds: string[];
@@ -518,17 +529,16 @@ function TemplatesPage({ hideHeader }: Props) {
   }, [filteredTemplates, nestMap]);
 
   const filteredIds = useMemo(() => filteredTemplates.map((t) => t.id), [filteredTemplates]);
-  const allSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id));
 
-  const currentIds = useMemo(() => new Set(templates.map((t) => t.id)), [templates]);
-  const validSelectedIds = useMemo(
-    () => selectedIds.filter((id) => currentIds.has(id)),
-    [selectedIds, currentIds],
-  );
-
-  if (validSelectedIds.length !== selectedIds.length) {
-    setSelectedIds(validSelectedIds);
-  }
+  // The header checkbox selected every filtered id; keep the union semantics.
+  const selectAllFiltered = () => {
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
+    } else {
+      toggleAll(filteredIds);
+    }
+  };
+  void toggleMany;
 
   const nestCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -838,7 +848,7 @@ function TemplatesPage({ hideHeader }: Props) {
                 {t('page.selected', { total: selectedIds.length })}
               </span>
               <button
-                onClick={() => setSelectedIds([])}
+                onClick={clearSelection}
                 className="flex h-7 items-center rounded-sm px-2.5 text-mini text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
               >
                 {t('page.clear')}
@@ -860,30 +870,20 @@ function TemplatesPage({ hideHeader }: Props) {
         )}
 
         {/* Rows */}
-        <div
-          ref={rowsRef}
-          className="max-h-[calc(100dvh-24rem)] min-w-0 overflow-y-auto bg-background/25"
+        <DataList
+          listRef={rowsRef}
+          label={t('page.title')}
+          totalSize={totalSize}
+          className="max-h-[calc(100dvh-24rem)]"
         >
           {/* One column header shared by the grouped and flat views */}
           {!isLoading && canWrite && !hideHeader && (
-            <div
-              className={cn(
-                TEMPLATE_GRID,
-                'sticky top-0 z-10 border-b border-border/50 bg-surface-1 py-1.5 pl-3 pr-3 text-muted-foreground/70',
-              )}
-            >
+            <DataListHeader gridClass={TEMPLATE_GRID}>
               <label className="-m-2 flex cursor-pointer items-center justify-center p-2">
                 <input
                   type="checkbox"
                   checked={allSelected}
-                  onChange={() =>
-                    setSelectedIds((prev) => {
-                      if (allSelected) {
-                        return prev.filter((id) => !filteredIds.includes(id));
-                      }
-                      return Array.from(new Set([...prev, ...filteredIds]));
-                    })
-                  }
+                  onChange={selectAllFiltered}
                   aria-label={t('page.selectAll')}
                   className="h-3.5 w-3.5 rounded-sm border-border/60 bg-background/40 text-primary"
                 />
@@ -892,7 +892,7 @@ function TemplatesPage({ hideHeader }: Props) {
               <span className="type-overline hidden justify-end lg:inline-flex">{t('page.sortCpu')}</span>
               <span className="type-overline hidden justify-end lg:inline-flex">{t('page.sortMemory')}</span>
               <span className="type-overline justify-self-end">{t('actions.view')}</span>
-            </div>
+            </DataListHeader>
           )}
           {isLoading ? (
             <div className="p-3">
@@ -901,7 +901,7 @@ function TemplatesPage({ hideHeader }: Props) {
           ) : listItems.length > 0 ? (
             /* Virtualised window: the deck's rows are ~46px, so ~20 exist in
                the DOM instead of all 250. */
-            <div role="list" style={{ position: 'relative', height: totalSize }}>
+            <>
               {virtualItems.map((virtualRow) => {
                 const item = listItems[virtualRow.index];
                 if (!item) return null;
@@ -921,11 +921,11 @@ function TemplatesPage({ hideHeader }: Props) {
                   />
                 );
               })}
-            </div>
+            </>
           ) : (
             emptyState
           )}
-        </div>
+        </DataList>
 
         {/* Footer strip — fleet legend */}
         {!hideHeader && (
