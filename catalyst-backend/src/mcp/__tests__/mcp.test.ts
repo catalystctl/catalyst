@@ -121,7 +121,8 @@ describe('mcp tool registry', () => {
     for (const tool of MCP_TOOLS) {
       expect(tool.description.length).toBeGreaterThan(10);
       expect(tool.inputSchema).toMatchObject({ type: 'object' });
-      expect(tool.path({})).toMatch(/^\/(api|health)/);
+      const pathArgs = Object.fromEntries((tool.pathKeys ?? []).map((key) => [key, 'sample']));
+      expect(tool.path(pathArgs)).toMatch(/^\/(api|health)/);
     }
   });
 
@@ -157,13 +158,27 @@ describe('mcp protocol', () => {
     expect(await handleMcpMessage(rpc('ping', {}), stubCtx)).toMatchObject({ result: {} });
   });
 
-  it('lists all tools with destructive annotations', async () => {
+  it('lists all tools with titles, annotations and output schemas', async () => {
     const res = (await handleMcpMessage(rpc('tools/list', {}), stubCtx))!;
-    const tools = (res.result as { tools: Array<{ name: string; annotations?: Record<string, boolean> }> }).tools;
+    const tools = (res.result as {
+      tools: Array<{
+        name: string;
+        title?: string;
+        annotations?: Record<string, boolean>;
+        outputSchema?: unknown;
+      }>;
+    }).tools;
     expect(tools.length).toBe(174);
-    expect(tools.find((t) => t.name === 'list_servers')).toMatchObject({ inputSchema: { type: 'object' } });
+    expect(tools.find((t) => t.name === 'list_servers')).toMatchObject({
+      inputSchema: { type: 'object' },
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    });
     expect(tools.find((t) => t.name === 'delete_server')?.annotations?.destructiveHint).toBe(true);
-    expect(tools.find((t) => t.name === 'list_servers')?.annotations).toBeUndefined();
+    for (const tool of tools) {
+      expect(tool.title, tool.name).toBeTruthy();
+      expect(tool.annotations, tool.name).toBeDefined();
+      expect(tool.outputSchema, tool.name).toBeDefined();
+    }
   });
 
   it('rejects batches, unknown methods, and malformed envelopes', async () => {

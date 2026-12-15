@@ -15,7 +15,7 @@ It talks to the panel over HTTPS with a `catalyst_...` API key. Configure it onc
 ## Requirements
 
 - Node.js 20 or newer
-- A Catalyst panel (self-hosted) reachable over HTTP(S)
+- A Catalyst panel (self-hosted) reachable over HTTPS (plain HTTP is accepted only for `localhost`, `127.0.0.1` and `::1`, or with `CATALYST_ALLOW_INSECURE=1`)
 - A panel API key from **Profile > API keys** with the permissions you want the assistant to have
 
 ## Install
@@ -99,7 +99,7 @@ Or run the `tsc` output from a source checkout:
   "mcpServers": {
     "catalyst": {
       "command": "node",
-      "args": ["packages/mcp-server/dist/index.js"],
+      "args": ["packages/mcp-server/dist/cli.js"],
       "env": {
         "CATALYST_URL": "https://panel.example.com",
         "CATALYST_API_KEY": "catalyst_..."
@@ -125,6 +125,39 @@ Or run from source during development:
   }
 }
 ```
+
+## Protocol
+
+The server uses the v2 MCP SDK (`@modelcontextprotocol/server` /
+`@modelcontextprotocol/client`) and serves both protocol eras from one
+factory:
+
+- **2026-07-28 (modern)** — stateless per-request `_meta` envelope,
+  `server/discover`, `resultType` on every result and server identity in
+  `_meta['io.modelcontextprotocol/serverInfo']` (the reported version is the
+  package version, injected at bundle time).
+- **2025-11-25 and earlier (legacy)** — the `initialize` handshake, still
+  served over the same connection entry.
+
+Every tool advertises a `title`, `annotations` (`readOnlyHint`,
+`destructiveHint`, `idempotentHint`, `openWorldHint`), an `outputSchema`, and
+returns both serialized JSON text and `structuredContent`. Tool failures are
+`isError` results that keep the panel's stable error code, HTTP status and
+structured `details` (`structuredContent.error = { status, code, message,
+details }`), so the model can branch on `PERMISSION_DENIED`,
+`VALIDATION_ERROR`, `TIMEOUT`, `NETWORK_ERROR`, `INVALID_TOOL_ARGUMENT`, …
+
+The catalog (`src/catalog.ts` + generated `src/catalog-data.ts`) is the single
+source of truth for both this server and the panel's `/api/mcp` endpoint. After
+changing it, regenerate the backend copy:
+
+```bash
+pnpm --filter @catalyst/mcp-server run catalog:export
+```
+
+Per-tool arguments are validated against the catalog schema and encoded into
+the REST path by path segment (values containing `/`, `\`, `?`, `#`, `.`/`..`
+or control characters are rejected before any request is sent).
 
 ## Tools (174)
 
@@ -174,6 +207,6 @@ System: `get_update_status`, `trigger_panel_update`, `get_provider_key_status`.
 
 ## Security notes
 
-- The API key is sent as `Authorization: Bearer catalyst_...` over HTTPS. Keep it out of prompts and logs.
-- Destructive tools (`reinstall_server`, `delete_server`, `restore_backup`, `delete_user`, `ban_user`) run immediately when called. Pair them with a least-privilege key when the assistant only needs read or power actions.
-- `panel_health` is the only unauthenticated probe; everything else requires the key.
+- The API key is sent as `Authorization: Bearer catalyst_...` over HTTPS. Keep it out of prompts and logs. `resolveConfig` refuses plaintext HTTP to non-loopback hosts, embedded URL credentials and non-http(s) schemes.
+- Destructive tools are annotated with `destructiveHint: true` (28 tools: all `DELETE` tools plus irreversible actions such as `reinstall_server`, `restore_backup`, `ban_user`, `transfer_server_ownership` and `trigger_panel_update`). This local stdio server executes them when called — clients should surface the annotation as an approval prompt — while the panel's `/api/mcp` endpoint additionally requires `confirm: true`. Pair them with a least-privilege key when the assistant only needs read or power actions.
+- `panel_health` is the only unauthenticated probe; everything else requires the key. The probe uses the standard request timeout and returns `{ ok, status, body }` as an error result when the panel answers non-2xx.
