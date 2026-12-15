@@ -41,7 +41,7 @@ describe("F4 RESP parser buffer handling", () => {
 		const big = "x".repeat(200_000);
 		const frame = encodeBulk(big);
 		const chunkSize = 4096;
-		let parsed: unknown[] = [];
+		const parsed: unknown[] = [];
 		for (let i = 0; i < frame.length; i += chunkSize) {
 			parsed.push(...parser.feed(frame.subarray(i, i + chunkSize)));
 		}
