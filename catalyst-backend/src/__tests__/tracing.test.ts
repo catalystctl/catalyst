@@ -21,6 +21,7 @@ import {
 } from '../lib/tracing';
 import { createLogger } from '../lib/logging';
 import {
+	generateRequestId,
 	requestIdMiddleware,
 	sanitizeIncomingRequestId,
 } from '../middleware/request-id';
@@ -168,6 +169,10 @@ describe('request-id middleware', () => {
 		await requestIdMiddleware(rejected.request, {} as any);
 		expect(rejected.request.id).not.toBe('bad id with spaces');
 		expect(rejected.request.id).toMatch(/^[0-9a-f-]{36}$/);
+
+		// Fastify's genReqId uses the same helper, so access-log reqId matches.
+		expect(generateRequestId({ 'x-request-id': 'client-req-42' })).toBe('client-req-42');
+		expect(generateRequestId({ 'x-request-id': 'bad id' })).toMatch(/^[0-9a-f-]{36}$/);
 	});
 
 	it('adds trace ids from an inbound traceparent even when the SDK is not started', async () => {

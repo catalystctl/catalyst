@@ -98,7 +98,7 @@ import {
 	resolveLocalAgentChecksum,
 } from "./lib/agent-binary";
 import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter";
-import { requestIdMiddleware } from "./middleware/request-id";
+import { requestIdMiddleware, generateRequestId } from "./middleware/request-id";
 import { createProbeHandlers, evaluateReadiness } from "./lib/health";
 import { isShuttingDown, markShuttingDown } from "./lib/lifecycle-state";
 import { isTracingActive, shutdownTracing } from "./lib/tracing";
@@ -166,6 +166,12 @@ const app = Fastify({
 		process.env.REQUEST_LOGGING === "false" ||
 		(process.env.NODE_ENV === "production" &&
 			process.env.REQUEST_LOGGING !== "true"),
+	// Honor an inbound x-request-id (safe token only) so every access-log line
+	// carries the caller's correlation id; otherwise generate one.
+	genReqId: (req) =>
+		generateRequestId(
+			req.headers as Record<string, string | string[] | undefined>,
+		),
 	bodyLimit: 10485760, // 10MB global — upload/file routes override with a higher per-route limit
 	trustProxy,
 	// Keep client connections (and idle pooled connections from reverse

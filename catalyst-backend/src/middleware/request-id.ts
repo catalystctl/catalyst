@@ -19,6 +19,15 @@ export function sanitizeIncomingRequestId(value: string | undefined): string | n
 	return REQUEST_ID_RE.test(trimmed) ? trimmed : null;
 }
 
+/** Request id for a new request: safe inbound `x-request-id` or a fresh UUID. */
+export function generateRequestId(
+	headers: Record<string, string | string[] | undefined>,
+): string {
+	return (
+		sanitizeIncomingRequestId(firstHeader(headers["x-request-id"])) ?? randomUUID()
+	);
+}
+
 /**
  * Request ID middleware — honors an inbound `x-request-id` and W3C
  * `traceparent`, then adds the request id (and trace ids when available) to
@@ -28,13 +37,15 @@ export async function requestIdMiddleware(
 	request: FastifyRequest,
 	_reply: FastifyReply,
 ): Promise<void> {
-	const incomingRequestId = sanitizeIncomingRequestId(
-		firstHeader(request.headers["x-request-id"] as string | string[] | undefined),
-	);
-	const requestId = incomingRequestId ?? randomUUID();
+	const requestId =
+		typeof request.id === "string" && REQUEST_ID_RE.test(request.id)
+			? request.id
+			: generateRequestId(
+					request.headers as Record<string, string | string[] | undefined>,
+				);
 
-	// Fastify already assigns request.id, but we override it with our own value
-	// to ensure it's always present and consistently formatted.
+	// Fastify already assigns request.id (genReqId in server.ts honors the same
+	// x-request-id header); keep it / set it consistently.
 	request.id = requestId;
 
 	const fields: Record<string, string> = { requestId };
