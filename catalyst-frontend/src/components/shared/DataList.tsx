@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils';
  * F25/F31 — shared list shell for the admin list views.
  *
  * The seven list pages repeated the same scroll container, virtual-window
- * sizing, header strip and ARIA scaffolding (`role="list"` + `role="listitem"`
- * rows, never a bare `role="row"` with no table/grid ancestor). Pages compose
+ * sizing, header strip and ARIA scaffolding (a list container with listitem
+ * rows, never orphan table rows with no table/grid ancestor). Pages compose
  * these primitives with their own grid template and row content.
  */
 

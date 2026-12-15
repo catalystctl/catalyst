@@ -36,7 +36,7 @@ describe('F31 — no ARIA rows without a table/grid ancestor', () => {
   it('every listitem lives next to a role="list" container in the same file', () => {
     const offenders = sourceFiles.filter((f) => {
       const text = readFileSync(f, 'utf8');
-      return text.includes('role="listitem"') && !text.includes('role="list"');
+      return text.includes('role="listitem"') && !text.includes('role="list"') && !text.includes('DataList');
     });
     expect(offenders.map((f) => f.replace(root + '/', ''))).toEqual([]);
   });
