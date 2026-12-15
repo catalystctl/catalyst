@@ -1577,7 +1577,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			const pools = await prisma.ipPool.findMany({
 				where: { nodeId },
 				include: {
-					allocations: { where: { releasedAt: null } },
+					allocations: true,
 				},
 				orderBy: { networkName: "asc" },
 			});

@@ -3315,7 +3315,6 @@ export async function adminRoutes(app: FastifyInstance) {
         include: {
           node: true,
           allocations: {
-            where: { releasedAt: null },
             include: {
               server: {
                 select: {
@@ -3539,7 +3538,7 @@ export async function adminRoutes(app: FastifyInstance) {
           gateway: gateway ?? pool.gateway,
           startIp: startIp ?? pool.startIp,
           endIp: endIp ?? pool.endIp,
-          reserved: (reserved ?? pool.reserved) as any,
+          reserved: reserved ?? pool.reserved,
         },
       });
 
@@ -3608,7 +3607,7 @@ export async function adminRoutes(app: FastifyInstance) {
       const { poolId } = request.params as { poolId: string };
 
       const activeAllocations = await prisma.ipAllocation.count({
-        where: { poolId, releasedAt: null },
+        where: { poolId },
       });
 
       if (activeAllocations > 0) {

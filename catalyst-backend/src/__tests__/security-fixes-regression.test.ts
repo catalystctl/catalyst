@@ -81,7 +81,6 @@ describe("IPAM hard-delete release", () => {
       poolId: "pool-1",
       serverId: "srv-1",
       ip: "10.42.0.5",
-      releasedAt: null,
     };
     const prismaLike: any = {
       ipAllocation: {

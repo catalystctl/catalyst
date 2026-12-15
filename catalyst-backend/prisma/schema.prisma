@@ -48,6 +48,14 @@ model User {
   apiKeys         apikey[]             @relation("UserApiKeys")
   nodeAssignments NodeAssignment[]
   permanentSftpTokens SftpPermanentToken[]
+  ownedServers    Server[]             @relation("ServerOwner")
+  suspendedServers Server[]            @relation("ServerSuspendedBy")
+  nodeAssignmentsMade NodeAssignment[] @relation("NodeAssignmentAssigner")
+  alertsResolved  Alert[]              @relation("AlertResolver")
+  systemErrors    SystemError[]
+  pluginsAccepted Plugin[]             @relation("PluginSafetyAcceptedBy")
+  marketplaceSources MarketplaceSource[] @relation("MarketplaceSourceCreator")
+  backupRestores  BackupRestore[]
 }
 
 model session {
@@ -64,6 +72,7 @@ model session {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model account {
@@ -205,6 +214,7 @@ model ServerRole {
   createdAt DateTime @default(now())
 
   @@unique([serverId, roleId])
+  @@index([roleId])
 }
 
 /// Server-scoped grant: members of the role hold `permissions` on this one
@@ -252,7 +262,6 @@ model ServerAccess {
 
   @@unique([userId, serverId])
   @@index([serverId, userId])
-  @@index([userId])
 }
 
 model ServerAccessInvite {
@@ -272,6 +281,7 @@ model ServerAccessInvite {
   @@index([serverId, email])
   @@index([expiresAt])
   @@index([serverId])
+  @@index([invitedByUserId])
 }
 
 model NodeAssignment {
@@ -288,7 +298,8 @@ model NodeAssignment {
   role   Role?    @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   // Audit trail
-  assignedBy String   // User ID who made the assignment
+  assignedBy String?
+  assignedByUser User? @relation("NodeAssignmentAssigner", fields: [assignedBy], references: [id], onDelete: SetNull)
   assignedAt DateTime @default(now())
   expiresAt  DateTime? // Optional expiration for temporary access
 
@@ -374,6 +385,17 @@ model SystemSetting {
   // single backup in or out. NULL means "never configured".
   backupSecondaryEnabled       Boolean  @default(false)
   backupSecondaryPath          String?
+  // Dedicated webhook signing secret (previously overloaded into the
+  // smtpPassword column of the "webhooks" row).
+  webhookSecret                String?
+  // Configurable retention windows (days) for the append-only tables.
+  // NULL means the built-in default for that table.
+  serverLogRetentionDays       Int?
+  systemErrorRetentionDays     Int?
+  pluginAuditRetentionDays     Int?
+  alertRetentionDays           Int?
+  migrationRetentionDays       Int?
+  lockoutRetentionDays         Int?
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 }
@@ -486,6 +508,8 @@ model Node {
   deploymentTokens DeploymentToken[]
   metrics          NodeMetrics[]
   alerts           Alert[]
+  alertRules       AlertRule[]
+  systemErrors     SystemError[]
   ipPools          IpPool[]
   allocations      NodeAllocation[]
   nodeAssignments  NodeAssignment[]
@@ -501,7 +525,7 @@ model IpPool {
   gateway     String?
   startIp     String?
   endIp       String?
-  reserved    Json     @default("[]") // array of IP strings
+  reserved    String[] @default([]) // array of IP strings
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -518,12 +542,8 @@ model IpAllocation {
   server     Server?   @relation(fields: [serverId], references: [id], onDelete: Cascade)
   ip         String
   createdAt  DateTime  @default(now())
-  releasedAt DateTime?
 
   @@unique([poolId, ip])
-  @@index([serverId])
-  @@index([poolId, releasedAt])
-  @@index([poolId, ip])
 }
 
 model NodeAllocation {
@@ -635,9 +655,11 @@ model Server {
   locationId        String
   location          Location       @relation(fields: [locationId], references: [id])
   ownerId           String
+  owner             User           @relation("ServerOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   status            String         @default("stopped")
   suspendedAt       DateTime?
   suspendedByUserId String?
+  suspendedByUser   User?          @relation("ServerSuspendedBy", fields: [suspendedByUserId], references: [id], onDelete: SetNull)
   suspensionReason  String?
   allocatedMemoryMb Int
   allocatedCpuCores Int
@@ -691,11 +713,13 @@ model Server {
   databases      ServerDatabase[]
   scheduledTasks ScheduledTask[]
   alerts         Alert[]
+  alertRules     AlertRule[]
   ipAllocation   IpAllocation?
   allocations    NodeAllocation[]
   installedMods  InstalledMod[]
   stats          ServerStat[]
   permanentSftpTokens SftpPermanentToken[]
+  backupRestores BackupRestore[]
 
   @@index([status])
   @@index([nodeId])
@@ -726,7 +750,6 @@ model SftpPermanentToken {
 
   @@unique([userId, serverId])
   @@index([serverId])
-  @@index([userId])
 }
 
 // ============================================================================
@@ -767,7 +790,7 @@ model DatabaseHost {
   username  String
   password  String
   engine    String   @default("mysql")
-  database  String   @default("postgres")
+  database  String   @default("mysql")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -800,14 +823,43 @@ model Backup {
   storageMode String    @default("local")
   sizeMb      Float
   compressed  Boolean   @default(true)
+  // Lifecycle is a real column instead of metadata.backupStatus / sizeMb==0.
+  status      String    @default("pending") // pending, running, completed, failed
+  error       String?
+  encrypted   Boolean   @default(false)
+  encryptionRequested Boolean @default(false)
+  startAfterBackup    Boolean @default(false)
+  storageKey  String?
+  agentPath   String?
+  secondaryPath String?
   // Pinned backups are exempt from the retention job (count and age).
   pinned      Boolean   @default(false)
   checksum    String? // SHA256 checksum for integrity
   metadata    Json      @default("{}") // Server config snapshot
   createdAt   DateTime  @default(now())
   restoredAt  DateTime?
+  restores    BackupRestore[]
 
   @@index([serverId, createdAt])
+  @@index([serverId, status])
+}
+
+/// Restore history: who restored which backup and whether it succeeded.
+model BackupRestore {
+  id          String    @id @default(cuid())
+  backupId    String
+  backup      Backup    @relation(fields: [backupId], references: [id], onDelete: Cascade)
+  serverId    String
+  server      Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  status      String    @default("pending") // pending, completed, failed
+  error       String?
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  @@index([backupId, startedAt])
+  @@index([serverId, startedAt])
 }
 
 model ScheduledTask {
@@ -827,12 +879,15 @@ model ScheduledTask {
   lastStatus  String? // success, failed, skipped
   lastError   String?
   runCount    Int       @default(0)
+  lockedBy    String?
+  lockedUntil DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@index([serverId, enabled])
   @@index([enabled, nextRunAt])
   @@index([serverId, createdAt(sort: Desc)])
+  @@index([lockedUntil])
 }
 
 model ServerLog {
@@ -865,7 +920,6 @@ model AuthLockout {
   updatedAt     DateTime  @updatedAt
 
   @@unique([email, ipAddress])
-  @@index([email])
   @@index([lockedUntil])
 }
 
@@ -902,7 +956,9 @@ model SystemError {
   metadata  Json?
   requestId String?  // optional trace ID
   userId    String?  // if error happened in authenticated context
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   nodeId    String?  // which node the error originated from (agent errors)
+  node      Node?    @relation(fields: [nodeId], references: [id], onDelete: SetNull)
   resolved  Boolean  @default(false)
   createdAt DateTime @default(now())
 
@@ -926,10 +982,10 @@ model ServerStat {
   memoryUsed  BigInt?
   memoryLimit BigInt   // bytes (BigInt: 8GB+ allocations exceed int4 2GiB ceiling)
   diskUsed    BigInt?
-  netRx       Float?   // bytes
-  netTx       Float?   // bytes
-  blockRead   Float?   // bytes
-  blockWrite  Float?   // bytes
+  netRx       BigInt?  // bytes
+  netTx       BigInt?  // bytes
+  blockRead   BigInt?  // bytes
+  blockWrite  BigInt?  // bytes
   createdAt   DateTime @default(now())
 
   server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
@@ -957,7 +1013,6 @@ model ServerMetrics {
   timestamp      DateTime @default(now())
 
   @@unique([serverId, timestamp])
-  @@index([serverId, timestamp])
   @@index([timestamp])
 }
 
@@ -998,6 +1053,7 @@ model Alert {
   resolved   Boolean         @default(false)
   resolvedAt DateTime?
   resolvedBy String?
+  resolvedByUser User?       @relation("AlertResolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
   createdAt  DateTime        @default(now())
   deliveries AlertDelivery[]
 
@@ -1019,6 +1075,10 @@ model AlertRule {
   type        String // resource_threshold, node_offline, server_crashed
   target      String // server, node, global
   targetId    String? // Specific server/node ID, or null for global
+  serverId    String?
+  server      Server?  @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  nodeId      String?
+  node        Node?    @relation(fields: [nodeId], references: [id], onDelete: Cascade)
   userId      String?
   user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   conditions  Json // Threshold values, etc.
@@ -1030,6 +1090,8 @@ model AlertRule {
   @@index([enabled, type])
   @@index([target, targetId])
   @@index([userId, createdAt])
+  @@index([serverId])
+  @@index([nodeId])
 }
 
 model AlertDelivery {
@@ -1078,9 +1140,9 @@ model Plugin {
 
   // Admin-controlled effective grants. Null = all manifest permissions granted.
   grantedPermissions Json?
+  safetyAcceptedByUser User? @relation("PluginSafetyAcceptedBy", fields: [safetyAcceptedBy], references: [id], onDelete: SetNull)
 
   @@index([enabled])
-  @@index([name, enabled])
 }
 
 model PluginStorage {
@@ -1093,7 +1155,6 @@ model PluginStorage {
   updatedAt  DateTime @updatedAt
 
   @@unique([pluginName, key])
-  @@index([pluginName])
 }
 
 // Marketplace indexes added from the panel (Plugins → Marketplace → Sources).
@@ -1107,6 +1168,7 @@ model MarketplaceSource {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   createdBy String?
+  createdByUser User? @relation("MarketplaceSourceCreator", fields: [createdBy], references: [id], onDelete: SetNull)
 
   @@index([enabled])
 }
@@ -1179,10 +1241,9 @@ model PluginCollectionItem {
   collectionName String
   docId          String
   document       Json
+  version        Int      @default(0)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   @@unique([pluginName, collectionName, docId])
-  @@index([pluginName, collectionName])
-  @@index([pluginName, collectionName, docId])
 }

@@ -16,7 +16,7 @@ import { deleteBackupFromStorage } from "./backup-storage";
 import { captureSystemError } from "./error-logger";
 import {
   backupExpiryDeadline,
-  isFailedBackupMetadata,
+  backupRowFailed,
   markBackupFailedMetadata,
 } from "../lib/backup-progress";
 
@@ -128,7 +128,7 @@ async function enforceRetention(prisma: PrismaClient, logger: pino.Logger, gatew
 
   for (const server of servers) {
     const backups = await prisma.backup.findMany({
-      where: { serverId: server.id },
+      where: { serverId: server.id, status: { notIn: ["pending", "running"] } },
       orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       select: {
         id: true,
@@ -341,22 +341,30 @@ async function deferLiveBackup(
   now: Date,
 ): Promise<boolean> {
   const pending = await prisma.backup.findMany({
-    where: { serverId: server.id, sizeMb: 0 },
-    select: { id: true, createdAt: true, metadata: true },
+    where: {
+      serverId: server.id,
+      sizeMb: 0,
+      status: { in: ["pending", "running"] },
+    },
+    select: { id: true, createdAt: true, metadata: true, status: true },
     orderBy: { createdAt: "asc" },
   });
-  const live = pending.filter((backup) => !isFailedBackupMetadata(backup.metadata));
+  const live = pending.filter((backup) => !backupRowFailed(backup));
   if (live.length === 0) return false;
 
   // The agent is offline: nothing can finish, let the caller expire it.
   if (server.node?.isOnline !== true) return false;
 
   const nodePending = await prisma.backup.findMany({
-    where: { sizeMb: 0, server: { nodeId: server.nodeId } },
-    select: { id: true, metadata: true },
+    where: {
+      sizeMb: 0,
+      status: { in: ["pending", "running"] },
+      server: { nodeId: server.nodeId },
+    },
+    select: { id: true, metadata: true, status: true },
     orderBy: { createdAt: "asc" },
   });
-  const queue = nodePending.filter((backup) => !isFailedBackupMetadata(backup.metadata));
+  const queue = nodePending.filter((backup) => !backupRowFailed(backup));
   const head = live[0];
   const position = Math.max(0, queue.findIndex((backup) => backup.id === head.id));
   const deadline = backupExpiryDeadline(head.createdAt, position, timeoutMs);
@@ -388,15 +396,23 @@ async function expireStuckBackup(
 ): Promise<void> {
   const reason = `Backup did not report completion within ${Math.round(timeoutMs / 60000)} minutes`;
   const pending = await prisma.backup.findMany({
-    where: { serverId: server.id, sizeMb: 0 },
-    select: { id: true, metadata: true },
+    where: {
+      serverId: server.id,
+      sizeMb: 0,
+      status: { in: ["pending", "running"] },
+    },
+    select: { id: true, metadata: true, status: true },
   });
   for (const backup of pending) {
-    if (isFailedBackupMetadata(backup.metadata)) continue;
+    if (backupRowFailed(backup)) continue;
     await prisma.backup
       .update({
         where: { id: backup.id },
-        data: { metadata: markBackupFailedMetadata(backup.metadata, reason, now) },
+        data: {
+          status: "failed",
+          error: reason,
+          metadata: markBackupFailedMetadata(backup.metadata, reason, now),
+        },
       })
       .catch((err) => {
         logger.warn({ backupId: backup.id, err: err?.message }, "Failed to mark stale backup as failed");

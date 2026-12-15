@@ -13,6 +13,35 @@ import type { Prisma } from "@prisma/client";
 export const BACKUP_STATUS_KEY = "backupStatus";
 export const BACKUP_ERROR_KEY = "backupError";
 export const BACKUP_FAILED_AT_KEY = "backupFailedAt";
+
+export type BackupLifecycleStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed";
+
+/**
+ * True when a backup row has failed. Prefers the indexed `Backup.status`
+ * column; falls back to the legacy metadata marker for rows/mocks that do not
+ * carry the column yet.
+ */
+export function backupRowFailed(row: {
+  status?: string | null;
+  metadata?: unknown;
+}): boolean {
+  if (row.status) return row.status === "failed";
+  return isFailedBackupMetadata(row.metadata);
+}
+
+/** True while a backup is queued/running (no archive yet). */
+export function backupRowPending(row: {
+  status?: string | null;
+  sizeMb?: number | null;
+  metadata?: unknown;
+}): boolean {
+  if (row.status) return row.status === "pending" || row.status === "running";
+  return row.sizeMb === 0 && !isFailedBackupMetadata(row.metadata);
+}
 /**
  * Durable record of the encryption the operator asked for when the backup was
  * created. `encrypted` only says what the agent reported for the finished
@@ -21,8 +50,6 @@ export const BACKUP_FAILED_AT_KEY = "backupFailedAt";
  * encrypt" (GHSA-hg89-9qpg-jx76).
  */
 export const BACKUP_ENCRYPTION_REQUESTED_KEY = "encryptionRequested";
-
-export type BackupLifecycleStatus = "completed" | "failed";
 
 const asMetadataObject = (metadata: unknown): Record<string, unknown> =>
   metadata && typeof metadata === "object" && !Array.isArray(metadata)

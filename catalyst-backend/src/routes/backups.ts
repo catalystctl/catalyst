@@ -19,6 +19,14 @@ import { Actor, enforceKeyScope } from './servers/_helpers.js';
 import { ServerState } from '../shared-types';
 import { createServerBackup } from '../services/create-backup';
 import {
+  BackupChecksumHasher,
+  checksumMismatchMessage,
+  checksumTransform,
+  fileChecksumMatches,
+  parseBackupChecksum,
+} from '../lib/backup-checksum';
+import { backupRowFailed } from '../lib/backup-progress';
+import {
   getBackupSecondarySettings,
   resolveSecondaryBackupFile,
 } from '../services/backup-secondary';
@@ -418,6 +426,64 @@ export async function backupRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.BACKUP_NOT_FOUND, "Backup not found");
       }
 
+      // A backup that failed produced no archive to restore.
+      if (backupRowFailed(backup)) {
+        return apiError(
+          reply,
+          409,
+          ErrorCodes.BACKUP_FAILED,
+          "This backup failed and has no archive to restore",
+        );
+      }
+
+      const restoreEncrypted =
+        backup.encrypted === true || (backup.metadata as any)?.encrypted === true;
+      const restoreChecksum = parseBackupChecksum(backup.checksum);
+      // Verify archives the panel can read before taking the server lock or
+      // sending anything to the agent. Agent-local archives are verified by
+      // the agent via the checksum field in restore_backup.
+      let readableRestorePath: string | null = null;
+      if (backup.storageMode === "stream" && isAllowedLocalBackupPath(backup.path)) {
+        readableRestorePath = backup.path;
+      }
+      if (!readableRestorePath) {
+        const secondary = await resolveSecondaryBackupFile(
+          (backup.metadata as { secondaryPath?: unknown })?.secondaryPath ??
+            backup.secondaryPath ??
+            undefined,
+        );
+        if (secondary) readableRestorePath = secondary.path;
+      }
+      if (readableRestorePath && restoreChecksum) {
+        let matches = false;
+        try {
+          matches = await fileChecksumMatches(readableRestorePath, restoreChecksum);
+        } catch {
+          matches = false;
+        }
+        if (!matches) {
+          const reason = checksumMismatchMessage(restoreChecksum, "different digest");
+          await prisma.backupRestore
+            .create({
+              data: {
+                backupId: backup.id,
+                serverId,
+                userId,
+                status: "failed",
+                error: reason.slice(0, 500),
+                completedAt: new Date(),
+              },
+            })
+            .catch(() => {});
+          return apiError(
+            reply,
+            409,
+            ErrorCodes.BACKUP_CHECKSUM_MISMATCH,
+            "Backup archive checksum does not match the recorded value; refusing to restore",
+          );
+        }
+      }
+
       // Atomically transition server to RESTORING to prevent concurrent
       // start operations during the restore (TOCTOU fix). Only allowed from STOPPED.
       const lockResult = await prisma.server.updateMany({
@@ -434,6 +500,26 @@ export async function backupRoutes(app: FastifyInstance) {
         }
         return apiError(reply, 409, ErrorCodes.SERVER_NOT_STOPPED, `Server must be stopped before restoring (current: ${current?.status ?? "unknown"})`, { params: { status: current?.status ?? "unknown" } });
       }
+
+      // Restore history: who restored which backup and whether it succeeded.
+      let restoreId: string | null = null;
+      try {
+        const restoreRow = await prisma.backupRestore.create({
+          data: { backupId: backup.id, serverId, userId, status: "pending" },
+        });
+        restoreId = restoreRow.id;
+      } catch {
+        restoreId = null;
+      }
+      const markRestoreFailed = async (reason: string) => {
+        if (!restoreId) return;
+        await prisma.backupRestore
+          .update({
+            where: { id: restoreId },
+            data: { status: "failed", error: reason.slice(0, 500), completedAt: new Date() },
+          })
+          .catch(() => {});
+      };
 
       // Per-server state push for restore transitions (P1-29).
       const emitRestoreState = (state: string) => {
@@ -459,6 +545,7 @@ export async function backupRoutes(app: FastifyInstance) {
       if (!server.node.isOnline) {
         // Revert status since we can't proceed
         await revertToStopped();
+        await markRestoreFailed("Node is offline");
         return apiError(reply, 503, ErrorCodes.NODE_OFFLINE, "Node is offline");
       }
 
@@ -467,40 +554,63 @@ export async function backupRoutes(app: FastifyInstance) {
       const gateway = app.wsGateway;
       if (!gateway) {
         await revertToStopped();
+        await markRestoreFailed("Gateway not available");
         return apiError(reply, 500, ErrorCodes.GATEWAY_NOT_AVAILABLE, "Gateway not available");
       }
        let restorePath = backup.path;
        if (backup.storageMode === "s3" || backup.storageMode === "sftp") {
-         const { storageKey, agentPath } = backup.metadata as { storageKey?: string; agentPath?: string };
+         const storageKey = backup.storageKey ?? (backup.metadata as { storageKey?: string }).storageKey;
+         const agentPath = backup.agentPath ?? (backup.metadata as { agentPath?: string }).agentPath;
          if (!storageKey) {
            await revertToStopped();
+           await markRestoreFailed("Missing remote storage key");
            return apiError(reply, 500, ErrorCodes.BACKUP_STORAGE_KEY_MISSING, `Missing ${backup.storageMode?.toUpperCase() || "remote"} storage key`, { params: { mode: backup.storageMode?.toUpperCase() || "remote" } });
          }
          try {
            const { stream } = await openStorageStream(backup, server);
+           const uploadSource = restoreChecksum
+             ? stream.pipe(checksumTransform(restoreChecksum))
+             : stream;
            const fallbackExt = backup.compressed === false ? "tar" : "tar.gz";
            const targetPath = agentPath || `backups/${server.uuid}/${backup.name}.${fallbackExt}`;
-           await uploadStreamToAgent(gateway, server.nodeId, server.id, server.uuid, targetPath, stream);
+           await uploadStreamToAgent(gateway, server.nodeId, server.id, server.uuid, targetPath, uploadSource);
            restorePath = targetPath;
          } catch (dlError: any) {
            await revertToStopped();
-           return apiError(reply, 500, ErrorCodes.BACKUP_DOWNLOAD_FAILED, dlError?.message || "Failed to stream backup to agent");
+           const reason = dlError?.message || "Failed to stream backup to agent";
+           await markRestoreFailed(reason);
+           const isChecksumMismatch = typeof reason === "string" && reason.includes("checksum mismatch");
+           return apiError(
+             reply,
+             isChecksumMismatch ? 409 : 500,
+             isChecksumMismatch ? ErrorCodes.BACKUP_CHECKSUM_MISMATCH : ErrorCodes.BACKUP_DOWNLOAD_FAILED,
+             isChecksumMismatch
+               ? "Backup archive checksum does not match the recorded value; refusing to restore"
+               : reason,
+           );
          }
        }
 
       // Resolve encryption key for encrypted backups
-      const isEncrypted = (backup.metadata as any)?.encrypted === true;
       let encryptionKey: string | undefined;
-      if (isEncrypted) {
+      if (restoreEncrypted) {
         const rawKey = config.backup.encryptionKey;
         if (!rawKey) {
           await revertToStopped();
+          await markRestoreFailed("Backup encryption key missing");
           return apiError(reply, 400, ErrorCodes.BACKUP_ENCRYPTION_KEY_MISSING, "Backup is encrypted but no encryption key is configured");
         }
         encryptionKey = rawKey;
       }
 
-      // Send restore request to agent
+      // Send restore request to agent. The agent verifies the checksum for
+      // plaintext archives before extracting; encrypted archives are already
+      // integrity-protected by AES-GCM authentication during decryption (the
+      // recorded checksum hashes the encrypted on-disk file, not the plaintext).
+      const agentChecksum =
+        !restoreEncrypted && restoreChecksum?.algorithm === "sha256"
+          ? restoreChecksum.expected
+          : undefined;
       const success = await gateway.sendToAgent(server.nodeId, {
         type: "restore_backup",
         serverId: server.id,
@@ -509,10 +619,13 @@ export async function backupRoutes(app: FastifyInstance) {
         backupId: backup.id,
         serverDir,
         ...(encryptionKey ? { encryptionKey } : {}),
+        ...(agentChecksum ? { checksum: agentChecksum } : {}),
+        ...(restoreId ? { backupRestoreId: restoreId } : {}),
       });
 
       if (!success) {
         await revertToStopped();
+        await markRestoreFailed("Failed to send restore request to agent");
         return apiError(reply, 503, ErrorCodes.AGENT_COMMAND_FAILED, "Failed to send restore request to agent");
       }
 
@@ -701,6 +814,7 @@ export async function backupRoutes(app: FastifyInstance) {
         });
       }
 
+      const downloadChecksum = parseBackupChecksum(backup.checksum);
       if (backup.storageMode === "s3" || backup.storageMode === "sftp") {
         try {
           const { stream, contentLength } = await openStorageStream(backup, server);
@@ -712,7 +826,9 @@ export async function backupRoutes(app: FastifyInstance) {
             "Content-Disposition",
             `attachment; filename="${archiveFilename}"`,
           );
-          return reply.send(stream);
+          return reply.send(
+            downloadChecksum ? stream.pipe(checksumTransform(downloadChecksum)) : stream,
+          );
         } catch (error: any) {
           return apiError(reply, 500, ErrorCodes.BACKUP_DOWNLOAD_FAILED, error?.message || "Failed to download backup");
         }
@@ -727,6 +843,14 @@ export async function backupRoutes(app: FastifyInstance) {
             throw new Error("Invalid backup path");
           }
           await fs.access(backup.path);
+          if (downloadChecksum && !(await fileChecksumMatches(backup.path, downloadChecksum))) {
+            return apiError(
+              reply,
+              409,
+              ErrorCodes.BACKUP_CHECKSUM_MISMATCH,
+              "Backup archive checksum does not match the recorded value; refusing to download",
+            );
+          }
           const stats = await fs.stat(backup.path);
           const stream = createReadStream(backup.path);
 
@@ -749,9 +873,19 @@ export async function backupRoutes(app: FastifyInstance) {
       // gone). Containment is re-verified inside resolveSecondaryBackupFile.
       if (!server || !server.node.isOnline) {
         const secondary = await resolveSecondaryBackupFile(
-          (backup.metadata as { secondaryPath?: unknown })?.secondaryPath,
+          (backup.metadata as { secondaryPath?: unknown })?.secondaryPath ??
+            backup.secondaryPath ??
+            undefined,
         );
         if (secondary) {
+          if (downloadChecksum && !(await fileChecksumMatches(secondary.path, downloadChecksum))) {
+            return apiError(
+              reply,
+              409,
+              ErrorCodes.BACKUP_CHECKSUM_MISMATCH,
+              "Backup archive checksum does not match the recorded value; refusing to download",
+            );
+          }
           reply.header("Content-Type", archiveContentType);
           reply.header("Content-Length", secondary.size.toString());
           reply.header(
@@ -768,6 +902,7 @@ export async function backupRoutes(app: FastifyInstance) {
         return apiError(reply, 500, ErrorCodes.GATEWAY_NOT_AVAILABLE, "Gateway not available");
       }
       const stream = new PassThrough();
+      const downloadHasher = downloadChecksum ? new BackupChecksumHasher(downloadChecksum) : null;
       let bytesWritten = 0;
       let finalized = false;
       const finalize = (error?: Error) => {
@@ -823,6 +958,7 @@ export async function backupRoutes(app: FastifyInstance) {
                throw new Error("Backup download consumer disconnected");
              }
              bytesWritten += chunk.length;
+             downloadHasher?.update(chunk);
              if (!stream.write(chunk)) {
                if (stream.destroyed || stream.writableEnded) {
                  throw new Error("Backup download consumer disconnected");
@@ -834,6 +970,11 @@ export async function backupRoutes(app: FastifyInstance) {
         if (bytesWritten === 0) {
           stream.end();
           return reply;
+        }
+        if (downloadHasher && !downloadHasher.matches()) {
+          throw new Error(
+            checksumMismatchMessage(downloadChecksum!, "different digest"),
+          );
         }
         stream.end();
         return reply;

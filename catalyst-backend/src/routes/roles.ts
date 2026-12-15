@@ -145,30 +145,32 @@ interface RoleScopePayload {
   permissions?: string[]; // subset of ALL_SERVER_PERMISSIONS
 }
 
+type ScopeDbClient = Pick<typeof prisma, 'roleServerGrant' | 'roleNodeGrant'>;
+
+interface PreparedRoleScope {
+  mode: 'none' | 'nodes' | 'servers';
+  nodeGrants: Array<{ nodeId: string | null; permissions: string[] }>;
+  serverGrants: Array<{ serverId: string; permissions: string[] }>;
+}
+
 /**
- * Validate + persist a role's scoped access (replace-all semantics).
+ * Validate a role's scoped-access payload without writing anything.
  *
- * - mode "none": clears all grants.
- * - mode "nodes": one RoleNodeGrant per selected node ("*" → nodeId null);
- *   members hold `permissions` on every server hosted on those nodes.
- * - mode "servers": one RoleServerGrant per selected server; members hold
- *   `permissions` on those servers regardless of node.
+ * Replace-all semantics used to delete the existing grants before validating
+ * the replacement, so any rejected save (bad permission, escalation attempt,
+ * empty selection, unknown node/server) permanently wiped the role's scoped
+ * access. Validation must run first; persistence happens only after the whole
+ * payload is known to be valid, in one transaction.
  */
-async function applyRoleScope(
-  roleId: string,
+async function prepareRoleScope(
   scope: RoleScopePayload,
   editorPerms: string[]
-): Promise<void> {
+): Promise<PreparedRoleScope> {
   const mode = scope.mode ?? 'none';
   const permissions = scope.permissions ?? [];
-
-  // Replace-all first, so mode changes clean up the previous grants.
-  await prisma.$transaction([
-    prisma.roleServerGrant.deleteMany({ where: { roleId } }),
-    prisma.roleNodeGrant.deleteMany({ where: { roleId } }),
-  ]);
-
-  if (mode === 'none') return;
+  if (mode === 'none') {
+    return { mode, nodeGrants: [], serverGrants: [] };
+  }
 
   const invalid = permissions.filter(
     (p) => !(ALL_SERVER_PERMISSIONS as readonly string[]).includes(p)
@@ -216,15 +218,14 @@ async function applyRoleScope(
         });
       }
     }
-    await prisma.$transaction([
-      ...(wildcard
-        ? [prisma.roleNodeGrant.create({ data: { roleId, nodeId: null, permissions } })]
-        : []),
-      ...specific.map((nodeId) =>
-        prisma.roleNodeGrant.create({ data: { roleId, nodeId, permissions } })
-      ),
-    ]);
-    return;
+    return {
+      mode,
+      nodeGrants: [
+        ...(wildcard ? [{ nodeId: null, permissions }] : []),
+        ...specific.map((nodeId) => ({ nodeId, permissions })),
+      ],
+      serverGrants: [],
+    };
   }
 
   // mode === 'servers'
@@ -241,9 +242,31 @@ async function applyRoleScope(
       statusCode: 400,
     });
   }
-  await prisma.roleServerGrant.createMany({
-    data: serverIds.map((serverId) => ({ roleId, serverId, permissions })),
-  });
+  return {
+    mode,
+    nodeGrants: [],
+    serverGrants: serverIds.map((serverId) => ({ serverId, permissions })),
+  };
+}
+
+/** Replace a role's scoped grants inside an existing transaction. */
+async function writePreparedRoleScope(
+  db: ScopeDbClient,
+  roleId: string,
+  prepared: PreparedRoleScope
+): Promise<void> {
+  await db.roleServerGrant.deleteMany({ where: { roleId } });
+  await db.roleNodeGrant.deleteMany({ where: { roleId } });
+  if (prepared.nodeGrants.length > 0) {
+    await db.roleNodeGrant.createMany({
+      data: prepared.nodeGrants.map((grant) => ({ roleId, ...grant })),
+    });
+  }
+  if (prepared.serverGrants.length > 0) {
+    await db.roleServerGrant.createMany({
+      data: prepared.serverGrants.map((grant) => ({ roleId, ...grant })),
+    });
+  }
 }
 
 /** Respond from a thrown applyRoleScope validation error. */
@@ -481,26 +504,32 @@ export async function roleRoutes(
         return apiError(reply, 409, ErrorCodes.ROLE_NAME_TAKEN, 'Role with this name already exists');
       }
 
-      const role = await prisma.role.create({
-        data: {
-          name: name.trim(),
-          description: description?.trim() || null,
-          permissions,
-        },
-      });
-
-      // Scoped access (role wizard step 3) — optional on create.
+      // Scoped access (role wizard step 3) — optional on create. Validate it
+      // before creating the role so a rejected scope never leaves a row behind.
       const scope = (request.body as { scope?: RoleScopePayload }).scope;
+      let preparedScope: PreparedRoleScope | null = null;
       if (scope) {
         try {
-          await applyRoleScope(role.id, scope, userPerms);
+          preparedScope = await prepareRoleScope(scope, userPerms);
         } catch (err) {
-          // Clean up a half-created role on scope validation failure
-          await prisma.role.delete({ where: { id: role.id } }).catch(() => {});
           if (respondScopeError(reply, err)) return reply;
           throw err;
         }
       }
+
+      const role = await prisma.$transaction(async (tx) => {
+        const created = await tx.role.create({
+          data: {
+            name: name.trim(),
+            description: description?.trim() || null,
+            permissions,
+          },
+        });
+        if (preparedScope) {
+          await writePreparedRoleScope(tx, created.id, preparedScope);
+        }
+        return created;
+      });
 
       await createAuditLog(userId, {
         request,
@@ -616,23 +645,32 @@ export async function roleRoutes(
         updateData.permissions = permissions;
       }
 
-      const updated = await prisma.role.update({
-        where: { id: roleId },
-        data: updateData,
-      });
-
-      // Scoped access replace-all (role wizard step 3)
-      let scopeChanged = false;
+      // Validate the scoped-access payload BEFORE any write. A rejected scope
+      // must leave both the role row and its existing grants untouched.
+      let preparedScope: PreparedRoleScope | null = null;
       if (scope !== undefined) {
         try {
           const editorPerms: string[] = await freshEditorPermissions(userId, request.user?.permissions ?? []);
-          await applyRoleScope(roleId, scope, editorPerms);
-          scopeChanged = true;
+          preparedScope = await prepareRoleScope(scope, editorPerms);
         } catch (err) {
           if (respondScopeError(reply, err)) return reply;
           throw err;
         }
       }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const next = await tx.role.update({
+          where: { id: roleId },
+          data: updateData,
+        });
+        if (preparedScope) {
+          await writePreparedRoleScope(tx, roleId, preparedScope);
+        }
+        return next;
+      });
+
+      // Scoped access replace-all (role wizard step 3)
+      const scopeChanged = preparedScope !== null;
 
       // Role permission changes affect all assigned users — flush cache
       if (permissions !== undefined || scopeChanged) {

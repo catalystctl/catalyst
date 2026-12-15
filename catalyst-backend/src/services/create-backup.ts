@@ -280,6 +280,13 @@ export async function createServerBackup(
         sizeMb: 0,
         compressed: useCompression,
         pinned: params.pinned === true,
+        status: "pending",
+        encrypted: false,
+        encryptionRequested: !!encryptionKey,
+        startAfterBackup: params.startAfterBackup === true,
+        ...(storageKey ? { storageKey } : {}),
+        agentPath,
+        ...(secondaryPath ? { secondaryPath } : {}),
         metadata: {
           agentPath,
           storageKey,
