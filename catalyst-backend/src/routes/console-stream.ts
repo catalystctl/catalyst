@@ -21,6 +21,7 @@ import { ErrorCodes } from '../shared-types.js';
 import { enforceKeyScope } from './servers/_helpers.js';
 import { openSseStream, formatSse as formatSseMessage } from '../utils/sse.js';
 import { apiError } from "../lib/http-error";
+import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 
 interface ConsoleCommandBody {
   command: string;
@@ -116,28 +117,18 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
         return;
       }
 
-      // Keep-alive heartbeat every 25s (below most proxy 30s timeouts)
-      const heartbeat = setInterval(() => {
-        try {
-          sse.comment('heartbeat');
-          // Named-event heartbeat: the FE half-open watchdog (P2.5) waits on a
-          // dispatched event, which an SSE comment can never produce.
-          sse.push('ping', { t: Date.now() });
-          // Touch the subscriber so the backend sweep knows this connection is
-          // still alive even when the agent is offline and no console data is
-          // flowing. Without this, subscribers are deleted after 5 min of agent
-          // downtime, creating a zombie SSE connection that receives heartbeats
-          // but no actual console output.
-          touch();
-        } catch {
-          // Connection already dead
-          clearInterval(heartbeat);
-        }
-      }, 25_000);
+      // Keep-alive heartbeat via the single process-wide SSE heartbeat timer.
+      // Touch the subscriber so the backend sweep knows this connection is
+      // still alive even when the agent is offline and no console data flows.
+      const unregisterHeartbeat = registerSseHeartbeat({
+        comment: (text) => sse.comment(text),
+        push: (event, data) => sse.push(event, data),
+        touch,
+      });
 
       // Clean up when client disconnects (browser close, tab switch, network loss)
       request.raw.on('close', () => {
-        clearInterval(heartbeat);
+        unregisterHeartbeat();
         unsubscribe();
       });
 

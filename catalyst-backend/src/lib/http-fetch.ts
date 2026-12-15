@@ -1,6 +1,8 @@
 export const DEFAULT_EXTERNAL_FETCH_TIMEOUT_MS = 10_000;
 
-export type FetchWithTimeoutInit = RequestInit & { timeoutMs?: number };
+export type FetchWithTimeoutInit = NonNullable<Parameters<typeof fetch>[1]> & {
+	timeoutMs?: number;
+};
 
 /**
  * Wrap global fetch with an AbortSignal timeout so a stalled external

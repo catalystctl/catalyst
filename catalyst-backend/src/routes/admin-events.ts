@@ -20,15 +20,13 @@
  */
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway';
-import { auth } from '../auth.js';
-import { fromNodeHeaders } from 'better-auth/node';
 import { prisma } from '../db.js';
 import { hasPermission } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error';
 import { ErrorCodes } from '../shared-types';
 import { openSseStream } from '../utils/sse.js';
-
-const HEARTBEAT_INTERVAL_MS = 25_000;
+import { requireSessionUser } from '../middleware/authenticate.js';
+import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 // Cap the admin stream like the per-server (100) and console (50) streams.
 // Checked before openSseStream so a full stream still returns JSON 503.
 // Per-worker: each cluster worker enforces its own registry cap.
@@ -87,7 +85,6 @@ type ReqHeaders = Record<string, string | string[] | undefined>;
 
 interface AdminSubscriber {
   unsubscribe: () => void;
-  heartbeatTimer: ReturnType<typeof setInterval>;
 }
 
 const activeSubscribers = new Map<string, AdminSubscriber>();
@@ -95,7 +92,6 @@ const activeSubscribers = new Map<string, AdminSubscriber>();
 function cleanupSubscriber(id: string) {
   const sub = activeSubscribers.get(id);
   if (!sub) return;
-  clearInterval(sub.heartbeatTimer);
   sub.unsubscribe();
   activeSubscribers.delete(id);
 }
@@ -111,19 +107,12 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
     '/',
     { schema: { summary: 'Subscribe to admin events', tags: ['Admin events'], produces: ['text/event-stream'], response: { 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } } }, config: { rateLimit: false } },
     async (request, reply) => {
-      // Authenticate
-      let userId: string | null = null;
-      try {
-        const session = await auth.api.getSession({
-          headers: fromNodeHeaders(request.headers as ReqHeaders),
-        });
-        if (!session) {
-          return apiError(reply, 401, ErrorCodes.AUTH_EXPIRED, 'Unauthorized');
-        }
-        userId = session.user.id;
-      } catch {
+      // Authenticate via the cached session helper (10s L1 session cache)
+      const sessionUser = await requireSessionUser(request);
+      if (!sessionUser) {
         return apiError(reply, 401, ErrorCodes.AUTH_EXPIRED, 'Unauthorized');
       }
+      const userId: string = sessionUser.userId;
 
       // Authorize: require admin.read permission
       if (userId && !(await hasPermission(prisma, userId, 'admin.read'))) {
@@ -165,24 +154,17 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
         },
       });
 
-      const heartbeatTimer = setInterval(() => {
-        try {
-          sse.comment('heartbeat');
-          // Named-event heartbeat: the FE half-open watchdog (P2.5) needs a
-          // real dispatched event, not just an SSE comment.
-          sse.push('ping', { t: Date.now() });
-          // Keep the gateway subscriber alive while the browser stream lives.
-          touch();
-        } catch {
-          // Socket is dead (destroyed by the write failure) — stop the timer.
-          clearInterval(heartbeatTimer);
-        }
-      }, HEARTBEAT_INTERVAL_MS);
+      const unregisterHeartbeat = registerSseHeartbeat({
+        comment: (text) => sse.comment(text),
+        push: (event, data) => sse.push(event, data),
+        touch,
+      });
 
       const subscriberId = `admin-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      activeSubscribers.set(subscriberId, { unsubscribe, heartbeatTimer });
+      activeSubscribers.set(subscriberId, { unsubscribe });
 
       request.raw.on('close', () => {
+        unregisterHeartbeat();
         cleanupSubscriber(subscriberId);
       });
     },

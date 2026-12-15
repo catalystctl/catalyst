@@ -7,9 +7,22 @@
  */
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+// One-entry frame cache: gateway fan-out calls push(event, wire) with the
+// exact same pre-serialized payload string for every subscriber of an event,
+// so the SSE frame is built once and written to each subscriber. JSON payloads
+// never contain raw newlines (JSON.stringify escapes them), so the replace
+// pass only runs for legacy plain-text payloads.
+let lastFrame: { event: string; json: string; frame: string } | null = null;
+
 export function formatSse(event: string, data: unknown): string {
   const json = typeof data === 'string' ? data : JSON.stringify(data);
-  return `event: ${event}\ndata: ${json.replace(/\n/g, '\\n')}\n\n`;
+  if (lastFrame && lastFrame.event === event && lastFrame.json === json) {
+    return lastFrame.frame;
+  }
+  const safe = json.includes('\n') ? json.replace(/\n/g, '\\n') : json;
+  const frame = `event: ${event}\ndata: ${safe}\n\n`;
+  lastFrame = { event, json, frame };
+  return frame;
 }
 
 export function formatSseComment(comment: string): string {

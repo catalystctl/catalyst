@@ -73,6 +73,60 @@ export function enforceRouteKeyScope(
 	return true;
 }
 
+export interface SessionUser {
+	userId: string;
+	email: string;
+	username?: string;
+	permissions: string[];
+}
+
+/**
+ * Resolve the session cookie to a user using the same 10s L1 session cache
+ * as the request authenticate middleware. Used by long-lived SSE routes so
+ * reconnects do not pay an uncached better-auth DB round trip per retry.
+ * Returns null for missing/expired sessions and banned/locked accounts.
+ */
+export async function requireSessionUser(request: {
+	headers?: Record<string, string | string[] | undefined>;
+}): Promise<SessionUser | null> {
+	const cookie = request.headers?.cookie;
+	const sessionToken = extractSessionToken(cookie);
+	if (sessionToken) {
+		const cachedUser = getCachedSessionUser(sessionToken);
+		if (cachedUser) return cachedUser;
+	}
+	try {
+		const session = await auth.api.getSession({
+			headers: fromNodeHeaders(
+				(request.headers ?? {}) as Record<string, string | string[] | undefined>,
+			),
+		});
+		if (!session?.user?.id) return null;
+		const account = await prisma.user.findUnique({
+			where: { id: session.user.id },
+			select: { banned: true, lockedUntil: true },
+		});
+		if (account?.banned) return null;
+		if (account?.lockedUntil && new Date(account.lockedUntil) > new Date()) return null;
+		let permissions: string[] = [];
+		try {
+			permissions = await resolveUserPermissions(session.user.id);
+		} catch {
+			permissions = [];
+		}
+		const user: SessionUser = {
+			userId: session.user.id,
+			email: session.user.email,
+			username: (session.user as { username?: string }).username,
+			permissions,
+		};
+		if (sessionToken) cacheSessionUser(sessionToken, user);
+		return user;
+	} catch {
+		return null;
+	}
+}
+
 export interface AuthenticateLogger {
 	warn: (obj: unknown, msg?: string) => void;
 	error: (obj: unknown, msg?: string) => void;
