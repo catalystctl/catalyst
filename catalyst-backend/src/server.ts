@@ -17,7 +17,7 @@ import fastifySwagger from "@fastify/swagger";
 import { describeError } from "./utils/describe-error.js";
 import { redactUrlForLog } from "./lib/secret-redaction.js";
 import fastifySwaggerUi from "@fastify/swagger-ui";
-import pino from "pino";
+import { createLogger } from "./lib/logging";
 import { prisma } from "./db";
 import "./types"; // Load type augmentations
 import { WebSocketGateway, setWsGateway } from "./websocket/gateway";
@@ -105,16 +105,7 @@ if (process.env.NODE_ENV !== "test") {
 	resolveApiKeySecret();
 }
 
-const logger = pino(
-	process.env.NODE_ENV === "production"
-		? { level: process.env.LOG_LEVEL || "info" }
-		: {
-				transport: {
-					target: "pino-pretty",
-					options: { colorize: true },
-				},
-			},
-);
+const logger = createLogger();
 
 /** How long a scheduled "stop before backup" waits for the graceful stop. */
 const SCHEDULED_BACKUP_STOP_TIMEOUT_MS = 5 * 60 * 1000;
