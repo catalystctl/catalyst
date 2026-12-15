@@ -9,6 +9,15 @@ import { captureSystemError } from "../services/error-logger.js";
 import { createAuditLog } from "../middleware/audit.js";
 import { ErrorCodes } from "../shared-types.js";
 import { formatZodIssues } from "../lib/validation.js";
+import {
+  apiKeyEnvelopeSchema,
+  apiKeyListEnvelopeSchema,
+  successDataArraySchema,
+  successDataObjectSchema,
+  successDataStringArraySchema,
+  successMessageSchema,
+  validatedResponse,
+} from "../lib/response-validation.js";
 
 const createApiKeySchema = z.object({
   name: z.string().min(1).max(100),
@@ -60,6 +69,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   app.get("/api/admin/api-keys/permissions-catalog", {
     schema: { summary: "List API-key permissions", tags: ["API keys"], response: { 200: { type: "object", additionalProperties: true } } },
     preHandler: [authenticate, requireApiKeyRead],
+    preSerialization: validatedResponse(successDataArraySchema, 'ApiKeyPermissionsResponse'),
   }, async (_request, reply) => {
     return reply.send({ success: true, data: PERMISSION_CATEGORIES });
   });
@@ -70,6 +80,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   app.get("/api/admin/api-keys/my-permissions", {
     schema: { summary: "Get effective API-key permissions", tags: ["API keys"], response: { 200: { type: "object", additionalProperties: true } } },
     preHandler: [authenticate, requireApiKeyRead],
+    preSerialization: validatedResponse(successDataStringArraySchema, 'ApiKeyMyPermissionsResponse'),
   }, async (request: any, reply) => {
     const permissions: string[] = request.user.permissions ?? [];
     return reply.send({ success: true, data: permissions });
@@ -80,6 +91,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   app.post("/api/admin/api-keys", {
      schema: { summary: "Create an API key", tags: ["API keys"], body: {}, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 500: { type: "object", additionalProperties: true } } },
     preHandler: [authenticate, requireApiKeyWrite],
+    preSerialization: validatedResponse(apiKeyEnvelopeSchema, 'ApiKeyCreateResponse'),
   }, async (request: any, reply) => {
     try {
       const parsed = createApiKeySchema.safeParse(request.body);
@@ -212,6 +224,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   app.get("/api/admin/api-keys", {
     schema: { summary: "List API keys", tags: ["API keys"], response: { 200: { type: "object", additionalProperties: true }, 500: { type: "object", additionalProperties: true } } },
     preHandler: [authenticate, requireApiKeyRead],
+    preSerialization: validatedResponse(apiKeyListEnvelopeSchema, 'ApiKeyListResponse'),
   }, async (request: any, reply) => {
     try {
       const canListAll = isAdmin(request);
@@ -259,6 +272,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   // ── GET /:id ──
   app.get<{ Params: { id: string } }>("/api/admin/api-keys/:id", {
     preHandler: [authenticate, requireApiKeyRead],
+    preSerialization: validatedResponse(apiKeyEnvelopeSchema, 'ApiKeyGetResponse'),
   }, async (request: any, reply) => {
     try {
       const { id } = request.params;
@@ -299,6 +313,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   // ── PATCH /:id ──
   app.patch<{ Params: { id: string } }>("/api/admin/api-keys/:id", {
     preHandler: [authenticate, requireApiKeyWrite],
+    preSerialization: validatedResponse(apiKeyEnvelopeSchema, 'ApiKeyUpdateResponse'),
   }, async (request: any, reply) => {
     try {
       const { id } = request.params;
@@ -366,6 +381,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   // ── DELETE /:id ──
   app.delete<{ Params: { id: string } }>("/api/admin/api-keys/:id", {
     preHandler: [authenticate, requireApiKeyWrite],
+    preSerialization: validatedResponse(successMessageSchema, 'ApiKeyDeleteResponse'),
   }, async (request: any, reply) => {
     try {
       const { id } = request.params;
@@ -432,6 +448,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   // in-handler own-or-admin check below scopes non-admins to their own keys.
   app.get<{ Params: { id: string } }>("/api/admin/api-keys/:id/usage", {
     preHandler: [authenticate, requireApiKeyRead],
+    preSerialization: validatedResponse(successDataObjectSchema, 'ApiKeyUsageResponse'),
   }, async (request: any, reply) => {
     try {
       const { id } = request.params;

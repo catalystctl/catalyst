@@ -1,5 +1,5 @@
 import { prisma } from '../../db.js';
-import { Prisma } from '@prisma/client';
+import { Prisma } from '../../generated/prisma/client.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { ErrorCodes } from '../../shared-types.js';
 import { apiError } from '../../lib/http-error.js';
@@ -74,7 +74,7 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
       const pagination = parsePagination(page, limit, 50);
       const { skip } = pagination;
 
-      const where: any = {};
+      const where: Prisma.AuditLogWhereInput = {};
       if (userId) where.userId = userId;
       // Prefix match uses the (action, timestamp) B-tree; substring matching
       // would force a full scan. Free-text q search keeps its trigram index.
@@ -230,7 +230,7 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
         format?: string;
       };
 
-      const where: any = {};
+      const where: Prisma.AuditLogWhereInput = {};
       if (userId) where.userId = userId;
       // Prefix match uses the (action, timestamp) B-tree; substring matching
       // would force a full scan. Free-text q search keeps its trigram index.
@@ -329,7 +329,7 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
       const pagination = parsePagination(page, limit, 50);
       const { skip } = pagination;
 
-      const where: any = {};
+      const where: Prisma.SystemErrorWhereInput = {};
       if (level) where.level = level;
       if (component) where.component = { contains: component };
       if (nodeId) where.nodeId = { contains: nodeId };
@@ -404,7 +404,7 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid export format');
       }
 
-      const where: any = {};
+      const where: Prisma.SystemErrorWhereInput = {};
       if (level) where.level = level;
       if (component) where.component = { contains: component };
       if (nodeId) where.nodeId = { contains: nodeId };
@@ -619,12 +619,12 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
         for (const warning of result.manifest.warnings) {
           request.log.warn({ warning }, 'Diagnostics bundle warning');
         }
-      } catch (error: any) {
+      } catch (error) {
         captureSystemError({
           level: 'error',
           component: 'AdminRoutes',
           message: `Failed to build diagnostics bundle: ${describeError(error)}`,
-          stack: error?.stack,
+          stack: error instanceof Error ? error.stack : undefined,
           userId: request.user.userId,
         }).catch(() => {});
         request.log.error({ err: error }, 'Failed to build diagnostics bundle');
@@ -697,7 +697,7 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
         to?: string;
       };
 
-      const where: any = {};
+      const where: Prisma.SystemErrorWhereInput = {};
       if (level) where.level = level;
       if (component) where.component = { contains: component };
       if (nodeId) where.nodeId = { contains: nodeId };

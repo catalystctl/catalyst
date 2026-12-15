@@ -561,9 +561,9 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
             headers: fromNodeHeaders(request.headers as Record<string, string | string[] | undefined>),
             body: { userId, newPassword: password },
           });
-        } catch (err: any) {
+        } catch (err) {
           request.log.error({ err }, 'Failed to set user password');
-          return apiError(reply, 400, ErrorCodes.ADMIN_PASSWORD_UPDATE_FAILED, err?.message || 'Failed to update user password');
+          return apiError(reply, 400, ErrorCodes.ADMIN_PASSWORD_UPDATE_FAILED, err instanceof Error ? err.message : 'Failed to update user password');
         }
         // Invalidate the target user's existing sessions after a password change.
         await prisma.session.deleteMany({ where: { userId } }).catch(() => {});

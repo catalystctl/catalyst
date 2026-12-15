@@ -27,6 +27,7 @@ import { generateDeploymentScript } from "../lib/deploy-script.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { PluginLoader } from '../plugins/loader.js';
 import type { createLogger } from '../lib/logging.js';
+import { successDataStringArraySchema, validatedResponse } from '../lib/response-validation.js';
 
 export interface ServerInlineRouteDeps {
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
@@ -467,7 +468,7 @@ export async function registerServerInlineRoutes(app: FastifyInstance, deps: Ser
 	// so new server permissions appear in both automatically.
 	app.get(
 		"/api/permissions/server",
-		{ schema: { summary: "List server permissions", tags: ["Permissions"], response: { 200: { type: "object", required: ["success", "data"], properties: { success: { type: "boolean" }, data: { type: "array", items: { type: "string" } } } } } }, preHandler: [authenticate], config: { keyScopeExemptReason: 'auth-only: server-scoped permission list for the subuser UI checklist' }},
+		{ schema: { summary: "List server permissions", tags: ["Permissions"], response: { 200: { type: "object", required: ["success", "data"], properties: { success: { type: "boolean" }, data: { type: "array", items: { type: "string" } } } } } }, preHandler: [authenticate], preSerialization: validatedResponse(successDataStringArraySchema, 'ServerPermissionsResponse'), config: { keyScopeExemptReason: 'auth-only: server-scoped permission list for the subuser UI checklist' }},
 		async (_request, reply) => {
 			const { ALL_SERVER_PERMISSIONS } = await import(
 				"../lib/permissions-catalog.js"

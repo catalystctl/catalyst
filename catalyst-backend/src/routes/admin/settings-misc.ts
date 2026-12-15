@@ -1,4 +1,5 @@
 import { prisma } from '../../db.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { ErrorCodes, CPU_DISPLAY_FORMATS } from '../../shared-types.js';
 import { apiError } from '../../lib/http-error.js';
@@ -239,7 +240,7 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
           enabled: enabled === true,
           path: rawPath ?? null,
         });
-      } catch (error: any) {
+      } catch (error) {
         // Path shape / reserved-directory rejections are configuration errors,
         // not server failures — surface the reason to the admin.
         if (error instanceof BackupSecondaryPathError) {
@@ -259,12 +260,12 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
             // drive); that is fine, but the admin should know what was stored.
             request.log?.info({ configured: next.path, resolved: root }, 'secondary backup directory resolved');
           }
-        } catch (error: any) {
+        } catch (error) {
           return apiError(
             reply,
             400,
             ErrorCodes.VALIDATION_ERROR,
-            error?.message || 'Secondary backup directory is not available',
+            error instanceof Error && error.message ? error.message : 'Secondary backup directory is not available',
           );
         }
       }
@@ -482,7 +483,7 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
 
       const pagination = parsePagination(page, limit, 20);
       const { skip } = pagination;
-      const where: any = {};
+      const where: Prisma.AuthLockoutWhereInput = {};
 
       if (search) {
         where.OR = [

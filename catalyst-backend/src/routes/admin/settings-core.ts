@@ -9,6 +9,12 @@ import { getMcpSettings, upsertMcpSettings } from '../../services/mcp-settings.j
 import { isSupportedLocale } from '../../i18n/locales.js';
 import { serialize } from '../../utils/serialize.js';
 import type { AdminDeps } from './shared.js';
+import {
+  adminHealthResponseSchema,
+  successDataObjectSchema,
+  successOnlySchema,
+  validatedResponse,
+} from '../../lib/response-validation.js';
 
 export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) {
   const { authenticate, checkPerm, checkAnyPerm } = deps;
@@ -16,7 +22,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
   // Security settings (admin only)
   app.get(
     '/security-settings',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'SecuritySettingsResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
       if (!(checkPerm(request, 'admin.read'))) {
@@ -30,7 +36,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
 
   app.put(
     '/security-settings',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(successOnlySchema, 'SecuritySettingsUpdateResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -182,7 +188,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
   // restart. The endpoint itself 404s while disabled.
   app.get(
     '/mcp-settings',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'McpSettingsResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
       if (!(checkPerm(request, 'admin.read'))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
@@ -194,7 +200,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
 
   app.put(
     '/mcp-settings',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'McpSettingsUpdateResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -237,7 +243,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
   // (`GET /api/settings/locale`) before anyone signs in.
   app.get(
     '/localization-settings',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'LocalizationSettingsResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
       if (!(checkPerm(request, 'admin.read'))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
@@ -249,7 +255,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
 
   app.put(
     '/localization-settings',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'LocalizationSettingsUpdateResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -293,7 +299,7 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
   // System health check (admin only)
   app.get(
     '/health',
-    { preHandler: authenticate },
+    { preHandler: authenticate, preSerialization: validatedResponse(adminHealthResponseSchema, 'AdminHealthResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
       // Check admin permissions
