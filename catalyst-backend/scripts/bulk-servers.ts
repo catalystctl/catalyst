@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 
 // Prisma v7: Use adapter for PostgreSQL
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
@@ -65,7 +65,7 @@ async function createBulkServers() {
           name: 'test-node',
           hostname: 'localhost',
           publicAddress: '127.0.0.1',
-          secret: `secret-${uuidv4()}`,
+          secret: `secret-${randomUUID()}`,
           locationId: location.id,
           maxMemoryMb: 32000,
           maxCpuCores: 16,

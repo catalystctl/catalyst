@@ -1,10 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from '@prisma/adapter-pg';
+import pg from 'pg';
+import { logger } from './lib/logger';
+import { attachPrismaLogging, PRISMA_LOG_OPTIONS } from './lib/prisma-logging';
 
-// Prisma v7: Use adapter for PostgreSQL
-// Pass connection config directly to PrismaPg instead of a pre-built pg.Pool
-// to avoid instanceof check failures in hoisted pnpm layouts
-const adapter = new PrismaPg({
+// Prisma v7: Use adapter for PostgreSQL. The pool is created explicitly so the
+// metrics exporter can report real connection-pool gauges.
+export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   // Default 15: several worker processes share one Postgres instance —
   // (workers × pool size) must stay under Postgres max_connections=100.
@@ -18,7 +20,10 @@ const adapter = new PrismaPg({
   options: '-c statement_timeout=30000',
 });
 
+const adapter = new PrismaPg(pool);
+
 export const prisma = new PrismaClient({
   adapter,
-  log: ["info", "warn", "error"],
+  log: PRISMA_LOG_OPTIONS,
 });
+attachPrismaLogging(prisma, logger);

@@ -1129,7 +1129,7 @@ export class PluginLoader {
    */
   disableHotReload(): void {
     if (this.watcher) {
-      this.watcher.close();
+      void this.watcher.close();
       this.watcher = undefined;
       this.logger.info('Hot-reload disabled');
     }

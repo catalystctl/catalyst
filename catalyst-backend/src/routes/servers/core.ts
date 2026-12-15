@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog } from '../../middleware/audit.js';
-import { allocateIpForServer, ALL_SERVER_PERMISSIONS, canAccessServer, captureSystemError, checkIsAdmin, checkPerm, collectUsedHostPortsByIp, DatabaseProvisioningError, dropDatabase, enforceKeyScope, ensureNotSuspended, ensureServerAccessAll, findPortConflict, getEffectiveServerPermissions, getUserAccessibleNodes, hasNodeAccess, isSuspensionDeleteBlocked, isSuspensionEnforced, normalizeHostIp, normalizePortBindings, OWNER_SERVER_PERMISSIONS, parsePortValue, parseStoredPortBindings, releaseIpForServer, resolveTemplateImage, serialize, serverCloneSchema, serverCreateSchema, serverUpdateSchema, ServerState, shouldUseIpam, uuidv4, validateRequestBody, validateVariableRule, withConnectionInfo } from './_helpers.js';
+import { randomUUID } from "crypto";
+import { allocateIpForServer, ALL_SERVER_PERMISSIONS, canAccessServer, captureSystemError, checkIsAdmin, checkPerm, collectUsedHostPortsByIp, DatabaseProvisioningError, dropDatabase, enforceKeyScope, ensureNotSuspended, ensureServerAccessAll, findPortConflict, getEffectiveServerPermissions, getUserAccessibleNodes, hasNodeAccess, isSuspensionDeleteBlocked, isSuspensionEnforced, normalizeHostIp, normalizePortBindings, OWNER_SERVER_PERMISSIONS, parsePortValue, parseStoredPortBindings, releaseIpForServer, resolveTemplateImage, serialize, serverCloneSchema, serverCreateSchema, serverUpdateSchema, ServerState, shouldUseIpam, validateRequestBody, validateVariableRule, withConnectionInfo } from './_helpers.js';
 import { emitServerOperationProgress } from "../../lib/server-operation-progress.js";
 import { minimumDiskMbFromHints } from "../../utils/egg-import.js";
 import { describeError } from "../../utils/describe-error.js";
@@ -68,7 +69,7 @@ function clearServerListCache(): void {
 }
 
 // Apply remote server-list invalidations from sibling workers/hosts.
-subscribeCacheInvalidations((channel) => {
+void subscribeCacheInvalidations((channel) => {
   if (channel === 'server-list') serverListCache.clear();
 });
 
@@ -724,7 +725,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         server = await prisma.$transaction(async (tx) => {
           const created = await tx.server.create({
             data: {
-              uuid: uuidv4(),
+              uuid: randomUUID(),
               name,
               description,
               templateId,
@@ -906,7 +907,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         });
       }
       if (wsGatewayServerCreated?.pushToGlobalSubscribers) {
-        wsGatewayServerCreated.pushToGlobalSubscribers('server_created', {
+        void wsGatewayServerCreated.pushToGlobalSubscribers('server_created', {
           type: 'server_created',
           serverId: server.id,
           serverName: server.name,
@@ -2392,7 +2393,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         });
       }
       if (wsGatewayServerUpdated?.pushToGlobalSubscribers) {
-        wsGatewayServerUpdated.pushToGlobalSubscribers('server_updated', {
+        void wsGatewayServerUpdated.pushToGlobalSubscribers('server_updated', {
           type: 'server_updated',
           serverId: server.id,
           nodeId: server.nodeId,
@@ -2541,7 +2542,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         });
       }
       if (wsGateway?.pushToGlobalSubscribers) {
-        wsGateway.pushToGlobalSubscribers('server_updated', {
+        void wsGateway.pushToGlobalSubscribers('server_updated', {
           type: 'server_updated',
           serverId,
           nodeId: server.nodeId,
@@ -2739,7 +2740,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         });
       }
       if (wsGateway2?.pushToGlobalSubscribers) {
-        wsGateway2.pushToGlobalSubscribers('server_deleted', {
+        void wsGateway2.pushToGlobalSubscribers('server_deleted', {
           type: 'server_deleted',
           serverId: serverId,
           serverName: server.name,

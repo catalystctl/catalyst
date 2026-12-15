@@ -17,7 +17,7 @@ import { invalidateAgentApiKeyCache } from "../lib/agent-auth";
 import { SimpleCache, registerCacheStats } from "../lib/cache";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus";
 import { checkRateLimit } from "../lib/rate-limiter";
-import { config } from "../config.js";
+import { config, isFairMode } from "../config.js";
 
 const DEFAULT_PREFIX = "catalyst";
 const KEY_LENGTH = 32; // bytes of randomness
@@ -358,6 +358,7 @@ type ApiKeyCandidate = {
   expiresAt: Date | null;
   rateLimitEnabled: boolean;
   rateLimitMax: number;
+  rateLimitTimeWindow: number;
   refillInterval: number | null;
   refillAmount: number | null;
   lastRefillAt: Date | null;
@@ -525,16 +526,9 @@ export async function verifyApiKey(fullKey: string): Promise<VerifiedApiKey | nu
   }
 
   // Rate limit check — fixed window in Redis (or process-local fallback),
-  // bypassed in benchmark fair mode. Accounting no longer writes the apikey
-  // row on every request.
-  const fairMode =
-    process.env.DISABLE_RATE_LIMIT === "1" ||
-    process.env.DISABLE_RATE_LIMIT === "true" ||
-    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
-    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
-    process.env.BENCHMARK_FAIR === "1" ||
-    process.env.BENCHMARK_FAIR === "true";
-  if (!fairMode && apiKeyRecord.rateLimitEnabled) {
+  // bypassed in benchmark fair mode (single config policy). Accounting no
+  // longer writes the apikey row on every request.
+  if (!isFairMode() && apiKeyRecord.rateLimitEnabled) {
     const decision = await checkRateLimit(
       "apikey",
       apiKeyRecord.id,

@@ -275,7 +275,7 @@ export async function taskRoutes(app: FastifyInstance) {
         wsGatewayTaskCreated.pushToAdminSubscribers('task_created', taskCreatedEvent);
       }
       if (wsGatewayTaskCreated?.pushToGlobalSubscribers) {
-        wsGatewayTaskCreated.pushToGlobalSubscribers('task_created', taskCreatedEvent);
+        void wsGatewayTaskCreated.pushToGlobalSubscribers('task_created', taskCreatedEvent);
       }
       if (wsGatewayTaskCreated?.routeToClients) {
         void wsGatewayTaskCreated.routeToClients(serverId, taskCreatedEvent).catch(() => {});
@@ -478,7 +478,7 @@ export async function taskRoutes(app: FastifyInstance) {
         wsGatewayTaskUpdated.pushToAdminSubscribers('task_updated', taskUpdatedEvent);
       }
       if (wsGatewayTaskUpdated?.pushToGlobalSubscribers) {
-        wsGatewayTaskUpdated.pushToGlobalSubscribers('task_updated', taskUpdatedEvent);
+        void wsGatewayTaskUpdated.pushToGlobalSubscribers('task_updated', taskUpdatedEvent);
       }
       if (wsGatewayTaskUpdated?.routeToClients) {
         void wsGatewayTaskUpdated.routeToClients(serverId, taskUpdatedEvent).catch(() => {});
@@ -535,7 +535,7 @@ export async function taskRoutes(app: FastifyInstance) {
         wsGatewayTaskDeleted.pushToAdminSubscribers('task_deleted', taskDeletedEvent);
       }
       if (wsGatewayTaskDeleted?.pushToGlobalSubscribers) {
-        wsGatewayTaskDeleted.pushToGlobalSubscribers('task_deleted', taskDeletedEvent);
+        void wsGatewayTaskDeleted.pushToGlobalSubscribers('task_deleted', taskDeletedEvent);
       }
       if (wsGatewayTaskDeleted?.routeToClients) {
         void wsGatewayTaskDeleted.routeToClients(serverId, taskDeletedEvent).catch(() => {});

@@ -1,5 +1,6 @@
 import { Registry, Counter, Histogram, Gauge } from "@prometheus-io/client";
 import type { FastifyInstance } from "fastify";
+import { pool } from "../db";
 
 export class MetricsExporter {
 	readonly registry: Registry;
@@ -71,6 +72,13 @@ export class MetricsExporter {
 	}
 
 	async getMetrics(): Promise<string> {
+		try {
+			const idle = Math.max(0, pool.idleCount ?? 0);
+			const active = Math.max(0, (pool.totalCount ?? 0) - idle);
+			this.setDbConnectionPoolSize(idle, active);
+		} catch {
+			/* pool stats are best-effort */
+		}
 		return this.registry.metrics();
 	}
 }

@@ -1,7 +1,6 @@
 import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { v4 as uuidv4 } from "uuid";
-import { randomBytes } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { listAvailableIps, summarizePool, parseCidr, parseIp, formatIp } from "../utils/ipam";
 import { serialize } from "../utils/serialize";
 import { verifyAgentApiKey } from "../lib/agent-auth";
@@ -2664,7 +2663,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			const server = await prisma.server.create({
 				data: {
 					id: containerId,                    // MUST match container name for agent sync
-					uuid: uuidv4(),
+					uuid: randomUUID(),
 					name,
 					templateId,
 					nodeId,
@@ -2726,7 +2725,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 			// Global stream too — the importer's owner list must see the row
 			// without a manual refresh (mirrors routes/servers/core.ts).
 			if (wsGateway?.pushToGlobalSubscribers) {
-				wsGateway.pushToGlobalSubscribers('server_created', {
+				void wsGateway.pushToGlobalSubscribers('server_created', {
 					type: 'server_created',
 					serverId: server.id,
 					serverName: server.name,

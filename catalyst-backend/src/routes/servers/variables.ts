@@ -229,7 +229,7 @@ export async function serverVariablesRoutes(app: FastifyInstance) {
         wsGateway.pushToAdminSubscribers('server_updated', variablesUpdatedEvent);
       }
       if (wsGateway?.pushToGlobalSubscribers) {
-        wsGateway.pushToGlobalSubscribers('server_updated', variablesUpdatedEvent);
+        void wsGateway.pushToGlobalSubscribers('server_updated', variablesUpdatedEvent);
       }
       if (wsGateway?.routeToClients) {
         void wsGateway.routeToClients(serverId, variablesUpdatedEvent).catch(() => {});

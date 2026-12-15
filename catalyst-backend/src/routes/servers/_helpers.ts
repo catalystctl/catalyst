@@ -17,6 +17,7 @@ import { fetchWithTimeout } from "../../lib/http-fetch.js";
 import { getSecuritySettings } from "../../services/mailer";
 import { apiError } from "../../lib/http-error";
 import { ErrorCodes } from "../../shared-types";
+import { config } from "../../config.js";
 
 
 export const INVITE_EXPIRY_DAYS = 7;
@@ -1165,7 +1166,7 @@ export const fetchDownload = async (
   return fetchWithTimeout(downloadUrl, { headers: dlHeaders, redirect: "follow" });
 };
 
-export const isSuspensionEnforced = () => process.env.SUSPENSION_ENFORCED !== "false";
+export const isSuspensionEnforced = () => config.suspension.enforced;
 
 export const isSuspensionDeleteBlocked = () =>
   process.env.SUSPENSION_DELETE_POLICY === "block";
@@ -1373,7 +1374,7 @@ export const ensureDatabasePermission = async (
     return false;
   }
 
-  if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+  if (config.suspension.enforced && server.suspendedAt) {
     reply.status(423).send({
       error: "Server is suspended",
       code: ErrorCodes.SERVER_SUSPENDED,
@@ -1466,10 +1467,8 @@ export { fileURLToPath } from "url";
 export type { Readable } from "stream";
 export { pipeline } from "stream/promises";
 export { captureSystemError } from "../../services/error-logger.js";
-export { nanoid } from "nanoid";
 export { auth } from "../../auth.js";
 export { serialize } from '../../utils/serialize.js';
-export { v4 as uuidv4 } from "uuid";
 export { randomBytes } from "crypto";
 export {
   allocateIpForServer,

@@ -33,7 +33,7 @@ export default [
       'complexity': 'off',
       'max-depth': 'off',
       'object-shorthand': 'off',
-      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'off',
       '@typescript-eslint/await-thenable': 'off',
       '@typescript-eslint/no-unsafe-assignment': 'off',

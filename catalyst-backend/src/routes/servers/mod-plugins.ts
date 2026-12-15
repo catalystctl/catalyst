@@ -50,6 +50,36 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
     return fileTunnel.queueRequest(nodeId, operation, serverUuid, filePath, data, uploadData);
   };
 
+  // Shared by the mod-manager and plugin-manager "installed" listings.
+  const listInstalledItems = async (
+    server: { nodeId: string; uuid: string },
+    normalizedBase: string,
+    dbWhere: { serverId: string; type?: string },
+  ) => {
+    const listResult = await tunnelFileOp(server.nodeId, "list", server.uuid, normalizedBase);
+    const agentEntries: any[] = listResult.success && Array.isArray(listResult.data) ? listResult.data : [];
+    const dbRecords = await prisma.installedMod.findMany({ where: dbWhere });
+    const dbMap = new Map(dbRecords.map((record) => [record.filename, record]));
+    return agentEntries
+      .filter((entry: any) => !entry.isDirectory)
+      .map((entry: any) => {
+        const meta = dbMap.get(entry.name);
+        return {
+          name: entry.name,
+          size: entry.size ?? 0,
+          modifiedAt: entry.modified ?? null,
+          provider: meta?.provider ?? null,
+          projectId: meta?.projectId ?? null,
+          versionId: meta?.versionId ?? null,
+          projectName: meta?.projectName ?? null,
+          hasUpdate: meta?.hasUpdate ?? false,
+          latestVersionId: meta?.latestVersionId ?? null,
+          latestVersionName: meta?.latestVersionName ?? null,
+          updateCheckedAt: meta?.updateCheckedAt?.toISOString() ?? null,
+        };
+      });
+  };
+
   app.get(
     "/:serverId/mod-manager/game-versions",
     { schema: { summary: "List game versions", description: "List game versions.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },
@@ -1003,30 +1033,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const targetValue = normalizeTargetValue(target) ?? "mods";
       const normalizedBase = resolveTemplatePath(modManager.paths?.[targetValue], targetValue);
       try {
-        const listResult = await tunnelFileOp(server.nodeId, "list", server.uuid, normalizedBase);
-        const agentEntries: any[] = listResult.success && Array.isArray(listResult.data) ? listResult.data : [];
-        const dbRecords = await prisma.installedMod.findMany({
-          where: { serverId },
-        });
-        const dbMap = new Map(dbRecords.map((record) => [record.filename, record]));
-        const files = agentEntries
-          .filter((entry: any) => !entry.isDirectory)
-          .map((entry: any) => {
-              const meta = dbMap.get(entry.name);
-              return {
-                name: entry.name,
-                size: entry.size ?? 0,
-                modifiedAt: entry.modified ?? null,
-                provider: meta?.provider ?? null,
-                projectId: meta?.projectId ?? null,
-                versionId: meta?.versionId ?? null,
-                projectName: meta?.projectName ?? null,
-                hasUpdate: meta?.hasUpdate ?? false,
-                latestVersionId: meta?.latestVersionId ?? null,
-                latestVersionName: meta?.latestVersionName ?? null,
-                updateCheckedAt: meta?.updateCheckedAt?.toISOString() ?? null,
-              };
-          });
+        const files = await listInstalledItems(server, normalizedBase, { serverId });
         return reply.send({ success: true, data: files });
       } catch {
         return reply.send({ success: true, data: [] });
@@ -1051,30 +1058,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
 
       const normalizedBase = resolveTemplatePath(pluginManager.paths?.plugins, "plugins");
       try {
-        const listResult = await tunnelFileOp(server.nodeId, "list", server.uuid, normalizedBase);
-        const agentEntries: any[] = listResult.success && Array.isArray(listResult.data) ? listResult.data : [];
-        const dbRecords = await prisma.installedMod.findMany({
-          where: { serverId, type: "plugin" },
-        });
-        const dbMap = new Map(dbRecords.map((record) => [record.filename, record]));
-        const files = agentEntries
-          .filter((entry: any) => !entry.isDirectory)
-          .map((entry: any) => {
-              const meta = dbMap.get(entry.name);
-              return {
-                name: entry.name,
-                size: entry.size ?? 0,
-                modifiedAt: entry.modified ?? null,
-                provider: meta?.provider ?? null,
-                projectId: meta?.projectId ?? null,
-                versionId: meta?.versionId ?? null,
-                projectName: meta?.projectName ?? null,
-                hasUpdate: meta?.hasUpdate ?? false,
-                latestVersionId: meta?.latestVersionId ?? null,
-                latestVersionName: meta?.latestVersionName ?? null,
-                updateCheckedAt: meta?.updateCheckedAt?.toISOString() ?? null,
-              };
-          });
+        const files = await listInstalledItems(server, normalizedBase, { serverId, type: "plugin" });
         return reply.send({ success: true, data: files });
       } catch {
         return reply.send({ success: true, data: [] });

@@ -256,6 +256,43 @@ describe("F16 audit search runs as one bounded SQL predicate", () => {
   });
 });
 
+describe("F31 retention pruning uses one round trip per batch", () => {
+  it("deletes only old rows using ctid batch deletes and no select round trip", async () => {
+    const oldRows = await prisma.auditLog.createManyAndReturn({
+      data: Array.from({ length: 5 }, () => ({
+        action: "f31.old",
+        resource: "test",
+        timestamp: new Date("2000-01-01T00:00:00.000Z"),
+      })),
+      select: { id: true },
+    });
+    const fresh = await prisma.auditLog.create({
+      data: { action: "f31.fresh", resource: "test", timestamp: new Date() },
+    });
+    try {
+      const { pruneTableBatches } = await import("../lib/retention");
+      const calls: string[] = [];
+      const spyPrisma = {
+        $executeRaw: async (query: any) => {
+          calls.push("executeRaw");
+          return prisma.$executeRaw(query);
+        },
+      };
+      const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const deleted = await pruneTableBatches(spyPrisma as any, "AuditLog", cutoff, 2, 0);
+      expect(deleted).toBe(5);
+      // 2 + 2 + 1 rows => 3 batches, one round trip each.
+      expect(calls).toHaveLength(3);
+      expect(await prisma.auditLog.count({ where: { id: { in: oldRows.map((r) => r.id) } } })).toBe(0);
+      expect(await prisma.auditLog.count({ where: { id: fresh.id } })).toBe(1);
+    } finally {
+      await prisma.auditLog.deleteMany({
+        where: { id: { in: [...oldRows.map((r) => r.id), fresh.id] } },
+      });
+    }
+  });
+});
+
 describe("F17 migration phase step maps are loaded once", () => {
   it("phaseLocations queries the phase once and skips completed before creating steps", async () => {
     let phaseCalls = 0;
