@@ -181,6 +181,17 @@ export function parseSplitDiskIo(
   return { diskReadMb: sanitizeIntMetric(readRaw, 0, INT4_MAX), diskWriteMb: sanitizeIntMetric(writeRaw, 0, INT4_MAX) };
 }
 
+/** Non-zero byte counter as BigInt for the historical ServerStat columns. */
+export function toStatByteCounter(value: unknown): bigint | null {
+  if (value === null || value === undefined) return null;
+  try {
+    const raw = typeof value === "bigint" ? value : BigInt(String(value).split(".")[0] || "0");
+    return raw === 0n ? null : raw;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * History-row disk IO columns (ServerStat.blockRead/blockWrite, bytes). With a
  * split, each half is stored on its own, zero included; with only a legacy
@@ -189,11 +200,17 @@ export function parseSplitDiskIo(
 export function toStatBlockIo(
   split: { diskReadMb: number; diskWriteMb: number } | null,
   totalMb: number,
-): { blockRead: number | null; blockWrite: number | null } {
+): { blockRead: bigint | null; blockWrite: bigint | null } {
   if (split) {
-    return { blockRead: Math.round(split.diskReadMb * 1024 * 1024), blockWrite: Math.round(split.diskWriteMb * 1024 * 1024) };
+    return {
+      blockRead: BigInt(Math.round(split.diskReadMb * 1024 * 1024)),
+      blockWrite: BigInt(Math.round(split.diskWriteMb * 1024 * 1024)),
+    };
   }
-  return { blockRead: totalMb ? Math.round(totalMb * 1024 * 1024) : null, blockWrite: null };
+  return {
+    blockRead: totalMb ? BigInt(Math.round(totalMb * 1024 * 1024)) : null,
+    blockWrite: null,
+  };
 }
 
 /**
@@ -2290,8 +2307,8 @@ export class WebSocketGateway {
             memoryUsed: toOptionalStatBytes(metricsData.memoryUsageMb),
             memoryLimit: toStatBytesBig(server.allocatedMemoryMb),
             diskUsed: metricsData.diskUsageMb ? toStatBytesBig(metricsData.diskUsageMb) : null,
-            netRx: Number(networkRxBytes) || null,
-            netTx: Number(networkTxBytes) || null,
+            netRx: networkRxBytes !== 0n ? networkRxBytes : null,
+            netTx: networkTxBytes !== 0n ? networkTxBytes : null,
             ...toStatBlockIo(splitIo, metricsData.diskIoMb),
           },
         }).catch((err) => {
@@ -2548,8 +2565,8 @@ export class WebSocketGateway {
                   memoryUsed: latest.memoryUsageMb === null ? null : toStatBytesBig(latest.memoryUsageMb),
                   memoryLimit: toStatBytesBig(allocMb),
                   diskUsed: latest.diskUsageMb ? toStatBytesBig(latest.diskUsageMb) : null,
-                  netRx: latest.networkRxBytes !== null && latest.networkRxBytes !== undefined ? Number(latest.networkRxBytes.toString()) || null : null,
-                  netTx: latest.networkTxBytes !== null && latest.networkTxBytes !== undefined ? Number(latest.networkTxBytes.toString()) || null : null,
+                  netRx: toStatByteCounter(latest.networkRxBytes),
+                  netTx: toStatByteCounter(latest.networkTxBytes),
                   ...toStatBlockIo(newestByServer.get(sid)?.splitIo ?? null, latest.diskIoMb ?? 0),
                 },
               }).catch((err) => {

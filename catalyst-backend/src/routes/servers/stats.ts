@@ -61,10 +61,10 @@ export async function serverStatsRoutes(app: FastifyInstance) {
         memoryUsed: bigint | null;
         memoryLimit: bigint;
         diskUsed: bigint | null;
-        netRx: number | null;
-        netTx: number | null;
-        blockRead: number | null;
-        blockWrite: number | null;
+        netRx: bigint | null;
+        netTx: bigint | null;
+        blockRead: bigint | null;
+        blockWrite: bigint | null;
         createdAt: Date;
         totalRaw: bigint;
       }>>(Prisma.sql`
@@ -102,6 +102,12 @@ export async function serverStatsRoutes(app: FastifyInstance) {
           (s as unknown as Record<string, unknown>).diskUsed === undefined
             ? null
             : toNum((s as unknown as Record<string, unknown>).diskUsed),
+        netRx: s.netRx === null || s.netRx === undefined ? null : toNum(s.netRx),
+        netTx: s.netTx === null || s.netTx === undefined ? null : toNum(s.netTx),
+        blockRead:
+          s.blockRead === null || s.blockRead === undefined ? null : toNum(s.blockRead),
+        blockWrite:
+          s.blockWrite === null || s.blockWrite === undefined ? null : toNum(s.blockWrite),
         };
       });
 

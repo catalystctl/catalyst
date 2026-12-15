@@ -10,20 +10,15 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { auth, initAuth } from "../src/auth";
 import { withRegistrationBypass } from "../src/lib/registration-gate.js";
 import { MINECRAFT_INSTALL_SCRIPT } from "../src/lib/seed-minecraft-installer.js";
+import { seedAllowed } from "../src/lib/seed-guard.js";
 initAuth();
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 // Prisma v7: pass config directly to avoid instanceof mismatch in hoisted pnpm layouts
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
-
-if (process.env.NODE_ENV === 'production' && !process.env.SEED_ALLOW_DEFAULT_ADMIN) {
-  console.warn('SEED: refusing to run development seed in production without SEED_ALLOW_DEFAULT_ADMIN=true');
-  if (process.argv.includes('--force') === false) {
-    // Keep behavior consistent with seed-admin.ts guard
-  }
-}
 
 // Function to convert HTTP URL to WebSocket URL
 function toWebSocketUrl(url: string): string {
@@ -140,8 +135,8 @@ format = "json"
 }
 
 async function main() {
-  // Prevent running in production
-  if (process.env.NODE_ENV === 'production') {
+  // Prevent running in production unless explicitly overridden.
+  if (!seedAllowed()) {
     console.error('ERROR: Seed script must not be run in production.');
     console.error('For new production installs, open the /setup page in your browser.');
     console.error('If you really need to seed, set NODE_ENV=development or');
@@ -250,18 +245,29 @@ async function main() {
     console.error("✗ Failed to create agent API key:", error);
   }
 
-  // Generate and write agent config.toml
+  // Print instructions for the dev agent config instead of writing the
+  // privileged API key into the source checkout. If an operator wants a file,
+  // it is created outside the repo with 0600 permissions under the temp dir.
   const backendUrl = process.env.BACKEND_EXTERNAL_ADDRESS || process.env.BACKEND_URL || "http://localhost:3000";
-  const agentConfigPath = path.join(process.cwd(), "..", "catalyst-agent", "config.toml");
-  const agentConfigContent = generateAgentConfig(node, backendUrl, apiKey);
-  
-  try {
-    fs.writeFileSync(agentConfigPath, agentConfigContent, "utf-8");
-    console.log("✓ Agent config.toml generated:", agentConfigPath);
-  } catch (error) {
-    console.error("✗ Failed to write agent config.toml:", error);
-    console.error("  Expected path:", agentConfigPath);
-    console.error("  The config file contains your API key — read it from the written file.");
+  if (apiKey) {
+    const agentConfigPath = path.join(
+      os.tmpdir(),
+      `catalyst-agent-config-${node.id.slice(0, 8)}.toml`,
+    );
+    try {
+      fs.writeFileSync(agentConfigPath, generateAgentConfig(node, backendUrl, apiKey), {
+        encoding: "utf-8",
+        mode: 0o600,
+      });
+      console.log("✓ Temporary agent config written:", agentConfigPath);
+    } catch (error) {
+      console.error("✗ Failed to write temporary agent config:", error);
+    }
+    console.log(
+      "  Copy it into catalyst-agent/config.toml yourself; the key is not stored in the repository.",
+    );
+  } else {
+    console.log("  No agent API key was created; configure catalyst-agent/config.toml manually.");
   }
 
   // Create admin role

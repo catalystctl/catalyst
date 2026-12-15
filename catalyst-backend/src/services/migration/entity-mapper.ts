@@ -675,6 +675,7 @@ export class EntityMapper {
       sizeMb: number;
       compressed: boolean;
       checksum: string | null;
+      status: string;
       metadata: any;
     };
     sourceId: number;
@@ -691,6 +692,9 @@ export class EntityMapper {
         sizeMb,
         compressed: true, // Pterodactyl backups are compressed
         checksum: ptero.checksum || null,
+        // Imported rows describe archives that already exist; an unfinished
+        // import without a size stays pending so the watchdog can reconcile it.
+        status: sizeMb > 0 || ptero.completed_at ? "completed" : "pending",
         metadata: {
           pterodactylBackupId: ptero.id,
           pterodactylUuid: ptero.uuid,

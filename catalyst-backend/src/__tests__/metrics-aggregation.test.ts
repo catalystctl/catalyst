@@ -347,8 +347,8 @@ describe('server stats history disk IO columns', () => {
     });
     expect(rows).toHaveLength(1);
     // 2 MiB read / 5 MiB written must not collapse into 7 MiB read.
-    expect(rows[0].blockRead).toBe(2 * MB);
-    expect(rows[0].blockWrite).toBe(5 * MB);
+    expect(rows[0].blockRead).toBe(BigInt(2 * MB));
+    expect(rows[0].blockWrite).toBe(BigInt(5 * MB));
   });
 
   it('keeps a legacy total as a total on the batch path', async () => {
@@ -360,7 +360,7 @@ describe('server stats history disk IO columns', () => {
       timestamp: Date.now(),
     });
     expect(rows).toHaveLength(1);
-    expect(rows[0].blockRead).toBe(7 * MB);
+    expect(rows[0].blockRead).toBe(BigInt(7 * MB));
     expect(rows[0].blockWrite).toBeNull();
   });
 
@@ -381,8 +381,8 @@ describe('server stats history disk IO columns', () => {
     });
     expect(rows).toHaveLength(1);
     // 0 MiB read / 5 MiB written must not become 5 MiB in both columns.
-    expect(rows[0].blockRead).toBe(0);
-    expect(rows[0].blockWrite).toBe(5 * MB);
+    expect(rows[0].blockRead).toBe(0n);
+    expect(rows[0].blockWrite).toBe(BigInt(5 * MB));
   });
 
   it('keeps a legacy total as a total on the single-message path', async () => {
@@ -399,7 +399,7 @@ describe('server stats history disk IO columns', () => {
       timestamp: Date.now(),
     });
     expect(rows).toHaveLength(1);
-    expect(rows[0].blockRead).toBe(5 * MB);
+    expect(rows[0].blockRead).toBe(BigInt(5 * MB));
     expect(rows[0].blockWrite).toBeNull();
   });
 });

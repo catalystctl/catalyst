@@ -9,13 +9,14 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from '@prisma/adapter-pg';
 import { auth, initAuth } from "../src/auth";
 import { withRegistrationBypass } from '../src/lib/registration-gate.js';
+import { seedAllowed } from '../src/lib/seed-guard.js';
 initAuth();
 
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
 const prisma = new PrismaClient({ adapter });
 
 async function main() {
-  if (process.env.NODE_ENV === 'production' && !process.env.SEED_ALLOW_DEFAULT_ADMIN) {
+  if (!seedAllowed()) {
     console.error('ERROR: Seed scripts must not be run in production.');
     console.error('For new production installs, open the /setup page in your browser.');
     console.error('If you really need to seed, set NODE_ENV=development or');
