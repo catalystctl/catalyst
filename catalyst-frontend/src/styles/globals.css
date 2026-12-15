@@ -739,3 +739,16 @@ select option {
   .server-list-grid { grid-template-columns: minmax(15rem, 1fr) 13rem 5.5rem 5.5rem 5.5rem 15rem 10rem 8rem; }
   .server-list-xl { display: flex; }
 }
+
+/* Route transition — replaces framer-motion's dead AnimatePresence wrapper (F3).
+   Opacity/transform only, and disabled when the user prefers reduced motion. */
+@keyframes page-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.page-transition {
+  animation: page-enter 180ms var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-transition { animation: none; }
+}

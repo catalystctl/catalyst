@@ -307,8 +307,13 @@ function OidcProviderSection() {
  // so a cached-but-unchanged `serverConfigs` reference still syncs on mount.
  const [prevServerConfigs, setPrevServerConfigs] = useState<typeof serverConfigs | undefined>(undefined);
  if (serverConfigs !== prevServerConfigs) {
+ const initial = prevServerConfigs === undefined;
+ // Only adopt a refetched serverConfigs when the admin has no unsaved OIDC
+ // edits; otherwise a background refetch silently resets the form (F20).
+ const localDirty =
+   !initial && JSON.stringify(configs) !== JSON.stringify(prevServerConfigs);
  setPrevServerConfigs(serverConfigs);
- if (Object.keys(serverConfigs).length > 0) {
+ if ((initial || !localDirty) && Object.keys(serverConfigs).length > 0) {
  setConfigs(serverConfigs);
  }
  }
@@ -326,7 +331,8 @@ function OidcProviderSection() {
  toast.success(t('theme.toastOauthSaved'));
  },
  onSettled: () => {
- queryClient.invalidateQueries({ queryKey: qk.adminThemeSettings() });
+ // OIDC config is a separate endpoint; invalidating adminThemeSettings here
+ // refetched the page's settings and wiped unsaved theme edits (audit F20).
  queryClient.invalidateQueries({ queryKey: qk.adminOidcConfig() });
  },
  onError: (err: any) => {
@@ -846,7 +852,9 @@ function ThemeSettingsPage() {
  const [prevSettings, setPrevSettings] = useState<typeof settings | undefined>(undefined);
  if (settings !== prevSettings) {
  setPrevSettings(settings);
- if (settings) {
+ // Never overwrite unsaved edits when a refetch lands (e.g. SSE or another
+ // section invalidating the settings query) — only hydrate while clean (F20).
+ if (settings && (prevSettings === undefined || !dirty)) {
  const savedColors = (settings.metadata as any)?.themeColors as ThemeColors | undefined;
 
  setPanelName(settings.panelName || 'Catalyst');

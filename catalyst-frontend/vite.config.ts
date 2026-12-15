@@ -59,6 +59,34 @@ export default defineConfig(async ({ mode }) => {
         return resolved;
       },
     } as Plugin,
+
+    // F6 — CI bundle budget for the chunks users wait on. Fails the build when
+    // the entry or the server-detail shell grows past its budget; the lazy
+    // Monaco editor chunk is intentionally excluded.
+    {
+      name: 'bundle-budget',
+      apply: 'build',
+      generateBundle(_options, bundle) {
+        const budgets: Array<{ pattern: RegExp; maxBytes: number; label: string }> = [
+          { pattern: /^assets\/index-[^/]+\.js$/, maxBytes: 1_300_000, label: 'entry (index)' },
+          { pattern: /^assets\/ServerDetailsPage-[^/]+\.js$/, maxBytes: 350_000, label: 'ServerDetailsPage' },
+        ];
+        const failures: string[] = [];
+        for (const [fileName, output] of Object.entries(bundle)) {
+          if (output.type !== 'chunk') continue;
+          for (const budget of budgets) {
+            if (!budget.pattern.test(fileName)) continue;
+            const bytes = Buffer.byteLength(output.code, 'utf8');
+            if (bytes > budget.maxBytes) {
+              failures.push(`${budget.label} (${fileName}) is ${bytes} bytes > budget ${budget.maxBytes}`);
+            }
+          }
+        }
+        if (failures.length > 0) {
+          this.error(`Bundle budget exceeded:\n${failures.join('\n')}`);
+        }
+      },
+    } as Plugin,
   ];
 
   if (mode === 'analyze') {
@@ -142,44 +170,11 @@ export default defineConfig(async ({ mode }) => {
     build: {
       // Generate source maps for easier debugging in production
       sourcemap: false,
-      // Chunk size warnings for large dependencies
-      chunkSizeWarningLimit: 1000,
-      // Manual chunks for better caching — vendors change less frequently
-      manualChunks: {
-        'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-        'vendor-csync': [
-          path.resolve(import.meta.dirname, './src/csync/index.ts'),
-        ],
-        'vendor-radix': [
-          '@radix-ui/react-dialog',
-          '@radix-ui/react-dropdown-menu',
-          '@radix-ui/react-select',
-          '@radix-ui/react-tabs',
-          '@radix-ui/react-toast',
-          '@radix-ui/react-tooltip',
-          '@radix-ui/react-popover',
-          '@radix-ui/react-switch',
-          '@radix-ui/react-checkbox',
-          '@radix-ui/react-alert-dialog',
-          '@radix-ui/react-separator',
-          '@radix-ui/react-toggle',
-          '@radix-ui/react-toggle-group',
-          '@radix-ui/react-label',
-          '@radix-ui/react-scroll-area',
-          '@radix-ui/react-avatar',
-        ],
-        'vendor-motion': ['framer-motion'],
-        'vendor-charts': ['recharts'],
-        'vendor-form': ['react-hook-form', 'zod', '@hookform/resolvers'],
-        'vendor-cmdk': ['cmdk'],
-        'vendor-date': ['date-fns'],
-        'vendor-sonner': ['sonner'],
-        'vendor-utils': [
-          'clsx',
-          'tailwind-merge',
-          'class-variance-authority',
-        ],
-      },
+      // Chunk size warnings for large dependencies. 600 kB keeps the budget
+      // honest: the entry and ServerDetailsPage chunks are asserted by the
+      // bundle-budget plugin below; only the lazy Monaco chunk (and its
+      // optional language workers) are allowed to be larger.
+      chunkSizeWarningLimit: 600,
       rollupOptions: {
         output: {
           // Asset file names with hashes for cache busting

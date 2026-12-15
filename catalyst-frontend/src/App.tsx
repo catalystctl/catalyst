@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import SetupPage from './pages/setup/SetupPage';
+/** OOBE wizard — lazy so the entry bundle does not carry the setup flow (F2). */
+const SetupPage = lazy(() => import('./pages/setup/SetupPage'));
 import { useSetupStatus } from './hooks/useSetupStatus';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import AppLayout from './components/layout/AppLayout';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import { ToastProvider } from './components/providers/ToastProvider';
@@ -23,12 +23,15 @@ import RegisterPage from './pages/auth/RegisterPage';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 
-import InvitesPage from './pages/InvitesPage';
+/** Lazy loads: not on the first-paint path (F2). */
+const InvitesPage = lazy(() => import('./pages/InvitesPage'));
 import NotFoundPage from './pages/NotFoundPage';
 import DemoBanner from './demo/DemoBanner';
 import { PluginProvider } from './plugins/PluginProvider';
-import PluginRoutePage from './pages/PluginRoutePage';
-import { ApiKeysPage } from './pages/ApiKeysPage';
+const PluginRoutePage = lazy(() => import('./pages/PluginRoutePage'));
+const ApiKeysPage = lazy(() =>
+  import('./pages/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage })),
+);
 
 // Lazy-loaded pages for code splitting — reduces initial bundle size
 // Auth pages stay eager so the login screen renders instantly
@@ -102,20 +105,9 @@ function SessionCheckFailedPage() {
  );
 }
 
-/** Smooth page transition wrapper */
+/** CSS page transition wrapper (framer-motion left the entry chunk, F3). */
 function PageTransition({ children }: { children: React.ReactNode }) {
- const reducedMotion = useReducedMotion();
- return (
- <motion.div
- initial={reducedMotion ? false : { opacity: 0, y: 6 }}
- animate={{ opacity: 1, y: 0 }}
- exit={reducedMotion ? undefined : { opacity: 0, y: -6 }}
- transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
- className="h-full"
- >
- {children}
- </motion.div>
- );
+ return <div className="page-transition h-full">{children}</div>;
 }
 
 function App() {
@@ -306,9 +298,8 @@ function App() {
  <ToastProvider />
  <DemoBanner />
  <PluginProvider>
- <AnimatePresence initial={false}>
  <Routes>
- <Route path="/setup" element={<SetupPage />} />
+ <Route path="/setup" element={<Suspense fallback={<PageFallback />}><SetupPage /></Suspense>} />
  <Route path="/login" element={<LoginPage />} />
  <Route path="/register" element={<RegisterPage />} />
  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -317,7 +308,6 @@ function App() {
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="*" element={<Navigate to="/setup" replace />} />
  </Routes>
- </AnimatePresence>
  </PluginProvider>
  </ErrorBoundary>
  );
@@ -334,7 +324,6 @@ function App() {
  <ToastProvider />
  <DemoBanner />
  <PluginProvider>
- <AnimatePresence initial={false}>
  <Routes>
  <Route path="/login" element={<LoginPage />} />
  <Route path="/register" element={<RegisterPage />} />
@@ -344,7 +333,6 @@ function App() {
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="*" element={<SessionCheckFailedPage />} />
  </Routes>
- </AnimatePresence>
  </PluginProvider>
  </ErrorBoundary>
  );
@@ -355,10 +343,9 @@ function App() {
  <ToastProvider />
  <DemoBanner />
  <PluginProvider>
- <AnimatePresence initial={false}>
  <Routes>
  {/* OOBE setup wizard — accessible even when setup is done (page redirects if not needed) */}
- <Route path="/setup" element={<SetupPage />} />
+ <Route path="/setup" element={<Suspense fallback={<PageFallback />}><SetupPage /></Suspense>} />
 
  {/* Auth pages — rendered immediately for fast login */}
  <Route path="/login" element={<LoginPage />} />
@@ -367,7 +354,7 @@ function App() {
  <Route path="/reset-password" element={<ResetPasswordPage />} />
  {/* 2FA is handled inline on LoginPage (totp dialog) — keep a redirect for old links */}
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
- <Route path="/invites/:token" element={<InvitesPage />} />
+ <Route path="/invites/:token" element={<Suspense fallback={<PageFallback />}><InvitesPage /></Suspense>} />
 
  {/* Protected app shell — auth pages are NOT wrapped here */}
  <Route
@@ -769,7 +756,6 @@ function App() {
  />
  )}
  </Routes>
- </AnimatePresence>
  </PluginProvider>
  </ErrorBoundary>
  );

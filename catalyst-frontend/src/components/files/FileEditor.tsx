@@ -2,7 +2,16 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import ConfirmDialog from '../shared/ConfirmDialog';
 
-const Editor = lazy(() => import('@monaco-editor/react'));
+// Monaco is bundled locally (lib/monaco-setup) so it works under the shipped
+// CSP (`script-src 'self'`); the editor chunk stays lazy until a file opens.
+const Editor = lazy(async () => {
+  const [{ configureLocalMonaco }, monacoReact] = await Promise.all([
+    import('../../lib/monaco-setup'),
+    import('@monaco-editor/react'),
+  ]);
+  configureLocalMonaco();
+  return monacoReact;
+});
 import { ChevronLeft, ChevronRight, Download, Eye, RotateCcw, Save, X, FileCode, Circle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useThemeStore } from '../../stores/themeStore';

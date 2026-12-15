@@ -61,8 +61,6 @@ import ServerTabBar, { type ServerNavTab } from '../../components/servers/Server
 import WorkspaceHeader from '../../components/layout/WorkspaceHeader';
 
 import ErrorBoundary from '../../components/shared/ErrorBoundary';
-import FileManager from '../../components/files/FileManager';
-import BackupSection from '../../components/backups/BackupSection';
 import { usePluginTabs } from '../../plugins/hooks';
 import { matchesTemplateFilter } from '../../plugins/templateFilter';
 import PluginErrorBoundary from '../../plugins/PluginErrorBoundary';
@@ -93,6 +91,10 @@ const ServerModManagerTab = lazy(() => import('../../components/servers/tabs/Ser
 const ServerPluginManagerTab = lazy(() => import('../../components/servers/tabs/ServerPluginManagerTab'));
 const ServerActivityLogTab = lazy(() => import('../../components/servers/tabs/ServerActivityLogTab'));
 const AlertsPage = lazy(() => import('../alerts/AlertsPage'));
+// Files + backups are heavy (Monaco, uploader, archive UI) and sit inside the
+// tab content Suspense below — lazy so opening a server does not preload them (F2).
+const FileManager = lazy(() => import('../../components/files/FileManager'));
+const BackupSection = lazy(() => import('../../components/backups/BackupSection'));
 
 const TAB_KEYS = [
   // A template's operator guide (#450) leads when the template ships one.
