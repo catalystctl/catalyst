@@ -243,6 +243,22 @@ jobs:
             echo "Updated catalyst-agent/Cargo.lock → $VERSION"
           fi
 
+      - name: Update README and OpenAPI versions
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          # repo-docs-drift and openapi-contract tests pin these to the
+          # package version; keep them in the release commit.
+          sed -i -E "s/^VERSION=v[0-9]+\.[0-9]+\.[0-9]+/VERSION=v${VERSION}/" README.md
+          FILE=api/openapi.json node -e "
+            const fs = require('fs');
+            const p = process.env.FILE;
+            const spec = JSON.parse(fs.readFileSync(p, 'utf8'));
+            spec.info.version = process.env.VERSION;
+            fs.writeFileSync(p, JSON.stringify(spec, null, 2) + '\n');
+          "
+
       - name: Commit, tag and push
         env:
           VERSION: ${{ needs.version.outputs.new_version }}
