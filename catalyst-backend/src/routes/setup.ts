@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { createHash, timingSafeEqual } from "crypto";
 import { prisma } from "../db";
 import { auth } from "../auth";
-import { fromNodeHeaders } from "better-auth/node";
+import { runInternalSignIn } from "../lib/auth-call-context";
+import { authHeadersFromRequest } from "../lib/auth-forward-headers";
 import { z } from "zod";
 import { captureSystemError } from "../services/error-logger";
 import { withRegistrationBypass } from "../lib/registration-gate.js";
@@ -144,9 +145,7 @@ function emitSetupCompletedEvents(
 
 export async function setupRoutes(app: FastifyInstance) {
 	const getHeaders = (request: FastifyRequest) =>
-		fromNodeHeaders(
-			request.headers as Record<string, string | string[] | undefined>,
-		);
+		authHeadersFromRequest(request);
 
 	// SECURITY: persistent setup-completion flag. The historical guard was the
 	// live count of users holding the "Administrator" role — which re-arms the
@@ -280,7 +279,7 @@ export async function setupRoutes(app: FastifyInstance) {
 	// Empty-database guard: with no users at all there is no account password
 	// that could prove operator control, so the caller must present the
 	// out-of-band SETUP_TOKEN. Returns true when the caller may proceed.
-	const verifyEmptyDatabaseSetupToken = (
+	const verifySetupToken = (
 		reply: FastifyReply,
 		candidate: string | undefined,
 	): boolean => {
@@ -485,10 +484,17 @@ export async function setupRoutes(app: FastifyInstance) {
 
 			// The admin-count gate is a secondary check covering installs that
 			// predate the flag row: if any administrator currently exists, setup
-			// is complete.
+			// is complete. Determined from permission bits (wildcard or
+			// admin.write), never a role NAME — a renamed admin role must not
+			// re-open the setup wizard.
 			let userCount = await prisma.user.count();
+			const ADMIN_PERMISSION_FILTER = {
+				roles: {
+					some: { permissions: { hasSome: ["*", "admin.write"] } },
+				},
+			};
 			let adminCount = await prisma.user.count({
-				where: { roles: { some: { name: "Administrator" } } },
+				where: ADMIN_PERMISSION_FILTER,
 			});
 
 			if (adminCount > 0) {
@@ -506,13 +512,14 @@ export async function setupRoutes(app: FastifyInstance) {
 				});
 			}
 
-			// Empty database: no account exists whose password could prove
-			// operator control, so require the out-of-band setup token. The
-			// recovery branch below (users exist, no administrator) keeps its
-			// existing account-password proof.
+			// SECURITY: the out-of-band setup token gates BOTH branches. On the
+			// recovery branch (users exist, no administrator) the token proves
+			// operator access; the existing account's password alone is not
+			// proof that the caller is the installer, so an arbitrary registered
+			// user cannot promote themselves.
 			let setupTokenVerified = false;
 			if (userCount === 0) {
-				if (!verifyEmptyDatabaseSetupToken(reply, parsed.data.setupToken)) {
+				if (!verifySetupToken(reply, parsed.data.setupToken)) {
 					return reply;
 				}
 				setupTokenVerified = true;
@@ -545,6 +552,10 @@ export async function setupRoutes(app: FastifyInstance) {
 			// whether or not the email exists, so this endpoint cannot be used
 			// to enumerate accounts.
 			if (adminCount === 0 && userCount > 0) {
+				if (!verifySetupToken(reply, parsed.data.setupToken)) {
+					return reply;
+				}
+				setupTokenVerified = true;
 				const namedUser = await prisma.user.findUnique({
 					where: { email: parsed.data.email },
 				});
@@ -555,10 +566,12 @@ export async function setupRoutes(app: FastifyInstance) {
 				}
 				// Verify the caller controls this account via its existing password.
 				try {
-					const verify = await auth.api.signInEmail({
-						headers: getHeaders(request),
-						body: { email: parsed.data.email, password: parsed.data.password },
-					});
+					const verify = await runInternalSignIn(() =>
+						auth.api.signInEmail({
+							headers: getHeaders(request),
+							body: { email: parsed.data.email, password: parsed.data.password },
+						}),
+					);
 					if (!verify?.user || (verify as any).user?.id !== namedUser.id) {
 						return apiError(reply, 403, ErrorCodes.SETUP_OPERATOR_VERIFICATION_FAILED, "Setup cannot be completed: verify the operator account credentials");
 					}
@@ -590,19 +603,19 @@ export async function setupRoutes(app: FastifyInstance) {
 			try {
 				// Re-check under the lock: another request may have won the race.
 				adminCount = await prisma.user.count({
-					where: { roles: { some: { name: "Administrator" } } },
+					where: ADMIN_PERMISSION_FILTER,
 				});
 				userCount = await prisma.user.count();
 				if (adminCount > 0) {
 					return apiError(reply, 409, ErrorCodes.SETUP_ALREADY_COMPLETED, "Setup has already been completed");
 				}
-				// The initial count was non-empty (recovery path) but the table
-				// emptied before the lock was acquired. This is now the
-				// empty-database branch, so it needs the same token proof.
-				if (userCount === 0 && !setupTokenVerified) {
-					if (!verifyEmptyDatabaseSetupToken(reply, parsed.data.setupToken)) {
+				// Every branch (empty database and recovery) requires the
+				// out-of-band setup token.
+				if (!setupTokenVerified) {
+					if (!verifySetupToken(reply, parsed.data.setupToken)) {
 						return reply;
 					}
+					setupTokenVerified = true;
 				}
 				if (userCount > 0) {
 					const namedUser = await prisma.user.findUnique({
@@ -616,10 +629,12 @@ export async function setupRoutes(app: FastifyInstance) {
 					// SECURITY: same proof-of-control requirement as the pre-lock
 					// recovery branch — see the detailed comment there.
 					try {
-						const verify = await auth.api.signInEmail({
-							headers: getHeaders(request),
-							body: { email: parsed.data.email, password: parsed.data.password },
-						});
+						const verify = await runInternalSignIn(() =>
+							auth.api.signInEmail({
+								headers: getHeaders(request),
+								body: { email: parsed.data.email, password: parsed.data.password },
+							}),
+						);
 						if (!verify?.user || (verify as any).user?.id !== namedUser.id) {
 							return apiError(reply, 403, ErrorCodes.SETUP_OPERATOR_VERIFICATION_FAILED, "Setup cannot be completed: verify the operator account credentials");
 						}

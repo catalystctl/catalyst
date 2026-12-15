@@ -3,7 +3,7 @@ import crypto from "crypto";
 import type { PrismaClient } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
-import { auth } from "../auth";
+import { resolveSessionUserFromHeaders } from "../lib/session-user";
 import { verifyAgentApiKey, computeAgentHandshakeTag } from "../lib/agent-auth";
 import type {
   WsEvent} from "../shared-types";
@@ -851,10 +851,10 @@ export class WebSocketGateway {
   }
 
   // SSE console stream subscribers — maps serverId → subscriberId → { push, lastActivity }
-  private readonly sseSubscribers = new Map<string, Map<string, { push: (event: string, data: any) => void; lastActivity: number; userId?: string }>>();
+  private readonly sseSubscribers = new Map<string, Map<string, { push: (event: string, data: any) => void; lastActivity: number; userId?: string; close?: () => void }>>();
   // SSE event subscribers — maps serverId → subscriberId → { eventTypes, push, lastActivity }
   // Used for non-console events (state updates, backups, alerts, etc.)
-  private readonly sseEventSubscribers = new Map<string, Map<string, { eventTypes: string[]; push: (event: string, data: any) => void; lastActivity: number; userId?: string }>>();
+  private readonly sseEventSubscribers = new Map<string, Map<string, { eventTypes: string[]; push: (event: string, data: any) => void; lastActivity: number; userId?: string; close?: () => void }>>();
   // Global SSE event subscribers — receive ALL events across all servers (for AppLayout)
   private readonly globalSseSubscribers = new Map<string, GlobalSseSubscriber>();
   // Admin SSE event subscribers — receive entity-level admin events (users, nodes, templates, alerts)
@@ -1451,32 +1451,48 @@ export class WebSocketGateway {
       this.updateConnectionMetrics();
       this.logger.info(`Client connected (pending auth): ${clientId}`);
 
-      // Try to authenticate immediately via cookies from upgrade request
+      // Try to authenticate immediately via cookies from upgrade request.
+      // The shared resolver enforces the banned/locked account policy — a
+      // valid session cookie alone is not enough (REST returns 403 there).
       try {
         const cookieHeader = request.headers.cookie || "";
         this.logger.debug({ clientId, hasCookie: !!cookieHeader, cookieLength: cookieHeader.length }, "Attempting cookie auth");
-        const session = await auth.api.getSession({
-          headers: new Headers({ cookie: cookieHeader }),
-        });
-        if (session?.user?.id) {
+        const resolution = await resolveSessionUserFromHeaders(
+          new Headers({ cookie: cookieHeader }),
+        );
+        if (resolution.ok) {
+          const sessionUserId = resolution.user.userId;
           // Check per-user connection limit
-          const userConnections = Array.from(this.clients.values()).filter(c => c.userId === session.user.id).length;
+          const userConnections = Array.from(this.clients.values()).filter(c => c.userId === sessionUserId).length;
           if (userConnections >= this.MAX_CONNECTIONS_PER_USER) {
-            this.logger.warn({ userId: session.user.id, current: userConnections }, 'User connection limit reached');
+            this.logger.warn({ userId: sessionUserId, current: userConnections }, 'User connection limit reached');
             socket.send(JSON.stringify({ type: 'error', error: 'Too many connections for this user', code: ErrorCodes.RATE_LIMITED }));
             this.clients.delete(clientId);
-          this.updateConnectionMetrics();
             this.updateConnectionMetrics();
             socket.close();
             return;
           }
           
-          client.userId = session.user.id;
+          client.userId = sessionUserId;
           client.authenticated = true;
           client.lastAuthAt = Date.now();
-          this.logger.info({ clientId, userId: session.user.id }, "Client authenticated via cookie");
+          this.logger.info({ clientId, userId: sessionUserId }, "Client authenticated via cookie");
+        } else if (
+          resolution.reason === 'ACCOUNT_BANNED' ||
+          resolution.reason === 'ACCOUNT_LOCKED'
+        ) {
+          this.logger.warn({ clientId, reason: resolution.reason }, "Client rejected: account banned/locked");
+          socket.send(JSON.stringify({
+            type: 'error',
+            error: resolution.reason === 'ACCOUNT_BANNED' ? 'Account is banned' : 'Account is locked',
+            code: resolution.reason,
+          }));
+          this.clients.delete(clientId);
+          this.updateConnectionMetrics();
+          socket.close();
+          return;
         } else {
-          this.logger.debug({ clientId, hasSession: !!session }, "Cookie auth returned no user");
+          this.logger.debug({ clientId }, "Cookie auth returned no valid session");
         }
       } catch (cookieErr) {
         this.logger.debug({ clientId, err: cookieErr }, "Cookie auth failed, waiting for handshake");
@@ -3836,25 +3852,36 @@ export class WebSocketGateway {
           this.updateConnectionMetrics();
           return;
         }
-        const session = await auth.api.getSession({
-          headers: new Headers({ authorization: `Bearer ${token}` }),
-        });
-        if (!session) {
-          this.logger.warn({ clientId }, "client_handshake invalid session");
+        const handshakeResolution = await resolveSessionUserFromHeaders(
+          new Headers({ authorization: `Bearer ${token}` }),
+        );
+        if (!handshakeResolution.ok) {
+          if (
+            handshakeResolution.reason === 'ACCOUNT_BANNED' ||
+            handshakeResolution.reason === 'ACCOUNT_LOCKED'
+          ) {
+            client.socket.send(JSON.stringify({
+              type: 'error',
+              error: handshakeResolution.reason === 'ACCOUNT_BANNED' ? 'Account is banned' : 'Account is locked',
+              code: handshakeResolution.reason,
+            }));
+          }
+          this.logger.warn({ clientId, reason: handshakeResolution.reason }, "client_handshake rejected");
           client.socket.close();
           this.clients.delete(clientId);
           this.updateConnectionMetrics();
           return;
         }
+        const sessionUserId = handshakeResolution.user.userId;
         // Enforce the same per-user connection cap as the cookie path so the
         // token path cannot bypass MAX_CLIENT_CONNECTIONS_PER_USER.
         let userConnections = 0;
         for (const [, c] of this.clients) {
-          if (c.authenticated && c.userId === session.user.id) userConnections += 1;
+          if (c.authenticated && c.userId === sessionUserId) userConnections += 1;
         }
         if (userConnections >= this.MAX_CONNECTIONS_PER_USER) {
           this.logger.warn(
-            { clientId, userId: session.user.id, connections: userConnections },
+            { clientId, userId: sessionUserId, connections: userConnections },
             "Client connection rejected: per-user limit reached (token handshake)",
           );
           client.socket.close();
@@ -3862,10 +3889,10 @@ export class WebSocketGateway {
           this.updateConnectionMetrics();
           return;
         }
-        client.userId = session.user.id;
+        client.userId = sessionUserId;
         client.authenticated = true;
         client.lastAuthAt = Date.now();
-        this.logger.info({ clientId, userId: session.user.id }, "Client authenticated successfully");
+        this.logger.info({ clientId, userId: sessionUserId }, "Client authenticated successfully");
         return;
       }
 
@@ -4787,6 +4814,7 @@ export class WebSocketGateway {
     serverId: string,
     push: (event: string, data: string) => void,
     userId?: string,
+    close?: () => void,
   ): { unsubscribe: () => void; touch: () => void } {
     if (!this.sseSubscribers.has(serverId)) {
       this.sseSubscribers.set(serverId, new Map());
@@ -4797,7 +4825,7 @@ export class WebSocketGateway {
     }
     const subscriberId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (sseSubs) {
-      sseSubs.set(subscriberId, { push, lastActivity: Date.now(), userId });
+      sseSubs.set(subscriberId, { push, lastActivity: Date.now(), userId, close });
     }
     this.logger.debug({ serverId, subscriberId }, 'SSE subscriber added');
 
@@ -4845,6 +4873,7 @@ export class WebSocketGateway {
     eventTypes: string[],
     push: (event: string, data: any) => void,
     userId?: string,
+    close?: () => void,
   ): { unsubscribe: () => void; touch: () => void } {
     if (!this.sseEventSubscribers.has(serverId)) {
       this.sseEventSubscribers.set(serverId, new Map());
@@ -4855,7 +4884,7 @@ export class WebSocketGateway {
     }
     const subscriberId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     if (sseEventSubs) {
-      sseEventSubs.set(subscriberId, { eventTypes, push, lastActivity: Date.now(), userId });
+      sseEventSubs.set(subscriberId, { eventTypes, push, lastActivity: Date.now(), userId, close });
     }
     this.logger.debug({ serverId, subscriberId, eventTypes }, 'SSE event subscriber added');
 
@@ -5522,6 +5551,26 @@ export class WebSocketGateway {
     }
   }
 
+  /**
+   * False when the account is banned or temporarily locked (session auth
+   * parity: a valid session must not outlive a ban/lock). DB errors keep the
+   * caller's previous verdict so a transient blip does not kick live streams.
+   */
+  private async isAccountActive(userId: string, fallback: boolean): Promise<boolean> {
+    try {
+      const account = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { banned: true, lockedUntil: true },
+      });
+      if (!account) return false;
+      if (account.banned) return false;
+      if (account.lockedUntil && account.lockedUntil > new Date()) return false;
+      return true;
+    } catch {
+      return fallback;
+    }
+  }
+
   private sweepAdminSubscribers() {
     const now = Date.now();
     for (const [subId, sub] of this.adminEventSubscribers) {
@@ -5555,10 +5604,10 @@ export class WebSocketGateway {
           check = hasPermission(this.prisma, userId, "admin.read").catch(() => sub.adminOk !== false);
           checks.set(userId, check);
         }
-        const ok = await check;
+        const ok = (await check) && (await this.isAccountActive(userId, sub.adminOk !== false));
         sub.adminOk = ok;
         if (ok) return;
-        this.logger.info({ userId, subId }, "Admin SSE subscriber lost admin.read — closing stream");
+        this.logger.info({ userId, subId }, "Admin SSE subscriber lost admin.read or was banned/locked — closing stream");
         try {
           sub.push('error', JSON.stringify({
             type: 'error',
@@ -5602,10 +5651,10 @@ export class WebSocketGateway {
           check = hasPermission(this.prisma, userId, "admin.read").catch(() => sub.adminOk !== false);
           checks.set(userId, check);
         }
-        const ok = await check;
+        const ok = (await check) && (await this.isAccountActive(userId, sub.adminOk !== false));
         sub.adminOk = ok;
         if (ok) return;
-        this.logger.info({ userId, subId }, "Global SSE subscriber lost admin.read — closing stream");
+        this.logger.info({ userId, subId }, "Global SSE subscriber lost admin.read or was banned/locked — closing stream");
         try {
           sub.push('error', JSON.stringify({
             type: 'error',
@@ -6078,8 +6127,46 @@ export class WebSocketGateway {
         closed++;
       }
     }
+    const revocationEvent = JSON.stringify({
+      type: 'error',
+      error: 'Account is banned or locked',
+      code: ErrorCodes.ACCOUNT_BANNED,
+      timestamp: Date.now(),
+    });
+    // Long-lived SSE streams authenticated once must also end when the account
+    // is banned/locked/deleted (per-server console/event streams plus the
+    // global and admin streams).
+    const closeMatchingSse = (
+      map: Map<string, { push: (event: string, data: any) => void; userId?: string; close?: () => void }>,
+      subId: string,
+      sub: { push: (event: string, data: any) => void; userId?: string; close?: () => void },
+    ) => {
+      if (sub.userId !== userId) return;
+      try {
+        sub.push('error', revocationEvent);
+      } catch { /* stream already dead */ }
+      try {
+        sub.close?.();
+      } catch { /* socket already gone */ }
+      map.delete(subId);
+      closed++;
+    };
+    for (const [serverId, subs] of this.sseSubscribers) {
+      for (const [subId, sub] of subs) closeMatchingSse(subs, subId, sub);
+      if (subs.size === 0) this.sseSubscribers.delete(serverId);
+    }
+    for (const [serverId, subs] of this.sseEventSubscribers) {
+      for (const [subId, sub] of subs) closeMatchingSse(subs, subId, sub);
+      if (subs.size === 0) this.sseEventSubscribers.delete(serverId);
+    }
+    for (const [subId, sub] of Array.from(this.globalSseSubscribers)) {
+      closeMatchingSse(this.globalSseSubscribers as any, subId, sub);
+    }
+    for (const [subId, sub] of Array.from(this.adminEventSubscribers)) {
+      closeMatchingSse(this.adminEventSubscribers as any, subId, sub);
+    }
     if (closed > 0) {
-      this.logger.info({ userId, closed }, "Disconnected user WebSocket sessions");
+      this.logger.info({ userId, closed }, "Disconnected user WebSocket/SSE sessions");
     }
     return closed;
   }

@@ -20,7 +20,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway';
 import { prisma } from '../db.js';
-import { auth } from '../auth.js';
+import { resolveSessionUserFromHeaders } from '../lib/session-user.js';
 import { fromNodeHeaders } from 'better-auth/node';
 import { hasNodeAccess, getUserAccessibleNodes } from '../lib/permissions.js';
 import { decideServerAccess, isFullAdminRole } from '../lib/server-access.js';
@@ -136,22 +136,22 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
       const { serverId } = request.params;
       const isGlobal = serverId === 'all-servers';
 
-      // Authenticate
-      let userId: string | null = null;
-      try {
-        const session = await auth.api.getSession({
-          headers: fromNodeHeaders(request.headers as ReqHeaders),
-        });
-        if (!session) {
-          return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-
+      // Authenticate (session policy: banned/locked accounts are rejected,
+      // fail-closed on DB error — same contract as REST authenticate).
+      const resolution = await resolveSessionUserFromHeaders(
+        fromNodeHeaders(request.headers as ReqHeaders),
+      );
+      if (!resolution.ok) {
+        if (resolution.reason === 'ACCOUNT_BANNED') {
+          return apiError(reply, 403, ErrorCodes.ACCOUNT_BANNED, 'Account is banned');
         }
-        userId = session.user.id;
-      } catch {
+        if (resolution.reason === 'ACCOUNT_LOCKED') {
+          return apiError(reply, 403, ErrorCodes.ACCOUNT_LOCKED, 'Account is locked');
+        }
         return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-
       }
-
+      const userId = resolution.user.userId;
+      const sessionRolePerms = resolution.user.permissions;
       let serverNodeId: string | undefined;
       let allowedServerIds: Set<string> | undefined;
 
@@ -171,13 +171,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
 
         }
 
-        if (!userId) {
-          return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-
-        }
-
-        const { resolveUserPermissions } = await import('../lib/permissions-catalog.js');
-        const rolePerms = await resolveUserPermissions(userId);
+        const rolePerms = sessionRolePerms;
         const hasExplicitServerAccess = server.access.some((a) => a.userId === userId);
         const hasNodeAccessToServer = await hasNodeAccess(prisma, userId, server.nodeId);
         const decision = decideServerAccess({
@@ -205,13 +199,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         // stream has no write channel, so the unfiltered feed IS the read
         // feed (contract item 1). Revocation is handled by the gateway's
         // 60s unfiltered-feed re-auth sweeper.
-        if (!userId) {
-          return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
-
-        }
-
-        const { resolveUserPermissions } = await import('../lib/permissions-catalog.js');
-        const rolePerms = await resolveUserPermissions(userId);
+        const rolePerms = sessionRolePerms;
 
         if (isFullAdminRole(rolePerms) || rolePerms.includes('admin.read')) {
           // Read tiers may receive all server lifecycle events.
@@ -311,7 +299,11 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
                 } catch { /* socket already gone */ }
               },
             )
-          : wsGateway.addSseEventSubscriber(serverId, EVENT_TYPES, push, userId));
+          : wsGateway.addSseEventSubscriber(serverId, EVENT_TYPES, push, userId, () => {
+              try {
+                (reply.raw as { destroy?: () => void }).destroy?.();
+              } catch { /* socket already gone */ }
+            }));
       } catch {
         // Cap TOCTOU: the registry filled between the pre-check and here.
         // Notify and destroy the socket so the browser doesn't sit on a

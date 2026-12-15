@@ -9,6 +9,7 @@ import { publishCacheInvalidate } from '../../lib/event-bus.js';
 import { withRegistrationBypass } from '../../lib/registration-gate.js';
 import { apiError } from "../../lib/http-error";
 import { ErrorCodes } from "../../shared-types";
+import { formatZodIssues, passwordSchema } from "../../lib/validation";
 
 export async function serverInvitesRoutes(app: FastifyInstance) {
   /**
@@ -488,8 +489,15 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Missing token, username, or password");
       }
 
-      if (password.length < 8) {
-        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Password must be at least 8 characters");
+      const passwordCheck = passwordSchema.safeParse(password);
+      if (!passwordCheck.success) {
+        return apiError(
+          reply,
+          400,
+          ErrorCodes.VALIDATION_ERROR,
+          passwordCheck.error.issues[0]?.message || "Password does not meet the security policy",
+          { details: formatZodIssues(passwordCheck.error.issues) },
+        );
       }
 
       const invite = await prisma.serverAccessInvite.findUnique({ where: { token } });
@@ -731,6 +739,8 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         create: { userId: targetUserId, serverId, permissions: sanitizedPermissions },
         update: { permissions: sanitizedPermissions },
       });
+      // Permission changes must end open SFTP sessions, not only row deletion.
+      await revokeSftpTokensForUser(targetUserId, serverId);
       try { (app as any).wsGateway?.invalidateServerAccess?.(serverId); } catch { /* ignore */ }
       try { publishCacheInvalidate('server-access', { serverId }); } catch { /* degraded */ }
 
