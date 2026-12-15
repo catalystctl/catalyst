@@ -287,7 +287,7 @@ jobs:
         # advanced-security is off so the job needs no security-events: write.
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
         with:
-          version: "1.33.1"
+          version: "1.32.0"
           persona: regular
           min-severity: medium
           advanced-security: false
@@ -712,6 +712,13 @@ jobs:
       # lifts the per-route login budget while the DB-backed brute-force
       # lockout (failed attempts per account/IP) stays armed.
       DISABLE_RATE_LIMIT: 'true'
+      # Hosted runners cannot write /var/lib/catalyst; keep panel state in a
+      # per-job scratch directory.
+      CATALYST_STATE_DIR: /tmp/catalyst-e2e/panel
+      SERVER_DATA_DIR: /tmp/catalyst-e2e/servers
+      BACKUP_DIR: /tmp/catalyst-e2e/backups
+      BACKUP_STREAM_DIR: /tmp/catalyst-e2e/backup-streams
+      PLUGINS_DIR: /tmp/catalyst-e2e/plugins
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
