@@ -7,7 +7,7 @@
  * product names, code samples, keyboard hints). Those are recorded, once, in
  * `scripts/i18n-hardcoded-baseline.json` with a reason each; everything the
  * linter reports after that has to be either translated or added to the
- * baseline on purpose.
+ * baseline on purpose. Every baseline entry must carry a non-empty reason.
  *
  * Usage:
  *   node scripts/i18n-hardcoded-check.mjs            # verify (CI)
@@ -25,9 +25,9 @@ const BASELINE_PATH = path.join(ROOT, 'scripts', 'i18n-hardcoded-baseline.json')
 /** Sample code that demonstrates the plugin API — not panel copy. */
 const IGNORED_PREFIXES = ['src/plugins/example-plugin/'];
 
-const key = (finding) => `${finding.file}\u0000${finding.type}\u0000${finding.text}`;
+export const key = (finding) => `${finding.file}\u0000${finding.type}\u0000${finding.text}`;
 
-function collectFindings() {
+export function collectFindings() {
   const stdout = execFileSync(
     'pnpm',
     ['--filter', 'catalyst-frontend', 'exec', 'tsx', 'scripts/i18n-lint-json.mts'],
@@ -39,7 +39,7 @@ function collectFindings() {
     .map((finding) => ({ ...finding, text: finding.text.replace(/\s+/g, ' ').trim() }));
 }
 
-function countFindings(findings) {
+export function countFindings(findings) {
   const counts = new Map();
   for (const finding of findings) {
     const id = key(finding);
@@ -50,15 +50,15 @@ function countFindings(findings) {
   return counts;
 }
 
-function loadBaseline() {
+export function loadBaseline(baselinePath = BASELINE_PATH) {
   try {
-    return JSON.parse(readFileSync(BASELINE_PATH, 'utf8'));
+    return JSON.parse(readFileSync(baselinePath, 'utf8'));
   } catch {
     return { note: '', entries: [] };
   }
 }
 
-function writeBaseline(entries) {
+function writeBaseline(baselinePath, entries) {
   const sorted = [...entries].sort((a, b) => key(a).localeCompare(key(b)));
   const payload = {
     note:
@@ -68,80 +68,129 @@ function writeBaseline(entries) {
       'Regenerate with: node scripts/i18n-hardcoded-check.mjs --update',
     entries: sorted,
   };
-  writeFileSync(BASELINE_PATH, `${JSON.stringify(payload, null, 2)}\n`);
+  writeFileSync(baselinePath, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
-const args = new Set(process.argv.slice(2));
-const findings = collectFindings();
-const current = countFindings(findings);
+/** Baseline entries that lack a reviewer-facing reason. */
+export function findMissingReasons(entries) {
+  return entries.filter((entry) => typeof entry.reason !== 'string' || entry.reason.trim() === '');
+}
 
-if (args.has('--list')) {
-  for (const entry of [...current.values()].sort((a, b) => key(a).localeCompare(key(b)))) {
-    console.log(`${entry.file}:${entry.line} [${entry.type}] ${entry.text}`);
+/** Compare current findings against the recorded baseline. */
+export function evaluateFindings(findings, baselineEntries) {
+  const current = countFindings(findings);
+  const baseline = new Map(baselineEntries.map((entry) => [key(entry), entry]));
+  const added = [];
+  const stale = [];
+
+  for (const [id, entry] of current) {
+    const allowed = baseline.get(id);
+    if (!allowed) {
+      added.push(entry);
+    } else if (entry.count > allowed.count) {
+      added.push({ ...entry, count: entry.count - allowed.count });
+    }
   }
-  console.log(`\n${findings.length} finding(s) outside the ignored directories`);
-  process.exit(0);
-}
-
-if (args.has('--update')) {
-  const previous = new Map(loadBaseline().entries.map((entry) => [key(entry), entry]));
-  const entries = [...current.values()].map((entry) => ({
-    file: entry.file,
-    type: entry.type,
-    text: entry.text,
-    count: entry.count,
-    reason: previous.get(key(entry))?.reason ?? '',
-  }));
-  writeBaseline(entries);
-  const missing = entries.filter((entry) => !entry.reason);
-  console.log(`baseline updated: ${entries.length} entries (${missing.length} still need a reason)`);
-  process.exit(0);
-}
-
-const baseline = new Map(loadBaseline().entries.map((entry) => [key(entry), entry]));
-const added = [];
-const stale = [];
-
-for (const [id, entry] of current) {
-  const allowed = baseline.get(id);
-  if (!allowed) {
-    added.push(entry);
-  } else if (entry.count > allowed.count) {
-    added.push({ ...entry, count: entry.count - allowed.count });
+  for (const [id, entry] of baseline) {
+    const seen = current.get(id);
+    if (!seen || seen.count < entry.count) stale.push(entry);
   }
-}
-for (const [id, entry] of baseline) {
-  const seen = current.get(id);
-  if (!seen || seen.count < entry.count) stale.push(entry);
+  return { current, baseline, added, stale, missingReasons: findMissingReasons(baselineEntries) };
 }
 
-if (added.length === 0) {
-  console.log(`i18n: no new hardcoded strings (${current.size} known, ${findings.length} occurrences)`);
-  if (stale.length > 0) {
-    console.log(
-      `i18n: ${stale.length} baseline entr${stale.length === 1 ? 'y is' : 'ies are'} stale — ` +
-        'run `node scripts/i18n-hardcoded-check.mjs --update` to prune',
-    );
+/**
+ * Run the check with injectable dependencies so tests can exercise it without
+ * running the TypeScript linter.
+ */
+export function runHardcodedCheck(options = {}) {
+  const {
+    argv = process.argv.slice(2),
+    findings = collectFindings(),
+    baselinePath = BASELINE_PATH,
+    log = console.log,
+    error = console.error,
+  } = options;
+  const args = new Set(argv);
+  const current = countFindings(findings);
+
+  if (args.has('--list')) {
+    for (const entry of [...current.values()].sort((a, b) => key(a).localeCompare(key(b)))) {
+      log(`${entry.file}:${entry.line} [${entry.type}] ${entry.text}`);
+    }
+    log(`\n${findings.length} finding(s) outside the ignored directories`);
+    return 0;
   }
-  process.exit(0);
+
+  if (args.has('--update')) {
+    const previous = new Map(loadBaseline(baselinePath).entries.map((entry) => [key(entry), entry]));
+    const entries = [...current.values()].map((entry) => ({
+      file: entry.file,
+      type: entry.type,
+      text: entry.text,
+      count: entry.count,
+      reason: previous.get(key(entry))?.reason ?? '',
+    }));
+    writeBaseline(baselinePath, entries);
+    const missing = findMissingReasons(entries);
+    if (missing.length > 0) {
+      error(`baseline updated: ${entries.length} entries, ${missing.length} still need a reason — add one before committing`);
+      for (const entry of missing) {
+        error(`  ${entry.file}:${entry.line} [${entry.type}] "${entry.text}"`);
+      }
+      return 1;
+    }
+    log(`baseline updated: ${entries.length} entries`);
+    return 0;
+  }
+
+  const baselineData = loadBaseline(baselinePath);
+  const evaluation = evaluateFindings(findings, baselineData.entries ?? []);
+  const { added, stale, missingReasons } = evaluation;
+
+  let failed = false;
+  if (missingReasons.length > 0) {
+    error(`i18n: ${missingReasons.length} hardcoded-string baseline entr${missingReasons.length === 1 ? 'y has' : 'ies have'} no reason\n`);
+    for (const entry of missingReasons) {
+      error(`  ${entry.file}:${entry.line} [${entry.type}] "${entry.text}"`);
+    }
+    failed = true;
+  }
+
+  if (added.length === 0) {
+    if (!failed) {
+      log(`i18n: no new hardcoded strings (${evaluation.current.size} known, ${findings.length} occurrences)`);
+      if (stale.length > 0) {
+        log(
+          `i18n: ${stale.length} baseline entr${stale.length === 1 ? 'y is' : 'ies are'} stale — ` +
+            'run `node scripts/i18n-hardcoded-check.mjs --update` to prune',
+        );
+      }
+    }
+    return failed ? 1 : 0;
+  }
+
+  error(`i18n: ${added.length} new hardcoded string(s) found\n`);
+  for (const entry of added) {
+    const times = entry.count > 1 ? ` (x${entry.count})` : '';
+    error(`  ${entry.file}:${entry.line} [${entry.type}] "${entry.text}"${times}`);
+  }
+  error(
+    [
+      '',
+      'User-visible text must go through t() (or <Trans>) so it can be translated:',
+      '  1. wrap the string, then run `pnpm --filter catalyst-frontend run i18n:extract`',
+      '  2. translate the new key in src/i18n/locales/<locale>/<namespace>.json for every supported locale',
+      '',
+      'If the string must stay literal (technical token, product name, unit symbol,',
+      'keyboard hint, code sample), record it with a reason:',
+      '  node scripts/i18n-hardcoded-check.mjs --update',
+      '  (then explain the added entries in scripts/i18n-hardcoded-baseline.json)',
+    ].join('\n'),
+  );
+  return 1;
 }
 
-console.error(`i18n: ${added.length} new hardcoded string(s) found\n`);
-for (const entry of added) {
-  const times = entry.count > 1 ? ` (x${entry.count})` : '';
-  console.error(`  ${entry.file}:${entry.line} [${entry.type}] "${entry.text}"${times}`);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  process.exit(runHardcodedCheck());
 }
-console.error(
-  [
-    '',
-    'User-visible text must go through t() (or <Trans>) so it can be translated:',
-    '  1. wrap the string, then run `pnpm --filter catalyst-frontend run i18n:extract`',
-    '  2. translate the new key in src/i18n/locales/<locale>/<namespace>.json for every supported locale',
-    '',
-    'If the string must stay literal (technical token, product name, unit symbol,',
-    'keyboard hint, code sample), record it with a reason:',
-    '  node scripts/i18n-hardcoded-check.mjs --update',
-    '  (then explain the added entries in scripts/i18n-hardcoded-baseline.json)',
-  ].join('\n'),
-);
-process.exit(1);
