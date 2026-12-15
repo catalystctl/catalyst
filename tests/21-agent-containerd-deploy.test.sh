@@ -207,7 +207,7 @@ log_success "✓ Agent config written: $AGENT_CONFIG"
 print_section "Build Agent Image"
 
 log_info "Building image: $AGENT_IMAGE (this may take a few minutes)"
-cd "$SCRIPT_DIR/../catalyst-agent"
+cd "$SCRIPT_DIR/../catalyst-agent" || exit 1
 $NERDCTL build -t "$AGENT_IMAGE" .
 if [ $? -ne 0 ]; then
     log_error "Failed to build agent image"

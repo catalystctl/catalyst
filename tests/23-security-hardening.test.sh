@@ -118,7 +118,7 @@ test_brute_force() {
     # Attempt multiple failed logins
     log_test "Attempting 6 failed logins (should trigger lockout)..."
 
-    for i in {1..6}; do
+    for _ in {1..6}; do
         curl -s -X POST "${BACKEND_URL}/api/auth/login" \
             -H "Content-Type: application/json" \
             -d "{\"email\":\"${TEST_USER_EMAIL}\",\"password\":\"wrongpassword\"}" \
@@ -199,7 +199,7 @@ test_rate_limiting() {
     log_test "Making rapid requests to test rate limiting..."
 
     SUCCESS_COUNT=0
-    for i in {1..70}; do
+for _ in {1..70}; do
         RESPONSE=$(curl -s -X GET "${BACKEND_URL}/api/servers" \
             -H "Authorization: Bearer ${TEST_TOKEN}")
 
@@ -278,10 +278,11 @@ test_input_validation() {
     log_test "Test 9: Input Validation"
 
     # Test SQL injection attempts
+    SQLI_PAYLOAD=$(jq -n --arg name "' OR 1=1 --" '{name: $name, templateId: "test", nodeId: "test"}')
     RESPONSE=$(curl -s -X POST "${BACKEND_URL}/api/servers" \
         -H "Authorization: Bearer ${TEST_TOKEN}" \
         -H "Content-Type: application/json" \
-        -d '{"name":"\' OR 1=1 --","templateId":"test","nodeId":"test"}')
+        -d "${SQLI_PAYLOAD}")
 
     if echo "$RESPONSE" | grep -q "error\|validation\|sanitized"; then
         log_success "SQL injection attempt blocked"

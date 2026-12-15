@@ -26,7 +26,7 @@ response=$(http_post "${BACKEND_URL}/api/auth/register" "{
     \"username\": \"ws-$(random_string)\",
     \"password\": \"TestPassword123!\"
 }")
-TOKEN=$(echo "$response" | head -n-1 | jq -r '.data.token')
+_TOKEN=
 
 # Test 1: WebSocket Endpoint Exists
 log_info "Test 1: WebSocket endpoint is available"

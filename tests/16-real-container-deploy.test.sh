@@ -79,7 +79,7 @@ fi
 log_success "✓ nerdctl available"
 
 log_info "Checking if agent is built..."
-if [ ! -f "/root/catalyst3/catalyst-agent/target/debug/catalyst-agent" ]; then
+if [ ! -f "$AGENT_DIR/target/debug/catalyst-agent" ]; then
     log_error "Agent not built - run: cd catalyst-agent && cargo build"
     exit 1
 fi
@@ -88,10 +88,10 @@ log_success "✓ Agent binary found"
 log_info "Checking if websocat is available (for WebSocket)..."
 if ! command -v websocat &> /dev/null; then
     log_warning "websocat not found - will use alternative method"
-    WEBSOCKET_METHOD="curl"
+    _WEBSOCKET_METHOD="curl"
 else
     log_success "✓ websocat available"
-    WEBSOCKET_METHOD="websocat"
+_WEBSOCKET_METHOD=
 fi
 
 ((TESTS_RUN++))
@@ -107,7 +107,7 @@ print_section "Phase 2: Authentication & Node Setup"
 log_info "Test 1: Login as admin"
 response=$(http_post "${BACKEND_URL}/api/auth/login" "{\"email\":\"admin@example.com\",\"password\":\"admin123\"}")
 TOKEN=$(echo "$response" | head -n-1 | jq -r '.data.token')
-USER_ID=$(echo "$response" | head -n-1 | jq -r '.data.userId')
+_USER_ID=
 
 if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
     log_error "Failed to get authentication token"
@@ -168,7 +168,7 @@ else
     log_info "Starting agent for our new node..."
     
     # Start agent in background (simplified - use default config location)
-    cd /root/catalyst3/catalyst-agent
+    cd "$AGENT_DIR" || exit 1
     
     # Update config file with our node details (quick and dirty)
     TMP_CONFIG="/tmp/catalyst-test-config-$$.toml"

@@ -3,10 +3,14 @@
 # Catalyst E2E Test Suite - Master Test Runner
 # Runs all test suites in order and generates report
 
-set -e
+set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+export CATALYST_REPO_ROOT="${CATALYST_REPO_ROOT:-$REPO_ROOT}"
+export BACKEND_DIR="${BACKEND_DIR:-$CATALYST_REPO_ROOT/catalyst-backend}"
+export AGENT_DIR="${AGENT_DIR:-$CATALYST_REPO_ROOT/catalyst-agent}"
+cd "$SCRIPT_DIR" || exit 1
 
 # Load configuration
 # Preserve BACKEND_URL if already set (for Docker test runs)
@@ -35,8 +39,12 @@ TEST_SUITES=(
     "31-cpu-affinity.test.sh"
 )
 
+# Optional override for self-tests / targeted runs: space-separated suite names.
+if [ -n "${CATALYST_TEST_SUITES_OVERRIDE:-}" ]; then
+    read -r -a TEST_SUITES <<< "$CATALYST_TEST_SUITES_OVERRIDE"
+fi
+
 # Results tracking
-TOTAL_SUITES=${#TEST_SUITES[@]}
 PASSED_SUITES=0
 FAILED_SUITES=0
 SKIPPED_SUITES=0
@@ -83,6 +91,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# --suite may name a suite outside the default list (e.g. an adopted
+# stack/agent suite); run just that file.
+if [ -n "$RUN_SPECIFIC" ] && [[ ! " ${TEST_SUITES[*]} " =~ " ${RUN_SPECIFIC} " ]]; then
+    TEST_SUITES=("$RUN_SPECIFIC")
+fi
+TOTAL_SUITES=${#TEST_SUITES[@]}
+
 # Print header
 echo ""
 echo -e "${BOLD}${CYAN}╔════════════════════════════════════════════════════════════╗${NC}"
@@ -120,7 +135,7 @@ log_info "Checking database..."
 if [ "${DOCKER_E2E_MODE:-}" = "true" ]; then
     log_info "Docker E2E mode — skipping local DB check (migrations already ran)"
 else
-    cd /root/catalyst3/catalyst-backend
+    cd "$BACKEND_DIR" || { log_error "backend directory not found: $BACKEND_DIR"; exit 1; }
     if ! pnpm run db:push > /dev/null 2>&1; then
         log_error "Database connection failed"
         exit 1
@@ -149,7 +164,7 @@ for suite in "${TEST_SUITES[@]}"; do
     # Check if test file exists
     if [ ! -f "$suite" ]; then
         log_warn "Test suite not found: $suite (skipping)"
-        ((SKIPPED_SUITES++))
+        SKIPPED_SUITES=$((SKIPPED_SUITES + 1))
         continue
     fi
     
@@ -162,12 +177,12 @@ for suite in "${TEST_SUITES[@]}"; do
     # Run the test suite
     start_time=$(date +%s)
     
+    # Capture the exit code without aborting the runner so failed suites are
+    # counted and the final report is always printed.
     if $VERBOSE; then
-        bash "$suite"
-        result=$?
+        if bash "$suite"; then result=0; else result=$?; fi
     else
-        bash "$suite" > "${TEST_LOG_DIR}/${suite}.log" 2>&1
-        result=$?
+        if bash "$suite" > "${TEST_LOG_DIR}/${suite}.log" 2>&1; then result=0; else result=$?; fi
     fi
     
     end_time=$(date +%s)
@@ -175,10 +190,10 @@ for suite in "${TEST_SUITES[@]}"; do
     
     # Track results
     if [ $result -eq 0 ]; then
-        ((PASSED_SUITES++))
+        PASSED_SUITES=$((PASSED_SUITES + 1))
         echo -e "${GREEN}✓ PASSED${NC} ${suite} (${duration}s)"
     else
-        ((FAILED_SUITES++))
+        FAILED_SUITES=$((FAILED_SUITES + 1))
         FAILED_SUITE_NAMES+=("$suite")
         echo -e "${RED}✗ FAILED${NC} ${suite} (${duration}s)"
         

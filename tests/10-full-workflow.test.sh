@@ -13,7 +13,7 @@ log_section "Complete End-to-End Workflow Test"
 
 # Unique test identifiers
 TEST_ID=$(unique_id)
-CONTAINER_NAME="catalyst-test-${TEST_ID}"
+_CONTAINER_NAME=
 
 cleanup() {
     log_info "Cleaning up test resources..."
@@ -41,7 +41,7 @@ body=$(parse_response "$response")
 
 assert_http_code "$http_code" "200" "Admin login"
 TOKEN=$(echo "$body" | jq -r '.data.token')
-USER_ID=$(echo "$body" | jq -r '.data.userId')
+_USER_ID=
 assert_not_empty "$TOKEN" "JWT token received"
 
 # Step 2: Verify authentication
@@ -89,9 +89,9 @@ assert_not_empty "$NODE_SECRET" "Node secret generated"
 
 # Step 5: Verify Agent Binary Exists
 log_section "Step 5: Verify Agent Binary"
-if [ ! -f /root/catalyst3/catalyst-agent/target/release/catalyst-agent ]; then
+if [ ! -f "$AGENT_DIR/target/release/catalyst-agent" ]; then
     log_error "Agent binary not found, building..."
-    cd /root/catalyst3/catalyst-agent
+    cd "$AGENT_DIR" || exit 1
     cargo build --release
 fi
 assert_equals "$?" "0" "Agent binary available"

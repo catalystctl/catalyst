@@ -574,6 +574,12 @@ step_lint() {
       overall_exit=1
     fi
 
+    # Shell lint (maps to: shell-lint job in ci.yml)
+    echo -e "  ${C_BOLD}[shell] Checking shell scripts...${C_RESET}"
+    if ! run_step "${step_name}_shell_lint" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); for f in $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; do bash -n "$f" || exit 1; done; if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning -x $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; else echo "shellcheck not installed - skipped"; fi'; then
+      overall_exit=1
+    fi
+
     # Published API contract (maps to: pnpm --filter catalyst-backend run openapi:check in ci.yml lint: job)
     echo -e "  ${C_BOLD}[pnpm] Verifying OpenAPI contract is current...${C_RESET}"
     if ! run_step "${step_name}_openapi_check" bash -c "pnpm --filter catalyst-backend run openapi:check"; then

@@ -21,7 +21,7 @@ need `containerd`/`nerdctl` and a built agent binary (`cargo build --release` in
 ```bash
 cd tests
 
-./run-all-tests.sh                     # the 8 core suites, in order
+./run-all-tests.sh                     # the core suites, in order
 ./run-all-tests.sh --suite 04-servers.test.sh
 ./run-all-tests.sh --stop-on-failure
 ./run-all-tests.sh --verbose
@@ -31,8 +31,12 @@ cd tests
 ```
 
 `run-all-tests.sh` runs only the core suites listed in its `TEST_SUITES` array
-(`01`–`10`). The newer suites (`15`–`30`) are run individually — most need a
-deployed node, a real agent, or root, so they are not part of the default pass.
+(`01`–`06`, `08`, `10`, `31`). The newer suites (`15`–`30`, `32`) are adopted
+by `.github/workflows/e2e-bash.yml`: the offline-safe ones (`28`, `29`, `30`,
+`32`) run on schedule and the stack/agent suites run through
+`workflow_dispatch` on a provisioned self-hosted runner, or locally with
+`./run-all-tests.sh --suite <name>`. Most need a deployed node, a real agent,
+or root, so they are not part of the default pass.
 
 Logs land in `$TEST_LOG_DIR` (default `/tmp/catalyst-tests`), one
 `<suite>.test.sh.log` per suite.

@@ -199,6 +199,13 @@ jobs:
       - name: Check for new hardcoded strings
         run: pnpm i18n:hardcoded
 
+      - name: Check validation contract (opaque request-body rejections)
+        working-directory: catalyst-backend
+        run: node scripts/audit-validation-contract.mjs
+
+      - name: Run tooling regression tests
+        run: pnpm test:tooling
+
       # The published contract in api/openapi.json is generated from the route
       # source. Fail when a route changed without regenerating it.
       # Maps to: step "Verify OpenAPI contract is current" in run-workflow.sh
@@ -556,6 +563,48 @@ jobs:
         run: |
           sha256sum catalyst-agent/target/debug/catalyst-agent | tee /tmp/agent-debug.sha256
           cat /tmp/agent-debug.sha256
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job: Shell Lint & Offline Bash Regression Suites
+  # ──────────────────────────────────────────────────────────────────────────────
+  shell-lint:
+    name: Shell Lint & Bash Regression
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install shellcheck
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq shellcheck
+          fi
+
+      - name: Check shell syntax (bash -n)
+        run: |
+          files=$(find tests scripts catalyst-docker -name '*.sh' -not -path '*/node_modules/*' | sort)
+          files="$files install.sh fix-containerd-events.sh dev.sh dev_run.sh"
+          for f in $files; do bash -n "$f"; done
+
+      - name: Run ShellCheck
+        run: |
+          files=$(find tests scripts catalyst-docker -name '*.sh' -not -path '*/node_modules/*' | sort)
+          shellcheck -S warning -x $files install.sh fix-containerd-events.sh dev.sh dev_run.sh
+
+      - name: Run offline-safe bash regression suites
+        run: |
+          for suite in \
+            28-supply-chain.test.sh \
+            29-docker-port-wiring.test.sh \
+            30-fedora44-openat2.test.sh \
+            32-release-pinning.test.sh; do
+            echo "::group::$suite"
+            bash "tests/$suite"
+            echo "::endgroup::"
+          done
 
   # ──────────────────────────────────────────────────────────────────────────
   # Job 4 was: Agent Release Build (v* tags only)

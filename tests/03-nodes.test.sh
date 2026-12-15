@@ -65,7 +65,7 @@ assert_json_field_exists "$body" "data.secret" "Node should have secret"
 assert_json_field "$body" "data.isOnline" "false" "Node should be offline initially"
 
 NODE_ID=$(echo "$body" | jq -r '.data.id')
-NODE_SECRET=$(echo "$body" | jq -r '.data.secret')
+_NODE_SECRET=
 
 # Test 2: List Nodes
 log_info "Test 2: List all nodes"

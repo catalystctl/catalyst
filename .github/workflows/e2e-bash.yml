@@ -1,0 +1,83 @@
+# ╔══════════════════════════════════════════════════════════════════════════════╗
+# ║  e2e-bash.yml — Bash E2E suites that need a deployed stack or special host  ║
+# ║                                                                              ║
+# ║  The offline-safe suites run on every scheduled/dispatch invocation. The     ║
+# ║  stack/agent suites (15–27) need a provisioned self-hosted runner with the   ║
+# ║  panel stack, Postgres, containerd/nerdctl and a built agent binary, so     ║
+# ║  they run only when a suite is selected via workflow_dispatch.               ║
+# ╚══════════════════════════════════════════════════════════════════════════════╝
+
+name: Bash E2E suites
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Stack/agent suite to run (leave blank to run only the offline suites)"
+        required: false
+        default: ""
+        type: choice
+        options:
+          - ""
+          - 15-full-deployment.test.sh
+          - 16-real-container-deploy.test.sh
+          - 17-complete-deployment-flow.test.sh
+          - 18-deployment-persistent.test.sh
+          - 19-system-setup.test.sh
+          - 20-alerts.test.sh
+          - 21-agent-containerd-deploy.test.sh
+          - 22-resource-updates.test.sh
+          - 23-security-hardening.test.sh
+          - 24-real-agent-e2e.test.sh
+          - 25-suspend-unsuspend.test.sh
+          - 26-subuser-lifecycle.test.sh
+          - 27-agent-resilience.test.sh
+          - 28-supply-chain.test.sh
+          - 29-docker-port-wiring.test.sh
+          - 30-fedora44-openat2.test.sh
+          - 32-release-pinning.test.sh
+  schedule:
+    - cron: "0 4 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-bash-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Offline bash regression suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run offline-safe suites
+        run: |
+          for suite in \
+            28-supply-chain.test.sh \
+            29-docker-port-wiring.test.sh \
+            30-fedora44-openat2.test.sh \
+            32-release-pinning.test.sh; do
+            echo "::group::$suite"
+            bash "tests/$suite"
+            echo "::endgroup::"
+          done
+
+  stack:
+    name: Stack/agent bash E2E suite
+    if: github.event_name == 'workflow_dispatch' && inputs.suite != ''
+    # Requires a self-hosted runner prepared with the Catalyst stack running
+    # (backend :3000, Postgres, seeded admin) plus containerd/nerdctl and a
+    # built catalyst-agent when the selected suite needs containers.
+    runs-on: [self-hosted, Linux, X64, catalyst-e2e]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run selected suite
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          test -f "tests/$SUITE"
+          bash "tests/$SUITE"

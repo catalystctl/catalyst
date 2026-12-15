@@ -185,7 +185,7 @@ http_code=$(parse_http_code "$response")
 body=$(parse_response "$response")
 
 if [ "$http_code" = "200" ]; then
-    owner_perms=$(echo "$body" | jq -r ".data[] | select(.userId == \"$(curl -s http://localhost:3000/api/auth/me -H "Authorization: Bearer $ADMIN_TOKEN" | jq -r '.data.id')\") | .permissions" 2>/dev/null || echo "")
+_owner_perms=
     # Alternative: check the server's effectivePermissions
     server_perms=$(echo "$body" | jq -r '.data[0].permissions' 2>/dev/null || echo "[]")
     has_install=$(echo "$server_perms" | jq 'contains(["server.install"])')

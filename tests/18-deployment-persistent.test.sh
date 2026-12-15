@@ -52,7 +52,7 @@ PASSWORD="DeployTest123!"
 
 response=$(http_post "${BACKEND_URL}/api/auth/register" "{\"email\":\"$EMAIL\",\"username\":\"$USERNAME\",\"password\":\"$PASSWORD\"}")
 TOKEN=$(echo "$response" | head -n-1 | jq -r '.data.token')
-USER_ID=$(echo "$response" | head -n-1 | jq -r '.data.userId')
+_USER_ID=
 
 assert_not_empty "$TOKEN" "Authentication token"
 log_success "✓ User registered: $USERNAME"
@@ -100,7 +100,7 @@ TEMPLATE_ID=$(echo "$response" | head -n-1 | jq -r '.data[] | select(.name | con
 TEMPLATE_NAME=$(echo "$response" | head -n-1 | jq -r '.data[] | select(.name | contains("Minecraft")) | .name' | head -1)
 DOCKER_IMAGE=$(echo "$response" | head -n-1 | jq -r '.data[] | select(.name | contains("Minecraft")) | .image' | head -1)
 STARTUP_CMD=$(echo "$response" | head -n-1 | jq -r '.data[] | select(.name | contains("Minecraft")) | .startup' | head -1)
-INSTALL_SCRIPT=$(echo "$response" | head -n-1 | jq -r '.data[] | select(.name | contains("Minecraft")) | .installScript')
+_INSTALL_SCRIPT=
 
 assert_not_empty "$TEMPLATE_ID" "Template ID"
 log_success "✓ Template selected: $TEMPLATE_NAME"
@@ -360,7 +360,7 @@ echo ""
 
 log_info "Test 5.2: Check container resource limits"
 CONTAINER_MEMORY=$(nerdctl --namespace catalyst inspect "$SERVER_UUID" | jq -r '.[0].HostConfig.Memory')
-CONTAINER_CPUS=$(nerdctl --namespace catalyst inspect "$SERVER_UUID" | jq -r '.[0].HostConfig.CpuQuota')
+_CONTAINER_CPUS=
 
 if [ "$CONTAINER_MEMORY" = "2147483648" ]; then
     log_success "✓ Memory limit: 2GB (correct)"
