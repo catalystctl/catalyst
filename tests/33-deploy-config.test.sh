@@ -289,7 +289,7 @@ for wf in demo-pages.yml docs-impact.yml dependabot-review.yml benchmark.yml e2e
     fi
 done
 if grep -qF 'min-severity: medium' "$CI" \
-    && grep -qF 'version: "1.33.1"' "$CI" \
+    && grep -qF 'version: "1.32.0"' "$CI" \
     && awk '/Workflow lint \(zizmor/ { f = 1 } f && /continue-on-error: true/ { bad = 1 } f && /^      - name:/ && !/zizmor/ { f = 0 } END { exit bad ? 1 : 0 }' "$CI"; then
     pass "B8: zizmor is pinned and blocking on medium+ findings"
 else
