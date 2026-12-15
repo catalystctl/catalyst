@@ -83,25 +83,14 @@ RUN rm -rf /app/deploy/dist /app/deploy/src \
  && cp -a /app/catalyst-backend/dist /app/deploy/dist \
  && find /app/deploy/dist -name '*.map' -delete
 
-# Prisma generate writes the engine cache under the builder's .pnpm store.
-# Re-materialise it next to @prisma/client and at the deploy root so both
-# Node resolution paths work at runtime.
+# The prisma-client generator (Prisma 7) emits TypeScript into
+# src/generated/prisma, compiled into dist/; there is no .prisma/client
+# engine cache to copy. Fail the build if the compiled client is missing.
 RUN set -eu; \
-    ENGINE_DIR="$(find /app/node_modules -path '*/.prisma/client' -type d 2>/dev/null | head -1)"; \
-    echo "Prisma engine dir: ${ENGINE_DIR:-MISSING}"; \
-    if [ -z "${ENGINE_DIR}" ] || [ ! -d "${ENGINE_DIR}" ]; then \
-      echo "ERROR: prisma generate did not produce a .prisma/client cache"; \
+    if [ ! -f /app/deploy/dist/generated/prisma/client.js ]; then \
+      echo "ERROR: compiled Prisma client missing from deploy dist"; \
       exit 1; \
-    fi; \
-    CLIENT_PKG="$(find /app/deploy/node_modules -path '*/@prisma/client/package.json' 2>/dev/null | head -1 | xargs -r dirname)"; \
-    echo "Deploy @prisma/client: ${CLIENT_PKG:-MISSING}"; \
-    if [ -z "${CLIENT_PKG}" ] || [ ! -d "${CLIENT_PKG}" ]; then \
-      echo "ERROR: @prisma/client missing from deploy tree"; \
-      exit 1; \
-    fi; \
-    mkdir -p "$(dirname "${CLIENT_PKG}")/.prisma" /app/deploy/node_modules/.prisma; \
-    cp -aL "${ENGINE_DIR}/." "$(dirname "${CLIENT_PKG}")/.prisma/client/"; \
-    cp -aL "${ENGINE_DIR}/." /app/deploy/node_modules/.prisma/client/
+    fi
 
 # Fail the image build if any installed production package differs from the
 # backend's locked production graph. The check is repeated in the final stage

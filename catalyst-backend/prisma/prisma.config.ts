@@ -10,8 +10,10 @@ export default defineConfig({
     url: process.env.DATABASE_URL!,
     // `prisma migrate diff --from-migrations` needs an empty shadow database.
     // Derive a sibling database name so a fresh cluster only has to create it.
+    // Image builds run `prisma generate` without DATABASE_URL; skip then.
     shadowDatabaseUrl: process.env.SHADOW_DATABASE_URL ?? (() => {
-      const url = new URL(process.env.DATABASE_URL!);
+      if (!process.env.DATABASE_URL) return undefined;
+      const url = new URL(process.env.DATABASE_URL);
       const db = url.pathname.replace(/^\//, '');
       url.pathname = `/${db}_shadow`;
       return url.toString();
