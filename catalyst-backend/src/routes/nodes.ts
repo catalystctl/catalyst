@@ -1470,16 +1470,20 @@ export async function nodeRoutes(app: FastifyInstance) {
 				return apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, "Node not found");
 			}
 
-			// Check if node has running servers
-			const runningServers = await prisma.server.findMany({
-				where: { nodeId, status: { not: "stopped" } },
-			});
+			// Refuse deletion while ANY server row still references this node —
+			// stopped servers included. The FK is ON DELETE RESTRICT as the last
+			// line of defence; this guard returns a useful 409 instead of a raw
+			// constraint error.
+			const serverCount = await prisma.server.count({ where: { nodeId } });
 
-			if (runningServers.length > 0) {
-				return reply.status(409).send({
-					error: "Cannot delete node with running servers",
-					code: ErrorCodes.NODE_HAS_SERVERS,
-				});
+			if (serverCount > 0) {
+				return apiError(
+					reply,
+					409,
+					ErrorCodes.NODE_HAS_SERVERS,
+					"Cannot delete node with servers assigned to it. Delete or move the servers first.",
+					{ params: { serverCount } },
+				);
 			}
 
 			// Clean up agent API keys associated with this node
@@ -1505,7 +1509,22 @@ export async function nodeRoutes(app: FastifyInstance) {
 				invalidateAgentApiKeyCache(nodeId);
 			}
 
-			await prisma.node.delete({ where: { id: nodeId } });
+			try {
+				await prisma.node.delete({ where: { id: nodeId } });
+			} catch (err: any) {
+				// A server can be created between the count above and the delete.
+				// The RESTRICT foreign key turns that race into P2003 — report it
+				// as the same 409 instead of a 500.
+				if (err?.code === "P2003") {
+					return apiError(
+						reply,
+						409,
+						ErrorCodes.NODE_HAS_SERVERS,
+						"Cannot delete node with servers assigned to it. Delete or move the servers first.",
+					);
+				}
+				throw err;
+			}
 
 			// Immediate revoke: close live agent sockets + fail pending
 			// requests so a deleted node stops receiving commands now.

@@ -628,7 +628,10 @@ model Server {
   templateId        String
   template          ServerTemplate @relation(fields: [templateId], references: [id])
   nodeId            String
-  node              Node           @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  // Restrict: deleting an infrastructure row must never silently delete
+  // Server rows (and cascade away backups, databases and logs). Servers have
+  // to be deleted explicitly first.
+  node              Node           @relation(fields: [nodeId], references: [id], onDelete: Restrict)
   locationId        String
   location          Location       @relation(fields: [locationId], references: [id])
   ownerId           String
