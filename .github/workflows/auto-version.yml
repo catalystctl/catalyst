@@ -432,6 +432,9 @@ jobs:
       - name: Build release
         run: |
           cd catalyst-agent
+          # Hosted runners start with an empty registry cache; fetch first so
+          # the offline (--frozen) build can resolve every locked crate.
+          cargo fetch --locked --target ${{ matrix.target }}
           cargo build --release --locked --frozen --target ${{ matrix.target }}
 
       - name: Show sccache stats
@@ -1182,7 +1185,7 @@ jobs:
       - name: Resolve merged image reference (by digest)
         run: |
           set -euo pipefail
-          digest="$(tr -d '[:space:]' < /tmp/merged/digest.txt)"
+          digest="$(tr -d '[:space:]' < /tmp/merged/merged-digest.txt)"
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "ERROR: invalid merged digest '${digest}'"
             exit 1
@@ -1416,7 +1419,7 @@ jobs:
       - name: Promote smoke-tested digest to release tags
         run: |
           set -euo pipefail
-          digest="$(tr -d '[:space:]' < /tmp/merged/digest.txt)"
+          digest="$(tr -d '[:space:]' < /tmp/merged/merged-digest.txt)"
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "ERROR: invalid merged digest '${digest}'"
             exit 1
