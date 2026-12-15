@@ -693,6 +693,14 @@ step_test() {
   # --- pnpm tests (vitest) ---
   # Maps to: pnpm --filter catalyst-backend run test in ci.yml test: job
   if [[ "$HAS_PNPM" -eq 1 ]]; then
+    # Migration/schema drift gate (maps to: Verify migrations match schema in ci.yml test: job)
+    if [[ -n "${DATABASE_URL:-}" ]]; then
+      echo -e "  ${C_BOLD}[pnpm] Verifying migrations match schema...${C_RESET}"
+      if ! run_step "${step_name}_drift_check" bash -c "pnpm --filter catalyst-backend run db:drift-check"; then
+        overall_exit=1
+      fi
+    fi
+
     echo -e "  ${C_BOLD}[pnpm] Running Vitest across workspace...${C_RESET}"
     local test_cmd="${TEST_CMD:-pnpm --filter catalyst-backend run test}"
     if ! run_step "${step_name}_vitest" bash -c "$test_cmd"; then

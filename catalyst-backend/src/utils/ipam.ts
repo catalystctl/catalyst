@@ -213,7 +213,7 @@ const getPoolRange = (pool: {
   return { start, end, family: baseRange.family };
 };
 
-const getReservedIps = (pool: { reserved?: Prisma.JsonValue; gateway?: string | null }) => {
+const getReservedIps = (pool: { reserved?: string[] | null; gateway?: string | null }) => {
   const reserved = new Set<string>();
   if (Array.isArray(pool.reserved)) {
     for (const value of pool.reserved) {
@@ -312,25 +312,12 @@ export const allocateIpForServer = async (
       },
     },
     include: {
-      allocations: {
-        where: { releasedAt: null },
-      },
+      allocations: true,
     },
   });
 
   if (!pool) {
     return null;
-  }
-
-  // Migrate away from the legacy soft-release model: delete any released
-  // rows in this pool so their (poolId, ip) unique-index slots free up for
-  // re-allocation (rows soft-released before the hard-delete change would
-  // otherwise block their IPs forever).
-  const legacyCleanup = await prisma.ipAllocation.deleteMany({
-    where: { poolId: pool.id, releasedAt: { not: null } },
-  });
-  if (legacyCleanup.count > 0) {
-    emitIpPoolUpdated(nodeId, pool.id);
   }
 
   const reserved = getReservedIps(pool);
@@ -391,15 +378,21 @@ export const allocateIpForServer = async (
     while (value <= end) {
       const ip = formatIpv6(value);
       if (!reserved.has(ip) && !used.has(ip)) {
-        await prisma.ipAllocation.create({
-          data: {
-            poolId: pool.id,
-            serverId,
-            ip,
-          },
-        });
-        emitIpPoolUpdated(nodeId, pool.id);
-        return ip;
+        try {
+          await prisma.ipAllocation.create({
+            data: {
+              poolId: pool.id,
+              serverId,
+              ip,
+            },
+          });
+          emitIpPoolUpdated(nodeId, pool.id);
+          return ip;
+        } catch (err: any) {
+          // A concurrent allocation took this IP between the snapshot and the
+          // insert — try the next candidate instead of failing the request.
+          if (err?.code !== "P2002") throw err;
+        }
       }
       value += 1n;
     }
@@ -410,13 +403,18 @@ export const allocateIpForServer = async (
         continue;
       }
 
-      await prisma.ipAllocation.create({
-        data: {
-          poolId: pool.id,
-          serverId,
-          ip,
-        },
-      });
+      try {
+        await prisma.ipAllocation.create({
+          data: {
+            poolId: pool.id,
+            serverId,
+            ip,
+          },
+        });
+      } catch (err: any) {
+        if (err?.code === "P2002") continue;
+        throw err;
+      }
 
       emitIpPoolUpdated(nodeId, pool.id);
       return ip;
@@ -431,10 +429,7 @@ export const releaseIpForServer = async (
   serverId: string
 ) => {
   const allocation = await prisma.ipAllocation.findFirst({
-    where: {
-      serverId,
-      releasedAt: null,
-    },
+    where: { serverId },
   });
 
   if (!allocation) {
@@ -471,7 +466,7 @@ export const summarizePool = (pool: {
   startIp?: string | null;
   endIp?: string | null;
   gateway?: string | null;
-  reserved?: Prisma.JsonValue;
+  reserved?: string[] | null;
 }) => {
   const range = getPoolRange(pool);
   const reserved = getReservedIps(pool);
@@ -534,7 +529,6 @@ export const listAvailableIps = async (
     },
     include: {
       allocations: {
-        where: { releasedAt: null },
         select: { ip: true },
       },
     },

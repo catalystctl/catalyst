@@ -425,7 +425,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         where: { id: invite.id },
         data: { acceptedAt: new Date() },
       });
-    });
+    }, { maxWait: 10_000, timeout: 60_000 });
 
     // The new subuser should receive live console/stream data immediately,
     // not after the 30s gateway access cache expires.

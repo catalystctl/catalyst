@@ -58,8 +58,10 @@ describe("recommendedDiskForEgg", () => {
 			],
 		} as PteroEgg);
 		expect(result.allocatedDiskMb).toBe(40960);
-		// Kept for older templates that only read the feature hint.
-		expect((result.features as Record<string, unknown>).recommendedDiskMb).toBe(40960);
+		// minimumDiskMb stays as the validation hint; the legacy duplicate
+		// recommendedDiskMb is no longer written.
+		expect((result.features as Record<string, unknown>).recommendedDiskMb).toBeUndefined();
+		expect((result.features as Record<string, unknown>).minimumDiskMb).toBe(40960);
 	});
 });
 

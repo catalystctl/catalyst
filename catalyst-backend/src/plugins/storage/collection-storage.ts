@@ -124,22 +124,63 @@ export class CollectionStorage implements PluginCollectionAPI {
 
     for (const doc of docs) {
       const { _id } = doc;
-      const updated = { ...doc };
-      applyUpdateOperators(updated, updateData);
+      // Optimistic locking: re-read the current row and only write while its
+      // version still matches (updateMany on version+1). A concurrent writer
+      // that changed the document between our read and write makes the
+      // conditional update affect 0 rows; we re-apply on the fresh document
+      // instead of silently overwriting it.
+      let applied = false;
+      for (let attempt = 0; attempt < 5 && !applied; attempt++) {
+        const current = await this.table.findUnique({
+          where: {
+            pluginName_collectionName_docId: {
+              pluginName: this.pluginName,
+              collectionName: this.collectionName,
+              docId: _id,
+            },
+          },
+          select: { document: true, version: true },
+        });
+        if (!current) break;
 
-      const { _id: _i, _createdAt, _updatedAt, ...document } = updated;
+        const base: any = {
+          _id,
+          ...(current.document as any),
+          _createdAt: doc._createdAt,
+          _updatedAt: doc._updatedAt,
+        };
+        applyUpdateOperators(base, updateData);
+        const { _id: _i, _createdAt: _c, _updatedAt: _u, ...document } = base;
 
-      await this.table.updateMany({
+        const result = await this.table.updateMany({
+          where: {
+            pluginName: this.pluginName,
+            collectionName: this.collectionName,
+            docId: _id,
+            version: current.version,
+          },
+          data: {
+            document: document as any,
+            version: { increment: 1 },
+          },
+        });
+        if (result.count > 0) {
+          applied = true;
+          count++;
+        }
+      }
+      if (!applied && (await this.table.findUnique({
         where: {
-          pluginName: this.pluginName,
-          collectionName: this.collectionName,
-          docId: _id,
+          pluginName_collectionName_docId: {
+            pluginName: this.pluginName,
+            collectionName: this.collectionName,
+            docId: _id,
+          },
         },
-        data: {
-          document: document as any,
-        },
-      });
-      count++;
+        select: { id: true },
+      }))) {
+        throw new Error('Plugin collection update conflict: document changed concurrently');
+      }
     }
 
     return count;
@@ -162,17 +203,24 @@ export class CollectionStorage implements PluginCollectionAPI {
   }
 
   async count(filter?: any): Promise<number> {
+    const base = {
+      pluginName: this.pluginName,
+      collectionName: this.collectionName,
+    };
     if (!filter) {
-      return this.table.count({
-        where: {
-          pluginName: this.pluginName,
-          collectionName: this.collectionName,
-        },
-      });
+      return this.table.count({ where: base });
     }
 
-    const docs = await this.find(filter);
-    return docs.length;
+    // Simple equality/$in filters translate to JSONB predicates that Postgres
+    // can count directly; only complex operators need the loaded documents.
+    if (this.needsClientSideFilter(filter)) {
+      const docs = await this.find(filter);
+      return docs.length;
+    }
+    const translated = this.translateFilter(filter);
+    return this.table.count({
+      where: (translated.length > 0 ? { ...base, AND: translated } : base) as any,
+    });
   }
 
   // ── Private helpers ──────────────────────────────────────────────────

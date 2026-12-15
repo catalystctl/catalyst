@@ -1359,7 +1359,7 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
       }
 
       return tx.server.findUniqueOrThrow({ where: { id: created.id } });
-    });
+    }, { maxWait: 10_000, timeout: 60_000 });
   } catch (error: any) {
     if (error?.message === 'ALLOCATION_TAKEN') {
       throw new ClonePlanError(

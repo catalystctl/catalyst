@@ -17,4 +17,7 @@ export default defineConfig({
       return url.toString();
     })(),
   },
+  migrations: {
+    seed: 'tsx prisma/seed.ts',
+  },
 });

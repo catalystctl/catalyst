@@ -2,14 +2,23 @@
  * Idempotency store (SET NX EX + GET). Used for operations that clients may
  * safely retry: migration create, transfer/clone, restore, template import.
  *
- * Falls back to process-local memory when Redis is unavailable (single
- * process only). Keys combine a scope with a SHA-256 of the stable request
- * fingerprint so different users/servers never collide.
+ * Backends:
+ *  - Redis (SET NX EX) when available — shared by every worker/host.
+ *  - Postgres `IdempotencyKey` when Redis is unavailable/unreachable, so a
+ *    retried mutation routed to another worker is still recognised as a
+ *    replay instead of being applied twice.
+ *  - Process-local memory only as a last resort when the database itself
+ *    cannot be reached (or when a caller explicitly passes `redis = null` in
+ *    tests to exercise the local fallback).
+ *
+ * Keys combine a scope with a SHA-256 of the stable request fingerprint so
+ * different users/servers never collide.
  */
 
 import { createHash } from 'crypto';
 import { RedisKeys, RedisTTL } from './cache-keys.js';
 import { getRedis, type CatalystRedis } from './redis.js';
+import { prisma } from '../db.js';
 
 export function fingerprintRequest(parts: Array<string | number | boolean | null | undefined>): string {
   const hash = createHash('sha256');
@@ -42,6 +51,85 @@ function memorySetNx(key: string, value: string, ttlSec: number): boolean {
   return true;
 }
 
+// ── Postgres fallback ───────────────────────────────────────────────────────
+
+async function dbClaim(key: string, ttlSec: number): Promise<boolean | null> {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + Math.max(1, ttlSec) * 1000);
+  try {
+    await prisma.idempotencyKey.deleteMany({
+      where: { key, expiresAt: { lt: now } },
+    });
+    await prisma.idempotencyKey.create({
+      data: { key, value: 'claimed', expiresAt },
+    });
+    // Best-effort expired-row cleanup without a separate cron.
+    if (Math.random() < 0.01) {
+      void prisma.idempotencyKey
+        .deleteMany({ where: { expiresAt: { lt: now } } })
+        .catch(() => {});
+    }
+    return true;
+  } catch (err: any) {
+    if (err?.code === 'P2002') return false;
+    return null;
+  }
+}
+
+async function dbComplete(key: string, value: string, ttlSec: number): Promise<boolean> {
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + Math.max(1, ttlSec) * 1000);
+  try {
+    const updated = await prisma.idempotencyKey.updateMany({
+      where: { key, value: 'claimed' },
+      data: { value, expiresAt },
+    });
+    if (updated.count === 0) {
+      const existing = await prisma.idempotencyKey.findUnique({ where: { key } });
+      if (!existing) {
+        await prisma.idempotencyKey
+          .create({ data: { key, value, expiresAt } })
+          .catch(() => {});
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function dbGet(key: string): Promise<string | null | undefined> {
+  try {
+    const row = await prisma.idempotencyKey.findUnique({ where: { key } });
+    if (!row) return null;
+    if (row.expiresAt.getTime() <= Date.now()) return null;
+    return row.value;
+  } catch {
+    return undefined;
+  }
+}
+
+async function dbRelease(key: string): Promise<boolean> {
+  try {
+    await prisma.idempotencyKey.deleteMany({ where: { key, value: 'claimed' } });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fallbackClaim(
+  key: string,
+  ttlSec: number,
+  explicitMemory: boolean,
+): Promise<boolean> {
+  if (!explicitMemory) {
+    const dbResult = await dbClaim(key, ttlSec);
+    if (dbResult !== null) return dbResult;
+  }
+  return memorySetNx(key, 'claimed', ttlSec);
+}
+
 /** Claim a key. Returns true when this caller owns it, false on replay. */
 export async function claimIdempotency(
   scope: string,
@@ -50,12 +138,13 @@ export async function claimIdempotency(
   redis?: CatalystRedis | null,
 ): Promise<boolean> {
   const key = RedisKeys.idempotency(scope, keyHash);
+  const explicitMemory = redis === null;
   const client: CatalystRedis | null = redis !== undefined ? redis : getRedis();
-  if (!client) return memorySetNx(key, 'claimed', ttlSec);
+  if (!client) return fallbackClaim(key, ttlSec, explicitMemory);
   try {
     return await client.set(key, 'claimed', ttlSec, true);
   } catch {
-    return memorySetNx(key, 'claimed', ttlSec);
+    return fallbackClaim(key, ttlSec, explicitMemory);
   }
 }
 
@@ -75,8 +164,10 @@ export async function completeIdempotency(
   redis?: CatalystRedis | null,
 ): Promise<void> {
   const key = RedisKeys.idempotency(scope, keyHash);
+  const explicitMemory = redis === null;
   const client: CatalystRedis | null = redis !== undefined ? redis : getRedis();
   if (!client) {
+    if (!explicitMemory && (await dbComplete(key, resultJson, ttlSec))) return;
     const existing = memoryGet(key);
     if (existing === null || existing === 'claimed') {
       memoryStore.set(key, { value: resultJson, expiresAt: Date.now() + ttlSec * 1000 });
@@ -88,6 +179,7 @@ export async function completeIdempotency(
     // winner's stored result is never overwritten by the loser.
     await client.evalSha<number>(COMPLETE_LUA, [key], ['claimed', resultJson, String(Math.max(1, Math.round(ttlSec)))]);
   } catch {
+    if (!explicitMemory && (await dbComplete(key, resultJson, ttlSec))) return;
     const existing = memoryGet(key);
     if (existing === null || existing === 'claimed') {
       memoryStore.set(key, { value: resultJson, expiresAt: Date.now() + ttlSec * 1000 });
@@ -101,12 +193,25 @@ export async function getIdempotency(
   redis?: CatalystRedis | null,
 ): Promise<string | null> {
   const key = RedisKeys.idempotency(scope, keyHash);
+  const explicitMemory = redis === null;
   const client: CatalystRedis | null = redis !== undefined ? redis : getRedis();
-  if (!client) return memoryGet(key);
+  if (!client) {
+    if (!explicitMemory) {
+      const dbResult = await dbGet(key);
+      if (dbResult !== undefined) return dbResult;
+    }
+    return memoryGet(key);
+  }
   try {
     const remote = await client.get(key);
     if (remote !== null) return remote;
-  } catch { /* fall through to memory */ }
+  } catch {
+    /* fall through to database/memory */
+  }
+  if (!explicitMemory) {
+    const dbResult = await dbGet(key);
+    if (dbResult !== undefined && dbResult !== null) return dbResult;
+  }
   return memoryGet(key);
 }
 
@@ -120,6 +225,7 @@ export async function releaseIdempotency(
   redis?: CatalystRedis | null,
 ): Promise<void> {
   const key = RedisKeys.idempotency(scope, keyHash);
+  const explicitMemory = redis === null;
   const client: CatalystRedis | null = redis !== undefined ? redis : getRedis();
   if (client) {
     try {
@@ -128,8 +234,12 @@ export async function releaseIdempotency(
       if (current === 'claimed') await client.del(key);
       return;
     } catch {
-      /* fall through to memory */
+      /* fall through to database/memory */
     }
+  }
+  if (!explicitMemory) {
+    const released = await dbRelease(key);
+    if (released) return;
   }
   const entry = memoryGet(key);
   if (entry === 'claimed') memoryStore.delete(key);

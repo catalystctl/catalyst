@@ -21,6 +21,7 @@ import { parseStoredPortBindings } from "../lib/template-runtime.js";
 import { captureSystemError } from "../services/error-logger.js";
 import {
   backupEncryptionContradicted,
+  backupRowFailed,
   isFailedBackupMetadata,
   markBackupCompletedMetadata,
   markBackupFailedMetadata,
@@ -180,6 +181,17 @@ export function parseSplitDiskIo(
   return { diskReadMb: sanitizeIntMetric(readRaw, 0, INT4_MAX), diskWriteMb: sanitizeIntMetric(writeRaw, 0, INT4_MAX) };
 }
 
+/** Non-zero byte counter as BigInt for the historical ServerStat columns. */
+export function toStatByteCounter(value: unknown): bigint | null {
+  if (value === null || value === undefined) return null;
+  try {
+    const raw = typeof value === "bigint" ? value : BigInt(String(value).split(".")[0] || "0");
+    return raw === 0n ? null : raw;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * History-row disk IO columns (ServerStat.blockRead/blockWrite, bytes). With a
  * split, each half is stored on its own, zero included; with only a legacy
@@ -188,11 +200,17 @@ export function parseSplitDiskIo(
 export function toStatBlockIo(
   split: { diskReadMb: number; diskWriteMb: number } | null,
   totalMb: number,
-): { blockRead: number | null; blockWrite: number | null } {
+): { blockRead: bigint | null; blockWrite: bigint | null } {
   if (split) {
-    return { blockRead: Math.round(split.diskReadMb * 1024 * 1024), blockWrite: Math.round(split.diskWriteMb * 1024 * 1024) };
+    return {
+      blockRead: BigInt(Math.round(split.diskReadMb * 1024 * 1024)),
+      blockWrite: BigInt(Math.round(split.diskWriteMb * 1024 * 1024)),
+    };
   }
-  return { blockRead: totalMb ? Math.round(totalMb * 1024 * 1024) : null, blockWrite: null };
+  return {
+    blockRead: totalMb ? BigInt(Math.round(totalMb * 1024 * 1024)) : null,
+    blockWrite: null,
+  };
 }
 
 /**
@@ -2289,8 +2307,8 @@ export class WebSocketGateway {
             memoryUsed: toOptionalStatBytes(metricsData.memoryUsageMb),
             memoryLimit: toStatBytesBig(server.allocatedMemoryMb),
             diskUsed: metricsData.diskUsageMb ? toStatBytesBig(metricsData.diskUsageMb) : null,
-            netRx: Number(networkRxBytes) || null,
-            netTx: Number(networkTxBytes) || null,
+            netRx: networkRxBytes !== 0n ? networkRxBytes : null,
+            netTx: networkTxBytes !== 0n ? networkTxBytes : null,
             ...toStatBlockIo(splitIo, metricsData.diskIoMb),
           },
         }).catch((err) => {
@@ -2547,8 +2565,8 @@ export class WebSocketGateway {
                   memoryUsed: latest.memoryUsageMb === null ? null : toStatBytesBig(latest.memoryUsageMb),
                   memoryLimit: toStatBytesBig(allocMb),
                   diskUsed: latest.diskUsageMb ? toStatBytesBig(latest.diskUsageMb) : null,
-                  netRx: latest.networkRxBytes !== null && latest.networkRxBytes !== undefined ? Number(latest.networkRxBytes.toString()) || null : null,
-                  netTx: latest.networkTxBytes !== null && latest.networkTxBytes !== undefined ? Number(latest.networkTxBytes.toString()) || null : null,
+                  netRx: toStatByteCounter(latest.networkRxBytes),
+                  netTx: toStatByteCounter(latest.networkTxBytes),
                   ...toStatBlockIo(newestByServer.get(sid)?.splitIo ?? null, latest.diskIoMb ?? 0),
                 },
               }).catch((err) => {
@@ -3179,7 +3197,10 @@ export class WebSocketGateway {
 
         const mode = backupRecord.storageMode || "local";
         const agentPath =
-          (backupRecord.metadata as any)?.agentPath ?? message.backupPath ?? backupRecord.path;
+          backupRecord.agentPath ??
+          (backupRecord.metadata as any)?.agentPath ??
+          message.backupPath ??
+          backupRecord.path;
 
         const nextSizeMb = Number(message.sizeMb);
         const resolvedSizeMb = Number.isFinite(nextSizeMb) ? nextSizeMb : backupRecord.sizeMb;
@@ -3204,6 +3225,10 @@ export class WebSocketGateway {
           data: {
             sizeMb: resolvedSizeMb,
             checksum: resolvedChecksum,
+            status: "completed",
+            error: null,
+            encrypted: resolvedEncrypted === true,
+            agentPath,
             metadata: completedMetadata,
           },
         });
@@ -3229,7 +3254,10 @@ export class WebSocketGateway {
         // backup row, so bring the server back up now that the archive is
         // confirmed. The intent is durable, so a panel restart between
         // dispatch and completion still resumes it.
-        if ((backupRecord.metadata as any)?.startAfterBackup === true) {
+        if (
+          backupRecord.startAfterBackup === true ||
+          (backupRecord.metadata as any)?.startAfterBackup === true
+        ) {
           await this.startServerAfterBackup(server.id).catch((error) => {
             this.logger.error(
               { err: error, serverId: server.id, backupId: backupRecord.id },
@@ -3256,7 +3284,7 @@ export class WebSocketGateway {
         } else if (mode === "s3") {
           try {
             const { streamAgentBackupToS3 } = await import("../services/backup-storage.js");
-            const storageKey = currentMetadata?.storageKey;
+            const storageKey = backupRecord.storageKey ?? currentMetadata?.storageKey;
             if (storageKey) {
               await streamAgentBackupToS3(
                 this,
@@ -3316,7 +3344,7 @@ export class WebSocketGateway {
         } else if (mode === "sftp") {
           try {
             const { streamAgentBackupToSftp } = await import("../services/backup-storage.js");
-            const storageKey = currentMetadata?.storageKey;
+            const storageKey = backupRecord.storageKey ?? currentMetadata?.storageKey;
             if (storageKey) {
               await streamAgentBackupToSftp(
                 this,
@@ -3401,7 +3429,8 @@ export class WebSocketGateway {
         // root at creation time. Re-validate now and copy the archive so the
         // extra copy never exists as a half-written file.
         if (mode === "local" || mode === "stream") {
-          const secondaryPath = currentMetadata?.secondaryPath;
+          const secondaryPath =
+            backupRecord.secondaryPath ?? currentMetadata?.secondaryPath;
           if (typeof secondaryPath === "string" && secondaryPath) {
             const secondaryMetadata = (status: string, failure?: string) => {
               // Merged onto the completion's metadata, not the pre-completion
@@ -3556,6 +3585,12 @@ export class WebSocketGateway {
             where: { id: message.backupId },
             data: { restoredAt: new Date() },
           }).catch(() => {}); // Best effort — don't fail the SSE event
+          await this.completeBackupRestore(
+            message.serverId,
+            message.backupId,
+            typeof message.backupRestoreId === "string" ? message.backupRestoreId : undefined,
+            "completed",
+          ).catch(() => {});
         }
 
         await this.routeToClients(message.serverId, message);
@@ -3586,6 +3621,15 @@ export class WebSocketGateway {
             state: ServerState.STOPPED,
             timestamp: Date.now(),
           });
+        }
+        if (typeof message.backupId === "string") {
+          await this.completeBackupRestore(
+            message.serverId,
+            message.backupId,
+            typeof message.backupRestoreId === "string" ? message.backupRestoreId : undefined,
+            "failed",
+            typeof message.error === "string" && message.error ? message.error : "Backup restore failed",
+          ).catch(() => {});
         }
         // Rebuild the payload instead of forwarding the agent frame: only
         // these fields are consumed by the SSE allowlist and the frontend.
@@ -5125,20 +5169,24 @@ export class WebSocketGateway {
         if (server.status === ServerState.CREATING_BACKUP) {
           const pending = await this.prisma.backup
             .findMany({
-              where: { serverId: server.id, sizeMb: 0 },
-              select: { id: true, metadata: true },
+              where: {
+                serverId: server.id,
+                sizeMb: 0,
+                status: { in: ["pending", "running"] },
+              },
+              select: { id: true, metadata: true, status: true },
             })
             .catch(() => []);
           for (const backup of pending) {
-            if (isFailedBackupMetadata(backup.metadata)) continue;
+            if (backupRowFailed(backup)) continue;
+            const reason = "Node disconnected while the backup was queued or running";
             await this.prisma.backup
               .update({
                 where: { id: backup.id },
                 data: {
-                  metadata: markBackupFailedMetadata(
-                    backup.metadata,
-                    "Node disconnected while the backup was queued or running",
-                  ),
+                  status: "failed",
+                  error: reason,
+                  metadata: markBackupFailedMetadata(backup.metadata, reason),
                 },
               })
               .catch(() => {});
@@ -5243,14 +5291,24 @@ export class WebSocketGateway {
   ): Promise<{ serverId: string; backupId: string } | null> {
     if (hints.backupId) {
       const row = await this.prisma.backup.findFirst({
-        where: { id: hints.backupId, sizeMb: 0, server: { nodeId } },
+        where: {
+          id: hints.backupId,
+          sizeMb: 0,
+          status: { in: ["pending", "running"] },
+          server: { nodeId },
+        },
         select: { id: true, serverId: true },
       });
       if (row) return { serverId: row.serverId, backupId: row.id };
     }
     if (hints.serverId) {
       const row = await this.prisma.backup.findFirst({
-        where: { serverId: hints.serverId, sizeMb: 0, server: { nodeId } },
+        where: {
+          serverId: hints.serverId,
+          sizeMb: 0,
+          status: { in: ["pending", "running"] },
+          server: { nodeId },
+        },
         orderBy: { createdAt: "desc" },
         select: { id: true },
       });
@@ -5259,13 +5317,46 @@ export class WebSocketGateway {
     const row = await this.prisma.backup.findFirst({
       where: {
         sizeMb: 0,
+        status: { in: ["pending", "running"] },
         server: { nodeId, status: ServerState.CREATING_BACKUP },
       },
       orderBy: { createdAt: "asc" },
-      select: { id: true, serverId: true, metadata: true },
+      select: { id: true, serverId: true, metadata: true, status: true },
     });
-    if (!row || isFailedBackupMetadata(row.metadata)) return null;
+    if (!row || backupRowFailed(row)) return null;
     return { serverId: row.serverId, backupId: row.id };
+  }
+
+  /**
+   * Mark the restore-history row for an in-flight restore as finished.
+   * Called from the agent's backup_restore_complete / backup_restore_failed.
+   */
+  private async completeBackupRestore(
+    serverId: string,
+    backupId: string,
+    restoreId: string | undefined,
+    status: "completed" | "failed",
+    error?: string,
+  ): Promise<void> {
+    const row = restoreId
+      ? await this.prisma.backupRestore.findFirst({
+          where: { id: restoreId, serverId, backupId },
+          select: { id: true },
+        })
+      : await this.prisma.backupRestore.findFirst({
+          where: { serverId, backupId, status: "pending" },
+          orderBy: { startedAt: "desc" },
+          select: { id: true },
+        });
+    if (!row) return;
+    await this.prisma.backupRestore.update({
+      where: { id: row.id },
+      data: {
+        status,
+        completedAt: new Date(),
+        ...(error ? { error: error.slice(0, 500) } : {}),
+      },
+    });
   }
 
   /**
@@ -5289,7 +5380,11 @@ export class WebSocketGateway {
       await this.prisma.backup
         .update({
           where: { id: backup.id },
-          data: { metadata: markBackupFailedMetadata(backup.metadata, reason) },
+          data: {
+            status: "failed",
+            error: reason,
+            metadata: markBackupFailedMetadata(backup.metadata, reason),
+          },
         })
         .catch((err) => {
           this.logger.warn({ err, backupId: backup.id }, "Failed to mark backup as failed");

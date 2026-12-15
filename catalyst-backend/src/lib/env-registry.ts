@@ -547,6 +547,12 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		description:
 			"How long one backup may run (or stay queued) before the watchdog gives up on it. Defaults to four times the stuck-state window.",
 	}),
+	base("TASK_LEASE_MS", "performance", "number", {
+		default: "60000",
+		min: 1000,
+		description:
+			"How long a scheduled task's execution lease stays valid; a heartbeat renews it while the task runs.",
+	}),
 
 	// ── Updates ───────────────────────────────────────────────────────────
 	base("AUTO_UPDATE_DOCKER_COMPOSE_PATH", "updates", "path", {

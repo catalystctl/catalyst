@@ -230,6 +230,8 @@ export async function alertRoutes(app: FastifyInstance) {
           type,
           target,
           targetId,
+          serverId: target === 'server' ? (targetId ?? null) : null,
+          nodeId: target === 'node' ? (targetId ?? null) : null,
           conditions,
           actions,
           enabled: enabled !== undefined ? enabled : true,
@@ -374,6 +376,17 @@ export async function alertRoutes(app: FastifyInstance) {
       if (conditions !== undefined) updateData.conditions = conditions;
       if (actions !== undefined) updateData.actions = actions;
       if (enabled !== undefined) updateData.enabled = enabled;
+      // Keep the typed target relations in step with target/targetId.
+      if (existing.target === 'server') {
+        updateData.serverId = existing.targetId ?? null;
+        updateData.nodeId = null;
+      } else if (existing.target === 'node') {
+        updateData.nodeId = existing.targetId ?? null;
+        updateData.serverId = null;
+      } else {
+        updateData.serverId = null;
+        updateData.nodeId = null;
+      }
 
       const rule = await prisma.alertRule.update({
         where: { id: ruleId },

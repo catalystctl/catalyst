@@ -100,6 +100,7 @@ SETUP_SQL="$(mktemp /tmp/ci-pgsetup-XXXXXX.sql)"
 cat > "$SETUP_SQL" <<EOF
 SELECT 'CREATE ROLE "$PGUSER" LOGIN PASSWORD ''$PGPASSWORD'' SUPERUSER' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '$PGUSER')\gexec
 SELECT 'CREATE DATABASE "$PGDB" OWNER "$PGUSER"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '$PGDB')\gexec
+SELECT 'CREATE DATABASE "${PGDB}_shadow" OWNER "$PGUSER"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${PGDB}_shadow')\gexec
 EOF
 chmod 644 "$SETUP_SQL" 2>/dev/null || true
 chown postgres:postgres "$SETUP_SQL" 2>/dev/null || true

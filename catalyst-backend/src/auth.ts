@@ -801,8 +801,21 @@ export async function syncUserAdminRoleColumn(userId: string): Promise<void> {
         data: { role: nextRole },
       });
     }
-  } catch {
-    // Best-effort derived state — role mutations must never fail on it.
+  } catch (err) {
+    // Derived state must not fail the role mutation, but a silent failure left
+    // stale authority in better-auth's User.role column. Record it.
+    try {
+      const { captureSystemError } = await import('./services/error-logger.js');
+      await captureSystemError({
+        level: 'warn',
+        component: 'RbacRoleSync',
+        message: 'Failed to sync derived User.role column',
+        stack: err instanceof Error ? err.stack : undefined,
+        metadata: { userId },
+      });
+    } catch {
+      /* error logger unavailable */
+    }
   }
 }
 

@@ -178,16 +178,24 @@ export async function teardownContractFixtures(fx: ContractFixtures): Promise<vo
   await prisma.scheduledTask.deleteMany({ where: { serverId: fx.serverId } });
   await prisma.serverAccess.deleteMany({ where: { serverId: fx.serverId } });
 
-  // Allow-side write rows can create servers that reference the fixture
-  // template. Server.template is ON DELETE RESTRICT (while Server.node is
-  // CASCADE), so every referencing server must go before the template.
-  await prisma.server.deleteMany({ where: { templateId: fx.templateId } });
+  // Server.ownerId / templateId / nodeId are RESTRICT: remove any server a
+  // write-row test created under a fixture owner/template/node first, before
+  // deleting those parent rows.
+  const fixtureUsers = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner].map((p) => p.userId);
+  const fixtureRoles = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner].map((p) => p.roleId);
+  await prisma.server.deleteMany({
+    where: {
+      OR: [
+        { templateId: fx.templateId },
+        { nodeId: fx.nodeId },
+        { ownerId: { in: fixtureUsers } },
+      ],
+    },
+  });
   await prisma.serverTemplate.deleteMany({ where: { id: fx.templateId } });
 
   await prisma.nodeAssignment.deleteMany({ where: { nodeId: fx.nodeId } });
   await prisma.node.deleteMany({ where: { id: fx.nodeId } });
-  const fixtureUsers = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner].map((p) => p.userId);
-  const fixtureRoles = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner].map((p) => p.roleId);
   await prisma.user.deleteMany({ where: { id: { in: fixtureUsers } } });
   await prisma.role.deleteMany({ where: { id: { in: fixtureRoles } } });
   await prisma.location.deleteMany({ where: { id: fx.locationId } });

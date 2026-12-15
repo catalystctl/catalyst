@@ -462,7 +462,7 @@ export interface NodeAssignmentInfo {
   userId?: string | null;
   roleId?: string | null;
   roleName?: string | null;
-  assignedBy: string;
+  assignedBy: string | null;
   assignedAt: Date;
   expiresAt?: Date | null;
   source: "user" | "role";

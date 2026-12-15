@@ -643,6 +643,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
             path: `stream://${server.uuid}/${backupName}`,
             storageMode: "stream",
             sizeMb: 0,
+            status: "completed",
           },
         });
 
@@ -726,7 +727,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
               containerName: null,
             },
           });
-        });
+        }, { maxWait: 10_000, timeout: 60_000 });
 
         await prisma.serverLog.create({
           data: {
@@ -917,7 +918,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
           },
         });
         return s;
-      });
+      }, { maxWait: 10_000, timeout: 60_000 });
 
       await createAuditLog(userId, {
         action: "server.transfer_ownership",
