@@ -287,7 +287,7 @@ jobs:
         # advanced-security is off so the job needs no security-events: write.
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
         with:
-          version: "1.32.0"
+          version: "1.31.1"
           persona: regular
           min-severity: medium
           advanced-security: false
@@ -757,6 +757,12 @@ jobs:
 
       - name: Build frontend for preview server
         run: pnpm --filter catalyst-frontend run build
+
+      - name: Drop broken runner apt sources
+        # The hosted image ships a packages.microsoft.com source that can
+        # return 403; it aborts the apt-get update in --with-deps.
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
 
       - name: Install Playwright Chromium
         run: pnpm --filter catalyst-frontend exec playwright install --with-deps chromium
