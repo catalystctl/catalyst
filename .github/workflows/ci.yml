@@ -65,7 +65,7 @@ jobs:
       contents: read
     # Self-hosted ephemeral runners. Fork and Dependabot PRs stay on
     # GitHub-hosted ubuntu-latest and never touch our hardware.
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/')) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted", "Linux", "X64", "catalyst-ci"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
 
     steps:
@@ -313,7 +313,7 @@ jobs:
       contents: read
     # Self-hosted ephemeral runners. Fork and Dependabot PRs stay on
     # GitHub-hosted ubuntu-latest and never touch our hardware.
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/')) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted", "Linux", "X64", "catalyst-ci"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
 
     # No services: block here on purpose. Self-hosted runners have no Docker
@@ -492,7 +492,7 @@ jobs:
     needs: [lint, test]
     # Same fork/Dependabot routing as lint/test: PRs from forks or
     # dependabot/* branches build on GitHub-hosted runners.
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/')) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted", "Linux", "X64", "catalyst-ci"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 25
 
     steps:
@@ -823,7 +823,7 @@ jobs:
     name: Deploy Verification
     permissions:
       contents: read
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/')) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted", "Linux", "X64", "catalyst-ci"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
