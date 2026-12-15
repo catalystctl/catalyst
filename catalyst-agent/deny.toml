@@ -7,6 +7,9 @@ version = 2
 # RUSTSEC-2026-0543 (chrono unmaintained): informational, no vulnerability.
 # russh-sftp 3.0 still depends on chrono; the agent's own code uses `time`
 # instead (src/clock.rs). Drop this ignore when russh-sftp moves off chrono.
+# Check unmaintained advisories for transitive crates too (cargo-deny 0.22
+# defaults to workspace-only, which leaves the chrono ignore unmatched).
+unmaintained = "all"
 ignore = ["RUSTSEC-2026-0543"]
 # A stale ignore hides future advisories: fail when an ignored advisory no
 # longer matches anything in Cargo.lock.

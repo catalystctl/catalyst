@@ -43,6 +43,8 @@ export default defineConfig({
             process.env.PLAYWRIGHT_BACKEND_COMMAND ||
             'pnpm --filter catalyst-backend exec tsx src/start.ts --host',
           url: `${backendUrl}/health`,
+          // The backend logs to stdout; surface it so startup failures are visible in CI.
+          stdout: 'pipe',
           reuseExistingServer: !process.env.CI,
           timeout: 180 * 1000,
           env: serverEnv,
