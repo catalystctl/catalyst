@@ -482,7 +482,10 @@ export async function alertRoutes(app: FastifyInstance) {
       const deliveryQuery = {
         where: { alertId },
         orderBy: { createdAt: 'desc' },
-        ...(paginated ? { skip, take: pageSize } : {}),
+        // Legacy unpaginated callers get a bounded page (max 100); explicit
+        // page/limit uses the standardized page size.
+        skip: paginated ? skip : 0,
+        take: paginated ? pageSize : 50,
       } as const;
       const [deliveries, total] = await Promise.all([
         prisma.alertDelivery.findMany(deliveryQuery),
@@ -629,6 +632,7 @@ export async function alertRoutes(app: FastifyInstance) {
           },
           deliveries: {
             orderBy: { createdAt: 'desc' },
+            take: 50,
           },
         },
       });

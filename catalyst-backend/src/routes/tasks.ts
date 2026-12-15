@@ -304,7 +304,10 @@ export async function taskRoutes(app: FastifyInstance) {
       const taskQuery = {
         where: { serverId },
         orderBy: { createdAt: 'desc' },
-        ...(paginated ? { skip, take: pageSize } : {}),
+        // Legacy unpaginated callers get a bounded page; explicit page/limit
+        // uses the standardized page size (max 100).
+        skip: paginated ? skip : 0,
+        take: paginated ? pageSize : 50,
       } as const;
       const [tasks, total] = await Promise.all([
         prisma.scheduledTask.findMany(taskQuery),

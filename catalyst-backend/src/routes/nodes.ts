@@ -703,7 +703,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 				omit: { secret: true },
 				include: {
 					servers: {
-						...(paginated ? { skip, take: pageSize } : {}),
+						skip: paginated ? skip : 0,
+						take: paginated ? pageSize : 50,
 						select: {
 							id: true,
 							uuid: true,

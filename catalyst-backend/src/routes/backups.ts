@@ -289,39 +289,11 @@ export async function backupRoutes(app: FastifyInstance) {
         prisma.backup.count({ where: { serverId } }),
       ]);
 
-      const normalizedBackups = await Promise.all(
-        backups.map(async (backup) => {
-          if (backup.sizeMb > 0) return backup;
-          // Local mode backups live on the agent — skip stat attempt on backend FS
-          if (backup.storageMode === "local") return backup;
-          try {
-            if (!isAllowedLocalBackupPath(backup.path)) {
-              return backup;
-            }
-            const stats = await fs.stat(backup.path);
-            if (!stats.isFile() || stats.size <= 0) return backup;
-            const sizeMb = stats.size / (1024 * 1024);
-            const updated = await prisma.backup.update({
-              where: { id: backup.id },
-              data: { sizeMb },
-            });
-            return updated;
-          } catch (err: any) {
-            captureSystemError({
-              level: 'warn',
-              component: 'BackupRoutes',
-              message: `Failed to read backup size: ${describeError(err)}`,
-              stack: err?.stack,
-              metadata: { backupId: backup.id, path: backup.path },
-            }).catch(() => {});
-            request.log?.warn(
-              { backupId: backup.id, path: backup.path },
-              "Failed to read backup size",
-            );
-            return backup;
-          }
-        }),
-      );
+      // Listing is a pure read: never fs.stat or UPDATE per row (a slow or
+      // missing backing FS stalled the whole list and wrote a SystemError per
+      // backup every page load). Stored sizes come from the agent completion
+      // path; the explicit refresh-size route updates a stale row on demand.
+      const normalizedBackups = backups;
 
       return reply.send(serialize({
         backups: normalizedBackups,
@@ -330,6 +302,46 @@ export async function backupRoutes(app: FastifyInstance) {
         pageSize: limitNum,
         totalPages: Math.ceil(total / limitNum),
       }));
+    }
+  );
+
+  // Refresh a single backup's size from the local filesystem (explicit,
+  // writable action instead of doing stat+UPDATE inside the list GET).
+  app.post(
+    "/:serverId/backups/:backupId/refresh-size",
+    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Refresh a backup's stored size", description: "Re-stat a local backup file and update its stored size.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { serverId, backupId } = request.params as { serverId: string; backupId: string };
+      const userId = request.user.userId;
+      const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.read", request.user);
+      if (!accessServer) return reply;
+
+      const backup = await prisma.backup.findFirst({ where: { id: backupId, serverId } });
+      if (!backup) {
+        return apiError(reply, 404, ErrorCodes.BACKUP_NOT_FOUND, "Backup not found");
+      }
+      if (backup.storageMode === "local" || !isAllowedLocalBackupPath(backup.path)) {
+        return reply.send(serialize({ success: true, backup }));
+      }
+      try {
+        const stats = await fs.stat(backup.path);
+        if (!stats.isFile() || stats.size <= 0) {
+          return reply.send(serialize({ success: true, backup }));
+        }
+        const updated = await prisma.backup.update({
+          where: { id: backup.id },
+          data: { sizeMb: stats.size / (1024 * 1024) },
+        });
+        return reply.send(serialize({ success: true, backup: updated }));
+      } catch (err: any) {
+        // Missing/stat-unreadable files are expected; do not write a
+        // SystemError for every lazy refresh.
+        request.log?.warn(
+          { backupId: backup.id, path: backup.path, err: describeError(err) },
+          "Failed to read backup size",
+        );
+        return reply.send(serialize({ success: true, backup }));
+      }
     }
   );
 
