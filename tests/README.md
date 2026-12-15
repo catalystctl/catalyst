@@ -31,7 +31,7 @@ cd tests
 ```
 
 `run-all-tests.sh` runs only the core suites listed in its `TEST_SUITES` array
-(`01`–`10`). The newer suites (`15`–`30`) are run individually — most need a
+(`01`–`10`). The newer suites (`15`–`32`) are run individually — most need a
 deployed node, a real agent, or root, so they are not part of the default pass.
 
 Logs land in `$TEST_LOG_DIR` (default `/tmp/catalyst-tests`), one
@@ -71,6 +71,8 @@ stack. See [DOCKER_TESTING.md](DOCKER_TESTING.md).
 | 28 | `28-supply-chain.test.sh` | `install.sh` / `deploy-agent.sh` checksum and fingerprint helpers (offline) | — |
 | 29 | `29-docker-port-wiring.test.sh` | Container-internal port consistency across compose, nginx and healthchecks | — |
 | 30 | `30-fedora44-openat2.test.sh` | Fedora 44 `RestrictSUIDSGID` vs `openat2(2)` | — |
+| 31 | `31-cpu-affinity.test.sh` | CPU pinning (cpuset): node CPU set, create/update validation, container pin | — |
+| 32 | `32-release-pinning.test.sh` | Release-pinning: immutable image digests, release manifest, `update.sh` stays on the release (offline) | — |
 
 The LXC pipeline (`tests/e2e-lxc/`) is documented separately in
 [e2e-lxc/README.md](e2e-lxc/README.md); it is the only suite wired into CI
@@ -78,7 +80,7 @@ The LXC pipeline (`tests/e2e-lxc/`) is documented separately in
 
 ## Configuration
 
-The API-driving suites source `config.env` (`19`, `23`, `28`–`30` don't):
+The API-driving suites source `config.env` (`19`, `23`, `28`–`30`, `32` don't):
 
 ```bash
 BACKEND_URL="http://localhost:3000"

@@ -58,6 +58,7 @@ present the backend prefers the host update service.
   auto-trigger settings keep working unchanged.
 - The service runs `update.sh` from the compose directory, so stack files and
   image pins move exactly as they do for a host-side update.
-- Update output is appended to `/var/lib/catalyst-update/update.log`
-  (`CATALYST_UPDATE_STATE_DIR` overrides the directory) and the service's own
-  stdout is in `journalctl -u 'catalyst-update@*'`.
+- Update output is truncated at the start of each update request and then written
+  to `/var/lib/catalyst-update/update.log` (`CATALYST_UPDATE_STATE_DIR` overrides
+  the directory); the service's own stdout is in
+  `journalctl -u 'catalyst-update@*'`.

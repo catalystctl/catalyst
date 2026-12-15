@@ -25,7 +25,7 @@ Catalyst is a complete platform built for enterprise game server hosts, game com
 ### 1. Download & configure
 
 ```bash
-VERSION=v1.85.0  # replace with the release you want
+VERSION=v1.95.4  # replace with the release you want
 curl -fsSL -o install.sh "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh"
 curl -fsSL -o install.sh.sha256 "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh.sha256"
 sha256sum -c install.sh.sha256 && bash install.sh
@@ -173,7 +173,7 @@ Live console streaming over WebSockets, resource metrics, and customizable alert
 
 ### 🔐 Enterprise Security
 
-RBAC with 74 granular permissions, API key authentication with rate limiting, audit logging, TLS support.
+RBAC with 76 granular permissions, API key authentication with rate limiting, audit logging, TLS support.
 
 ### 🔌 Powerful Plugin System
 
@@ -185,7 +185,7 @@ Web-based file editor, SFTP access, upload/download with path validation, and au
 
 ### 🤖 API-First Design
 
-334 REST operations with billing-panel integrations (WHMCS, Paymenter) and an OpenAPI reference.
+350 REST operations with billing-panel integrations (WHMCS, Paymenter) and an OpenAPI reference.
 
 ---
 
@@ -228,14 +228,14 @@ Contributor and operator references stay in this repo:
 |----------|--------|
 | Core Features (Servers, Nodes, Backups, SFTP) | ✅ Stable |
 | Security (RBAC, Audit, TLS, API Keys) | ✅ Stable |
-| REST API | ✅ 334 operations across 42 route files |
+| REST API | ✅ 350 operations across 42 route files |
 | Real-Time (WebSocket Console, Metrics) | ✅ Stable |
-| Frontend UI | ✅ 41 page components, full admin panel |
+| Frontend UI | ✅ 75 page components, full admin panel |
 | Plugin System | ✅ Stable (10 official plugins in the marketplace) |
 | Task Scheduling | ✅ Stable |
 | Alerting | ✅ Stable |
 | Agent (Rust, containerd) | ✅ Stable |
-| Testing | ✅ 144 backend and 78 frontend Vitest files, 2 Playwright E2E specs, 24 bash E2E suites |
+| Testing | ✅ 208 backend and 165 frontend Vitest files, 8 Playwright E2E specs, 26 bash E2E suites |
 | Container Deployment | ✅ Docker Compose, Podman Compose |
 | v2 (Scaling, CLI, Mobile) | 🔮 Planned |
 
