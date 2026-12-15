@@ -3,10 +3,11 @@
 # See: https://doc.traefik.io/traefik/reference/static-configuration/file/
 # =============================================================================
 
-# Docker provider — discover services from container labels
+# Docker provider — discover services from container labels via the read-only
+# socket proxy (docker-compose.traefik.yml), never the raw daemon socket.
 providers:
   docker:
-    endpoint: unix:///var/run/docker.sock
+    endpoint: tcp://socket-proxy:2375
     exposedByDefault: false
     network: default
 
@@ -17,10 +18,12 @@ entryPoints:
   websecure:
     address: ":443"
 
-# Dashboard (accessible on the traefik service's 8080 port)
+# Dashboard is disabled in the static config. The previous `api.insecure: true`
+# exposed an unauthenticated dashboard on the host mapping (audit C12). To use
+# it, enable `api.dashboard: true` and add an authenticated router instead of
+# an insecure listener.
 api:
-  dashboard: true
-  insecure: true
+  dashboard: false
 
 # ACME certificate resolver — HTTP-01 challenge on the "web" entrypoint
 # Email is set via CLI arg in docker-compose.traefik.yml

@@ -12,14 +12,36 @@
 # auto-promotion: signing up does not make an account an administrator.
 # =============================================================================
 
+# Container log limits for every long-running service: without them the
+# json-file driver grows until the host disk is full (audit P3/C11).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # ===========================================================================
   # PostgreSQL
   # ===========================================================================
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: catalyst-postgres
     restart: unless-stopped
+    logging: *default-logging
+    # Postgres drops all ambient capabilities and keeps only what the official
+    # image's root entrypoint needs to chown the volume and gosu to the
+    # postgres user; everything else (NET_RAW, etc.) is dropped.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - FOWNER
+      - DAC_OVERRIDE
     environment:
       # Like the password, POSTGRES_USER/POSTGRES_DB are only applied by the
       # official image on FIRST volume init — changing them later against an
@@ -45,11 +67,22 @@ services:
   # Redis
   # ===========================================================================
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: catalyst-redis
     restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     # SECURITY: enforce the generated REDIS_PASSWORD instead of running an
     # unauthenticated redis (the .env generator creates the credential).
+    # The password is written to a 0600 config file inside the container from
+    # the environment instead of being passed as --requirepass argv, which
+    # exposed it in `docker inspect` and the host process list (C11).
     # ROLE: ephemeral cache + coordination (pub/sub, locks, rate limits,
     # idempotency). NOT a persistent queue: no AOF/RDB, no volume — cached
     # data is reconstructible from Postgres and all callers fall back to the
@@ -58,37 +91,29 @@ services:
     # Locks/presence/idempotency keys always carry short TTLs and tolerate
     # eviction (callers re-acquire or fall back to DB guards).
     command:
-      - redis-server
-      - --requirepass
-      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-      - --maxmemory
-      - 256mb
-      - --maxmemory-policy
-      - allkeys-lru
-      - --appendonly
-      - "no"
-      - --save
-      - ""
-      - --maxclients
-      - "500"
-      - --timeout
-      - "0"
-      - --tcp-keepalive
-      - "60"
-      # Pubsub buffer caps: a flooding publisher cannot OOM the container via
-      # slow subscribers. Values: (hard limit bytes, soft limit bytes, seconds
-      # of sustained soft-limit overflow before disconnect).
-      - --client-output-buffer-limit
-      - normal 0 0 0 replica 256mb 64mb 60 pubsub 32mb 8mb 60
-      # Ephemeral cache workload: allkeys-lru eviction and constant 5-45s key
-      # churn are the designed steady state. Lazyfree moves deallocation of
-      # evicted/expired values off the single-threaded main loop so eviction
-      # bursts do not add tail latency to cache/pubsub commands. No durability
-      # interactions (no AOF/RDB by design).
-      - --lazyfree-lazy-eviction
-      - "yes"
-      - --lazyfree-lazy-expire
-      - "yes"
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        {
+          printf 'requirepass "%s"\n' "$$REDIS_PASSWORD"
+          printf 'maxmemory 256mb\n'
+          printf 'maxmemory-policy allkeys-lru\n'
+          printf 'appendonly no\n'
+          printf 'save ""\n'
+          printf 'maxclients 500\n'
+          printf 'timeout 0\n'
+          printf 'tcp-keepalive 60\n'
+          # Pubsub buffer caps: a flooding publisher cannot OOM the container
+          # via slow subscribers (hard limit bytes, soft limit bytes, seconds).
+          printf 'client-output-buffer-limit normal 0 0 0 replica 256mb 64mb 60 pubsub 32mb 8mb 60\n'
+          # Ephemeral cache workload: move deallocation of evicted/expired
+          # values off the main loop so bursts do not add tail latency.
+          printf 'lazyfree-lazy-eviction yes\n'
+          printf 'lazyfree-lazy-expire yes\n'
+        } > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
     mem_limit: 512m
     ports:
       - "${REDIS_PORT:-127.0.0.1:6379}:6379"
@@ -102,6 +127,7 @@ services:
       retries: 5
       start_period: 10s
     environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
 
   # ===========================================================================
@@ -114,6 +140,7 @@ services:
     image: ${CATALYST_BACKEND_IMAGE:-ghcr.io/catalystctl/catalyst-backend:latest}
     container_name: catalyst-backend
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -126,10 +153,29 @@ services:
     mem_limit: 2g
     mem_reservation: 512m
     cpus: 2.0
+    # Hardening moved here from the auto-update overlay (audit C4) so the
+    # default stack also runs without ambient capabilities. The entrypoint
+    # needs CAP_CHOWN/SETUID/SETGID/DAC_OVERRIDE only for its brief root phase
+    # (join socket group, chown data dirs) before su-exec'ing to catalyst.
+    # CAP_NET_BIND_SERVICE is not needed: the backend listens on 3000.
+    # The rootfs is intentionally writable: the same entrypoint runs `addgroup`
+    # (writes /etc/group) when the auto-update / host-update socket overlays are
+    # enabled, which a read-only rootfs would break.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       TZ: ${TZ:-UTC}
-      LOG_LEVEL: info
+      # Interpolated so LOG_LEVEL in .env actually reaches pino (O6).
+      # Panel-side SystemSetting overrides also require a container restart.
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       # Container-internal listen port. The frontend nginx upstream follows it
       # (BACKEND_INTERNAL_PORT is also passed to the frontend service below).
       PORT: ${BACKEND_INTERNAL_PORT:-3000}
@@ -280,9 +326,11 @@ services:
       # clear "unavailable" warning.
       #
       # To enable in-panel self-update, add the opt-in overlay, which mounts
-      # the socket and hardens the container to compensate:
+      # the socket:
       #   {podman|docker} compose -f docker-compose.yml -f docker-compose.auto-update.yml up -d
       # Everything else about the panel works unchanged without it.
+      # The host-update overlay (catalyst-docker/host-update/) is the narrower,
+      # recommended alternative: it mounts only a request socket.
       - ${CATALYST_COMPOSE_DIR:-/opt/catalyst-docker}:${CATALYST_COMPOSE_DIR:-/opt/catalyst-docker}:ro
     healthcheck:
       # $$ defers expansion to the container shell, so the probe follows the
@@ -295,9 +343,10 @@ services:
 
   # ===========================================================================
   # Frontend (Nginx)
-  # PORT = port nginx listens on inside the container (backend-style env var).
+  # PORT = port nginx listens on inside the container (8080 in the
+  # unprivileged image; the container runs as the non-root nginx user).
   # FRONTEND_PORT = host publish "<host-ip>:<host-port>" only. Compose injects
-  # the container side (${PORT:-80}) automatically, so the two are independent:
+  # the container side (${PORT:-8080}) automatically, so the two are independent:
   #   • Move the panel for users → change FRONTEND_PORT's left side (or PORT)
   #   • Change the internal nginx listen port → change PORT (rarely needed)
   # The Caddy/Traefik overlays read the same PORT variable.
@@ -312,21 +361,33 @@ services:
     image: ${CATALYST_FRONTEND_IMAGE:-ghcr.io/catalystctl/catalyst-frontend:latest}
     container_name: catalyst-frontend
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       backend:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # The nginx entrypoint renders /etc/nginx/templates into
+    # /etc/nginx/conf.d/default.conf at startup, so the rootfs cannot be
+    # read-only (audit C4 re-verified: image entrypoints need writable
+    # /etc/nginx/conf.d, /etc/group and the postgres data dir). Redis runs
+    # fully read-only below.
     environment:
-      PORT: ${PORT:-80}
-      # Backend upstream port rendered into ./nginx/default.conf.template's
+      PORT: ${PORT:-8080}
+      # Backend upstream port rendered into the baked nginx template's
       # proxy_pass targets. Must match the backend service's PORT above.
       # Named differently from the .env variable on purpose: podman-compose
       # leaves a self-referencing ${VAR:-default} unexpanded, which would put a
       # literal string into nginx's upstream.
       BACKEND_UPSTREAM_PORT: ${BACKEND_INTERNAL_PORT:-3000}
+      # Trust X-Forwarded-For only from the compose network below (C7).
+      REAL_IP_FROM: ${CATALYST_NETWORK_SUBNET:-172.28.0.0/24}
     ports:
-      - "${FRONTEND_PORT:-0.0.0.0:80}:${PORT:-80}"
-    volumes:
-      - ./nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      # Bare compose defaults to loopback; set FRONTEND_PORT (installed .env
+      # does) to publish on a public interface, or use a TLS overlay.
+      - "${FRONTEND_PORT:-127.0.0.1:8080}:${PORT:-8080}"
     # Resource limits for nginx serving static assets and proxying API calls.
     # Nginx is lightweight; these limits protect against unexpected spikes.
     mem_limit: 512m
@@ -335,11 +396,24 @@ services:
     healthcheck:
       # Probe the nginx root (serves index.html). The backend dependency
       # already ensures the API is healthy before the frontend starts.
-      test: ["CMD-SHELL", "curl -sf http://localhost:$${PORT:-80}/ > /dev/null || exit 1"]
+      # wget is busybox's, shipped by the nginx image; curl is NOT installed
+      # in the runtime image (C2).
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${PORT:-8080}/ || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+# A dedicated compose network with a fixed subnet so nginx can trust only the
+# reverse-proxy container's address range for X-Forwarded-For (C7), instead of
+# trusting every RFC1918 peer. Override CATALYST_NETWORK_SUBNET only if
+# 172.28.0.0/24 collides with your LAN; update set_real_ip_from in
+# catalyst-frontend/nginx.conf to match.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CATALYST_NETWORK_SUBNET:-172.28.0.0/24}
 
 volumes:
   catalyst-postgres-data:

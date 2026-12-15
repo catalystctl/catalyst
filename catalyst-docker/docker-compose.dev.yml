@@ -45,6 +45,13 @@
 # deployment, so the two can run side by side.
 name: catalyst-dev
 
+# Container log limits for every service (audit P3/C11).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-dev-build: &dev-build
   build:
     context: ..
@@ -56,9 +63,10 @@ services:
   # PostgreSQL - dev database, separate volume from the standalone stack
   # ===========================================================================
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     container_name: catalyst-dev-postgres
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -83,9 +91,10 @@ services:
   # backend degrades to Postgres when it is down and rebuilds the cache.
   # ===========================================================================
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: catalyst-dev-redis
     restart: unless-stopped
+    logging: *default-logging
     command:
       - redis-server
       - --maxmemory
@@ -112,6 +121,7 @@ services:
     <<: *dev-build
     container_name: catalyst-dev-backend
     restart: unless-stopped
+    logging: *default-logging
     working_dir: /app/catalyst-backend
     command: ["sh", "/usr/local/bin/dev-backend-entrypoint.sh"]
     depends_on:
@@ -192,6 +202,7 @@ services:
     <<: *dev-build
     container_name: catalyst-dev-frontend
     restart: unless-stopped
+    logging: *default-logging
     working_dir: /app/catalyst-frontend
     command: ["pnpm", "run", "dev"]
     # Started together with the backend on purpose: Vite pre-bundles its

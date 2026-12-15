@@ -21,14 +21,18 @@
 #   Update button is a convenience and the panel is otherwise fully functional
 #   without it, the default deployment does not get the socket at all.
 #
-#   This overlay is therefore a deliberate, documented opt-in, and it also
-#   applies the container hardening the audit asked for, so the opt-in path is
-#   not a step down from the default one.
+#   This overlay is therefore a deliberate, documented opt-in. The container
+#   hardening (cap_drop ALL + CHOWN/SETUID/SETGID/DAC_OVERRIDE,
+#   no-new-privileges) now lives in the base docker-compose.yml backend service
+#   (audit C4), so this file only adds the socket mount and the two update
+#   environment switches.
 #
 # ALTERNATIVE (no socket, no privileges)
 #   Update from the host instead:
 #     cd catalyst-docker && podman compose pull && podman compose up -d
 #   or re-run the deploy scripts. The panel does not need to orchestrate itself.
+#   For the in-panel Update button without a daemon socket, use the host update
+#   service instead (catalyst-docker/host-update/, docker-compose.host-update.yml).
 #
 # NOTE ON PODMAN: use the podman-docker compatibility socket so the backend's
 # docker-compatible client can reach it. Point DOCKER_SOCKET_PATH at the real
@@ -40,7 +44,8 @@ services:
     volumes:
       # Writable on purpose: `compose pull` + `compose up -d` are daemon WRITES.
       # A read-only mount cannot update anything, so :ro here would only produce
-      # confusing failures. The hardening below is what bounds the risk instead.
+      # confusing failures. The base service's cap_drop/no-new-privileges is
+      # what bounds the risk instead.
       #
       # Only the HOST side is variable. podman-compose 1.3 cannot parse a
       # short-syntax mount with a ${VAR:-default} on both sides ("could not
@@ -52,16 +57,3 @@ services:
       # The gate the backend checks before it tries to drive the engine.
       DOCKER_SOCKET_PATH: /var/run/docker.sock
       AUTO_UPDATE_ENABLED: "true"
-    # Hardening requested by audit S1-7. The entrypoint still needs to run as
-    # root briefly to join the socket's group and chown data dirs, then it
-    # su-execs to `catalyst`; these flags stop that root phase from being
-    # escalated back into by a compromised process.
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - SETUID
-      - SETGID
-      - DAC_OVERRIDE
