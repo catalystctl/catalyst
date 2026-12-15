@@ -97,6 +97,7 @@ import {
 	resolveLocalAgentChecksum,
 } from "./lib/agent-binary";
 import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter";
+import { resolveMetricsRoute } from "./lib/metrics-route";
 import { requestIdMiddleware } from "./middleware/request-id";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
@@ -513,7 +514,7 @@ async function bootstrap() {
 				const durationSeconds = Number(durationNs) / 1_000_000_000;
 				metricsExporter.recordHttpRequest(
 					request.method,
-					request.url,
+					resolveMetricsRoute(request),
 					reply.statusCode,
 					durationSeconds,
 				);
