@@ -9,7 +9,7 @@ export { PACKAGE_VERSION } from './version.js';
 export function createCatalystMcpServer(client: CatalystClient): McpServer {
   const server = new McpServer(
     { name: 'catalyst', version: PACKAGE_VERSION },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: { listChanged: false } } },
   );
   registerCatalogTools(server, client);
   return server;
