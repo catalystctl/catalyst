@@ -842,6 +842,7 @@ model ServerLog {
 
   @@index([serverId, timestamp])
   @@index([timestamp])
+  @@index([serverId, stream, timestamp])
 }
 
 // ============================================================================
@@ -882,6 +883,7 @@ model AuditLog {
   @@index([userId, timestamp])
   @@index([resourceId, timestamp])
   @@index([timestamp])
+  @@index([action, timestamp])
 }
 
 // ============================================================================
@@ -1001,6 +1003,7 @@ model Alert {
   @@index([nodeId, resolved, createdAt])
   @@index([nodeId, type, resolved, createdAt])
   @@index([type, severity, resolved])
+  @@index([type, severity, createdAt])
   @@index([ruleId, createdAt])
   @@index([userId, resolved, createdAt])
 }

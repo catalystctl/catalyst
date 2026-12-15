@@ -367,6 +367,13 @@ jobs:
       - name: Start Postgres (ephemeral per-job cluster)
         run: bash scripts/ci/ci-postgres.sh
 
+      # Committed migrations must produce exactly the schema declared in
+      # schema.prisma. Deployment runs `migrate deploy`, so drift here would
+      # silently diverge customer databases until the next schema edit.
+      - name: Verify migrations match schema
+        working-directory: catalyst-backend
+        run: pnpm run db:drift-check
+
       - name: Push database schema
         working-directory: catalyst-backend
         run: pnpm run db:push
