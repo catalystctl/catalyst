@@ -16,7 +16,7 @@ import {
   annotateMarketplaceEntries,
   isPluginUpdateAvailable,
   type MarketplaceEntry,
-} from '../marketplace/service';
+} from '../marketplace/service.js';
 
 const ENV_KEY = 'PLUGIN_MARKETPLACE_URLS';
 const DISABLE_KEY = 'PLUGIN_MARKETPLACE_DISABLE_OFFICIAL';

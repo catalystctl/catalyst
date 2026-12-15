@@ -4,12 +4,12 @@ vi.mock('../../services/error-logger', () => ({
   captureSystemError: vi.fn(async () => {}),
 }));
 
-import { captureSystemError } from '../../services/error-logger';
+import { captureSystemError } from '../../services/error-logger.js';
 import {
   createGatedHandler,
   setPluginGateEnabled,
   DEFAULT_GATE_CONFIG,
-} from '../runtime/request-gate';
+} from '../runtime/request-gate.js';
 
 function makeReply() {
   const state: {

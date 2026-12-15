@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { PluginMarketplaceService, PackagingError } from '../marketplace/service';
+import { PluginMarketplaceService, PackagingError } from '../marketplace/service.js';
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 

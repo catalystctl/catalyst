@@ -10,8 +10,8 @@ import {
 	normalizeAgentArch,
 	resolveLocalAgentBinary,
 	resolveLocalAgentChecksum,
-} from "../lib/agent-binary";
-import { getCurrentVersion } from "../lib/panel-version";
+} from "../lib/agent-binary.js";
+import { getCurrentVersion } from "../lib/panel-version.js";
 
 describe("normalizeAgentArch", () => {
 	it("maps arm aliases to aarch64 and everything else to x86_64", () => {

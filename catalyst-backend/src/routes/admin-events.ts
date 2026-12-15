@@ -19,13 +19,13 @@
  * mirror in the 2026-11-24 realtime audit (C8); the FE branch went with it.
  */
 import type { FastifyInstance } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
+import type { WebSocketGateway } from '../websocket/gateway.js';
 import { auth } from '../auth.js';
 import { fromNodeHeaders } from 'better-auth/node';
 import { prisma } from '../db.js';
 import { hasPermission } from '../lib/permissions.js';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
 import { openSseStream } from '../utils/sse.js';
 
 const HEARTBEAT_INTERVAL_MS = 25_000;

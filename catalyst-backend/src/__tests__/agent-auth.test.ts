@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { prisma } from "../db";
-import { verifyAgentApiKey, invalidateAgentApiKeyCache } from "../lib/agent-auth";
-import { createApiKey, deleteApiKey } from "../services/api-key-service";
+import { prisma } from "../db.js";
+import { verifyAgentApiKey, invalidateAgentApiKeyCache } from "../lib/agent-auth.js";
+import { createApiKey, deleteApiKey } from "../services/api-key-service.js";
 import { nanoid } from "nanoid";
 
 describe("Agent Auth - verifyAgentApiKey", () => {

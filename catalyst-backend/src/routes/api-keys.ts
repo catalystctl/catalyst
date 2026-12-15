@@ -1,13 +1,13 @@
 import { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { prisma } from "../db";
-import { createApiKey, deleteApiKey as deleteApiKeyService, updateApiKey as updateApiKeyService } from "../services/api-key-service";
-import { PERMISSION_CATEGORIES, hasPermission, isAdmin } from "../lib/permissions-catalog";
-import { hasGrant } from "../lib/permissions";
-import { serialize } from '../utils/serialize';
-import { captureSystemError } from "../services/error-logger";
+import { prisma } from "../db.js";
+import { createApiKey, deleteApiKey as deleteApiKeyService, updateApiKey as updateApiKeyService } from "../services/api-key-service.js";
+import { PERMISSION_CATEGORIES, hasPermission, isAdmin } from "../lib/permissions-catalog.js";
+import { hasGrant } from "../lib/permissions.js";
+import { serialize } from '../utils/serialize.js';
+import { captureSystemError } from "../services/error-logger.js";
 import { createAuditLog } from "../middleware/audit.js";
-import { ErrorCodes } from "../shared-types";
+import { ErrorCodes } from "../shared-types.js";
 
 const createApiKeySchema = z.object({
   name: z.string().min(1).max(100),

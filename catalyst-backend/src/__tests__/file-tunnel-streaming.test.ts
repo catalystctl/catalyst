@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { Readable } from "node:stream";
 import { promises as fs } from "node:fs";
-import { FileTunnelService } from "../services/file-tunnel";
+import { FileTunnelService } from "../services/file-tunnel.js";
 
 vi.mock("../services/mailer", () => ({
   getSecuritySettings: vi.fn(async () => ({

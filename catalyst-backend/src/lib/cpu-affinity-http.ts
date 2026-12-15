@@ -9,7 +9,7 @@
  */
 import type { FastifyReply } from 'fastify';
 import { apiError } from './http-error.js';
-import { ErrorCodes } from '../shared-types';
+import { ErrorCodes } from '../shared-types.js';
 import {
   describeCpuAffinityError,
   type CpuAffinityWriteResult,

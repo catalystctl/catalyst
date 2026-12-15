@@ -1,4 +1,4 @@
-import type { LoadedPlugin, PluginManifest } from './types';
+import type { LoadedPlugin, PluginManifest } from './types.js';
 
 /** Provider entry served by the public /api/auth/oauth-providers endpoint. */
 export interface PublicAuthProvider {

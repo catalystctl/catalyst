@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { serialize } from "../../utils/serialize.js";
 import { canAccessServer } from './_helpers.js';
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 import { Prisma } from "@prisma/client";
 
 export async function serverStatsRoutes(app: FastifyInstance) {

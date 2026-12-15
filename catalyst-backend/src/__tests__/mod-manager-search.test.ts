@@ -6,12 +6,12 @@ import {
   normalizeModSort,
   parseCategoryList,
   projectTypeFacet,
-} from "../lib/mod-manager-search";
+} from "../lib/mod-manager-search.js";
 import {
   PROJECT_TYPE_BY_TARGET,
   selectCategoriesForTarget,
   type ModrinthCategory,
-} from "../services/modrinth-categories";
+} from "../services/modrinth-categories.js";
 
 describe("normalizeModSort", () => {
   it("accepts every advertised sort value", () => {

@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 import type { FastifyRequest, FastifyReply, RouteOptions } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
+import type { WebSocketGateway } from '../websocket/gateway.js';
 import type {
   PluginManifest,
   PluginBackendContext,
@@ -15,18 +15,18 @@ import type {
   PluginFileTunnel,
   PluginWebSocketHost,
   ScopedPluginDB,
-} from './types';
-import type { PluginRegistry } from './registry';
+} from './types.js';
+import type { PluginRegistry } from './registry.js';
 import cron from 'node-cron';
 import type { ScheduledTask } from 'node-cron';
 import { describeError } from '../utils/describe-error.js';
 import { createHmac } from 'node:crypto';
 import EventEmitter from 'events';
-import { captureSystemError } from '../services/error-logger';
-import { createCollectionStorage } from './storage/collection-storage';
-import { resolveConfigValue } from './config-utils';
-import { matchFilter, applyUpdateOperators } from './path-utils';
-import { normalizePermissionList } from './safety';
+import { captureSystemError } from '../services/error-logger.js';
+import { createCollectionStorage } from './storage/collection-storage.js';
+import { resolveConfigValue } from './config-utils.js';
+import { matchFilter, applyUpdateOperators } from './path-utils.js';
+import { normalizePermissionList } from './safety.js';
 import { createPluginCapabilities } from './capabilities.js';
 import { hasGrant } from '../lib/permissions.js';
 
@@ -1324,7 +1324,7 @@ export function createPluginContext(
         const rememberMe = opts?.rememberMe !== false;
         // Lazy import: auth.ts enforces env secrets at module load, which must
         // not run for tooling that imports the plugin context directly.
-        const { getAuth } = await import('../auth');
+        const { getAuth } = await import('../auth.js');
         const auth = getAuth();
         // better-auth's createBetterAuth assigns the async init's return value
         // WITHOUT awaiting it — `$context` is a Promise of the context in

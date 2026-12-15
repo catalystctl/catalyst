@@ -7,11 +7,11 @@
 
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { serialize } from '../utils/serialize';
-import { getUserAccessibleNodes, hasGrant } from '../lib/permissions';
+import { serialize } from '../utils/serialize.js';
+import { getUserAccessibleNodes, hasGrant } from '../lib/permissions.js';
 import { enrichAuditDetails, resolveActorDetails, buildServerAuditDetails } from '../middleware/audit.js';
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 interface BulkResult {
   success: string[];
@@ -66,7 +66,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
 
       if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return reply;
 
-      const webhookService = (app as any).webhookService as import('../services/webhook-service').WebhookService | undefined;
+      const webhookService = (app as any).webhookService as import('../services/webhook-service.js').WebhookService | undefined;
       const scheduler = (app as any).taskScheduler;
       const gateway = (app as any).wsGateway;
       const shouldStop = stopServer !== false;
@@ -421,7 +421,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
 
       if (!(ensureBulkPermission(request, reply, ['server.delete']))) return reply;
 
-      const webhookService = (app as any).webhookService as import('../services/webhook-service').WebhookService | undefined;
+      const webhookService = (app as any).webhookService as import('../services/webhook-service.js').WebhookService | undefined;
       const gateway = (app as any).wsGateway;
       const result: BulkResult = { success: [], failed: [] };
 
@@ -450,8 +450,8 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         }
 
         try {
-          const { releaseIpForServer: rip } = await import('../utils/ipam');
-          const { dropDatabase } = await import('../services/mysql');
+          const { releaseIpForServer: rip } = await import('../utils/ipam.js');
+          const { dropDatabase } = await import('../services/mysql.js');
 
           // Drop provisioned MySQL DBs before cascade-deleting the Server row.
           const serverDatabases = await prisma.serverDatabase.findMany({

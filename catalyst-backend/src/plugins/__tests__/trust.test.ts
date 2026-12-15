@@ -15,7 +15,7 @@ import {
   LIMITED_TRUST_ENFORCEABLE,
   summarizeExecutionTrust,
   type ExecutionTrustManifestInput,
-} from '../trust';
+} from '../trust.js';
 
 describe('summarizeExecutionTrust', () => {
   it('marks a backend plugin as full process trust', () => {

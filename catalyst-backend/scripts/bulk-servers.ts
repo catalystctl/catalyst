@@ -84,7 +84,7 @@ async function createBulkServers() {
         data: {
           email: 'admin@example.com',
           username: 'admin',
-          password: 'hashed_password_placeholder',
+          name: 'Administrator',
         },
       });
     }

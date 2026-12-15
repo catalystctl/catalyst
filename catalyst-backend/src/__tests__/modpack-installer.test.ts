@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { ModpackInstaller, detectWrappedManifest } from "../services/modpack-installer";
-import type { TunnelOp, TunnelResult } from "../services/modpack-installer";
-import type { ArchiveEntryLike } from "../lib/modpack-archive";
+import { ModpackInstaller, detectWrappedManifest } from "../services/modpack-installer.js";
+import type { TunnelOp, TunnelResult } from "../services/modpack-installer.js";
+import type { ArchiveEntryLike } from "../lib/modpack-archive.js";
 
 /**
  * A fake node agent filesystem.

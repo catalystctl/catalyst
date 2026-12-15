@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PluginManifestSchema } from '../validator';
+import { PluginManifestSchema } from '../validator.js';
 
 const baseManifest = {
   name: 'discord-oauth',

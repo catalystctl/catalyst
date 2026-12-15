@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importPterodactylEgg } from "../utils/egg-import";
+import { importPterodactylEgg } from "../utils/egg-import.js";
 
 describe("template runtime policy import (issue #394)", () => {
 	it("preserves the Catalyst runtime extension declared by an egg", () => {

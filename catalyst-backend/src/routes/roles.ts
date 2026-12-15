@@ -7,8 +7,8 @@
 
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { createAuditLog } from '../middleware/audit';
-import { syncUserAdminRoleColumn } from '../auth';
+import { createAuditLog } from '../middleware/audit.js';
+import { syncUserAdminRoleColumn } from '../auth.js';
 import {
   hasGrant,
   getUserPermissions,
@@ -16,7 +16,7 @@ import {
   flushRbacCaches,
   invalidateAdminUserCache,
   invalidateNodeAccessCache,
-} from '../lib/permissions';
+} from '../lib/permissions.js';
 import {
   hasPermission,
   invalidateUserPermissions,
@@ -24,9 +24,9 @@ import {
   resolveUserPermissionsLive,
   ALL_SERVER_PERMISSIONS,
   PERMISSION_CATEGORIES,
-} from '../lib/permissions-catalog';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
+} from '../lib/permissions-catalog.js';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
 import {
   buildPluginPermissionCategory,
   type PluginPermissionSource,
@@ -256,7 +256,7 @@ function respondScopeError(reply: FastifyReply, err: unknown): boolean {
   }
   return false;
 }
-import { serialize } from '../utils/serialize';
+import { serialize } from '../utils/serialize.js';
 
 /**
  * @param options.pluginLoader Live plugin registry. Supplied so the permission
@@ -376,7 +376,10 @@ export async function roleRoutes(
       // Keep the wizard's scope complete even when the display relations are
       // explicitly paginated. These lean queries avoid loading related server
       // and node objects while preserving the existing scope contract.
-      const scopeRelations = paginatedRelations
+      const scopeRelations: [
+        Array<{ serverId: string; permissions: string[] }>,
+        Array<{ nodeId: string | null; permissions: string[] }>,
+      ] = paginatedRelations
         ? await Promise.all([
             prisma.roleServerGrant.findMany({ where: { roleId }, select: { serverId: true, permissions: true } }),
             prisma.roleNodeGrant.findMany({ where: { roleId }, select: { nodeId: true, permissions: true } }),

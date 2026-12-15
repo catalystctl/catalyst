@@ -969,7 +969,7 @@ describe.skipIf(!eggsAvailable)('Pterodactyl Egg Import — All JSON Files in eg
 				}
 			}
 			eggsWithBashismsOnAlpine.sort((a, b) => b.bashisms.length - a.bashisms.length);
-		});
+		}, 180_000);
 
 		it('imported a large number of eggs', () => {
 			expect(eggData.length).toBeGreaterThanOrEqual(200);

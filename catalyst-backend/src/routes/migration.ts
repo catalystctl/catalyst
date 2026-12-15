@@ -8,9 +8,9 @@ import { prisma } from "../db.js";
 import { MigrationService } from "../services/migration/index.js";
 
 import { serialize } from "../utils/serialize.js";
-import { apiError } from "../lib/http-error";
-import { hasGrant } from "../lib/permissions";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { hasGrant } from "../lib/permissions.js";
+import { ErrorCodes } from "../shared-types.js";
 import { captureSystemError } from "../services/error-logger.js";
 import { describeError } from "../utils/describe-error.js";
 import { SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../utils/java-memory.js";

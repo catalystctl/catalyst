@@ -15,9 +15,9 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
-import { SimpleCache } from "./cache";
-import { broadcastCacheInvalidate, onCacheInvalidate } from "./cache-bus";
-import { registerCacheStats } from "./cache";
+import { SimpleCache } from "./cache.js";
+import { broadcastCacheInvalidate, onCacheInvalidate } from "./cache-bus.js";
+import { registerCacheStats } from "./cache.js";
 import {
   READ_PERMISSIONS,
   satisfiesLegacyAlias,

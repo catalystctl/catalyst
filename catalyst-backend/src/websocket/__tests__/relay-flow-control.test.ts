@@ -4,7 +4,7 @@ import {
   evaluateRelayFlow,
   initialRelayFlowState,
   type RelayFlowConfig,
-} from '../relay-flow-control';
+} from '../relay-flow-control.js';
 
 const MIB = 1024 * 1024;
 

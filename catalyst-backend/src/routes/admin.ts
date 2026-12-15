@@ -1,15 +1,15 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
-import { auth, syncUserAdminRoleColumn } from '../auth';
-import { ErrorCodes, ServerState, CPU_DISPLAY_FORMATS } from '../shared-types';
-import { apiError } from '../lib/http-error';
-import { ServerStateMachine } from '../services/state-machine';
+import { auth, syncUserAdminRoleColumn } from '../auth.js';
+import { ErrorCodes, ServerState, CPU_DISPLAY_FORMATS } from '../shared-types.js';
+import { apiError } from '../lib/http-error.js';
+import { ServerStateMachine } from '../services/state-machine.js';
 import { buildServerStartMessage } from '../services/start-message.js';
-import { releaseIpForServer, summarizePool } from '../utils/ipam';
+import { releaseIpForServer, summarizePool } from '../utils/ipam.js';
 import { describeError } from '../utils/describe-error.js';
-import { createAuditLog, buildServerAuditDetails } from '../middleware/audit';
-import { revokeSftpTokensForUser } from '../services/sftp-token-manager';
+import { createAuditLog, buildServerAuditDetails } from '../middleware/audit.js';
+import { revokeSftpTokensForUser } from '../services/sftp-token-manager.js';
 import { config } from '../config.js';
 import {
   hasGrant,
@@ -27,7 +27,7 @@ import {
   updateBackupSecondarySettings,
 } from '../services/backup-secondary.js';
 import { invalidateAgentApiKeyCache } from '../lib/agent-auth.js';
-import { captureSystemError } from '../services/error-logger';
+import { captureSystemError } from '../services/error-logger.js';
 import { SimpleCache } from '../lib/cache.js';
 import { onCacheInvalidate } from '../lib/cache-bus.js';
 
@@ -72,8 +72,8 @@ import {
   type DiagnosticsNodeTarget,
   type DiagnosticsSection,
   type DiagnosticsServerTarget,
-} from '../services/diagnostics/collect';
-import { createDiagnosticsArchive } from '../services/diagnostics/archive';
+} from '../services/diagnostics/collect.js';
+import { createDiagnosticsArchive } from '../services/diagnostics/archive.js';
 // Permission checks use request.user.permissions (populated by auth middleware)
 // No DB queries needed — works for both session and API key auth.
 import {
@@ -89,11 +89,11 @@ import {
   MAX_UPLOAD_MB_CEILING,
   sanitizeMaxUploadMb,
   maxUploadBytesFromMb,
-} from '../services/mailer';
-import { getLocalizationSettings, updateLocalizationSettings } from '../services/localization';
-import { getMcpSettings, upsertMcpSettings } from '../services/mcp-settings';
+} from '../services/mailer.js';
+import { getLocalizationSettings, updateLocalizationSettings } from '../services/localization.js';
+import { getMcpSettings, upsertMcpSettings } from '../services/mcp-settings.js';
 import { isSupportedLocale } from '../i18n/locales.js';
-import { serialize } from '../utils/serialize';
+import { serialize } from '../utils/serialize.js';
 import { withRegistrationBypass } from '../lib/registration-gate.js';
 
 /**
@@ -1452,7 +1452,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
       // Broadcast user_updated event
       try {
-        const { getWsGateway } = await import('../websocket/gateway');
+        const { getWsGateway } = await import('../websocket/gateway.js');
         const wsGateway = getWsGateway();
         if (wsGateway?.pushToAdminSubscribers) {
           wsGateway.pushToAdminSubscribers('user_updated', {

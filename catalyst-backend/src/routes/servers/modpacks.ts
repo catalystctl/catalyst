@@ -5,12 +5,12 @@ import { Transform } from "stream";
 import { pipeline } from "stream/promises";
 import path from "path";
 import { createAuditLog } from "../../middleware/audit.js";
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
-import { validateAndNormalizePath } from "../../lib/path-validation";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
+import { validateAndNormalizePath } from "../../lib/path-validation.js";
 import { detectArchiveContainer, ModpackArchiveError } from "../../lib/modpack-archive.js";
 import { ModpackInstaller, type ModpackInstallProgress, type TunnelOp } from "../../services/modpack-installer.js";
-import { getSecuritySettings, maxUploadBytesFromMb } from "../../services/mailer";
+import { getSecuritySettings, maxUploadBytesFromMb } from "../../services/mailer.js";
 import {
   ensureModManagerEnabled,
   ensureServerAccess,
@@ -81,7 +81,7 @@ async function readMagic(filePath: string): Promise<Buffer | undefined> {
 }
 
 export async function serverModpackRoutes(app: FastifyInstance) {
-  const fileTunnel = (app as any).fileTunnel as import("../../services/file-tunnel").FileTunnelService;
+  const fileTunnel = (app as any).fileTunnel as import("../../services/file-tunnel.js").FileTunnelService;
 
   const tunnelFor = (nodeId: string, serverUuid: string): TunnelOp => async (
     operation,

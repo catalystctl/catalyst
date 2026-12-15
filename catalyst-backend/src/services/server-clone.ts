@@ -39,7 +39,7 @@ import {
   provisionDatabase,
 } from './mysql.js';
 import { v4 as uuidv4 } from 'uuid';
-import { ErrorCodes, ServerState } from '../shared-types';
+import { ErrorCodes, ServerState } from '../shared-types.js';
 import {
   isCpuSubset,
   normalizeCpuAffinity,

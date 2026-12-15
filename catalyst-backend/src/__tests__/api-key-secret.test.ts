@@ -12,7 +12,7 @@ async function loadService(env: Record<string, string>) {
     vi.stubEnv(key, value);
   }
   vi.resetModules();
-  return import("../services/api-key-service");
+  return import("../services/api-key-service.js");
 }
 
 const ORIGINAL_API_KEY_SECRET = process.env.API_KEY_SECRET;

@@ -10,10 +10,10 @@
  */
 
 import { createHash, randomUUID } from 'crypto';
-import { RedisChannels } from './cache-keys';
-import { getRedis } from './redis';
-import { broadcastCacheInvalidate as broadcastIpc, getCacheBusInstanceId, type CacheInvalidateChannel, type CacheInvalidatePayload } from './cache-bus';
-import { tryAcquireLock } from './distributed-lock';
+import { RedisChannels } from './cache-keys.js';
+import { getRedis } from './redis.js';
+import { broadcastCacheInvalidate as broadcastIpc, getCacheBusInstanceId, type CacheInvalidateChannel, type CacheInvalidatePayload } from './cache-bus.js';
+import { tryAcquireLock } from './distributed-lock.js';
 
 const instanceId = randomUUID();
 let fanoutSubscribed = false;

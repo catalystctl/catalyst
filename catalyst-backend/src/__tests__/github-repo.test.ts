@@ -7,7 +7,7 @@ import {
   githubRawFileUrl,
   githubRepoTreeUrl,
   parseGithubOwnerRepo,
-} from "../lib/github-repo";
+} from "../lib/github-repo.js";
 
 describe("parseGithubOwnerRepo", () => {
   it("defaults to pterodactyl/game-eggs", () => {

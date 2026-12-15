@@ -21,10 +21,10 @@ vi.mock("../auth", () => ({
 	},
 }));
 
-import { providerKeyRoutes } from "../routes/provider-keys";
-import { pluginRoutes } from "../routes/plugins";
-import { nestRoutes } from "../routes/nests";
-import { createAuthenticate } from "../middleware/authenticate";
+import { providerKeyRoutes } from "../routes/provider-keys.js";
+import { pluginRoutes } from "../routes/plugins.js";
+import { nestRoutes } from "../routes/nests.js";
+import { createAuthenticate } from "../middleware/authenticate.js";
 
 function decode(res: { headers: Record<string, unknown>; rawPayload: Buffer }): string {
 	expect(res.headers["content-encoding"]).toBe("gzip");

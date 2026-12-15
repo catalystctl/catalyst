@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Logger } from 'pino';
-import { captureSystemError } from '../services/error-logger';
+import { captureSystemError } from '../services/error-logger.js';
 import { describeError } from '../utils/describe-error.js';
 
 // Config key validation - must be alphanumeric with hyphens/underscores, max 50 chars

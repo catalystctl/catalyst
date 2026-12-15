@@ -2,7 +2,7 @@
  * HTTP/2 → HTTP/1.1 fallback matcher for the Pterodactyl migration client.
  */
 import { describe, it, expect } from "vitest";
-import { shouldFallbackFromHttp2 } from "../services/migration/pterodactyl-client";
+import { shouldFallbackFromHttp2 } from "../services/migration/pterodactyl-client.js";
 
 describe("shouldFallbackFromHttp2", () => {
   it("matches the user-facing OpenSSL ALPN bad-extension error", () => {

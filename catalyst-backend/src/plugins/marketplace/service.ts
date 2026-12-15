@@ -6,9 +6,9 @@ import {
   extractPackage,
   promoteIntoPlace,
   PackagingError,
-} from './packaging';
-import { compareVersions, isValidPluginName } from '../validator';
-import { summarizeExecutionTrust, type PluginExecutionTrust } from '../trust';
+} from './packaging.js';
+import { compareVersions, isValidPluginName } from '../validator.js';
+import { summarizeExecutionTrust, type PluginExecutionTrust } from '../trust.js';
 
 export { PackagingError };
 
@@ -132,7 +132,7 @@ function parseIndexLicensing(raw: unknown): MarketplaceEntry['licensing'] {
 const MarketplaceIndexSchema = {
   parse(raw: unknown): MarketplaceEntry[] {
     const obj = raw as any;
-    const entriesRaw = Array.isArray(obj)
+    const entriesRaw: any[] | null = Array.isArray(obj)
       ? obj
       : Array.isArray(obj?.plugins)
         ? obj.plugins
@@ -412,13 +412,16 @@ export async function browseMarketplaces(
         // Index URLs are admin-configured (env or panel source manager), so
         // indexes are fetched as-is, including LAN hosts. Download-side SSRF
         // protection still applies except for configured index hosts.
-        const res = await fetch(url, {
+        // Undici (Node 22) accepts `cache: 'no-store'` even though the Node 22
+        // RequestInit typings do not declare it yet.
+        const requestInit: RequestInit & { cache?: 'no-store' } = {
           signal: AbortSignal.timeout(15_000),
           cache: 'no-store',
           headers: opts.forceRefresh
             ? { 'Cache-Control': 'no-cache', Pragma: 'no-cache' }
             : undefined,
-        });
+        };
+        const res = await fetch(url, requestInit);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body = await res.json();
         const entries = MarketplaceIndexSchema.parse(body);

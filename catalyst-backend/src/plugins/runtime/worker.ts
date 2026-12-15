@@ -15,7 +15,7 @@
  * in the SDK.
  */
 import { parentPort, workerData, isMainThread } from 'worker_threads';
-import type { PluginManifest } from '../types';
+import type { PluginManifest } from '../types.js';
 
 /**
  * Kept local so this entry only imports `node:` builtins: it must load in a

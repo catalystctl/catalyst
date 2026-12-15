@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { PluginManifestSchema } from '../validator';
-import { resolveCapabilitySummaries } from '../safety';
+import { PluginManifestSchema } from '../validator.js';
+import { resolveCapabilitySummaries } from '../safety.js';
 
 const baseManifest = {
   name: 'test-plugin',

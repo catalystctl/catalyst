@@ -10,7 +10,7 @@ import { prisma } from '../db.js';
 import {
 	invalidateNodeAutoUpdateCache,
 	isNodeAutoUpdateEnabled,
-} from '../services/node-update-policy';
+} from '../services/node-update-policy.js';
 
 let locationId: string;
 let nodeId: string;

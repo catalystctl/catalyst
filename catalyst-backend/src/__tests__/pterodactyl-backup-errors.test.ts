@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backupMigrationSkipReason, PterodactylClientError } from "../services/migration/pterodactyl-client";
+import { backupMigrationSkipReason, PterodactylClientError } from "../services/migration/pterodactyl-client.js";
 
 describe("backupMigrationSkipReason", () => {
   it("explains an uninstalled server returned by the client API", () => {

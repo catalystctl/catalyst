@@ -2,8 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import Fastify from 'fastify';
 import type { Logger } from 'pino';
 import type { RouteOptions } from 'fastify';
-import { createPluginContext } from '../context';
-import { PluginRouteTable, registerPluginRouteDispatcher } from '../route-table';
+import { createPluginContext } from '../context.js';
+import { PluginRouteTable, registerPluginRouteDispatcher } from '../route-table.js';
 
 function makeLogger(): Logger {
   return {

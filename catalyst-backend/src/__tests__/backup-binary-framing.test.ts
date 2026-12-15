@@ -3,7 +3,7 @@
  * (length-prefixed), not a truncated 16-byte UUID prefix.
  */
 import { describe, it, expect } from "vitest";
-import { encodeBackupBinaryHeader } from "../services/backup-storage";
+import { encodeBackupBinaryHeader } from "../services/backup-storage.js";
 
 describe("encodeBackupBinaryHeader — length-prefixed full requestId", () => {
   it("encodes a full UUID with 2-byte BE length prefix", () => {

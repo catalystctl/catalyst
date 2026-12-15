@@ -13,7 +13,7 @@ vi.mock('../services/auto-updater', () => ({
 }));
 
 import { WebSocketGateway } from '../websocket/gateway.js';
-import { invalidateNodeAutoUpdateCache } from '../services/node-update-policy';
+import { invalidateNodeAutoUpdateCache } from '../services/node-update-policy.js';
 
 let locationId: string;
 let manualNodeId: string;

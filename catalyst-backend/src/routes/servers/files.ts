@@ -8,8 +8,8 @@ import { createAuditLog } from '../../middleware/audit.js';
 import { Actor, captureSystemError, enforceFileWriteContentLimit, ensureServerAccess, fileRateLimitMax, fileRateLimitWindowMs, isArchiveName, path, rejectOversizedFileWrite, validateAndNormalizePath } from './_helpers.js';
 import { describeError } from '../../utils/describe-error.js';
 import { getSecuritySettings, MAX_UPLOAD_MB_CEILING, maxUploadBytesFromMb } from "../../services/mailer.js";
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 
 export async function serverFilesRoutes(app: FastifyInstance) {
   const uploadBodyLimit = MAX_UPLOAD_MB_CEILING * 1024 * 1024;
@@ -25,7 +25,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
     const maxMb = settings.fileTunnelMaxUploadMb;
     return { maxBytes: maxUploadBytesFromMb(maxMb), maxMb };
   };
-  const fileTunnel = (app as any).fileTunnel as import("../../services/file-tunnel").FileTunnelService;
+  const fileTunnel = (app as any).fileTunnel as import("../../services/file-tunnel.js").FileTunnelService;
   const tunnelFileOp = async (
     nodeId: string,
     operation: string,

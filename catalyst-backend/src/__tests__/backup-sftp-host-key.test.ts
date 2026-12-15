@@ -7,11 +7,11 @@ import {
   fingerprintSshHostKey,
   formatSshHostKeyFingerprint,
   parseSshHostKeyFingerprint,
-} from "../lib/ssh-host-key";
+} from "../lib/ssh-host-key.js";
 import {
   buildBackupPaths,
   connectSftp,
-} from "../services/backup-storage";
+} from "../services/backup-storage.js";
 
 const hostKeyPair = crypto.generateKeyPairSync("rsa", {
   modulusLength: 2048,

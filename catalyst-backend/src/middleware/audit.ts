@@ -1,7 +1,7 @@
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { prisma } from '../db.js';
-import { getWsGateway } from '../websocket/gateway';
-import { captureSystemError } from '../services/error-logger';
+import { getWsGateway } from '../websocket/gateway.js';
+import { captureSystemError } from '../services/error-logger.js';
 
 /** Keys that must never land in audit details (case-insensitive substring match). */
 const SENSITIVE_KEY_RE =

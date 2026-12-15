@@ -5,12 +5,12 @@
 	"main": "dist/start.js",
 	"type": "module",
 	"engines": {
-		"node": ">=20.0.0"
+		"node": ">=22.0.0"
 	},
 	"scripts": {
 		"dev": "node --import tsx --watch --watch-path=./src src/start.ts --host",
-		"build": "tsc && node scripts/fix-esm-extensions.mjs",
-		"typecheck": "tsc -p tsconfig.typecheck.json",
+		"build": "tsc && node scripts/copy-build-assets.mjs",
+		"typecheck": "tsc -p tsconfig.typecheck.json && tsc -p tsconfig.scripts.json",
 		"start": "node dist/start.js --host",
 		"db:push": "prisma db push --config prisma/prisma.config.ts",
 		"db:migrate": "prisma migrate dev --config prisma/prisma.config.ts",
@@ -22,7 +22,7 @@
 		"db:seed:admin": "tsx prisma/seed-admin.ts",
 		"db:migrate-permissions": "tsx prisma/migrate-permissions.ts",
 		"bulk-servers": "tsx scripts/bulk-servers.ts",
-		"lint": "eslint src --ext .ts",
+		"lint": "node ../scripts/eslint-ratchet.mjs catalyst-backend",
 		"test": "vitest run",
 		"test:ui": "vitest --ui",
 		"test:coverage": "vitest run --coverage",
@@ -69,7 +69,8 @@
 	"devDependencies": {
 		"@eslint/js": "~10.0.1",
 		"@types/archiver": "^8.0.0",
-		"@types/node": "~26.6.12",
+		"@types/node": "~22.20.8",
+		"@types/ssh2": "~1.15.6",
 		"@typescript-eslint/eslint-plugin": "~8.76.0",
 		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "npm:typescript@~7.0.2",

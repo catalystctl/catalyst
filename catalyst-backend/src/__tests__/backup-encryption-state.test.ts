@@ -25,7 +25,7 @@ const uploads = vi.hoisted(() => ({ s3: [] as any[], sftp: [] as any[] }));
 // Only the two uploads are replaced: `createServerBackup` below uses the real
 // path helpers from the same module.
 vi.mock("../services/backup-storage", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../services/backup-storage")>();
+  const actual = await importOriginal<typeof import("../services/backup-storage.js")>();
   return {
     ...actual,
     streamAgentBackupToS3: vi.fn(async (...args: any[]) => {
@@ -336,7 +336,7 @@ describe("a plaintext archive is never published as an encrypted backup", () => 
     expect(db.backups[0].metadata.remoteUploadStatus).toBe("failed");
     expect(String(db.backups[0].metadata.remoteUploadError)).toMatch(/encryption was requested/i);
     expect(
-      db.logs.some((log) => String(log.data).toLowerCase().includes("refusing")),
+      db.logs.some((log: { data: unknown }) => String(log.data).toLowerCase().includes("refusing")),
     ).toBe(true);
     expect(routed.some((entry) => entry.msg.type === "backup_updated")).toBe(true);
     gw.destroy();

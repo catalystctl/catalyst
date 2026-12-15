@@ -235,7 +235,7 @@ describe.skipIf(!hasLogic)('listEntries', () => {
       { name: 'cstrike', isDirectory: true, size: 0, modified: '2026-01-01T00:00:00Z' },
       { name: 'readme.txt', type: 'file', size: 12 },
     ]);
-    expect(entries.map((e) => e.name)).toEqual(['cstrike', 'readme.txt']);
+    expect(entries.map((e: { name: string }) => e.name)).toEqual(['cstrike', 'readme.txt']);
     expect(entries[0].isDirectory).toBe(true);
     expect(entries[1].isDirectory).toBe(false);
     expect(entries[1].size).toBe(12);
@@ -245,7 +245,7 @@ describe.skipIf(!hasLogic)('listEntries', () => {
     const { listEntries } = await loadSyncEngine();
     const data = [{ name: 'cstrike', isDirectory: true, size: 0 }];
     expect(typeof data.entries).toBe('function');
-    expect(listEntries(data).map((e) => e.name)).toEqual(['cstrike']);
+    expect(listEntries(data).map((e: { name: string }) => e.name)).toEqual(['cstrike']);
   });
 
   it('accepts { entries: [...] } and type=directory', async () => {

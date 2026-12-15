@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { auth } from '../src/auth';
+import { auth } from '../src/auth.js';
 import { withRegistrationBypass } from '../src/lib/registration-gate.js';
 
 const adminEmailEnv = process.env.CATALYST_ADMIN_EMAIL?.trim().toLowerCase();
@@ -77,10 +77,10 @@ async function createAdminUser() {
     returnHeaders: true,
   }));
 
-  const data =
-    'headers' in response && response.response ? response.response : (response as any);
+  const data = (response as { response?: { user?: { id: string } } }).response ??
+    (response as { user?: { id: string } });
 
-  return data?.user ?? null;
+  return (data?.user as { id: string } | undefined) ?? null;
 }
 
 async function main() {
@@ -133,5 +133,4 @@ main()
   })
   .finally(async () => {
     await prisma.$disconnect();
-    await pool.end();
   });

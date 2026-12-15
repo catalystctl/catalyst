@@ -45,19 +45,18 @@ describe("secret hygiene: tracked files", () => {
     // Scan the working-tree contents of every tracked text file for a
     // raw (unhashed) agent API key. Hashed keys in src are fine — they
     // never start with the "catalyst_" prefix.
-    const offenders: string[] = [];
-    for (const f of tracked) {
-      if (f.startsWith("catalyst-agent/target/") || f.startsWith("node_modules/")) continue;
-      try {
-        const content = execSync(
-          `git show "HEAD:${f.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}" 2>/dev/null`,
-          { encoding: "utf-8", maxBuffer: 32 * 1024 * 1024, cwd: REPO_ROOT },
-        );
-        if (/catalyst_[A-Za-z0-9]{20,}/.test(content)) offenders.push(f);
-      } catch {
-        // binary or unreadable — skip
-      }
+    // One git grep over the index instead of `git show` per tracked file: the
+    // per-file scan took >30s on a full checkout and timed out under load.
+    let grepOut = "";
+    try {
+      grepOut = execSync(
+        "git grep -l -I -E 'catalyst_[A-Za-z0-9]{20,}' -- . ':(exclude)catalyst-agent/target/**' ':(exclude)node_modules/**' 2>/dev/null || true",
+        { encoding: "utf-8", maxBuffer: 32 * 1024 * 1024, cwd: REPO_ROOT },
+      );
+    } catch {
+      grepOut = "";
     }
+    const offenders = grepOut.split("\n").filter(Boolean);
     expect(offenders).toEqual([]);
   });
 });

@@ -6,8 +6,8 @@
  * ensure REDIS_URL is set, otherwise each instance enforces its own budget.
  */
 
-import { RedisKeys } from './cache-keys';
-import { getRedis, type CatalystRedis } from './redis';
+import { RedisKeys } from './cache-keys.js';
+import { getRedis, type CatalystRedis } from './redis.js';
 
 const CONSUME_LUA = `
 local current = redis.call("INCR", KEYS[1])

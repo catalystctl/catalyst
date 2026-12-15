@@ -175,7 +175,7 @@ describe("failed backup recovery (#446)", () => {
     expect(isFailedBackupMetadata(db.backups[0].metadata)).toBe(true);
     expect(backupFailureReason(db.backups[0].metadata)).toContain("tar exited with status 2");
     expect(db.servers[0].status).toBe("stopped");
-    expect(db.logs.some((log) => String(log.data).includes("tar exited with status 2"))).toBe(true);
+    expect(db.logs.some((log: { data: unknown }) => String(log.data).includes("tar exited with status 2"))).toBe(true);
     expect(routed.map((entry) => entry.msg.type)).toContain("server_state_update");
     expect(routed.map((entry) => entry.msg.type)).toContain("backup_failed");
     gw.destroy();
@@ -218,11 +218,11 @@ describe("failed backup recovery (#446)", () => {
       message: "disk full",
     });
 
-    const byId = Object.fromEntries(db.backups.map((b) => [b.id, b]));
+    const byId = Object.fromEntries(db.backups.map((b: { id: string }) => [b.id, b]));
     expect(isFailedBackupMetadata(byId.old.metadata)).toBe(true);
     expect(isFailedBackupMetadata(byId.new.metadata)).toBe(false);
-    expect(db.servers.find((s) => s.id === "s1")?.status).toBe("stopped");
-    expect(db.servers.find((s) => s.id === "s2")?.status).toBe("creating_backup");
+    expect(db.servers.find((s: { id: string }) => s.id === "s1")?.status).toBe("stopped");
+    expect(db.servers.find((s: { id: string }) => s.id === "s2")?.status).toBe("creating_backup");
     gw.destroy();
   });
 
@@ -393,12 +393,12 @@ describe("stuck backup watchdog (#447)", () => {
       ],
     });
     // Only the queued server is reported as stuck by the server query stub.
-    db.servers = db.servers.filter((s) => s.id === "s1");
+    db.servers = db.servers.filter((s: { id: string }) => s.id === "s1");
 
     await cleanupStuckBackupStates(db, loggerStub, undefined, new Date());
 
     expect(db.servers[0].status).toBe("creating_backup");
-    expect(isFailedBackupMetadata(db.backups.find((b) => b.id === "queued")!.metadata)).toBe(false);
+    expect(isFailedBackupMetadata(db.backups.find((b: { id: string }) => b.id === "queued")!.metadata)).toBe(false);
   });
 
   it("marks an expired pending backup failed instead of deleting it, and stops the server", async () => {
@@ -419,7 +419,7 @@ describe("stuck backup watchdog (#447)", () => {
     expect(isFailedBackupMetadata(db.backups[0].metadata)).toBe(true);
     expect(backupFailureReason(db.backups[0].metadata)).toMatch(/did not report completion/);
     expect(db.servers[0].status).toBe("stopped");
-    expect(db.logs.some((log) => String(log.data).includes("State Watchdog"))).toBe(true);
+    expect(db.logs.some((log: { data: unknown }) => String(log.data).includes("State Watchdog"))).toBe(true);
   });
 
   it("expires immediately when the agent is offline", async () => {

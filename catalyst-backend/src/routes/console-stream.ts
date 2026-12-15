@@ -13,7 +13,7 @@
  *   - Easy to debug with curl: curl -N http://localhost:3000/api/servers/xxx/console/stream
  */
 import type { FastifyInstance } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
+import type { WebSocketGateway } from '../websocket/gateway.js';
 import { prisma } from '../db.js';
 import { hasNodeAccess } from '../lib/permissions.js';
 import { captureSystemError } from '../services/error-logger.js';
@@ -21,7 +21,7 @@ import { describeError } from '../utils/describe-error.js';
 import { ErrorCodes } from '../shared-types.js';
 import { checkIsAdmin, enforceKeyScope } from './servers/_helpers.js';
 import { openSseStream, formatSse as formatSseMessage } from '../utils/sse.js';
-import { apiError } from "../lib/http-error";
+import { apiError } from "../lib/http-error.js";
 
 interface ConsoleCommandBody {
   command: string;

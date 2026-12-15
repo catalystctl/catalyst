@@ -1,9 +1,9 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { serialize } from '../utils/serialize';
-import { hasNodeAccess, hasGrant } from '../lib/permissions';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
+import { serialize } from '../utils/serialize.js';
+import { hasNodeAccess, hasGrant } from '../lib/permissions.js';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
 import { pushOwnerVisibleAlertEvent } from '../services/alert-service.js';
 import { parsePaginationParams, buildPaginationMeta } from '../lib/pagination.js';
 import { alertScopeIssue, isSupportedAlertScope, ownerNotifyIssue } from '../lib/alert-rule-scope.js';

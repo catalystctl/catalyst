@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { PluginLicensingSchema, PluginManifestSchema, validateManifest } from '../validator';
+import { PluginLicensingSchema, PluginManifestSchema, validateManifest } from '../validator.js';
 import {
   hasEncryptedPayload,
   licensingCacheTtlHours,
   licensingContactHosts,
   summarizeLicensing,
   LICENSING_CACHE_TTL_HOURS,
-} from '../licensing';
+} from '../licensing.js';
 
 const baseManifest = {
   name: 'licensed-example',

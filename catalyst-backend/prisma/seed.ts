@@ -7,7 +7,7 @@
 import 'dotenv/config';
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from '@prisma/adapter-pg';
-import { auth, initAuth } from "../src/auth";
+import { auth, initAuth } from "../src/auth.js";
 import { withRegistrationBypass } from "../src/lib/registration-gate.js";
 import { MINECRAFT_INSTALL_SCRIPT } from "../src/lib/seed-minecraft-installer.js";
 initAuth();
@@ -167,7 +167,7 @@ async function main() {
 
   // Create admin user via better-auth API
   // This ensures password is properly hashed and stored in the account table
-  let user = await prisma.user.findUnique({
+  let user: { id: string } | null = await prisma.user.findUnique({
     where: { email: "admin@example.com" },
   });
 
@@ -187,11 +187,9 @@ async function main() {
       returnHeaders: true,
     }));
 
-    const data =
-      "headers" in signUpResponse && signUpResponse.response
-        ? signUpResponse.response
-        : (signUpResponse as any);
-    user = data?.user;
+    const data = (signUpResponse as { response?: { user?: { id: string } } }).response ??
+      (signUpResponse as { user?: { id: string } });
+    user = data?.user ?? null;
   }
 
   if (!user) {
@@ -230,7 +228,7 @@ async function main() {
   // Create API key for the agent
   let apiKey = "";
   try {
-    const { createApiKey } = await import("../src/services/api-key-service");
+    const { createApiKey } = await import("../src/services/api-key-service.js");
     const apiKeyResponse = await createApiKey({
       name: `agent-${node.id.slice(0, 8)}`,
       userId: user.id,

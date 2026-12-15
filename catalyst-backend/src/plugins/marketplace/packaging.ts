@@ -9,8 +9,8 @@ import dns from 'dns';
 import net from 'net';
 import fetch from 'node-fetch';
 import extract from 'extract-zip';
-import { validateManifest } from '../validator';
-import { hasEncryptedPayload } from '../licensing';
+import { validateManifest } from '../validator.js';
+import { hasEncryptedPayload } from '../licensing.js';
 
 /**
  * Plugin package (.catpkg.zip) handling.

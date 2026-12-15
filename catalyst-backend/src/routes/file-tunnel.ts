@@ -2,12 +2,12 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Readable } from "stream";
 import type { PrismaClient } from "@prisma/client";
 import type { Logger } from "pino";
-import type { FileTunnelService, FileTunnelResponse } from "../services/file-tunnel";
-import { getSecuritySettings } from "../services/mailer";
-import { verifyAgentApiKey } from "../lib/agent-auth";
-import { captureSystemError } from "../services/error-logger";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import type { FileTunnelService, FileTunnelResponse } from "../services/file-tunnel.js";
+import { getSecuritySettings } from "../services/mailer.js";
+import { verifyAgentApiKey } from "../lib/agent-auth.js";
+import { captureSystemError } from "../services/error-logger.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 /**
  * Internal routes used by agents to poll for and respond to file operations.

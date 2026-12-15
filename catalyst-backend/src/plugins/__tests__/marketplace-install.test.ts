@@ -21,11 +21,11 @@ const extractPackage = vi.fn(async (_tmp: string, targetDir: string) => {
 const promoteIntoPlace = vi.fn(async () => {});
 
 vi.mock('../marketplace/packaging', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../marketplace/packaging')>();
+  const actual = await importOriginal<typeof import('../marketplace/packaging.js')>();
   return { ...actual, downloadPackage, extractPackage, promoteIntoPlace };
 });
 
-const { PluginMarketplaceService } = await import('../marketplace/service');
+const { PluginMarketplaceService } = await import('../marketplace/service.js');
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 

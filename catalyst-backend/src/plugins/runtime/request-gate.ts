@@ -1,5 +1,5 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import { captureSystemError } from '../../services/error-logger';
+import { captureSystemError } from '../../services/error-logger.js';
 import { performance } from 'perf_hooks';
 
 export interface PluginGateConfig {

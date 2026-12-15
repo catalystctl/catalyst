@@ -7,7 +7,7 @@
 import 'dotenv/config';
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from '@prisma/adapter-pg';
-import { auth, initAuth } from "../src/auth";
+import { auth, initAuth } from "../src/auth.js";
 import { withRegistrationBypass } from '../src/lib/registration-gate.js';
 initAuth();
 
@@ -25,7 +25,7 @@ async function main() {
 
   console.log('Seeding admin user + role...');
 
-  let user = await prisma.user.findUnique({ where: { email: 'admin@example.com' } });
+  let user: { id: string } | null = await prisma.user.findUnique({ where: { email: 'admin@example.com' } });
 
   if (!user) {
     const signUpResponse = await withRegistrationBypass(() => auth.api.signUpEmail({
@@ -41,11 +41,9 @@ async function main() {
       returnHeaders: true,
     }));
 
-    const data =
-      'headers' in signUpResponse && signUpResponse.response
-        ? signUpResponse.response
-        : (signUpResponse as any);
-    user = data?.user;
+    const data = ((signUpResponse as { response?: { user?: { id: string } } }).response ??
+      (signUpResponse as { user?: { id: string } }));
+    user = data?.user ?? null;
   }
 
   if (!user) {

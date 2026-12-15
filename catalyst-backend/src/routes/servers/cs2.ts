@@ -11,8 +11,8 @@ import {
 } from "./_helpers.js";
 import path from "path";
 import { describeError } from "../../utils/describe-error.js";
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 
 type Cs2FrameworkId = "metamod" | "counterstrikesharp" | "sourcemod";
 

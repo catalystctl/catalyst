@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Logger } from 'pino';
 import type { RouteOptions } from 'fastify';
-import { createPluginContext } from '../context';
+import { createPluginContext } from '../context.js';
 
 function makeLogger(): Logger {
   return {

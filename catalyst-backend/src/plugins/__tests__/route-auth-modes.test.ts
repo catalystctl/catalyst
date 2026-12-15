@@ -4,7 +4,7 @@ import {
   PluginRouteTable,
   registerPluginRouteDispatcher,
   routeAuthMode,
-} from '../route-table';
+} from '../route-table.js';
 
 describe('routeAuthMode', () => {
   it('defaults to required and recognizes public/optional', () => {

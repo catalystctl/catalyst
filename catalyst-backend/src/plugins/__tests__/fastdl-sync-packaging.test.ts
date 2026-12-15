@@ -39,14 +39,14 @@ describe.skipIf(!existsSync(join(PLUGIN_DIR, 'plugin.json')))('fastdl-sync plugi
     const logs: string[] = [];
     const ctx = {
       logger: {
-        info: (o, m) => logs.push(m ?? o),
+        info: (o: unknown, m?: string) => logs.push(m ?? String(o)),
         warn: () => {},
         error: () => {},
         child: () => ctx.logger,
       },
-      getConfig: (k) => undefined,
+      getConfig: (_k: string) => undefined,
       requirePermission: () => undefined,
-      registerRoute: (r) => routes.push(r),
+      registerRoute: (r: { method: string; url: string }) => routes.push(r),
       scheduleTask: () => {},
       collection: () => ({
         find: async () => [],

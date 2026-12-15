@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { mapHttpError } from "../lib/http-error";
-import { CatalystError, ErrorCodes } from "../shared-types";
+import { mapHttpError } from "../lib/http-error.js";
+import { CatalystError, ErrorCodes } from "../shared-types.js";
 
 describe("mapHttpError", () => {
 	it("maps Prisma P2002 unique-constraint errors to 409 CONFLICT", () => {

@@ -3,7 +3,7 @@
  * (no explicit flag) must stay the historical `.tar.gz`.
  */
 import { describe, it, expect } from "vitest";
-import { buildBackupPaths } from "../services/backup-storage";
+import { buildBackupPaths } from "../services/backup-storage.js";
 
 const server = {
   backupS3Config: { bucket: "b", region: "us-east-1", accessKeyId: "k", secretAccessKey: "s" },

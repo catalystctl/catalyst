@@ -70,7 +70,7 @@ function buildApp() {
     isNodeConnected: () => true,
     createStagingPath: () => "/tmp/unused",
   });
-  return import("../routes/servers/files").then(({ serverFilesRoutes }) => {
+  return import("../routes/servers/files.js").then(({ serverFilesRoutes }) => {
     app.register(serverFilesRoutes, { prefix: "/api/servers" });
     return { app, consumed };
   });

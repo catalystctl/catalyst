@@ -17,7 +17,7 @@ import {
 	getAutoUpdateSettings,
 	readStoredAutoUpdateSettings,
 	updateAutoUpdateSettings,
-} from '../services/auto-update-settings';
+} from '../services/auto-update-settings.js';
 
 const originalEnv = {
 	enabled: process.env.AUTO_UPDATE_ENABLED,

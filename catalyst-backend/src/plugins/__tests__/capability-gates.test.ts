@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Logger } from 'pino';
-import { createPluginContext } from '../context';
+import { createPluginContext } from '../context.js';
 import {
   classifyFileTunnelOp,
   canReadFiles,
   canWriteFiles,
   canDriveAgentConsole,
-} from '../capabilities';
+} from '../capabilities.js';
 
 /**
  * B3-2 contract: the raw WebSocket gateway and file tunnel are never handed

@@ -8,15 +8,15 @@ import { describeError } from "../../utils/describe-error.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
 import { SimpleCache } from "../../lib/cache.js";
 import { registerCacheStats } from "../../lib/cache.js";
-import { resolveUserPermissions } from "../../lib/permissions-catalog";
+import { resolveUserPermissions } from "../../lib/permissions-catalog.js";
 import { hasGrant } from "../../lib/permissions.js";
 import { READ_PERMISSIONS } from "../../lib/permission-vocabulary.js";
 import { decideServerAccess } from "../../lib/server-access.js";
 import { publishCacheInvalidate, subscribeCacheInvalidations } from "../../lib/event-bus.js";
-import { apiError } from "../../lib/http-error";
+import { apiError } from "../../lib/http-error.js";
 import { validateCpuAffinityWrite } from "../../lib/cpu-affinity.js";
 import { cpuAffinityWriteError } from "../../lib/cpu-affinity-http.js";
-import { ErrorCodes } from "../../shared-types";
+import { ErrorCodes } from "../../shared-types.js";
 import {
   assertPlanHasNoBlockers,
   buildClonePlan,

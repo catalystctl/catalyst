@@ -5,21 +5,21 @@ import type { Readable } from "stream";
 import crypto from "crypto";
 import { Client as SftpClient } from "ssh2";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
-import type { WebSocketGateway } from "../websocket/gateway";
-import { decryptBackupConfig } from "./backup-credentials";
-import { deleteSecondaryBackupCopy } from "./backup-secondary";
+import type { WebSocketGateway } from "../websocket/gateway.js";
+import { decryptBackupConfig } from "./backup-credentials.js";
+import { deleteSecondaryBackupCopy } from "./backup-secondary.js";
 import {
   createSftpHostVerifier,
   formatSshHostKeyFingerprint,
   parseSshHostKeyFingerprint,
-} from "../lib/ssh-host-key";
+} from "../lib/ssh-host-key.js";
 
 export {
   createSftpHostVerifier,
   fingerprintSshHostKey,
   formatSshHostKeyFingerprint,
   parseSshHostKeyFingerprint,
-} from "../lib/ssh-host-key";
+} from "../lib/ssh-host-key.js";
 
 export type BackupStorageMode = "local" | "s3" | "sftp" | "stream";
 
