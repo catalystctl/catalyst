@@ -342,6 +342,37 @@ export function evaluateGlobalSseDelivery(
 export class WebSocketGateway {
   private agents = new Map<string, ConnectedAgent>();
   private clients = new Map<string, ClientConnection>();
+  /** Reverse index: serverId → listeners awaiting a state transition. */
+  private serverStateListeners = new Map<string, Set<(state: string) => void>>();
+
+  /** Subscribe to server state transitions routed through the gateway. */
+  onServerStateUpdate(serverId: string, listener: (state: string) => void): () => void {
+    let set = this.serverStateListeners.get(serverId);
+    if (!set) {
+      set = new Set();
+      this.serverStateListeners.set(serverId, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.serverStateListeners.get(serverId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.serverStateListeners.delete(serverId);
+    };
+  }
+
+  private notifyServerStateUpdate(serverId: string, state: string): void {
+    const set = this.serverStateListeners.get(serverId);
+    if (!set) return;
+    for (const listener of [...set]) {
+      try {
+        listener(state);
+      } catch {
+        /* listener errors must not break fan-out */
+      }
+    }
+  }
+
   /** Reverse index: serverId → clientIds subscribed (WS) to that server. */
   private serverClients = new Map<string, Set<string>>();
 
@@ -4368,6 +4399,9 @@ export class WebSocketGateway {
    * Used for server-scoped events (state changes, backups, alerts).
    */
   async routeToClients(serverId: string, message: any): Promise<void> {
+    if (message?.type === "server_state_update" && typeof message.state === "string") {
+      this.notifyServerStateUpdate(serverId, message.state);
+    }
     // The allowlist comes from the 30s access cache; grant/revoke/transfer
     // mutations invalidate it explicitly (invalidateServerAccess via the
     // server-access cache-bus channel), so state-change events no longer

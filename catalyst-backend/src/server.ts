@@ -121,27 +121,40 @@ const logger = pino(
 const SCHEDULED_BACKUP_STOP_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
- * Poll a server's status until it reaches `target`, the server errors out, or
- * the deadline passes. Scheduled "stop before backup" uses it so the backup
- * only starts once the agent has confirmed the container is down.
+ * Wait for a server's status to reach `target`, error out, or time out.
+ * Uses the gateway's server_state_update events (no 2 s DB polling): subscribe
+ * first, then read the current row once to close the subscribe/emit race.
+ * Scheduled "stop before backup" uses it so the backup only starts once the
+ * agent has confirmed the container is down.
  */
 async function waitForServerState(
 	serverId: string,
 	target: ServerState,
 	timeoutMs: number,
 ): Promise<boolean> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const row = await prisma.server.findUnique({
-			where: { id: serverId },
-			select: { status: true },
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		let unsubscribe: () => void = () => {};
+		const finish = (value: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			unsubscribe();
+			resolve(value);
+		};
+		const timer = setTimeout(() => finish(false), timeoutMs);
+		unsubscribe = wsGateway.onServerStateUpdate(serverId, (state) => {
+			if (state === target) finish(true);
+			else if (state === ServerState.ERROR) finish(false);
 		});
-		if (row?.status === target) return true;
-		// A hard error means the stop failed; don't wait out the whole clock.
-		if (row?.status === ServerState.ERROR) return false;
-		await new Promise((resolve) => setTimeout(resolve, 2000));
-	}
-	return false;
+		void prisma.server
+			.findUnique({ where: { id: serverId }, select: { status: true } })
+			.then((row) => {
+				if (row?.status === target) finish(true);
+				else if (row?.status === ServerState.ERROR) finish(false);
+			})
+			.catch(() => finish(false));
+	});
 }
 
 // TRUST_PROXY defaults FALSE: client IPs must not be taken from X-Forwarded-*
