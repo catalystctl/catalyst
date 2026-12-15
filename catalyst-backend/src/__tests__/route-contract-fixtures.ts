@@ -180,10 +180,23 @@ export async function teardownContractFixtures(fx: ContractFixtures): Promise<vo
     await prisma.serverAccess.deleteMany({ where: { serverId: fx.serverId } }).catch(() => {});
     await prisma.server.delete({ where: { id: fx.serverId } }).catch(() => {});
   }
+  // Server.ownerId / templateId / nodeId are RESTRICT: remove any server a
+  // write-row test created under a fixture owner/template/node first, before
+  // deleting those parent rows.
+  const fixtureOwnerIds = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner]
+    .map((p) => p?.userId)
+    .filter((id): id is string => Boolean(id));
+  if (fixtureOwnerIds.length > 0) {
+    await prisma.server
+      .deleteMany({ where: { ownerId: { in: fixtureOwnerIds } } })
+      .catch(() => {});
+  }
   if (fx.templateId) {
+    await prisma.server.deleteMany({ where: { templateId: fx.templateId } }).catch(() => {});
     await prisma.serverTemplate.delete({ where: { id: fx.templateId } }).catch(() => {});
   }
   if (fx.nodeId) {
+    await prisma.server.deleteMany({ where: { nodeId: fx.nodeId } }).catch(() => {});
     await prisma.nodeAssignment.deleteMany({ where: { nodeId: fx.nodeId } }).catch(() => {});
     await prisma.node.delete({ where: { id: fx.nodeId } }).catch(() => {});
   }
