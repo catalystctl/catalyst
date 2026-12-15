@@ -19,7 +19,10 @@ export default defineConfig(async ({ mode }) => {
   const backendWsTarget = backendTarget.replace(/^http/, 'ws');
 
   const plugins: Plugin[] = [
-    react(),
+    // React Compiler (F22): automatic memoization replaces hand-written
+    // useMemo/useCallback and catches the hooks rules the eslint config had
+    // to disable. Available via @vitejs/plugin-react.
+    react({ compiler: { target: '19' } }),
     // decimal.js-light (recharts' tick engine) ships a UMD browser build with a
     // runtime `typeof define === 'function' && define.amd` branch. Monaco's AMD
     // loader defines a global `define`, so on any page that loaded the file

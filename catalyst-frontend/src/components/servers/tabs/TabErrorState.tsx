@@ -17,7 +17,7 @@ export default function TabErrorState({ message, title, description, onRetry }: 
   const heading = message ?? title ?? t('shared.somethingWentWrong');
 
   return (
-    <div className="rounded-sm border border-danger/30 bg-danger/5 px-3 py-2.5">
+    <div role="alert" className="rounded-sm border border-danger/30 bg-danger/5 px-3 py-2.5">
       <div className="flex items-start gap-2 text-mini text-danger">
         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <div className="min-w-0">

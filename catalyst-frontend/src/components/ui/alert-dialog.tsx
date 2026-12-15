@@ -11,10 +11,7 @@ const AlertDialogTrigger = AlertPrimitive.Trigger;
 
 const AlertDialogPortal = AlertPrimitive.Portal;
 
-const AlertDialogOverlay = React.forwardRef<
-  React.ElementRef<typeof AlertPrimitive.Overlay>,
-  React.ComponentPropsWithoutRef<typeof AlertPrimitive.Overlay>
->(({ className, ...props }, ref) => (
+const AlertDialogOverlay = ({ ref, className, ...props }: React.ComponentPropsWithoutRef<typeof AlertPrimitive.Overlay> & { ref?: React.Ref<React.ElementRef<typeof AlertPrimitive.Overlay>> }) => (
   <AlertPrimitive.Overlay
     className={cn(
       'fixed inset-0 z-50 bg-[hsl(var(--scrim))] backdrop-blur-sm',
@@ -26,7 +23,7 @@ const AlertDialogOverlay = React.forwardRef<
     {...props}
     ref={ref}
   />
-));
+);
 AlertDialogOverlay.displayName = AlertPrimitive.Overlay.displayName;
 
 const alertDialogContentVariants = cva(
@@ -60,10 +57,7 @@ export interface AlertDialogContentProps
 // NOTE: AlertDialog intentionally renders no close (X) affordance — unlike
 // Dialog, it requires an explicit Action/Cancel choice. Keep it that way;
 // do not add DialogContent-style showClose here.
-const AlertDialogContent = React.forwardRef<
-  React.ElementRef<typeof AlertPrimitive.Content>,
-  AlertDialogContentProps
->(({ className, children, size = 'sm', ...props }, ref) => (
+const AlertDialogContent = ({ ref, className, children, size = 'sm', ...props }: AlertDialogContentProps & { ref?: React.Ref<React.ElementRef<typeof AlertPrimitive.Content>> }) => (
   <AlertDialogPortal>
     <AlertDialogOverlay />
     <div className="pointer-events-none fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
@@ -79,7 +73,7 @@ const AlertDialogContent = React.forwardRef<
       </AlertPrimitive.Content>
     </div>
   </AlertDialogPortal>
-));
+);
 AlertDialogContent.displayName = AlertPrimitive.Content.displayName;
 
 export interface AlertDialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -135,48 +129,36 @@ const AlertDialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDiv
 );
 AlertDialogFooter.displayName = 'AlertDialogFooter';
 
-const AlertDialogTitle = React.forwardRef<
-  React.ElementRef<typeof AlertPrimitive.Title>,
-  React.ComponentPropsWithoutRef<typeof AlertPrimitive.Title>
->(({ className, ...props }, ref) => (
+const AlertDialogTitle = ({ ref, className, ...props }: React.ComponentPropsWithoutRef<typeof AlertPrimitive.Title> & { ref?: React.Ref<React.ElementRef<typeof AlertPrimitive.Title>> }) => (
   <AlertPrimitive.Title
     ref={ref}
     className={cn('font-display text-base font-semibold leading-tight tracking-tight text-foreground', className)}
     {...props}
   />
-));
+);
 AlertDialogTitle.displayName = AlertPrimitive.Title.displayName;
 
-const AlertDialogDescription = React.forwardRef<
-  React.ElementRef<typeof AlertPrimitive.Description>,
-  React.ComponentPropsWithoutRef<typeof AlertPrimitive.Description>
->(({ className, ...props }, ref) => (
+const AlertDialogDescription = ({ ref, className, ...props }: React.ComponentPropsWithoutRef<typeof AlertPrimitive.Description> & { ref?: React.Ref<React.ElementRef<typeof AlertPrimitive.Description>> }) => (
   <AlertPrimitive.Description
     ref={ref}
     className={cn('text-sm leading-relaxed text-muted-foreground', className)}
     {...props}
   />
-));
+);
 AlertDialogDescription.displayName = AlertPrimitive.Description.displayName;
 
-const AlertDialogAction = React.forwardRef<
-  React.ElementRef<typeof AlertPrimitive.Action>,
-  React.ComponentPropsWithoutRef<typeof AlertPrimitive.Action>
->(({ className, ...props }, ref) => (
+const AlertDialogAction = ({ ref, className, ...props }: React.ComponentPropsWithoutRef<typeof AlertPrimitive.Action> & { ref?: React.Ref<React.ElementRef<typeof AlertPrimitive.Action>> }) => (
   <AlertPrimitive.Action ref={ref} className={cn(buttonVariants(), className)} {...props} />
-));
+);
 AlertDialogAction.displayName = AlertPrimitive.Action.displayName;
 
-const AlertDialogCancel = React.forwardRef<
-  React.ElementRef<typeof AlertPrimitive.Cancel>,
-  React.ComponentPropsWithoutRef<typeof AlertPrimitive.Cancel>
->(({ className, ...props }, ref) => (
+const AlertDialogCancel = ({ ref, className, ...props }: React.ComponentPropsWithoutRef<typeof AlertPrimitive.Cancel> & { ref?: React.Ref<React.ElementRef<typeof AlertPrimitive.Cancel>> }) => (
   <AlertPrimitive.Cancel
     ref={ref}
     className={cn(buttonVariants({ variant: 'outline' }), className)}
     {...props}
   />
-));
+);
 AlertDialogCancel.displayName = AlertPrimitive.Cancel.displayName;
 
 export {

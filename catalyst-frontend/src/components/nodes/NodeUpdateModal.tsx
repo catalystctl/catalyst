@@ -188,7 +188,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  value={locationId || '__none__'}
  onValueChange={(v) => setLocationId(v === '__none__' ? '' : v)}
  >
- <SelectTrigger className="h-8 w-full rounded-sm border-border/60 bg-background/40 px-2.5 text-mini">
+ <SelectTrigger aria-label={t('form.selectLocation')} className="h-8 w-full rounded-sm border-border/60 bg-background/40 px-2.5 text-mini">
  <SelectValue placeholder={t('form.selectLocation')} />
  </SelectTrigger>
  <SelectContent>

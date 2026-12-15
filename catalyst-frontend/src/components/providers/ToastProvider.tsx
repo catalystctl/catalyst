@@ -1,6 +1,6 @@
 import { Toaster } from 'sonner';
 import type { CSSProperties } from 'react';
-import { useUIStore } from '../../stores/uiStore';
+import { useThemeStore } from '../../stores/themeStore';
 
 /**
  * Sonner's stylesheet is unlayered, so Tailwind utility classes cannot win the
@@ -19,7 +19,7 @@ const TOASTER_STYLE = {
 } as CSSProperties;
 
 export function ToastProvider() {
-  const theme = useUIStore((s) => s.theme);
+  const theme = useThemeStore((s) => s.theme);
   return (
     <Toaster
       position="top-right"

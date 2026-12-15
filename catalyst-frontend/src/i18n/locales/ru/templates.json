@@ -248,6 +248,7 @@
     "selectAllInSection": "Выбрать все в разделе",
     "selected": "{{total}} выбрано",
     "sortAuthor": "Автор",
+    "sortBy": "Сортировать шаблоны по",
     "sortCpu": "Ядра процессора",
     "sortMemory": "Память",
     "sortNameAsc": "Имя А→Я",

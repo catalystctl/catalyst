@@ -631,7 +631,7 @@ function ExportErrorsModal({
      <div className="space-y-2">
       <span className="type-overline">{t('systemErrors.format')}</span>
       <Select value={format} onValueChange={(next) => setFormat(next as 'markdown' | 'json')}>
-       <SelectTrigger className="w-full border-border/40">
+       <SelectTrigger aria-label={t('systemErrors.format')} className="w-full border-border/40">
         <SelectValue />
        </SelectTrigger>
        <SelectContent>
@@ -970,7 +970,7 @@ function SystemErrorsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-full rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('systemErrors.level')} className="h-7 w-full rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('systemErrors.allLevels')} />
  </SelectTrigger>
  <SelectContent>
@@ -1010,7 +1010,7 @@ function SystemErrorsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-full rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('systemErrors.status')} className="h-7 w-full rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('systemErrors.all')} />
  </SelectTrigger>
  <SelectContent>
@@ -1053,7 +1053,7 @@ function SystemErrorsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-full rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('systemErrors.quickRange')} className="h-7 w-full rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('systemErrors.custom')} />
  </SelectTrigger>
  <SelectContent>

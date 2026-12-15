@@ -369,7 +369,7 @@ export default function UpdateSettings() {
             disabled={!enabled || settingsMutation.isPending}
             onValueChange={(next) => settingsMutation.mutate({ intervalMs: Number(next) })}
           >
-            <SelectTrigger className="h-8 w-40 rounded-sm border-border/40 text-mini">
+            <SelectTrigger aria-label={t('update.auto.intervalLabel')} className="h-8 w-40 rounded-sm border-border/40 text-mini">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -665,7 +665,7 @@ function NodeAllocationsPage() {
                   />
                 </div>
               ) : (
-                <div className="relative" style={{ height: portsVirtualizer.getTotalSize() }}>
+                <div role="list" className="relative" style={{ height: portsVirtualizer.getTotalSize() }}>
                   {portsVirtualizer.getVirtualItems().map((virtualRow) => {
                     const allocation = filteredAllocations[virtualRow.index];
                     if (!allocation) return null;
@@ -676,7 +676,7 @@ function NodeAllocationsPage() {
                         key={virtualRow.key}
                         ref={portsVirtualizer.measureElement}
                         data-index={virtualRow.index}
-                        role="row"
+                        role="listitem"
                         className={cn(
                           PORTS_GRID,
                           'absolute left-0 right-0 py-1.5 pl-3 pr-3 transition-colors hover:bg-surface-1/40',
@@ -836,7 +836,7 @@ function NodeAllocationsPage() {
                   />
                 </div>
               ) : (
-                <div className="relative" style={{ height: poolsVirtualizer.getTotalSize() }}>
+                <div role="list" className="relative" style={{ height: poolsVirtualizer.getTotalSize() }}>
                   {poolsVirtualizer.getVirtualItems().map((virtualRow) => {
                     const pool = nodePools[virtualRow.index];
                     if (!pool) return null;
@@ -845,11 +845,12 @@ function NodeAllocationsPage() {
                         key={virtualRow.key}
                         ref={poolsVirtualizer.measureElement}
                         data-index={virtualRow.index}
+                        role="presentation"
                         className="absolute left-0 right-0 border-t border-border/40"
                         style={{ transform: `translateY(${virtualRow.start}px)` }}
                     >
                       <div
-                        role="row"
+                        role="listitem"
                         className={cn(POOLS_GRID, 'py-1.5 pl-3 pr-3 transition-colors hover:bg-surface-1/40')}
                       >
                       <div className="flex min-w-0 flex-col leading-tight">

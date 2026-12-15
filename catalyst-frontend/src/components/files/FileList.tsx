@@ -1,4 +1,5 @@
-// ponytail: responsive FileList card layout + bottom nav deferred to a dedicated mobile pass
+// Mobile (<sm): each row renders as a compact card (name + size + date) with
+// the same ⋯ actions menu, and touch long-press opens the context menu (F37).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useFileListVirtualizer } from '../../hooks/useFileListVirtualizer';
@@ -248,6 +249,18 @@ function FileList({
  const [contextMenuPosition, setContextMenuPosition] = useState<{ x: number; y: number } | null>(null);
  // The context menu advertises ↵ / F2 / Del; these are the rows that answer them.
  const [focusedPath, setFocusedPath] = useState<string | null>(null);
+ // Touch long-press parity for the right-click context menu (F37).
+ const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+ const suppressClickRef = useRef(false);
+
+ const clearLongPress = useCallback(() => {
+ if (longPressTimerRef.current) {
+ clearTimeout(longPressTimerRef.current);
+ longPressTimerRef.current = null;
+ }
+ }, []);
+
+ useEffect(() => () => clearLongPress(), [clearLongPress]);
 
  /**
   * Keyboard model for a focused row: Enter opens, F2 renames, Delete asks for
@@ -412,7 +425,7 @@ function FileList({
 
  {/* Virtual scroll container */}
  <div ref={parentRef} className="flex-1 overflow-auto" style={{ contain: 'strict' }}>
- <div style={{ height: virtualTotalSize, position: 'relative' }}>
+ <div role="list" style={{ height: virtualTotalSize, position: 'relative' }}>
  {virtualItems.map((virtualRow) => {
  const { entry, selected, isRenaming, info } = rowData[virtualRow.index];
  return (
@@ -421,7 +434,7 @@ function FileList({
  data-index={virtualRow.index}
  // Enter / F2 / Del on the focused row (see handleRowKeyDown).
  tabIndex={0}
- role="row"
+ role="listitem"
  aria-selected={selected}
  data-focused={focusedPath === entry.path ? 'true' : undefined}
  onFocus={() => setFocusedPath(entry.path)}
@@ -431,7 +444,27 @@ function FileList({
  setFocusedPath((prev) => (prev === entry.path ? null : prev));
  }}
  onKeyDown={(event) => handleRowKeyDown(event, entry)}
- className={`${GRID} absolute left-0 right-0 group px-3 py-1.5 transition-colors outline-none ${
+ onClickCapture={(event) => {
+ if (!suppressClickRef.current) return;
+ suppressClickRef.current = false;
+ event.preventDefault();
+ event.stopPropagation();
+ }}
+ onTouchStart={(event) => {
+ if (event.touches.length !== 1) return;
+ const touch = event.touches[0];
+ clearLongPress();
+ longPressTimerRef.current = setTimeout(() => {
+ longPressTimerRef.current = null;
+ suppressClickRef.current = true;
+ setContextMenuEntry(entry);
+ setContextMenuPosition({ x: touch.clientX, y: touch.clientY });
+ }, 500);
+ }}
+ onTouchMove={clearLongPress}
+ onTouchEnd={clearLongPress}
+ onTouchCancel={clearLongPress}
+ className={`${GRID} absolute left-0 right-0 group px-2 py-1.5 transition-colors outline-none sm:px-3 ${
  virtualRow.index > 0 ? 'border-t border-border/40' : ''
  } ${
  selected
@@ -495,6 +528,7 @@ function FileList({
  pending={renamePending}
  />
  ) : (
+ <span className="flex min-w-0 flex-col">
  <span className="flex min-w-0 items-baseline gap-2">
  <span className="truncate text-data text-foreground" title={entry.name}>{entry.name}</span>
  {info && (
@@ -502,6 +536,19 @@ function FileList({
  {info.label}
  </span>
  )}
+ </span>
+ {/* Mobile card metadata (F37): size + modified date under the name. */}
+ <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground sm:hidden">
+ <span className="shrink-0 font-mono tabular-nums">
+ {entry.isDirectory ? '—' : formatBytes(entry.size)}
+ </span>
+ {entry.modified && (
+ <span className="truncate font-mono tabular-nums">
+ {formatDate(entry.modified)}
+ </span>
+ )}
+ {info && <span className="truncate">{info.label}</span>}
+ </span>
  </span>
  )}
  </button>

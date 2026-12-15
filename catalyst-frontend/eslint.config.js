@@ -24,8 +24,10 @@ export default tseslint.config(
         'warn',
         { allowConstantExport: true },
       ],
-      '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': 'off',
+      // F22: warn instead of off so new escapes do not pile up; burn down the
+      // baseline incrementally.
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       // Disable overly strict rules that conflict with common patterns
       '@typescript-eslint/no-unused-expressions': 'off',
       'no-inner-declarations': 'off',
@@ -33,18 +35,18 @@ export default tseslint.config(
       // React Compiler rules that conflict with intentional runtime patterns:
       // latest-ref sync during render, identity-reset effects, dynamic icon maps,
       // and query option mutation on ensureQuery. Keep core rules-of-hooks/error.
-      'react-hooks/preserve-manual-memoization': 'off',
-      'react-hooks/refs': 'off',
-      'react-hooks/set-state-in-effect': 'off',
-      'react-hooks/static-components': 'off',
-      'react-hooks/immutability': 'off',
-      'react-hooks/purity': 'off',
-      'react-hooks/set-state-in-render': 'off',
-      'react-hooks/globals': 'off',
-      'react-hooks/error-boundaries': 'off',
-      'react-hooks/use-memo': 'off',
-      'react-hooks/config': 'off',
-      'react-hooks/gating': 'off',
+      'react-hooks/preserve-manual-memoization': 'warn',
+      'react-hooks/refs': 'warn',
+      'react-hooks/set-state-in-effect': 'warn',
+      'react-hooks/static-components': 'warn',
+      'react-hooks/immutability': 'warn',
+      'react-hooks/purity': 'warn',
+      'react-hooks/set-state-in-render': 'warn',
+      'react-hooks/globals': 'warn',
+      'react-hooks/error-boundaries': 'warn',
+      'react-hooks/use-memo': 'warn',
+      'react-hooks/config': 'warn',
+      'react-hooks/gating': 'warn',
       // Disallow console.log in runtime source — use debugLog() from lib/debug-log instead
       // (test and e2e files are exempt — see override below)
       'no-console': ['error', { allow: ['warn', 'error'] }],

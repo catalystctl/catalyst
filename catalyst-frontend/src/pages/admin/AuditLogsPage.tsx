@@ -655,7 +655,7 @@ function AuditLogsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 rounded-sm border-border/40 bg-card text-mini">
+ <SelectTrigger aria-label={t('audit.quickRange')} className="h-7 rounded-sm border-border/40 bg-card text-mini">
  <SelectValue placeholder={t('audit.quickRange')} />
  </SelectTrigger>
  <SelectContent>

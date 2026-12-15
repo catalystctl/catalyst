@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '@/lib/queryClient';
 import SearchPalette from './SearchPalette';
+
+function renderPalette(ui: React.ReactElement) {
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
 
 const navigate = vi.fn();
 vi.mock('react-router-dom', async (importOriginal) => ({
@@ -34,7 +41,7 @@ afterEach(cleanup);
 describe('SearchPalette', () => {
   it('navigates to the Create server URL intent on keyboard activation', async () => {
     const onClose = vi.fn();
-    render(<SearchPalette isOpen onClose={onClose} />);
+    renderPalette(<SearchPalette isOpen onClose={onClose} />);
     const input = screen.getByRole('combobox', { name: /search pages/i });
     fireEvent.change(input, { target: { value: 'Create New Server' } });
     const option = await screen.findByRole('option', { name: /Create New Server/i });
@@ -49,7 +56,19 @@ describe('SearchPalette', () => {
     document.body.appendChild(opener);
     opener.focus();
     const onClose = vi.fn();
-    render(<SearchPalette isOpen onClose={onClose} />);
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <SearchPalette
+          isOpen={open}
+          onClose={() => {
+            setOpen(false);
+            onClose();
+          }}
+        />
+      );
+    }
+    renderPalette(<Harness />);
     const input = screen.getByRole('combobox', { name: /search pages/i });
     fireEvent.change(input, { target: { value: 'unlikely-result-string-123456' } });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
@@ -79,7 +98,7 @@ describe('SearchPalette', () => {
     ] as const;
 
     for (const [label, target] of sections) {
-      render(<SearchPalette isOpen onClose={vi.fn()} />);
+      renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
       const input = screen.getByRole('combobox', { name: /search pages/i });
       fireEvent.change(input, { target: { value: label } });
       fireEvent.click(await screen.findByRole('option', { name: new RegExp(label, 'i') }));
@@ -93,7 +112,7 @@ describe('SearchPalette', () => {
   });
 
   it('lists admin plugin tabs from the same source as the rail', async () => {
-    render(<SearchPalette isOpen onClose={vi.fn()} />);
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
     const input = screen.getByRole('combobox', { name: /search pages/i });
     fireEvent.change(input, { target: { value: 'Tickets' } });
     fireEvent.click(await screen.findByRole('option', { name: /Tickets/i }));
@@ -101,7 +120,7 @@ describe('SearchPalette', () => {
   });
 
   it('offers permission-gated quick actions beyond create-server', async () => {
-    render(<SearchPalette isOpen onClose={vi.fn()} />);
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
     const input = screen.getByRole('combobox', { name: /search pages/i });
     // Quick actions are searched by their translated label and keywords, so the
     // query and the option name are the English copy from the catalog
@@ -119,7 +138,7 @@ describe('SearchPalette', () => {
       { id: 'key_1', name: 'CI deploy key', enabled: true, start: 'sk_live_abc', prefix: 'sk_live' },
     ]);
     try {
-      render(<SearchPalette isOpen onClose={vi.fn()} />);
+      renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
       const input = screen.getByRole('combobox', { name: /search pages/i });
       fireEvent.change(input, { target: { value: 'CI deploy key' } });
       const option = await screen.findByRole('option', { name: /CI deploy key/i });
@@ -131,7 +150,7 @@ describe('SearchPalette', () => {
   });
 
   it('marks the list expanded only while it has results', async () => {
-    render(<SearchPalette isOpen onClose={vi.fn()} />);
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
     const input = screen.getByRole('combobox', { name: /search pages/i });
     expect(input).toHaveAttribute('aria-expanded', 'true');
     fireEvent.change(input, { target: { value: 'unlikely-result-string-123456' } });
@@ -139,7 +158,7 @@ describe('SearchPalette', () => {
   });
 
   it('exposes the result groups so the listbox is not a flat soup', async () => {
-    render(<SearchPalette isOpen onClose={vi.fn()} />);
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
     const groups = screen.getAllByRole('group');
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) {
@@ -148,9 +167,55 @@ describe('SearchPalette', () => {
   });
 
   it('locks the page behind the palette while it is open', () => {
-    const { unmount } = render(<SearchPalette isOpen onClose={vi.fn()} />);
+    const { unmount } = renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
     expect(document.body.style.overflow).toBe('hidden');
     unmount();
     expect(document.body.style.overflow).not.toBe('hidden');
+  });
+
+  it('reacts to cache updates while the palette stays open (F12)', async () => {
+    const { qk } = await import('@/lib/queryKeys');
+    queryClient.removeQueries({ queryKey: qk.apiKeys() });
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: /search pages/i });
+    fireEvent.change(input, { target: { value: 'CI deploy key' } });
+    expect(screen.queryByRole('option', { name: /CI deploy key/i })).toBeNull();
+
+    // The cache is filled after the palette opened — the subscribed observer
+    // must pick it up without toggling isOpen (old imperative read could not).
+    fireEvent.change(input, { target: { value: 'CI' } });
+    queryClient.setQueryData(qk.apiKeys(), [
+      { id: 'key_1', name: 'CI deploy key', enabled: true, start: 'sk_live_abc', prefix: 'sk_live' },
+    ]);
+    const option = await screen.findByRole('option', { name: /CI deploy key/i });
+    expect(option).toBeInTheDocument();
+    queryClient.removeQueries({ queryKey: qk.apiKeys() });
+  });
+
+  it('renders a Radix modal dialog that hides the background from assistive tech (F27/F34)', async () => {
+    renderPalette(
+      <>
+        <div data-testid="palette-background">background page</div>
+        <SearchPalette isOpen onClose={vi.fn()} />
+      </>,
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    // Radix marks the rest of the page aria-hidden/inert while the modal is open.
+    const bg = screen.getByTestId('palette-background');
+    expect(bg.closest('[aria-hidden="true"]') ?? (bg.getAttribute('aria-hidden') === 'true' ? bg : null)).not.toBeNull();
+  });
+
+  it('maps every option to its keyboard index without indexOf (F19)', async () => {
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: /search pages/i });
+    const enabled = screen.getAllByRole('option');
+    expect(enabled.length).toBeGreaterThan(2);
+    enabled.forEach((option, index) => {
+      expect(option.id).toBe(`${input.getAttribute('aria-controls')}-option-${index}`);
+      expect(option).toHaveAttribute('data-index', String(index));
+    });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input.getAttribute('aria-activedescendant')).toBe(enabled[1].id);
   });
 });

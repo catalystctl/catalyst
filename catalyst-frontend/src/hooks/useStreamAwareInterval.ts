@@ -26,7 +26,7 @@
  * trigger polling — the hub reconnects on its own and useStreamRecovery
  * re-syncs the cache afterwards; only hard failures do.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { getSharedStreamSnapshot, subscribeSharedStatus, type StreamStatus } from '../services/api/sse-hub';
 
 const SEVERITY: Record<StreamStatus, number> = {
@@ -73,11 +73,9 @@ export function useStreamAwareInterval(
   // Per-URL ledger: each stream's latest status replaces its own previous one,
   // so a recovered stream stops counting (a flat worst-wins merge would latch).
   const streamsRef = useRef<Map<string, StreamStatus> | null>(null);
-  // Hooks are called with a fresh array literal; keep the newest scope without
-  // re-subscribing on every render. The initial state is computed with the same
-  // scope in the render the ledger is created.
-  const urlsRef = useRef<readonly string[] | undefined>(urls);
-  urlsRef.current = urls;
+  // Hooks are called with a fresh array literal; the effect event reads the
+  // newest scope without re-subscribing on every render (F18).
+  const latestUrls = useEffectEvent(() => urls);
   if (streamsRef.current === null) {
     const streams = new Map<string, StreamStatus>();
     for (const entry of getSharedStreamSnapshot()) {
@@ -98,7 +96,7 @@ export function useStreamAwareInterval(
         // polling on forever.
         if (status === 'closed') streams.delete(url);
         else streams.set(url, status);
-        const scope = urlsRef.current;
+        const scope = latestUrls();
         // Out-of-scope churn must not re-render this hook at all.
         if (scope !== undefined && !scope.includes(url)) return;
         setPoll(computePoll(streams, scope));

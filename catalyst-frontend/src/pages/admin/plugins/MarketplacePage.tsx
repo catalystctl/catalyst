@@ -901,7 +901,7 @@ export default function MarketplacePage() {
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 bg-surface-1/40 px-3 py-1.5">
               <span className="type-overline">{t('pluginsAdmin.sortLabel')}</span>
               <Select value={sortBy} onValueChange={(value) => setSortBy(value as SortBy)}>
-                <SelectTrigger className="h-7 w-auto min-w-28 rounded-sm px-2 text-micro">
+                <SelectTrigger aria-label={t('pluginsAdmin.sortLabel')} className="h-7 w-auto min-w-28 rounded-sm px-2 text-micro">
                   <SlidersHorizontal className="mr-1.5 h-3 w-3 text-muted-foreground" />
                   <SelectValue />
                 </SelectTrigger>

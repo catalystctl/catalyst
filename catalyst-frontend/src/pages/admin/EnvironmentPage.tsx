@@ -163,7 +163,7 @@ function EnvRow({
     if (entry.type === 'enum' && entry.options?.length) {
       return (
         <Select value={draft || entry.options[0]} onValueChange={setDraft} disabled={busy}>
-          <SelectTrigger className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-56">
+          <SelectTrigger aria-label={entry.key} className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-56">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -426,7 +426,7 @@ function EnvironmentPage() {
           />
         </div>
         <Select value={category} onValueChange={(next) => setCategory(next as typeof category)}>
-          <SelectTrigger className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-52">
+          <SelectTrigger aria-label={t('categories.filter')} className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-52">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

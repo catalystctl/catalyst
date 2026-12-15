@@ -290,37 +290,24 @@ function FileManagerImpl({
     };
   }, []);
 
-  // Reset UI state when navigating to a different path
+  // F21: reset per-directory UI state synchronously when the path changes
+  // (render-phase adjust-state-on-previous-prop, no setTimeout paint gap and
+  // no timer that could survive unmount). Decompress target derives from the
+  // path rather than syncing through an effect.
+  const [lastPath, setLastPath] = useState(path);
+  if (lastPath !== path) {
+    setLastPath(path);
+    setSelectedPaths(new Set());
+    setConfirmDelete(false);
+    setShowCompress(false);
+    setShowDecompress(false);
+    setPermissionsEntry(null);
+    setPermissionsError(null);
+    setRenamingEntry(null);
+  }
   useEffect(() => {
-    const id = setTimeout(() => {
-      setSelectedPaths(new Set());
-      setConfirmDelete(false);
-      setShowCompress(false);
-      setShowDecompress(false);
-      setPermissionsEntry(null);
-      setPermissionsError(null);
-      setRenamingEntry(null);
-    }, 0);
-    return () => clearTimeout(id);
+    setDecompressTarget(path);
   }, [path]);
-
-  // Sync decompress target with current path
-  useEffect(() => {
-    const id = setTimeout(() => setDecompressTarget(path), 0);
-    return () => clearTimeout(id);
-  }, [path]);
-
-  // Clear bulk actions when selection is emptied
-  useEffect(() => {
-    if (!selectedPaths.size) {
-      const id = setTimeout(() => {
-        setConfirmDelete(false);
-        setShowCompress(false);
-        setShowDecompress(false);
-      }, 0);
-      return () => clearTimeout(id);
-    }
-  }, [selectedPaths]);
 
   // Filter files by search
   const filteredFiles = useMemo(() => {
@@ -1672,7 +1659,7 @@ function FileManagerImpl({
           new entry costs two clicks and never blocks the listing. */}
 
       {/* Compress modal */}
-      <Dialog open={showCompress} onOpenChange={setShowCompress}>
+      <Dialog open={showCompress && selectedPaths.size > 0} onOpenChange={setShowCompress}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>
@@ -1715,7 +1702,7 @@ function FileManagerImpl({
       </Dialog>
 
       {/* Decompress modal */}
-      <Dialog open={showDecompress && !!selectedArchive} onOpenChange={setShowDecompress}>
+      <Dialog open={showDecompress && selectedPaths.size > 0 && !!selectedArchive} onOpenChange={setShowDecompress}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t('files.manager.extractArchive')}</DialogTitle>

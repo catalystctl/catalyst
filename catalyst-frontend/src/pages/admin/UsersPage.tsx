@@ -1040,7 +1040,7 @@ function UsersPage() {
  </button>
 
  <Select value={sort} onValueChange={setSort}>
- <SelectTrigger className="h-7 w-40 gap-2 rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('users.sortBy')} className="h-7 w-40 gap-2 rounded-sm border-border/60 text-mini">
  <ArrowUpDown className="h-3 w-3 text-muted-foreground" />
  <SelectValue />
  </SelectTrigger>
@@ -1075,7 +1075,7 @@ function UsersPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('users.roleLabel')} className="h-7 w-44 rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('users.allRoles')} />
  </SelectTrigger>
  <SelectContent>
@@ -1098,7 +1098,7 @@ function UsersPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('users.statusLabel')} className="h-7 w-44 rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('users.allStatuses')} />
  </SelectTrigger>
  <SelectContent>
@@ -1177,6 +1177,7 @@ function UsersPage() {
  )}
  >
  <span className="flex items-center gap-2">
+ <label className="-m-2 flex shrink-0 cursor-pointer items-center justify-center p-2">
  <input
  type="checkbox"
  checked={allSelected}
@@ -1191,6 +1192,7 @@ function UsersPage() {
  aria-label={t('users.selectAll')}
  className="h-3.5 w-3.5 shrink-0 rounded-sm border-border bg-card text-primary"
  />
+ </label>
  <span className="type-overline">{t('common:roles.user')}</span>
  </span>
  <span className="type-overline hidden justify-self-end @4xl:inline-flex">{t('users.roleLabel')}</span>
@@ -1215,7 +1217,7 @@ function UsersPage() {
  ) : isError && !data ? (
  <div className="p-3"><TabErrorState message={t('users.loadFailed')} onRetry={() => refetch()} /></div>
  ) : filteredUsers.length > 0 ? (
- <div className="relative" style={{ height: usersVirtualizer.getTotalSize() }}>
+ <div role="list" className="relative" style={{ height: usersVirtualizer.getTotalSize() }}>
  {usersVirtualizer.getVirtualItems().map((item) => {
  const user = filteredUsers[item.index];
  if (!user) return null;
@@ -1240,11 +1242,12 @@ function UsersPage() {
  key={item.key}
  ref={usersVirtualizer.measureElement}
  data-index={item.index}
+ role="presentation"
  className="absolute left-0 right-0"
  style={{ transform: `translateY(${item.start}px)` }}
  >
  <div
- role="row"
+ role="listitem"
  onClick={() => startView(user)}
  className={cn(
  GRID,
@@ -1254,6 +1257,10 @@ function UsersPage() {
  >
  {/* identity */}
  <div className="flex min-w-0 items-center gap-2">
+ <label
+ className="-m-2 flex shrink-0 cursor-pointer items-center justify-center p-2"
+ onClick={(e) => e.stopPropagation()}
+ >
  <input
  type="checkbox"
  checked={isSelected}
@@ -1267,17 +1274,24 @@ function UsersPage() {
  onClick={(e) => e.stopPropagation()}
  className="h-3.5 w-3.5 shrink-0 rounded-sm border-border bg-card text-primary"
  />
+ </label>
  <StatusLed
  tone={user.banned ? 'alarm' : user.emailVerified ? 'go' : 'hazard'}
  pulse={!user.banned && user.emailVerified}
  />
  <div className="flex min-w-0 flex-col leading-tight">
- <span
- className="truncate font-display text-data font-semibold tracking-tight text-foreground"
+ <button
+ type="button"
+ onClick={(event) => {
+ // Row click opens the user too; stop the bubble so it fires once.
+ event.stopPropagation();
+ startView(user);
+ }}
+ className="truncate rounded-sm text-left font-display text-data font-semibold tracking-tight text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
  title={user.username}
  >
  {user.username}
- </span>
+ </button>
  <span className="flex min-w-0 items-center gap-2 text-micro text-muted-foreground">
  <Mail className="h-3 w-3 shrink-0" />
  <span className="truncate" title={user.email}>{user.email}</span>

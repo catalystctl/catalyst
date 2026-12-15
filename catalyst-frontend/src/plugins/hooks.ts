@@ -13,7 +13,8 @@ export function usePlugins() {
  * Get enabled plugins only
  */
 export function useEnabledPlugins() {
-  return usePluginStore((state) => state.getEnabledPlugins());
+  const plugins = usePluginStore((state) => state.plugins);
+  return useMemo(() => plugins.filter((p) => p.manifest.enabled), [plugins]);
 }
 
 /**
@@ -72,8 +73,7 @@ export function usePluginComponents(slot: string) {
  * Plugin loading state
  */
 export function usePluginLoading() {
-  return usePluginStore((state) => ({
-    loading: state.loading,
-    error: state.error,
-  }));
+  const loading = usePluginStore((state) => state.loading);
+  const error = usePluginStore((state) => state.error);
+  return useMemo(() => ({ loading, error }), [loading, error]);
 }

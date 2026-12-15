@@ -37,6 +37,7 @@ import { StatusLed, Segmented } from '../components/deck/primitives';
 import ServerTabCard from '../components/servers/tabs/ServerTabCard';
 import SectionHeader from '../components/servers/tabs/SectionHeader';
 import TabLoadingState from '../components/servers/tabs/TabLoadingState';
+import TabErrorState from '../components/servers/tabs/TabErrorState';
 import TabEmptyState from '../components/servers/tabs/TabEmptyState';
 import { PluginSlot } from '../plugins/PluginSlot';
 
@@ -158,11 +159,11 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
 export default function ProfilePage() {
  const { t } = useTranslation('profile');
  const queryClient = useQueryClient();
- const { data: profile, isLoading } = useProfile();
- const { data: ssoAccounts } = useProfileSsoAccounts();
- const { data: sessions, isLoading: sessionsLoading } = useSessions();
- const { data: auditData } = useAuditLog(50, 0);
- const { data: apiKeys } = useProfileApiKeys();
+ const { data: profile, isLoading, isError: profileError, refetch: refetchProfile } = useProfile();
+ const { data: ssoAccounts, isError: ssoError, refetch: refetchSso } = useProfileSsoAccounts();
+ const { data: sessions, isLoading: sessionsLoading, isError: sessionsError, refetch: refetchSessions } = useSessions();
+ const { data: auditData, isError: auditError, refetch: refetchAudit } = useAuditLog(50, 0);
+ const { data: apiKeys, isError: apiKeysError, refetch: refetchApiKeys } = useProfileApiKeys();
  const authUser = useAuthStore((s) => s.user);
 
  const authProviders = useThemeStore((s) => s.themeSettings?.authProviders);
@@ -193,11 +194,16 @@ export default function ProfilePage() {
  const [tfaRecoveryCodes, setTfaRecoveryCodes] = useState<{ codes: string[]; regenerated: boolean } | null>(null);
 
  const [pkName, setPkName] = useState('');
- const { data: passkeys = [], refetch: refetchPasskeys } = useQuery({
+ // Passkey failures must surface as an error, not silently masquerade as
+ // "no passkeys" (audit F11).
+ const {
+ data: passkeys = [],
+ isLoading: passkeysLoading,
+ isError: passkeysError,
+ refetch: refetchPasskeys,
+ } = useQuery({
  queryKey: ['profile', 'passkeys'],
- queryFn: async () => {
- try { return await profileApi.listPasskeys(); } catch { return []; }
- },
+ queryFn: () => profileApi.listPasskeys(),
  enabled: Boolean(profile?.id),
  // P2-2: passkey changes are not pushed — slow safety poll.
  refetchInterval: 60_000,
@@ -349,6 +355,20 @@ export default function ProfilePage() {
  <p className="type-meta">{t('description')}</p>
  </header>
  <TabLoadingState rows={6} />
+ </div>
+ );
+ }
+
+ // A failed profile fetch must render a retryable error rather than fabricate
+ // defaults (twoFactorEnabled=false, hasPassword=false, …) — audit F11.
+ if (profileError && !profile) {
+ return (
+ <div className="space-y-3">
+ <header className="flex min-w-0 flex-col gap-1">
+ <h1 className="font-display text-lg font-semibold leading-none tracking-tight text-foreground">{t('title')}</h1>
+ <p className="type-meta">{t('description')}</p>
+ </header>
+ <TabErrorState onRetry={() => { void refetchProfile(); }} />
  </div>
  );
  }
@@ -511,7 +531,11 @@ export default function ProfilePage() {
  <Button size="sm" onClick={() => addPkMutation.mutate()} disabled={addPkMutation.isPending}>{addPkMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <><Plus className="mr-1 h-3.5 w-3.5" />{t('passkeys.add')}</>}</Button>
  </div>
  <div className="space-y-2">
- {passkeys.length === 0 ? (
+ {passkeysLoading ? (
+ <TabLoadingState rows={2} />
+ ) : passkeysError ? (
+ <TabErrorState onRetry={() => { void refetchPasskeys(); }} />
+ ) : passkeys.length === 0 ? (
  <TabEmptyState title={t('passkeys.emptyTitle')} description={t('passkeys.emptyDescription')} />
  ) : (
  passkeys.map((pk) => (
@@ -567,7 +591,9 @@ export default function ProfilePage() {
  <Button key={p} variant="outline" size="sm" onClick={() => profileApi.linkSso(p).then(() => { queryClient.invalidateQueries({ queryKey: qk.profileSsoAccounts() }); queryClient.invalidateQueries({ queryKey: qk.profile() }); })} className="h-8 px-3 text-mini"><ExternalLink className="mr-1.5 h-3.5 w-3.5" />{t('linkedAccounts.link', { provider: p.toUpperCase() })}</Button>
  ))}
  </div>
- {(ssoAccounts ?? []).filter((a) => a.providerId !== 'credential').length === 0 ? (
+ {ssoError ? (
+ <TabErrorState onRetry={() => { void refetchSso(); }} />
+ ) : (ssoAccounts ?? []).filter((a) => a.providerId !== 'credential').length === 0 ? (
  <TabEmptyState title={t('linkedAccounts.emptyTitle')} description={t('linkedAccounts.emptyDescription')} />
  ) : (
  (ssoAccounts ?? []).filter((a) => a.providerId !== 'credential').map((a) => (
@@ -602,6 +628,8 @@ export default function ProfilePage() {
  <div className="space-y-2 max-h-72 overflow-y-auto">
  {sessionsLoading ? (
  <TabLoadingState rows={3} />
+ ) : sessionsError ? (
+ <TabErrorState onRetry={() => { void refetchSessions(); }} />
  ) : !sessions?.length ? (
  <TabEmptyState title={t('sessions.emptyTitle')} description={t('sessions.emptyDescription')} />
  ) : (
@@ -635,7 +663,9 @@ export default function ProfilePage() {
  <SectionHeader icon={KeyRound} title={t('apiKeysCard.title')} description={t('apiKeysCard.description')} />
  {apiKeys && apiKeys.length > 0 ? <Badge variant="outline" className="min-w-0 text-micro">{apiKeys.length}</Badge> : null}
  </div>
- {apiKeys && apiKeys.length > 0 ? (
+ {apiKeysError ? (
+ <TabErrorState onRetry={() => { void refetchApiKeys(); }} />
+ ) : apiKeys && apiKeys.length > 0 ? (
  <div className="space-y-2">
  {apiKeys.slice(0, 5).map((k) => (
  <Link to="/admin/api-keys" key={k.id} className="flex items-center justify-between border-b border-border/50 py-2 last:border-b-0 hover:bg-surface-1/40">
@@ -664,7 +694,9 @@ export default function ProfilePage() {
  <ServerTabCard>
  <SectionHeader icon={History} title={t('activity.title')} description={t('activity.description')} />
  <div className="space-y-1.5 max-h-64 overflow-y-auto">
- {(!auditData?.logs || auditData.logs.length === 0) ? (
+ {auditError ? (
+ <TabErrorState onRetry={() => { void refetchAudit(); }} />
+ ) : (!auditData?.logs || auditData.logs.length === 0) ? (
  <TabEmptyState title={t('activity.emptyTitle')} description={t('activity.emptyDescription')} />
  ) : (
  auditData.logs.map((entry) => {

@@ -9,8 +9,7 @@ export interface InputProps extends Omit<React.ComponentProps<"input">, "size"> 
   size?: "default" | "dense"
 }
 
-const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, size = "default", ...props }, ref) => {
+const Input = ({ ref, className, type, size = "default", ...props }: InputProps & { ref?: React.Ref<HTMLInputElement> }) => {
     return (
       <input
         type={type}
@@ -24,7 +23,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
       />
     )
   }
-)
+
 Input.displayName = "Input"
 
 export { Input }

@@ -77,6 +77,12 @@ export function useQueryFreshness(queryKey?: QueryKey): QueryFreshness {
   });
   const [state, setState] = useState(read);
 
+  // F9/F18: subscribe once per semantic key (hashed, not array identity) and
+  // close over this render's queryKey — no render-phase ref write, and the
+  // listener is torn down only when the key actually changes. (A cache event
+  // can fire synchronously during another component's render, so this callback
+  // must stay a plain function rather than an effect event.)
+  const subscribeKey = queryKey ? JSON.stringify(queryKey) : '';
   useEffect(() => {
     const sync = (event?: QueryCacheNotifyEvent) => {
       const changedKey = event && 'query' in event ? (event.query?.queryKey as QueryKey | undefined) : undefined;
@@ -86,10 +92,11 @@ export function useQueryFreshness(queryKey?: QueryKey): QueryFreshness {
         return previous.updatedAt === next.updatedAt && previous.isFetching === next.isFetching ? previous : next;
       });
     };
+    const unsub = queryClient.getQueryCache().subscribe(sync);
     sync();
-    return queryClient.getQueryCache().subscribe(sync);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the hashed key (F9), not array identity
-  }, [queryKey ? JSON.stringify(queryKey) : '']);
+    return unsub;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the hashed key (F9)
+  }, [subscribeKey]);
 
   const now = useAdaptiveNow(state.updatedAt);
   return { ...state, now };

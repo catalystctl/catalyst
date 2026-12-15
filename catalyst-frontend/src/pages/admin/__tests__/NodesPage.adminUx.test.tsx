@@ -83,18 +83,18 @@ describe('Admin nodes list access and failures', () => {
     const view = page();
     expect(screen.getByRole('button', { name: 'Register Node' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Locations' })).toBeInTheDocument();
-    expect(within(screen.getByRole('row')).getByRole('checkbox')).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem')).getByRole('checkbox')).toBeInTheDocument();
 
     act(() => useAuthStore.setState({ user: { id: 'reader', permissions: ['admin.read'] } as never }));
     view.rerender(<MemoryRouter><QueryClientProvider client={queryClient}><AdminNodesPage /></QueryClientProvider></MemoryRouter>);
     expect(screen.queryByRole('button', { name: 'Register Node' })).not.toBeInTheDocument();
-    expect(within(screen.getByRole('row')).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('listitem')).queryByRole('checkbox')).not.toBeInTheDocument();
 
     act(() => useAuthStore.setState({ user: { id: 'creator', permissions: ['node.create'] } as never }));
     view.rerender(<MemoryRouter><QueryClientProvider client={queryClient}><AdminNodesPage /></QueryClientProvider></MemoryRouter>);
     expect(screen.getByRole('button', { name: 'Register Node' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Locations' })).not.toBeInTheDocument();
-    expect(within(screen.getByRole('row')).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('listitem')).queryByRole('checkbox')).not.toBeInTheDocument();
 
     // Scoped grant: node.create:node_x satisfies the base gate.
     act(() => useAuthStore.setState({ user: { id: 'scoped', permissions: ['node.create:node_x'] } as never }));
@@ -116,7 +116,7 @@ describe('Admin nodes list access and failures', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [node('node-2')] }) }));
     useAuthStore.setState({ user: { id: 'deleter', permissions: ['node.delete'] } as never });
     page();
-    const rows = screen.getAllByRole('row');
+    const rows = screen.getAllByRole('listitem');
     await waitFor(() => expect(within(rows[1]).getByRole('checkbox')).toBeInTheDocument());
     expect(within(rows[0]).queryByRole('checkbox')).not.toBeInTheDocument();
   });
@@ -127,7 +127,7 @@ describe('Admin nodes list access and failures', () => {
     h.remove.mockImplementation((id: string) => id === 'node-2' ? Promise.reject(new Error('blocked')) : Promise.resolve());
     useAuthStore.setState({ user: { id: 'deleter', permissions: ['node.delete'] } as never });
     page();
-    const rows = screen.getAllByRole('row');
+    const rows = screen.getAllByRole('listitem');
     await waitFor(() => expect(within(rows[0]).getByRole('checkbox')).toBeInTheDocument());
     rows.forEach((row) => fireEvent.click(within(row).getByRole('checkbox')));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -145,7 +145,7 @@ describe('Admin nodes list access and failures', () => {
     useAuthStore.setState({ user: { id: 'admin', permissions: ['admin.write'] } as never });
     page();
 
-    const row = screen.getByRole('row');
+    const row = screen.getByRole('listitem');
     // The row's own Manage link, always present (icon-only on narrow screens).
     // Its accessible name is the visible label plus the icon, so match loosely.
     const rowLinks = within(row)
@@ -178,7 +178,7 @@ describe('Admin nodes list access and failures', () => {
     useAuthStore.setState({ user: { id: 'admin', permissions: ['admin.write'] } as never });
     page();
 
-    const chip = within(screen.getByRole('row')).getByText('Agent v1.93.6 → v1.94.0');
+    const chip = within(screen.getByRole('listitem')).getByText('Agent v1.93.6 → v1.94.0');
     expect(chip).toBeInTheDocument();
     // Exactly one `v` per side: `latestVersion` is a GitHub tag ("v1.94.0").
     expect(chip.textContent).not.toContain('vv');
@@ -192,7 +192,7 @@ describe('Admin nodes list access and failures', () => {
     useAuthStore.setState({ user: { id: 'admin', permissions: ['admin.write'] } as never });
     page();
 
-    const chip = within(screen.getByRole('row')).getByText('Agent v1.95.0');
+    const chip = within(screen.getByRole('listitem')).getByText('Agent v1.95.0');
     expect(chip.textContent).not.toContain('→');
     expect(chip).toHaveClass('text-muted-foreground/70');
   });

@@ -87,7 +87,7 @@ const TemplateRow = memo(function TemplateRow({
 
   return (
     <div
-      role="row"
+      role="listitem"
       className={cn(
         TEMPLATE_GRID,
         'py-1.5 pl-3 pr-3 transition-colors',
@@ -263,6 +263,7 @@ const VirtualItem = memo(function VirtualItem({
   return (
     <div
       data-index={index}
+      role={item.kind === 'header' ? 'listitem' : 'presentation'}
       className="border-b border-border/40"
       style={{
         position: 'absolute',
@@ -691,7 +692,7 @@ function TemplatesPage({ hideHeader }: Props) {
           </Button>
 
           <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger className="h-7 w-40 gap-1.5 rounded-sm border-border/60 bg-background/40 px-2 text-mini">
+            <SelectTrigger aria-label={t('page.sortBy')} className="h-7 w-40 gap-1.5 rounded-sm border-border/60 bg-background/40 px-2 text-mini">
               <ArrowUpDown className="h-3 w-3 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
@@ -721,7 +722,7 @@ function TemplatesPage({ hideHeader }: Props) {
                   setAuthorFilter(value === 'all' ? '' : value);
                 }}
               >
-                <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 bg-background/40 px-2 text-mini">
+                <SelectTrigger aria-label={t('page.authorLabel')} className="h-7 w-44 rounded-sm border-border/60 bg-background/40 px-2 text-mini">
                   <SelectValue placeholder={t('page.allAuthors')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -743,7 +744,7 @@ function TemplatesPage({ hideHeader }: Props) {
                     setSelectedNestId(value === 'all' ? null : value);
                   }}
                 >
-                  <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 bg-background/40 px-2 text-mini">
+                  <SelectTrigger aria-label={t('page.nestLabel')} className="h-7 w-44 rounded-sm border-border/60 bg-background/40 px-2 text-mini">
                     <SelectValue placeholder={t('page.allNests')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -897,7 +898,7 @@ function TemplatesPage({ hideHeader }: Props) {
           ) : listItems.length > 0 ? (
             /* Virtualised window: the deck's rows are ~46px, so ~20 exist in
                the DOM instead of all 250. */
-            <div style={{ position: 'relative', height: totalSize }}>
+            <div role="list" style={{ position: 'relative', height: totalSize }}>
               {virtualItems.map((virtualRow) => {
                 const item = listItems[virtualRow.index];
                 if (!item) return null;

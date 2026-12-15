@@ -1,9 +1,8 @@
-import { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
+import { useState, useEffect, useCallback, useDeferredValue, useMemo, useRef, useId } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
  Search,
  X,
@@ -58,7 +57,7 @@ import { useNodes, useAccessibleNodes } from '../../hooks/useNodes';
 import { useTemplates } from '../../hooks/useTemplates';
 import { useAvailableDatabaseHosts } from '../../hooks/useServerDatabases';
 import { usePluginTabs } from '../../plugins/hooks';
-import { queryClient } from '@/lib/queryClient';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import type { AdminUser, Role } from '../../types/admin';
 import type { Alert } from '../../types/alert';
@@ -825,8 +824,7 @@ interface SearchPaletteProps {
 
 function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) {
  const navigate = useNavigate();
- const reducedMotion = useReducedMotion();
- const { t } = useTranslation('layout');
+  const { t } = useTranslation('layout');
  const user = useAuthStore((s) => s.user);
  const { data: servers, isLoading: serversLoading } = useServers();
  const { data: nodes, isLoading: nodesLoading } = useNodes();
@@ -835,35 +833,63 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  const { data: databaseHosts = [] } = useAvailableDatabaseHosts();
  const pluginTabs = usePluginTabs('admin');
 
- // ── Entity index from data already in the cache (no new requests) ──
+ // ── Entity index from data already in the cache (no new requests, F12) ──
  //
  // Users, roles, API keys and alerts are only in the cache when the caller has
- // visited (or already loaded) those pages. Read what exists; never trigger a
- // fetch from the palette. Recomputed each time it opens, so a page visited
- // between two openings is picked up.
+ // visited (or already loaded) those pages. These observers are disabled (they
+ // never fetch) but still subscribe, so the palette reacts if the cache fills
+ // or updates while it stays open; typed reads replace the old `as never` casts.
+ const usersCache = useQuery<{ users?: AdminUser[] } | AdminUser[]>({
+   queryKey: qk.adminUsers(),
+   queryFn: async (): Promise<{ users?: AdminUser[] } | AdminUser[]> => [],
+   enabled: false,
+   staleTime: Infinity,
+ });
+ const rolesCache = useQuery<Role[]>({
+   queryKey: qk.adminRoles(),
+   queryFn: async (): Promise<Role[]> => [],
+   enabled: false,
+   staleTime: Infinity,
+ });
+ const apiKeysCache = useQuery<ApiKey[]>({
+   queryKey: qk.apiKeys(),
+   queryFn: async (): Promise<ApiKey[]> => [],
+   enabled: false,
+   staleTime: Infinity,
+ });
+ const alertsCache = useQuery<{ alerts?: Alert[] } | Alert[]>({
+   queryKey: qk.alerts(),
+   queryFn: async (): Promise<{ alerts?: Alert[] } | Alert[]> => [],
+   enabled: false,
+   staleTime: Infinity,
+ });
+
  const cachedEntities = useMemo(() => {
-   const firstList = <T,>(key: readonly unknown[]): T[] => {
-     const data = queryClient.getQueryData<{ users?: T[]; roles?: T[]; alerts?: T[] } | T[]>(key as never);
+   const firstList = <T,>(data: { users?: T[]; roles?: T[]; alerts?: T[] } | T[] | undefined): T[] => {
      if (!data) return [];
      if (Array.isArray(data)) return data;
-     return (data.users ?? data.roles ?? data.alerts ?? []) as T[];
+     return data.users ?? data.roles ?? data.alerts ?? [];
    };
-   const roleData = queryClient.getQueryData<Role[]>(qk.adminRoles() as never);
    return {
-     users: firstList<AdminUser>(qk.adminUsers() as unknown as readonly unknown[]),
-     roles: Array.isArray(roleData) ? roleData : [],
-     apiKeys: queryClient.getQueryData<ApiKey[]>(qk.apiKeys() as never) ?? [],
-     alerts: firstList<Alert>(qk.alerts() as unknown as readonly unknown[]),
+     users: firstList<AdminUser>(usersCache.data),
+     roles: Array.isArray(rolesCache.data) ? rolesCache.data : [],
+     apiKeys: apiKeysCache.data ?? [],
+     alerts: firstList<Alert>(alertsCache.data),
    };
-   // eslint-disable-next-line react-hooks/exhaustive-deps -- cache reads keyed on open
- }, [isOpen]);
+ }, [usersCache.data, rolesCache.data, apiKeysCache.data, alertsCache.data]);
 
  const [query, setQuery] = useState('');
  const [selectedIndex, setSelectedIndex] = useState(0);
  const [activeCategory, setActiveCategory] = useState<SearchCategory | 'All'>('All');
  const inputRef = useRef<HTMLInputElement>(null);
  const listId = useId();
- const returnFocusRef = useRef<HTMLElement | null>(null);
+ // Captured during the first render (AppLayout mounts the palette only while
+ // open), before Radix moves focus into the dialog.
+ const returnFocusRef = useRef<HTMLElement | null>(
+   typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+     ? document.activeElement
+     : null,
+ );
  const listRef = useRef<HTMLDivElement>(null);
  const prevIsOpenRef = useRef(false);
 
@@ -1093,6 +1119,8 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
 
  // ── Filtered by query + category ──
 
+ const deferredQuery = useDeferredValue(query);
+
  const filteredItems = useMemo(() => {
  let items = combinedItems;
 
@@ -1100,9 +1128,9 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  items = items.filter((item) => item.category === activeCategory);
  }
 
- if (!query.trim()) return items;
+ if (!deferredQuery.trim()) return items;
 
- const terms = query.toLowerCase().split(/\s+/);
+ const terms = deferredQuery.toLowerCase().split(/\s+/);
 
  return items.filter((item) => {
  const haystack = [
@@ -1117,7 +1145,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
 
  return terms.every((term) => haystack.includes(term));
  });
- }, [combinedItems, query, activeCategory]);
+ }, [combinedItems, deferredQuery, activeCategory]);
 
  // ── Grouped results ──
 
@@ -1137,46 +1165,33 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
 
  // Keyboard order must match the grouped DOM order.
  const flatItems = useMemo(() => groupedItems.flatMap((group) => group.items), [groupedItems]);
+ const flatIndexById = useMemo(
+ () => new Map(flatItems.map((item, index) => [item.id, index])),
+ [flatItems],
+ );
 
  // ── Reset on open ──
 
  useEffect(() => {
  if (isOpen && !prevIsOpenRef.current) {
- returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
  setQuery('');
  setSelectedIndex(0);
  setActiveCategory('All');
- setTimeout(() => inputRef.current?.focus(), 0);
  }
  prevIsOpenRef.current = isOpen;
  }, [isOpen]);
 
  const closeAndRestoreFocus = useCallback(() => {
  onClose();
+ // Also restore focus for controlled callers that keep the component mounted
+ // after onClose (Radix's own onCloseAutoFocus fires on the real unmount).
  requestAnimationFrame(() => {
  if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus();
  });
  }, [onClose]);
 
- useEffect(() => {
- if (!isOpen) return;
- const handleWindowKeyDown = (event: KeyboardEvent) => {
- if (event.key === 'Escape') { event.preventDefault(); closeAndRestoreFocus(); }
- if (event.key === 'Tab') {
- const root = inputRef.current?.closest('[role="dialog"]');
- const focusable = root?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])');
- if (!focusable?.length) return;
- const first = focusable[0]; const last = focusable[focusable.length - 1];
- if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
- else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
- }
- };
- window.addEventListener('keydown', handleWindowKeyDown);
- return () => window.removeEventListener('keydown', handleWindowKeyDown);
- }, [isOpen, closeAndRestoreFocus]);
-
- // Lock the page scroll while the palette is open: the dialog itself scrolls on
- // short viewports, and letting the page behind move loses the opener context.
+ // Lock the page scroll while the palette is open (Radix still owns the
+ // focus trap and aria-hidden background tightening, F34).
  useEffect(() => {
  if (!isOpen) return;
  const previousOverflow = document.body.style.overflow;
@@ -1257,29 +1272,25 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
 
  if (!isOpen) return null;
 
- return createPortal(
- <AnimatePresence>
- <motion.div
- initial={reducedMotion ? false : { opacity: 0 }}
- animate={{ opacity: 1 }}
- exit={reducedMotion ? undefined : { opacity: 0 }}
- transition={{ duration: reducedMotion ? 0 : 0.15 }}
- className="fixed inset-0 z-[100] overflow-y-auto p-4" role="dialog" aria-modal="true" aria-label={t('common:actions.search')}
+ return (
+ <DialogPrimitive.Root open onOpenChange={(open) => { if (!open) closeAndRestoreFocus(); }}>
+ <DialogPrimitive.Portal>
+ <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-[hsl(var(--scrim))] backdrop-blur-sm" />
+ <DialogPrimitive.Content
+ aria-label={t('common:actions.search')}
+ aria-modal="true"
+ aria-describedby={undefined}
+ onOpenAutoFocus={(e) => { e.preventDefault(); inputRef.current?.focus(); }}
+ onCloseAutoFocus={(e) => {
+ e.preventDefault();
+ if (returnFocusRef.current?.isConnected) returnFocusRef.current?.focus();
+ }}
+ className="fixed inset-0 z-[101] overflow-y-auto p-4 focus:outline-none"
  >
- {/* Backdrop */}
- <div
- className="fixed inset-0 bg-[hsl(var(--scrim))] backdrop-blur-sm"
- onClick={closeAndRestoreFocus}
- aria-hidden="true"
- />
-
  {/* Modal */}
- <motion.div
- initial={reducedMotion ? false : { opacity: 0, scale: 0.97, y: -10 }}
- animate={{ opacity: 1, scale: 1, y: 0 }}
- exit={reducedMotion ? undefined : { opacity: 0, scale: 0.97, y: -10 }}
- transition={reducedMotion ? { duration: 0 } : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
- className="relative mx-auto max-w-2xl mt-[8vh]"
+ <div
+ className="relative mx-auto mt-[8vh] max-w-2xl animate-in fade-in-0 zoom-in-95 duration-150"
+ onMouseDown={(e) => { if (e.target === e.currentTarget) closeAndRestoreFocus(); }}
  >
  <div className="overflow-hidden rounded-md border border-border/50 bg-card shadow-elevated">
  {/* ── Search Input ── */}
@@ -1297,11 +1308,14 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  aria-autocomplete="list"
  aria-expanded={flatItems.length > 0}
  aria-controls={listId}
+ aria-busy={isLoading}
  aria-activedescendant={flatItems[selectedIndex] ? `${listId}-option-${selectedIndex}` : undefined}
  className="flex-1 border-none bg-transparent px-3 py-4 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0"
  />
  {isLoading && (
- <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+ <span role="status" aria-label={t('common:actions.loading')}>
+ <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-hidden="true" />
+ </span>
  )}
  <button
  type="button"
@@ -1352,7 +1366,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  )}
 
  {/* ── Results List ── */}
- <div ref={listRef} id={listId} role="listbox" aria-label={t('search.placeholder')} className="max-h-[55vh] overflow-y-auto py-2">
+ <div ref={listRef} id={listId} role="listbox" aria-label={t('search.placeholder')} aria-busy={isLoading} className="max-h-[55vh] overflow-y-auto py-2">
  {flatItems.length === 0 ? (
  <div className="py-12 text-center">
  <Search className="mx-auto mb-3 h-10 w-10 text-muted-foreground/40" aria-hidden="true" />
@@ -1385,7 +1399,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
 
  {/* Items */}
  {items.map((item) => {
- const globalIndex = flatItems.indexOf(item);
+ const globalIndex = flatIndexById.get(item.id) ?? -1;
  const isSelected = globalIndex === selectedIndex;
  const Icon = item.icon;
 
@@ -1472,10 +1486,10 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  </div>
  </div>
  </div>
- </motion.div>
- </motion.div>
- </AnimatePresence>,
- document.body,
+ </div>
+ </DialogPrimitive.Content>
+ </DialogPrimitive.Portal>
+ </DialogPrimitive.Root>
  );
 }
 

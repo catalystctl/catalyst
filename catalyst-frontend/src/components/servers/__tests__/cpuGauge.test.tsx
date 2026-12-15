@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import type { Server, ServerMetrics as ServerMetricsType } from '../../../types/server';
+import type { ServerMetrics as ServerMetricsType } from '../../../types/server';
 import { useThemeStore } from '../../../stores/themeStore';
 import { useAuthStore } from '../../../stores/authStore';
 
@@ -47,38 +46,19 @@ vi.mock('react-i18next', () => ({
 
 import ServerHeaderStats from '../ServerHeaderStats';
 import ServerMetrics from '../ServerMetrics';
-import ServerListItem from '../ServerListItem';
-import ServerCard from '../ServerCard';
+import { useCpuFormat } from '../../../hooks/useCpuFormat';
+
+/** Renders the compact CPU reading the server list uses (ServersPage inline row). */
+function CompactCpu({ cpu, cores }: { cpu: number; cores?: number | null }) {
+  const { read } = useCpuFormat();
+  return <span>{read(cpu, cores, { compact: true }).text}</span>;
+}
 
 /**
  * The reported bug: on a 3-core server at 260% the gauge filled to the top
  * (100% width) although only ~87% of the allowance was in use.
  */
 const THREE_CORE_CPU = 260;
-
-const baseServer = {
-  id: 's1',
-  name: 'mc-3-core',
-  status: 'running',
-  nodeId: 'n1',
-  templateId: 't1',
-  primaryPort: 25565,
-  primaryIp: '203.0.113.10',
-  allocatedMemoryMb: 8192,
-  memoryPercent: 40,
-  memoryUsageMb: 2000,
-  diskUsageMb: 4096,
-  diskTotalMb: 20480,
-  allocatedDiskMb: 20480,
-  effectivePermissions: [],
-  ownerId: 'u1',
-} as unknown as Server;
-
-const server: Server = {
-  ...baseServer,
-  cpuPercent: THREE_CORE_CPU,
-  allocatedCpuCores: 3,
-} as Server;
 
 const metrics = {
   cpuPercent: THREE_CORE_CPU,
@@ -150,26 +130,10 @@ describe('CPU gauge on a 3-core server at 260%', () => {
     expect(screen.getByText('2.6 / 3 cores')).toBeInTheDocument();
   });
 
-  it('list row shows the compact reading and the share-width bar', () => {
-    const { container } = render(
-      <MemoryRouter>
-        <ServerListItem server={server} />
-      </MemoryRouter>,
-    );
-    expect(meterWidths(container)[0]).toBeCloseTo(THREE_CORE_CPU / 3, 3);
+  it('compact reading prints cores and never clamps to 100%', () => {
+    render(<CompactCpu cpu={THREE_CORE_CPU} cores={3} />);
     expect(screen.getByText('2.6/3')).toBeInTheDocument();
     // Regression: the old code clamped this reading to exactly "100%".
-    expect(screen.queryByText('100%')).not.toBeInTheDocument();
-  });
-
-  it('card shows the compact reading and the share-width bar', () => {
-    const { container } = render(
-      <MemoryRouter>
-        <ServerCard server={server} />
-      </MemoryRouter>,
-    );
-    expect(meterWidths(container)[0]).toBeCloseTo(THREE_CORE_CPU / 3, 3);
-    expect(screen.getByText('2.6/3')).toBeInTheDocument();
     expect(screen.queryByText('100%')).not.toBeInTheDocument();
   });
 });
@@ -201,22 +165,14 @@ describe('the three formats print the same sample differently', () => {
     expect(screen.getByText('2.6 / 3 cores')).toBeInTheDocument();
   });
 
-  it('the list column keeps each format terse', () => {
+  it('the compact reading keeps each format terse', () => {
     setCpuFormat('perCore');
-    const perCore = render(
-      <MemoryRouter>
-        <ServerListItem server={server} />
-      </MemoryRouter>,
-    );
+    const perCore = render(<CompactCpu cpu={THREE_CORE_CPU} cores={3} />);
     expect(screen.getByText('260%')).toBeInTheDocument();
     perCore.unmount();
 
     setCpuFormat('share');
-    render(
-      <MemoryRouter>
-        <ServerListItem server={server} />
-      </MemoryRouter>,
-    );
+    render(<CompactCpu cpu={THREE_CORE_CPU} cores={3} />);
     expect(screen.getByText('87%')).toBeInTheDocument();
   });
 });
@@ -252,7 +208,6 @@ describe('the "panel default" preference', () => {
 describe('CPU gauge on a single-core server at 100%', () => {
   it('fills the bar and reads one full core', () => {
     setCpuFormat('cores');
-    const singleCore = { ...baseServer, cpuPercent: 100, allocatedCpuCores: 1 } as Server;
     const singleCoreMetrics = { ...metrics, cpuPercent: 100 } as unknown as ServerMetricsType;
 
     const header = render(
@@ -262,40 +217,26 @@ describe('CPU gauge on a single-core server at 100%', () => {
     expect(screen.getAllByText('1 / 1 cores').length).toBeGreaterThan(0);
     header.unmount();
 
-    const list = render(
-      <MemoryRouter>
-        <ServerListItem server={singleCore} />
-      </MemoryRouter>,
-    );
+    const panel = render(<ServerMetrics cpu={100} memory={0} allocatedCpuCores={1} />);
     // A single-core server at 100% is genuinely saturated: bar full.
-    expect(meterWidths(list.container)[0]).toBe(100);
+    expect(meterWidths(panel.container)[0]).toBe(100);
   });
 });
 
 describe('CPU gauge without an allocation', () => {
   it('falls back to one core rather than dividing by zero', () => {
     setCpuFormat('cores');
-    const noAllocation = { ...baseServer, cpuPercent: 100 } as Server;
-    const { container } = render(
-      <MemoryRouter>
-        <ServerListItem server={noAllocation} />
-      </MemoryRouter>,
-    );
+    const { container } = render(<ServerMetrics cpu={100} memory={0} />);
     // 100% against an unknown allocation is one full core: bar full, no NaN.
     expect(meterWidths(container)[0]).toBe(100);
-    expect(screen.getByText('1/1')).toBeInTheDocument();
+    expect(screen.getByText('1 / 1 cores')).toBeInTheDocument();
   });
 
-  it('leaves an idle server empty', () => {
-    const idle = { ...baseServer, status: 'stopped', cpuPercent: 0, allocatedCpuCores: 3 } as Server;
+  it('leaves an idle server gauge empty', () => {
+    const idleMetrics = { ...metrics, cpuPercent: 0 } as unknown as ServerMetricsType;
     const { container } = render(
-      <MemoryRouter>
-        <ServerListItem server={idle} />
-      </MemoryRouter>,
+      <ServerHeaderStats metrics={idleMetrics} serverStatus="stopped" allocatedCpuCores={3} />,
     );
-    // Stopped servers keep the meters (they hold the row's shape) but every
-    // fill is empty and no stale reading survives.
-    expect(meterWidths(container)).toEqual([0, 0, 0]);
-    expect(screen.queryByText(/cores/)).not.toBeInTheDocument();
+    expect(meterWidths(container)[0]).toBe(0);
   });
 });

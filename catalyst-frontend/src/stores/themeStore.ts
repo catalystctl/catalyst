@@ -30,7 +30,6 @@ interface ThemeState {
   navExpanded: boolean;
  serverViewMode: 'card' | 'list';
  themeSettings: PublicThemeSettings | null;
-  customCssElement: HTMLStyleElement | null;
 
   setTheme: (theme: Theme) => void;
   setThemePreference: (pref: ThemePreference) => void;
@@ -477,6 +476,8 @@ function applyThemeToDOM(
 // Instead we stash the latest values and flush once per animation frame.
 
 let previewRafId: number | null = null;
+let customCssElement: HTMLStyleElement | null = null;
+
 let pendingPreview: Partial<{
   primaryColor: string;
   secondaryColor: string;
@@ -582,7 +583,6 @@ export const useThemeStore = create<ThemeState>()(
       navExpanded: true,
       serverViewMode: 'card' as const,
       themeSettings: initialThemeSettings(),
-      customCssElement: null,
 
       setTheme: (theme) => {
         // Sidebar toggle and other direct theme switches are personal —
@@ -652,11 +652,10 @@ export const useThemeStore = create<ThemeState>()(
       },
 
       injectCustomCss: (css) => {
-        const { customCssElement } = get();
         debugLog('[themeStore] injectCustomCss called, css length:', css?.length ?? 0);
-
         if (customCssElement && customCssElement.parentNode) {
           customCssElement.parentNode.removeChild(customCssElement);
+          customCssElement = null;
         }
         const orphaned = document.getElementById(CUSTOM_CSS_ELEMENT_ID);
         if (orphaned && orphaned.parentNode) {
@@ -668,9 +667,7 @@ export const useThemeStore = create<ThemeState>()(
           style.id = CUSTOM_CSS_ELEMENT_ID;
           style.textContent = safeCss;
           document.head.appendChild(style);
-          set({ customCssElement: style });
-        } else {
-          set({ customCssElement: null });
+          customCssElement = style;
         }
         const existing = readThemeCache();
         if (existing) {
@@ -731,19 +728,15 @@ export const useThemeStore = create<ThemeState>()(
        */
       previewColors: (overrides) => {
         if (overrides.primaryColor !== undefined) {
-          if (!pendingPreview) pendingPreview = null as any;
           pendingPreview = { ...pendingPreview, primaryColor: overrides.primaryColor };
         }
         if (overrides.secondaryColor !== undefined) {
-          if (!pendingPreview) pendingPreview = null as any;
           pendingPreview = { ...pendingPreview, secondaryColor: overrides.secondaryColor };
         }
         if (overrides.accentColor !== undefined) {
-          if (!pendingPreview) pendingPreview = null as any;
           pendingPreview = { ...pendingPreview, accentColor: overrides.accentColor };
         }
         if (overrides.themeColors) {
-          if (!pendingPreview) pendingPreview = null as any;
           pendingPreview = { ...pendingPreview, themeColors: overrides.themeColors };
         }
         schedulePreview(get);

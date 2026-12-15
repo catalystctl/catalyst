@@ -13,7 +13,7 @@
  *   Never treat "prefix of ids" as the signal — scrollback trim shifts the head
  *   and would force a full reset on every live line once the buffer is full.
  */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Terminal } from '@xterm/xterm';
@@ -94,7 +94,7 @@ function filterSignature(filter: Set<string> | undefined): string {
   if (!filter || filter.size === 0) return '';
   return [...filter].sort().join(',');
 }
-const XtermConsole = forwardRef<XtermConsoleHandle, XtermConsoleProps>(function XtermConsole({
+function XtermConsole({
   entries,
   autoScroll: autoScrollProp = true,
   scrollback = 2000,
@@ -106,7 +106,8 @@ const XtermConsole = forwardRef<XtermConsoleHandle, XtermConsoleProps>(function 
   isLoading,
   isError,
   onRetry,
-}, ref) {
+  ref,
+}: XtermConsoleProps & { ref?: Ref<XtermConsoleHandle> }) {
   const { t } = useTranslation('servers');
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -571,7 +572,7 @@ const XtermConsole = forwardRef<XtermConsoleHandle, XtermConsoleProps>(function 
       )}
     </div>
   );
-});
+}
 
 export default XtermConsole;
 

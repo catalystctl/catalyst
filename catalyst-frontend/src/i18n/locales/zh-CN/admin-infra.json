@@ -420,6 +420,7 @@
       "nameDesc": "名称 Z→A",
       "status": "状态"
     },
+    "sortBy": "节点排序方式",
     "stat": {
       "cores": "核心",
       "memory": "内存",

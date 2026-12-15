@@ -92,7 +92,7 @@ function TransferServerModal({ serverId, disabled = false }: Props) {
                   onValueChange={setTargetNodeId}
                   disabled={nodesLoading || !nodes.length}
                 >
-                  <SelectTrigger className={selectClass}>
+                  <SelectTrigger aria-label={t('transferServer.targetNode')} className={selectClass}>
                     <SelectValue placeholder={t('transferServer.selectNode')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -110,7 +110,7 @@ function TransferServerModal({ serverId, disabled = false }: Props) {
                   onValueChange={(v) => setTransferMode(v as BackupStorageMode)}
                   disabled={disabled}
                 >
-                  <SelectTrigger className={selectClass}>
+                  <SelectTrigger aria-label={t('transferServer.storage')} className={selectClass}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

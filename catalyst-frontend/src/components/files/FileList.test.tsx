@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { FileEntry } from '../../types/file';
 
 /**
@@ -56,7 +56,7 @@ const baseProps = {
 const rowFor = (name: string) => {
   const nameNode = screen.getByText(name);
   let node: HTMLElement | null = nameNode;
-  while (node && node.getAttribute('role') !== 'row') node = node.parentElement;
+  while (node && node.getAttribute('role') !== 'listitem') node = node.parentElement;
   if (!node) throw new Error(`no row for ${name}`);
   return node;
 };
@@ -162,5 +162,43 @@ describe('FileList inline create row', () => {
   it('labels a folder row as the new folder', () => {
     render(<FileList {...createProps} createMode="directory" createName="" />);
     expect(screen.getByRole('textbox', { name: 'files.manager.newFolder' })).toBeTruthy();
+  });
+});
+
+describe('FileList mobile card layout and long-press (F37)', () => {
+  const mobileEntries = [
+    { ...entry('server.properties'), size: 2048, modified: '2026-01-02T03:04:05.000Z' },
+  ];
+
+  it('shows size and modified metadata under the name below sm', () => {
+    render(<FileList {...baseProps} files={mobileEntries} />);
+    const row = rowFor('server.properties');
+    const meta = row.querySelector('.sm\\:hidden');
+    expect(meta).not.toBeNull();
+    expect(meta?.textContent).toContain('2.0 KB');
+    expect(meta?.textContent).toMatch(/2026|Jan|1\/2/);
+  });
+
+  it('opens the context menu after a long touch and skips it on a quick tap', () => {
+    vi.useFakeTimers();
+    try {
+      render(<FileList {...baseProps} />);
+      const row = rowFor('server.properties');
+
+      // Quick tap: timer is cancelled, no menu.
+      fireEvent.touchStart(row, { touches: [{ clientX: 10, clientY: 10 }] });
+      act(() => vi.advanceTimersByTime(200));
+      fireEvent.touchEnd(row);
+      act(() => vi.advanceTimersByTime(500));
+      expect(document.querySelector('[data-file-context-menu="true"]')).toBeNull();
+
+      // Long press: menu appears at the touch position.
+      fireEvent.touchStart(row, { touches: [{ clientX: 24, clientY: 48 }] });
+      act(() => vi.advanceTimersByTime(550));
+      const menu = document.querySelector('[data-file-context-menu="true"]');
+      expect(menu).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

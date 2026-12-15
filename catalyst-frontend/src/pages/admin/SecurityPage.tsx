@@ -25,7 +25,6 @@ import { Switch } from '@/components/ui/switch';
 import {
   Tooltip as UiTooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useAuthLockouts, useMcpSettings, useSecuritySettings, useSmtpSettings } from '../../hooks/useAdmin';
@@ -66,18 +65,20 @@ function timeWindowLabel(t: TFunction<'admin-access'>, value: string): string {
 // The portal escapes the panel so the text stays visible.
 function Tooltip({ text }: { text: string }) {
  return (
- <TooltipProvider>
  <UiTooltip>
  <TooltipTrigger asChild>
- <span className="inline-flex" tabIndex={0} aria-label={text}>
- <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/60" />
- </span>
+ <button
+ type="button"
+ aria-label={text}
+ className="inline-flex items-center rounded-sm text-muted-foreground/60 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+ >
+ <Info className="h-3.5 w-3.5 cursor-help" aria-hidden="true" />
+ </button>
  </TooltipTrigger>
  <TooltipContent side="top" className="max-w-xs text-mini leading-relaxed">
  {text}
  </TooltipContent>
  </UiTooltip>
- </TooltipProvider>
  );
 }
 
@@ -153,7 +154,7 @@ function RateLimitField({
  />
  <span className="shrink-0 text-mini text-muted-foreground">{t('security.per')}</span>
  <Select value={windowValue} onValueChange={onWindowChange}>
- <SelectTrigger className="h-7 w-[100px] shrink-0 rounded-sm text-mini">
+ <SelectTrigger aria-label={label} className="h-7 w-[100px] shrink-0 rounded-sm text-mini">
  <SelectValue />
  </SelectTrigger>
  <SelectContent>

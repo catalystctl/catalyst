@@ -236,6 +236,7 @@
     "selectAllInSection": "Select all in section",
     "selected": "{{total}} selected",
     "sortAuthor": "Author",
+    "sortBy": "Sort templates by",
     "sortCpu": "CPU cores",
     "sortMemory": "Memory",
     "sortNameAsc": "Name A→Z",

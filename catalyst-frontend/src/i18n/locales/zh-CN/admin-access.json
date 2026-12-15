@@ -704,6 +704,7 @@
     "setUpNotEnforced": "已设置但未强制",
     "showingPage": "第 {{page}} 页显示 {{shown}} / {{total}} 位用户。",
     "showPassword": "显示密码",
+    "sortBy": "用户排序方式",
     "sortEmailAsc": "邮箱 A→Z",
     "sortEmailDesc": "邮箱 Z→A",
     "sortMostRoles": "角色最多",

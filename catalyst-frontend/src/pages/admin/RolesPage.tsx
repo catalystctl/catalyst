@@ -284,7 +284,7 @@ function RoleRow({
 
  return (
  <div
- role="row"
+ role="listitem"
  onClick={onView}
  className={cn(
  GRID,
@@ -837,7 +837,7 @@ function RolesPage() {
               />
             </div>
           ) : (
-            <div className="relative" style={{ height: rolesVirtualizer.getTotalSize() }}>
+            <div role="list" className="relative" style={{ height: rolesVirtualizer.getTotalSize() }}>
               {rolesVirtualizer.getVirtualItems().map((item) => {
                 const role = filteredRoles[item.index];
                 if (!role) return null;
@@ -846,6 +846,7 @@ function RolesPage() {
                     key={item.key}
                     ref={rolesVirtualizer.measureElement}
                     data-index={item.index}
+                    role="presentation"
                     className="absolute left-0 right-0"
                     style={{ transform: `translateY(${item.start}px)` }}
                   >

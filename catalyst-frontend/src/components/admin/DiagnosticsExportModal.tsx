@@ -430,7 +430,7 @@ function DiagnosticsExportModal({ onClose }: { onClose: () => void }) {
               disabled={isDownloading}
               onValueChange={(next) => setRedaction(next as 'standard' | 'strict')}
             >
-              <SelectTrigger className="w-full border-border/40">
+              <SelectTrigger aria-label={t('diagnostics.redaction')} className="w-full border-border/40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

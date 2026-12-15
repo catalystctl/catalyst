@@ -543,7 +543,7 @@ function NodeMappingSection({
  setNodeMappings(prev => ({ ...prev, [String(node.id)]: v }))
  }
  >
- <SelectTrigger className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
+ <SelectTrigger aria-label={t('migration.selectTargetNode')} className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
  <SelectValue placeholder={t('migration.selectTargetNode')} />
  </SelectTrigger>
  <SelectContent>
@@ -700,7 +700,7 @@ function ServerMappingList({
  setServerMappings(prev => ({ ...prev, [String(server.id)]: v }))
  }
  >
- <SelectTrigger className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
+ <SelectTrigger aria-label={t('migration.selectTargetNode')} className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
  <SelectValue placeholder={t('migration.selectTargetNode')} />
  </SelectTrigger>
  <SelectContent>
