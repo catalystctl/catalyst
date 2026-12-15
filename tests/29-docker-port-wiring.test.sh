@@ -362,7 +362,11 @@ else
     # Bare compose (no FRONTEND_PORT / .env) defaults to loopback only (C7).
     if loopback_rendered="$(RENDER_LOOPBACK_ONLY=1 render_config docker-compose.yml 2>/dev/null)"; then
         loopback_block="$(printf '%s\n' "$loopback_rendered" | frontend_block)"
-        if printf '%s\n' "$loopback_block" | grep -q '127\.0\.0\.1:8080' \
+        # Compose renders ports in short ("127.0.0.1:8080:8080") or long
+        # (host_ip / published) form depending on its version; accept both.
+        if { printf '%s\n' "$loopback_block" | grep -q '127\.0\.0\.1:8080' \
+                || { printf '%s\n' "$loopback_block" | grep -qE 'host_ip: "?127\.0\.0\.1"?' \
+                    && printf '%s\n' "$loopback_block" | grep -qE 'published: "?8080"?'; }; } \
             && ! printf '%s\n' "$loopback_block" | grep -q '0\.0\.0\.0'; then
             pass "base compose defaults the frontend publish to loopback 127.0.0.1:8080"
         else

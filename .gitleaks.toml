@@ -9,3 +9,11 @@ useDefault = true
     # Self-signed certificate fixture for the migration-client TLS pin test.
     '''catalyst-backend/src/__tests__/migration-target-validation\.test\.ts$''',
   ]
+  # Known false positives: a fake Discord role id in a test fixture, a fixed
+  # all-sequential-bytes key in a Rust test fixture, and a React Query
+  # member access (`xMutation.isPending`) matched by generic-api-key.
+  regexes = [
+    '''777888999000111222''',
+    '''AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=''',
+  ]
+  stopwords = ['''isPending''']

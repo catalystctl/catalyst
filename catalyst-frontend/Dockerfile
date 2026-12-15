@@ -36,7 +36,6 @@ RUN pnpm install --frozen-lockfile
 COPY catalyst-frontend/tsconfig.json catalyst-frontend/tsconfig.node.json ./catalyst-frontend/
 COPY catalyst-frontend/vite.config.ts ./catalyst-frontend/
 COPY catalyst-frontend/postcss.config.js ./catalyst-frontend/
-COPY catalyst-frontend/tailwind.config.js ./catalyst-frontend/
 COPY catalyst-frontend/index.html ./catalyst-frontend/
 COPY catalyst-frontend/public ./catalyst-frontend/public
 COPY catalyst-frontend/src ./catalyst-frontend/src
