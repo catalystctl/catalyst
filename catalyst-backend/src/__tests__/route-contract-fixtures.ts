@@ -168,44 +168,63 @@ export async function provisionContractFixtures(): Promise<ContractFixtures> {
 
 /** Reverse-order teardown (AGENTS.md DB cleanup rules). */
 export async function teardownContractFixtures(fx: ContractFixtures): Promise<void> {
-  if (fx.alertId) await prisma.alert.delete({ where: { id: fx.alertId } }).catch(() => {});
-  if (fx.alertRuleId) {
-    await prisma.alert.deleteMany({ where: { ruleId: fx.alertRuleId } }).catch(() => {});
-    await prisma.alertRule.delete({ where: { id: fx.alertRuleId } }).catch(() => {});
-  }
-  if (fx.taskId) await prisma.scheduledTask.delete({ where: { id: fx.taskId } }).catch(() => {});
-  if (fx.serverId) {
-    await prisma.scheduledTask.deleteMany({ where: { serverId: fx.serverId } }).catch(() => {});
-    await prisma.alert.deleteMany({ where: { serverId: fx.serverId } }).catch(() => {});
-    await prisma.serverAccess.deleteMany({ where: { serverId: fx.serverId } }).catch(() => {});
-    await prisma.server.delete({ where: { id: fx.serverId } }).catch(() => {});
-  }
-  if (fx.templateId) {
-    await prisma.serverTemplate.delete({ where: { id: fx.templateId } }).catch(() => {});
-  }
-  if (fx.nodeId) {
-    await prisma.nodeAssignment.deleteMany({ where: { nodeId: fx.nodeId } }).catch(() => {});
-    await prisma.node.delete({ where: { id: fx.nodeId } }).catch(() => {});
-  }
-  for (const p of [fx.star, fx.ar, fx.aw, fx.pu, fx.owner]) {
-    if (p?.userId) await prisma.user.delete({ where: { id: p.userId } }).catch(() => {});
-    if (p?.roleId) await prisma.role.delete({ where: { id: p.roleId } }).catch(() => {});
-  }
-  if (fx.locationId) {
-    await prisma.location.delete({ where: { id: fx.locationId } }).catch(() => {});
-  }
+  // Row ids may have been deleted by allow-side writes; deleteMany is
+  // idempotent, and any remaining row is caught by the post-check below.
+  await prisma.alert.deleteMany({ where: { ruleId: fx.alertRuleId } });
+  await prisma.alert.deleteMany({ where: { id: fx.alertId } });
+  await prisma.alert.deleteMany({ where: { serverId: fx.serverId } });
+  await prisma.alertRule.deleteMany({ where: { id: fx.alertRuleId } });
+  await prisma.scheduledTask.deleteMany({ where: { id: fx.taskId } });
+  await prisma.scheduledTask.deleteMany({ where: { serverId: fx.serverId } });
+  await prisma.serverAccess.deleteMany({ where: { serverId: fx.serverId } });
+
+  // Allow-side write rows can create servers that reference the fixture
+  // template. Server.template is ON DELETE RESTRICT (while Server.node is
+  // CASCADE), so every referencing server must go before the template.
+  await prisma.server.deleteMany({ where: { templateId: fx.templateId } });
+  await prisma.serverTemplate.deleteMany({ where: { id: fx.templateId } });
+
+  await prisma.nodeAssignment.deleteMany({ where: { nodeId: fx.nodeId } });
+  await prisma.node.deleteMany({ where: { id: fx.nodeId } });
+  const fixtureUsers = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner].map((p) => p.userId);
+  const fixtureRoles = [fx.star, fx.ar, fx.aw, fx.pu, fx.owner].map((p) => p.roleId);
+  await prisma.user.deleteMany({ where: { id: { in: fixtureUsers } } });
+  await prisma.role.deleteMany({ where: { id: { in: fixtureRoles } } });
+  await prisma.location.deleteMany({ where: { id: fx.locationId } });
+
   // Restore the panel-wide SFTP opt-in this suite turned on for its route row.
   if (fx.previousSftpPermanentTokensEnabled === null) {
-    await prisma.systemSetting.delete({ where: { id: 'security' } }).catch(() => {});
+    await prisma.systemSetting.deleteMany({ where: { id: 'security' } });
   } else {
-    await prisma.systemSetting
-      .update({
-        where: { id: 'security' },
-        data: { sftpPermanentTokensEnabled: fx.previousSftpPermanentTokensEnabled },
-      })
-      .catch(() => {});
+    await prisma.systemSetting.update({
+      where: { id: 'security' },
+      data: { sftpPermanentTokensEnabled: fx.previousSftpPermanentTokensEnabled },
+    });
   }
-  await invalidateConfig('security').catch(() => {});
+  await invalidateConfig('security');
+
+  // Loud teardown: any contract-owned row left behind fails the suite.
+  const leftoverCounts = await Promise.all([
+    prisma.server.count({ where: { templateId: fx.templateId } }),
+    prisma.serverTemplate.count({ where: { name: { startsWith: 'contract-template-' } } }),
+    prisma.server.count({ where: { name: { startsWith: 'contract-server-' } } }),
+    prisma.user.count({ where: { email: { startsWith: 'contract-' } } }),
+    prisma.role.count({ where: { name: { startsWith: 'contract-' } } }),
+    prisma.node.count({ where: { name: { startsWith: 'contract-node-' } } }),
+    prisma.location.count({ where: { name: { startsWith: 'contract-loc-' } } }),
+    prisma.alert.count({ where: { id: fx.alertId } }),
+    prisma.alertRule.count({ where: { id: fx.alertRuleId } }),
+    prisma.scheduledTask.count({ where: { id: fx.taskId } }),
+  ]);
+  const leftover = leftoverCounts.reduce((sum, count) => sum + count, 0);
+  if (leftover > 0) {
+    throw new Error(
+      `route-contract teardown leaked rows (counts: serversByTemplate=${leftoverCounts[0]}, ` +
+        `templates=${leftoverCounts[1]}, servers=${leftoverCounts[2]}, users=${leftoverCounts[3]}, ` +
+        `roles=${leftoverCounts[4]}, nodes=${leftoverCounts[5]}, locations=${leftoverCounts[6]}, ` +
+        `alerts=${leftoverCounts[7]}, alertRules=${leftoverCounts[8]}, tasks=${leftoverCounts[9]})`,
+    );
+  }
 }
 
 /**
@@ -220,6 +239,9 @@ export async function resetFixtureServer(fx: ContractFixtures): Promise<void> {
   await prisma.alert.deleteMany({ where: { serverId: fx.serverId } }).catch(() => {});
   await prisma.alertRule.deleteMany({ where: { targetId: fx.serverId } }).catch(() => {});
   await prisma.serverAccess.deleteMany({ where: { serverId: fx.serverId } }).catch(() => {});
+  // Any server an allow-side write row created against the fixture template
+  // must not survive into the next row (template delete is RESTRICT).
+  await prisma.server.deleteMany({ where: { templateId: fx.templateId, id: { not: fx.serverId } } }).catch(() => {});
   await prisma.server.delete({ where: { id: fx.serverId } }).catch(() => {});
   await prisma.server.create({
     data: {

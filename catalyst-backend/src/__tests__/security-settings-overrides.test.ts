@@ -159,6 +159,10 @@ afterAll(async () => {
     await prisma.systemSetting.create({ data: { id: SECURITY_SETTING_ID, ...rest } });
   }
   await invalidateConfig('security');
+  const restored = await prisma.systemSetting.findUnique({ where: { id: SECURITY_SETTING_ID } });
+  if (originalRow === null ? restored !== null : restored === null) {
+    throw new Error('security-settings suite did not restore the singleton security row');
+  }
 });
 
 describe('getSecuritySettings rate-limit overrides', () => {

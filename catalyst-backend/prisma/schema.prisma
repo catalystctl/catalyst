@@ -840,6 +840,7 @@ model ServerLog {
   data      String   @db.Text
   timestamp DateTime @default(now())
 
+  @@index([serverId, stream, timestamp])
   @@index([serverId, timestamp])
   @@index([timestamp])
 }
@@ -879,6 +880,7 @@ model AuditLog {
   details    Json?
   timestamp  DateTime @default(now())
 
+  @@index([action, timestamp])
   @@index([userId, timestamp])
   @@index([resourceId, timestamp])
   @@index([timestamp])
@@ -1001,6 +1003,7 @@ model Alert {
   @@index([nodeId, resolved, createdAt])
   @@index([nodeId, type, resolved, createdAt])
   @@index([type, severity, resolved])
+  @@index([type, severity, createdAt])
   @@index([ruleId, createdAt])
   @@index([userId, resolved, createdAt])
 }

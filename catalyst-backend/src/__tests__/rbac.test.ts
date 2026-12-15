@@ -20,6 +20,52 @@ const prisma = new PrismaClient({
   log: ["error"],
 });
 
+// Pre-clean fixed-name fixtures so a crashed earlier run cannot poison this
+// one with a unique-constraint violation (P2002) before the suite starts.
+beforeAll(async () => {
+  await prisma.user.deleteMany({
+    where: {
+      OR: [
+        {
+          email: {
+            in: [
+              'rbac-test@example.com',
+              'rbac-any-test@example.com',
+              'rbac-all-test@example.com',
+              'rbac-get-perms@example.com',
+              'rbac-get-roles@example.com',
+            ],
+          },
+        },
+        {
+          username: {
+            in: ['rbactest', 'rbacanytest', 'rbacalltest', 'rbacgetperms', 'rbacgetroles'],
+          },
+        },
+      ],
+    },
+  });
+  await prisma.role.deleteMany({
+    where: {
+      name: {
+        in: [
+          'TestAdmin',
+          'TestModerator',
+          'TestScoped',
+          'TestExtra',
+          'TestLimited',
+          'TestLimitedAll',
+          'TestRole1',
+          'TestRole2',
+          'TestRole3',
+          'TestGetRoles1',
+          'TestGetRoles2',
+        ],
+      },
+    },
+  });
+});
+
 describe('RBAC - Permission Utilities', () => {
   describe('parseScopedPermission', () => {
     it('should parse permission without scope', () => {

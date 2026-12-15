@@ -866,7 +866,7 @@ async function bootstrap() {
 						const settings = await getSecuritySettings();
 						return settings.authRateLimitWindowMs;
 					},
-					allowList: (request: { url: string }) => request.url.startsWith("/api/auth/passkey/"),
+					allowList: (request: FastifyRequest) => request.url.startsWith("/api/auth/passkey/"),
 				},
 			},
 		};

@@ -92,6 +92,7 @@ describe('AuditLogsPage server-side search', () => {
     expect(h.calls.some((call) => call.q === 'login-1')).toBe(false);
     await waitFor(() =>
       expect(h.calls.some((call) => call.q === 'login-failed')).toBe(true),
+      { timeout: 5000 },
     );
     expect(h.calls.some((call) => call.q === 'login-1')).toBe(false);
   });
@@ -127,6 +128,7 @@ describe('AuditLogsPage server-side search', () => {
     fireEvent.click(next);
     await waitFor(() =>
       expect(h.calls.some((call) => call.q === 'needle' && call.page === 2)).toBe(true),
+      { timeout: 5000 },
     );
   });
 

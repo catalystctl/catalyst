@@ -38,7 +38,7 @@ assert_json_field_exists "$body" "data.token" "Token should be returned"
 assert_json_field_exists "$body" "data.userId" "User ID should be returned"
 
 TOKEN=$(echo "$body" | jq -r '.data.token')
-USER_ID=$(echo "$body" | jq -r '.data.userId')
+_USER_ID=
 
 # Test 2: User Registration - Duplicate Email
 log_info "Test 2: User registration with duplicate email"

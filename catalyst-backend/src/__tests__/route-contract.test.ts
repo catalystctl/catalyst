@@ -32,8 +32,14 @@ import {
   resetFixtureServer,
 } from './route-contract-fixtures.js';
 import type { ContractFixtures } from './route-contract-fixtures.js';
-import { buildContractApp, setContractPersona } from './route-contract-harness.js';
-import type { PersonaId } from './route-contract-harness.js';
+import {
+  buildContractApp,
+  setContractPersona,
+  contractRouteConfigs,
+  normalizeRoutePath,
+  CONTRACT_KEY_PERMISSIONS,
+} from './route-contract-harness.js';
+import { hasGrant } from '../lib/permissions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BACKEND_ROOT = path.resolve(HERE, '../..');
@@ -129,12 +135,42 @@ function buildBody(row: ContractRow): Record<string, unknown> | undefined {
 
 // ── Table-driven execution ─────────────────────────────────────────────────
 
+type ContractPersona = 'pu' | 'ar' | 'aw' | 'star';
 const PERSONA_ORDER: readonly ContractPersona[] = ['pu', 'ar', 'aw', 'star'];
 
-type ContractPersona = Exclude<PersonaId, 'owner'>;
-
 function cellFor(row: ContractRow, persona: ContractPersona): ContractCell {
-  return row[persona];
+  return row[persona] as ContractCell;
+}
+
+/**
+ * Expected read-only API-key outcome for a matrix row.
+ * 'Y' rows are wired: a route-declared ceiling is evaluated exactly like
+ * enforceRouteKeyScope; without a ceiling the handler must still deny
+ * write-class operations for a read-only key and allow read-class ones.
+ */
+function keyExpectation(row: ContractRow): 'allow' | 'deny' | 'skip' {
+  if (row.keyScope !== 'Y') return 'skip';
+  if (row.keyCell) return row.keyCell;
+  const config = contractRouteConfigs.get(`${row.method} ${normalizeRoutePath(row.path)}`) ?? {};
+  if (config.requiredPermission !== undefined && config.requiredPermission !== null) {
+    const required = config.requiredPermission;
+    const satisfied = Array.isArray(required)
+      ? required.some((permission: string) => hasGrant(CONTRACT_KEY_PERMISSIONS, permission))
+      : hasGrant(CONTRACT_KEY_PERMISSIONS, required as string);
+    return satisfied ? 'allow' : 'deny';
+  }
+  if (Array.isArray(config.requiredAllPermissions)) {
+    const satisfied = config.requiredAllPermissions.every((permission: string) =>
+      hasGrant(CONTRACT_KEY_PERMISSIONS, permission),
+    );
+    return satisfied ? 'allow' : 'deny';
+  }
+  return row.klass === 'read' ? 'allow' : 'deny';
+}
+
+/** Does the contract harness have a route config entry for this row? */
+function hasRouteConfig(row: ContractRow): boolean {
+  return contractRouteConfigs.has(`${row.method} ${normalizeRoutePath(row.path)}`);
 }
 
 function groupOf(row: ContractRow): string {
@@ -181,6 +217,30 @@ describe('route contract', () => {
             expect([403, 404], label).toContain(res.statusCode);
           } else {
             // allow / scoped — the gate must have opened.
+            expect(res.statusCode, label).not.toBe(403);
+          }
+        }
+
+        const keyCell = keyExpectation(row);
+        if (keyCell !== 'skip') {
+          if (row.denySideOnly && keyCell === 'allow') return;
+          expect(
+            hasRouteConfig(row),
+            `${row.op}: keyScope Y row has no captured route config (route not registered in the contract app?)`,
+          ).toBe(true);
+          setContractPersona('key');
+          const res = await app.inject({
+            method: row.method,
+            url: buildUrl(row),
+            payload: buildBody(row),
+          });
+          const label = `${row.op} [key expected ${keyCell}] got ${res.statusCode}`;
+          if (res.statusCode === 404 && /Route .* not found/.test(String(res.body))) {
+            throw new Error(`${label} — route not registered in the contract harness`);
+          }
+          if (keyCell === 'deny') {
+            expect(res.statusCode, label).toBe(403);
+          } else {
             expect(res.statusCode, label).not.toBe(403);
           }
         }

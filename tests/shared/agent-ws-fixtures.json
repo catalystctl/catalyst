@@ -1,0 +1,406 @@
+{
+  "fixtures": [
+    {
+      "name": "start_server.bridge",
+      "direction": "backend->agent",
+      "message": {
+        "type": "start_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "template": {
+          "name": "Paper",
+          "image": "itzg/minecraft-server:latest",
+          "startup": "java -jar server.jar",
+          "stopCommand": "stop",
+          "sendSignalTo": "SIGTERM",
+          "variables": []
+        },
+        "environment": {
+          "SERVER_DIR": "/var/lib/catalyst/servers/test-uuid",
+          "TEMPLATE_IMAGE": "itzg/minecraft-server:latest",
+          "SERVER_PORT": "25565"
+        },
+        "allocatedMemoryMb": 2048,
+        "allocatedCpuCores": 2,
+        "allocatedDiskMb": 10240,
+        "allocatedSwapMb": 0,
+        "ioWeight": 500,
+        "cpuAffinity": null,
+        "primaryPort": 25565,
+        "portBindings": {
+          "25565": 25565
+        },
+        "networkMode": "bridge",
+        "autoRestart": {
+          "enabled": true,
+          "delay": 10,
+          "maxRestarts": 5,
+          "windowSecs": 60
+        }
+      }
+    },
+    {
+      "name": "restart_server.bridge",
+      "direction": "backend->agent",
+      "message": {
+        "type": "restart_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "template": {
+          "name": "Paper",
+          "image": "itzg/minecraft-server:latest",
+          "startup": "java -jar server.jar",
+          "stopCommand": "stop",
+          "sendSignalTo": "SIGTERM",
+          "variables": []
+        },
+        "environment": {
+          "SERVER_DIR": "/var/lib/catalyst/servers/test-uuid",
+          "TEMPLATE_IMAGE": "itzg/minecraft-server:latest",
+          "SERVER_PORT": "25565"
+        },
+        "allocatedMemoryMb": 2048,
+        "allocatedCpuCores": 2,
+        "allocatedDiskMb": 10240,
+        "allocatedSwapMb": 0,
+        "ioWeight": 500,
+        "cpuAffinity": "0-1",
+        "primaryPort": 25565,
+        "portBindings": {
+          "25565": 25565
+        },
+        "networkMode": "bridge",
+        "autoRestart": {
+          "enabled": true,
+          "delay": 10,
+          "maxRestarts": 5,
+          "windowSecs": 60
+        }
+      }
+    },
+    {
+      "name": "stop_server.graceful",
+      "direction": "backend->agent",
+      "message": {
+        "type": "stop_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "template": {
+          "name": "Paper",
+          "image": "itzg/minecraft-server:latest",
+          "startup": "java -jar server.jar",
+          "stopCommand": "stop",
+          "sendSignalTo": "SIGTERM",
+          "variables": []
+        }
+      }
+    },
+    {
+      "name": "kill_server.force",
+      "direction": "backend->agent",
+      "message": {
+        "type": "kill_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555"
+      }
+    },
+    {
+      "name": "install_server.fresh",
+      "direction": "backend->agent",
+      "message": {
+        "type": "install_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "template": {
+          "name": "Paper",
+          "image": "itzg/minecraft-server:latest",
+          "startup": "java -jar server.jar",
+          "stopCommand": "stop",
+          "sendSignalTo": "SIGTERM",
+          "variables": []
+        },
+        "environment": {
+          "SERVER_DIR": "/var/lib/catalyst/servers/test-uuid",
+          "TEMPLATE_IMAGE": "itzg/minecraft-server:latest",
+          "SERVER_PORT": "25565"
+        },
+        "allocatedMemoryMb": 2048,
+        "allocatedCpuCores": 2,
+        "allocatedDiskMb": 10240,
+        "primaryPort": 25565,
+        "portBindings": {
+          "25565": 25565
+        },
+        "networkMode": "bridge"
+      }
+    },
+    {
+      "name": "reinstall_server.pull_latest",
+      "direction": "backend->agent",
+      "message": {
+        "type": "reinstall_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "template": {
+          "name": "Paper",
+          "image": "itzg/minecraft-server:latest",
+          "startup": "java -jar server.jar",
+          "stopCommand": "stop",
+          "sendSignalTo": "SIGTERM",
+          "variables": []
+        },
+        "environment": {
+          "SERVER_DIR": "/var/lib/catalyst/servers/test-uuid",
+          "TEMPLATE_IMAGE": "itzg/minecraft-server:latest",
+          "SERVER_PORT": "25565"
+        },
+        "allocatedMemoryMb": 2048,
+        "allocatedCpuCores": 2,
+        "allocatedDiskMb": 10240,
+        "primaryPort": 25565,
+        "portBindings": {
+          "25565": 25565
+        },
+        "networkMode": "bridge",
+        "pullLatestImage": true
+      }
+    },
+    {
+      "name": "rebuild_server.pull_latest",
+      "direction": "backend->agent",
+      "message": {
+        "type": "rebuild_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "template": {
+          "name": "Paper",
+          "image": "itzg/minecraft-server:latest",
+          "startup": "java -jar server.jar",
+          "stopCommand": "stop",
+          "sendSignalTo": "SIGTERM",
+          "variables": []
+        },
+        "environment": {
+          "SERVER_DIR": "/var/lib/catalyst/servers/test-uuid",
+          "TEMPLATE_IMAGE": "itzg/minecraft-server:latest",
+          "SERVER_PORT": "25565"
+        },
+        "allocatedMemoryMb": 2048,
+        "allocatedCpuCores": 2,
+        "allocatedDiskMb": 10240,
+        "primaryPort": 25565,
+        "portBindings": {
+          "25565": 25565
+        },
+        "networkMode": "bridge",
+        "pullLatestImage": true
+      }
+    },
+    {
+      "name": "delete_server.cleanup",
+      "direction": "backend->agent",
+      "message": {
+        "type": "delete_server",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555"
+      }
+    },
+    {
+      "name": "create_backup.compressed",
+      "direction": "backend->agent",
+      "message": {
+        "type": "create_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "serverDir": "/var/lib/catalyst/servers/test-uuid",
+        "backupName": "backup-1.tar.gz",
+        "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz",
+        "backupId": "backup_1",
+        "compressed": true
+      }
+    },
+    {
+      "name": "restore_backup.plain",
+      "direction": "backend->agent",
+      "message": {
+        "type": "restore_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz",
+        "backupId": "backup_1",
+        "serverDir": "/var/lib/catalyst/servers/test-uuid"
+      }
+    },
+    {
+      "name": "delete_backup.cleanup",
+      "direction": "backend->agent",
+      "message": {
+        "type": "delete_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz"
+      }
+    },
+    {
+      "name": "server_control.restart",
+      "direction": "backend->agent",
+      "message": {
+        "type": "server_control",
+        "serverId": "srv_contract",
+        "action": "restart",
+        "requestId": "req_123"
+      }
+    },
+    {
+      "name": "console_input.command",
+      "direction": "backend->agent",
+      "message": {
+        "type": "console_input",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "data": "say hello\n"
+      }
+    },
+    {
+      "name": "request_immediate_stats.poll",
+      "direction": "backend->agent",
+      "message": {
+        "type": "request_immediate_stats",
+        "serverId": "srv_contract"
+      }
+    },
+    {
+      "name": "server_state_update.running",
+      "direction": "agent->backend",
+      "message": {
+        "type": "server_state_update",
+        "serverId": "srv_contract",
+        "state": "running",
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "console_output.stdout",
+      "direction": "agent->backend",
+      "message": {
+        "type": "console_output",
+        "serverId": "srv_contract",
+        "stream": "stdout",
+        "data": "Done (1.2s)!\n",
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "resource_stats.single",
+      "direction": "agent->backend",
+      "message": {
+        "type": "resource_stats",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "cpuPercent": 12.5,
+        "memoryUsageMb": 256,
+        "networkRxBytes": 10,
+        "networkTxBytes": 20,
+        "diskIoMb": 30,
+        "diskUsageMb": 1024,
+        "diskTotalMb": 20480,
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "resource_stats_batch.multi",
+      "direction": "agent->backend",
+      "message": {
+        "type": "resource_stats_batch",
+        "metrics": [
+          {
+            "serverUuid": "11111111-2222-3333-4444-555555555555",
+            "cpuPercent": 12.5,
+            "memoryUsageMb": 256,
+            "networkRxBytes": 10,
+            "networkTxBytes": 20,
+            "diskIoMb": 30,
+            "diskUsageMb": 1024,
+            "diskTotalMb": 20480
+          }
+        ],
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "backup_complete.compressed",
+      "direction": "agent->backend",
+      "message": {
+        "type": "backup_complete",
+        "serverId": "srv_contract",
+        "backupName": "backup-1.tar.gz",
+        "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz",
+        "sizeMb": 12.5,
+        "checksum": "abc123",
+        "backupId": "backup_1",
+        "encrypted": false,
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "backup_failed.error",
+      "direction": "agent->backend",
+      "message": {
+        "type": "backup_failed",
+        "serverId": "srv_contract",
+        "backupName": "backup-1.tar.gz",
+        "backupId": "backup_1",
+        "error": "tar failed"
+      }
+    },
+    {
+      "name": "agent_error_report.warn",
+      "direction": "agent->backend",
+      "message": {
+        "type": "agent_error_report",
+        "nodeId": "node_1",
+        "level": "warn",
+        "component": "agent:start_server",
+        "message": "failed to start",
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "heartbeat.idle",
+      "direction": "agent->backend",
+      "message": {
+        "type": "heartbeat"
+      }
+    },
+    {
+      "name": "eula_required.prompt",
+      "direction": "agent->backend",
+      "message": {
+        "type": "eula_required",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "eulaText": "By continuing you agree to the EULA",
+        "serverDir": "/var/lib/catalyst/servers/test-uuid",
+        "timestamp": 1700000000000
+      }
+    },
+    {
+      "name": "health_report.healthy",
+      "direction": "agent->backend",
+      "message": {
+        "type": "health_report",
+        "memoryUsageMb": 512,
+        "memoryTotalMb": 4096,
+        "diskUsageMb": 1024,
+        "diskTotalMb": 20480,
+        "containerCount": 2,
+        "uptimeSeconds": 3600,
+        "networkRxBytes": 10,
+        "networkTxBytes": 20,
+        "nodeId": "node_1",
+        "timestamp": 1700000000000,
+        "agentVersion": "1.95.4",
+        "cpuPercent": 12.5
+      }
+    }
+  ]
+}

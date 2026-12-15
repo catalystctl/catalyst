@@ -119,7 +119,7 @@ fi
 log_success "✓ nerdctl available"
 
 # Check agent binary
-if [ ! -f "/root/catalyst3/catalyst-agent/target/debug/catalyst-agent" ]; then
+if [ ! -f "$AGENT_DIR/target/debug/catalyst-agent" ]; then
     log_error "Agent not built - run: cd catalyst-agent && cargo build"
     exit 1
 fi
@@ -138,7 +138,7 @@ print_section "Phase 2: Authentication"
 log_info "Test 2.1: Login as admin"
 response=$(http_post "${BACKEND_URL}/api/auth/login" "{\"email\":\"admin@example.com\",\"password\":\"admin123\"}")
 TOKEN=$(echo "$response" | head -n-1 | jq -r '.data.token')
-USER_ID=$(echo "$response" | head -n-1 | jq -r '.data.userId')
+_USER_ID=
 
 if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
     log_error "Failed to get authentication token"
@@ -168,7 +168,7 @@ if [ -n "$EXISTING_NODE" ] && [ "$EXISTING_NODE" != "null" ]; then
     response=$(http_get "${BACKEND_URL}/api/nodes/${NODE_ID}" "Authorization: Bearer $TOKEN")
     NODE_NAME=$(echo "$response" | head -n-1 | jq -r '.data.name')
     log_success "✓ Using node: $NODE_NAME"
-    AGENT_ALREADY_RUNNING=true
+    _AGENT_ALREADY_RUNNING=true
 else
     log_info "No online node found - will create new node and start agent"
     
@@ -213,7 +213,7 @@ format = "json"
 AGENTEOF
     
     # Start agent with config
-    cd /root/catalyst3/catalyst-agent
+    cd "$AGENT_DIR" || exit 1
     CATALYST_CONFIG_PATH="$AGENT_CONFIG" ./target/debug/catalyst-agent > /tmp/agent-test-$$.log 2>&1 &
     AGENT_PID=$!
     
@@ -243,7 +243,7 @@ AGENTEOF
         tail -10 /tmp/agent-test-$$.log
     fi
     
-    AGENT_ALREADY_RUNNING=false
+_AGENT_ALREADY_RUNNING=false
 fi
 
 ((TESTS_RUN++))
@@ -482,5 +482,5 @@ if [ $TESTS_FAILED -eq 0 ]; then
 else
     log_warning "⚠ Some tests did not pass"
     log_info "This may be expected if WebSocket/Agent integration is incomplete"
-    exit 0  # Don't fail - this is exploratory
+    exit 1
 fi

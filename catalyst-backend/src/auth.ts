@@ -257,23 +257,12 @@ export function initAuth() {
     })(),
     emailAndPassword: {
       enabled: true,
-      // Dynamic — reads from the admin-configurable security setting.
-      // When false, users can sign in without verifying their email.
-      // When true (default), unverified users are blocked from signing in.
-      get requireEmailVerification() {
-        // Better Auth reads this at startup and caches it.  To pick up
-        // runtime changes, we use a getter that reads the latest value
-        // from the database.  The getter is invoked on every sign-in
-        // attempt because Better Auth re-evaluates the option.
-        //
-        // NOTE: Better Auth evaluates `requireEmailVerification` only
-        // once during init and caches it in the options object.  To make
-        // it dynamic, we must re-init the auth instance when the setting
-        // changes, or use a before-hook to enforce verification.
-        // The before-hook approach is used below — see the sign-in
-        // before hook that checks emailVerified when the setting is on.
-        return true; // default; actual enforcement is in the before hook
-      },
+      // Dynamic — the admin-configurable requireEmailVerification setting is
+      // enforced by the before-hook below (which reads the live DB value and
+      // returns EMAIL_VERIFICATION_REQUIRED). Better Auth itself caches this
+      // option at startup, so returning true here made the setting impossible
+      // to turn off and surfaced an unmapped EMAIL_NOT_VERIFIED 500.
+      requireEmailVerification: false,
       sendResetPassword: async ({ user, url }: { user: { email: string; name?: string | null }; url: string }) => {
         const { sendEmail } = await import("./services/mailer.js");
         const { renderResetPasswordEmail } = await import("./i18n/emails.js");
@@ -287,6 +276,24 @@ export function initAuth() {
         });
         await sendEmail({ to: user.email, ...content });
       },
+      // A password reset must invalidate every existing session, otherwise a
+      // stolen session cookie survives the recovery flow.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async () => {
+        try {
+          const { invalidateAuthSessionCache } = await import('./lib/auth-session-cache.js');
+          invalidateAuthSessionCache();
+        } catch { /* best-effort cache flush */ }
+      },
+      // autoSignIn defaults to true.  The custom /register route pre-checks
+      // for duplicate emails/usernames (returns 409) before calling signUpEmail,
+      // so email enumeration via the frontend is already prevented.
+      // Setting autoSignIn to false would prevent session creation on register.
+    },
+    // Verification email delivery must live under `emailVerification`; Better
+    // Auth reads it from there when /send-verification-email or /verify-email
+    // runs (emailAndPassword only owns sign-in/reset delivery).
+    emailVerification: {
       sendVerificationEmail: async ({ user, url }: { user: { email: string; name?: string | null }; url: string }) => {
         const { sendEmail } = await import("./services/mailer.js");
         const { renderVerifyEmail } = await import("./i18n/emails.js");
@@ -300,10 +307,6 @@ export function initAuth() {
         });
         await sendEmail({ to: user.email, ...content });
       },
-      // autoSignIn defaults to true.  The custom /register route pre-checks
-      // for duplicate emails/usernames (returns 409) before calling signUpEmail,
-      // so email enumeration via the frontend is already prevented.
-      // Setting autoSignIn to false would prevent session creation on register.
     },
     plugins: [
       bearer(),

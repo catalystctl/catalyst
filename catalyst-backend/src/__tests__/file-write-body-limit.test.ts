@@ -202,14 +202,28 @@ afterAll(async () => {
   await app?.close();
   // Leave the panel exactly as we found it: this suite mutates the persisted
   // max-upload gate, and a stale low value would break every later file write.
-  if (originalMaxUploadMb !== null) {
-    await setMaxUploadMb(originalMaxUploadMb);
-  }
-  // Leave no row behind when the suite was the one that created it, so the
-  // database matches how it looked before.
   if (createdSecurityRow) {
+    // Leave no row behind when the suite was the one that created it, so the
+    // database matches how it looked before.
     await prisma.systemSetting.deleteMany({ where: { id: SECURITY_SETTING_ID } });
     await invalidateConfig('security');
+  } else {
+    // Restore the exact prior value, including an explicit null.
+    await prisma.systemSetting.update({
+      where: { id: SECURITY_SETTING_ID },
+      data: { fileTunnelMaxUploadMb: originalMaxUploadMb },
+    });
+    await invalidateConfig('security');
+  }
+  const restored = await prisma.systemSetting.findUnique({
+    where: { id: SECURITY_SETTING_ID },
+    select: { fileTunnelMaxUploadMb: true },
+  });
+  const restoredValue = restored ? restored.fileTunnelMaxUploadMb ?? null : null;
+  if (restoredValue !== originalMaxUploadMb) {
+    throw new Error(
+      `file-write suite did not restore fileTunnelMaxUploadMb (expected ${String(originalMaxUploadMb)}, got ${String(restoredValue)})`,
+    );
   }
   // Guard every id: a failed beforeAll leaves these undefined, and
   // `deleteMany({ where: { id: undefined } })` means "no filter" — which would

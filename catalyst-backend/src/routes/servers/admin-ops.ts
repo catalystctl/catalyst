@@ -154,7 +154,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
   // Update backup settings
   app.patch(
     "/:id/backup-settings",
-    { schema: { summary: "Manage backup settings", description: "Manage backup settings.", tags: ["Admin Ops"], params: { type: "object", required: ['id'], properties: { id: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+    { schema: { summary: "Manage backup settings", description: "Manage backup settings.", tags: ["Admin Ops"], params: { type: "object", required: ['id'], properties: { id: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "backup.create" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { id } = request.params as { id: string };
       const {

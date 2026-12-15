@@ -1,0 +1,11 @@
+{
+  "note": "Ratchet baseline for type-aware ESLint rules. Counts may only go down: fix violations and run `node scripts/eslint-ratchet.mjs <package> --update` to tighten the baseline.",
+  "rules": {
+    "@typescript-eslint/consistent-type-imports": 11,
+    "@typescript-eslint/no-explicit-any": 2237,
+    "@typescript-eslint/no-floating-promises": 28,
+    "@typescript-eslint/no-misused-promises": 16,
+    "@typescript-eslint/no-unused-vars": 25
+  },
+  "total": 2317
+}

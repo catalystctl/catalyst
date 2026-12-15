@@ -573,7 +573,7 @@ stage_agent() {
     sleep 2
   fi
   log "Agent service is active — waiting for node to come online"
-  for i in $(seq 1 40); do
+for _ in $(seq 1 40); do
     status="$(api GET "/api/nodes/${NODE_ID}" | jq -r '.data.status // .data.online // .data.connected // empty')"
     log "node status probe: ${status:-unknown}"
     if api GET /api/nodes | jq -e --arg id "$NODE_ID" '.data[] | select(.id==$id) | (.isOnline==true or .status=="online" or .lastSeenAt != null)' >/dev/null 2>&1; then

@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Pull latest GHCR images, then exercise panel auto-update + agent self-update.
 
 stage_updates() {

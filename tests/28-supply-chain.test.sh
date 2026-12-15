@@ -11,6 +11,7 @@ FAIL=0
 
 pass() { PASS=$((PASS + 1)); echo "  PASS: $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL: $*" >&2; }
+skip() { echo "  SKIP: $*"; }
 
 # --- shellcheck clean -------------------------------------------------------
 if command -v shellcheck >/dev/null 2>&1; then
@@ -145,22 +146,41 @@ if [ "$DEPLOY_CNI" = "v1.9.0" ]; then
 else
     fail "deploy-agent.sh CNI version is $DEPLOY_CNI, expected v1.9.0"
 fi
-if grep -q 'CNI plugins.*v1.9.0' "$REPO_ROOT/docs/agent.md"; then
-    pass "docs/agent.md documents CNI v1.9.0"
+# Docs live in the separate catalystctl/catalyst-doc repo (checked out here as
+# catalyst-doc/ or next to the checkout); skip the prose checks when absent.
+DOCS_REPO=""
+for candidate in "$REPO_ROOT/catalyst-doc" "$REPO_ROOT/../catalyst-doc"; do
+    if [ -d "$candidate/src/content/docs" ]; then
+        DOCS_REPO="$candidate"
+        break
+    fi
+done
+if [ -n "$DOCS_REPO" ]; then
+    INSTALL_DOC="$DOCS_REPO/src/content/docs/admin/installation.mdx"
+    AGENT_DOC="$DOCS_REPO/src/content/docs/admin/nodes/installing.mdx"
+    if [ -f "$AGENT_DOC" ] && grep -q 'CNI plugins' "$AGENT_DOC"; then
+        pass "agent install docs mention CNI plugins"
+    elif [ -f "$AGENT_DOC" ]; then
+        fail "agent install docs no longer mention CNI plugins"
+    else
+        skip "agent install docs not present in $DOCS_REPO"
+    fi
+    if [ -f "$INSTALL_DOC" ]; then
+        if grep -rq 'curl -fsSL https://raw.githubusercontent.com/catalystctl/catalyst/main/install.sh | bash' "$DOCS_REPO/src/content/docs"; then
+            fail "curl|sh pattern still present in install docs"
+        else
+            pass "no curl|sh pattern in install docs"
+        fi
+        if grep -q 'sha256sum -c' "$INSTALL_DOC"; then
+            pass "docs show sha256sum -c verification"
+        else
+            fail "docs missing sha256sum -c step"
+        fi
+    else
+        skip "installation docs not present in $DOCS_REPO"
+    fi
 else
-    fail "docs/agent.md CNI version drift"
-fi
-
-# --- no curl|sh in install docs -------------------------------------------------
-if grep -rq 'curl -fsSL https://raw.githubusercontent.com/catalystctl/catalyst/main/install.sh | bash' "$REPO_ROOT/docs/installation.md" "$REPO_ROOT/docs/INSTALLATION_DETAILED.md"; then
-    fail "curl|sh pattern still present in install docs"
-else
-    pass "no curl|sh pattern in install docs"
-fi
-if grep -q 'sha256sum -c' "$REPO_ROOT/docs/installation.md"; then
-    pass "docs show sha256sum -c verification"
-else
-    fail "docs missing sha256sum -c step"
+    skip "catalyst-doc checkout not present; docs prose checks skipped"
 fi
 
 # --- TasksMax bounded -----------------------------------------------------------

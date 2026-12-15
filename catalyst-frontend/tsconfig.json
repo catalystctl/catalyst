@@ -20,6 +20,6 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "vitest.config.ts", "vitest.setup.ts", "playwright.config.ts", "e2e"],
+  "include": ["src", "vitest.config.ts", "vitest.setup.ts", "playwright.config.ts", "e2e", "i18next.config.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

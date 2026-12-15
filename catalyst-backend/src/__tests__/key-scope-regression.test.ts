@@ -20,6 +20,7 @@
  * carry a matrix row.
  */
 import { describe, it, expect } from "vitest";
+import { ALL_CONTRACT_ROWS } from './route-contract.matrix.js';
 import { readFileSync, readdirSync, statSync, existsSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -190,28 +191,45 @@ describe("key-scope — every authenticated route carries a gate (Guard B)", () 
   });
 });
 
-// ── Drift guard (TODO-activate with route-contract.matrix.ts) ────────────────
+// ── Drift guard: matrix ↔ published OpenAPI operations + key-scope wiring ────
 
-const MATRIX_PATH = join(HERE, "route-contract.matrix.ts");
+/**
+ * Unwired key-scope rows are blocking failures unless explicitly tracked in
+ * this allowlist with an issue link (none are currently outstanding).
+ */
+const KEY_SCOPE_WIRE_ALLOWLIST: Record<string, string> = {};
 
-describe.skipIf(!existsSync(MATRIX_PATH))(
-  "key-scope — route matrix drift guard (activates when route-contract.matrix.ts lands)",
-  () => {
-    it("matrix covers the scanned route surface (provisional check)", () => {
-      // TODO-activate (with audit-server-core): replace the non-emptiness
-      // check with the real diff — every route in scanAuthenticatedRoutes()
-      // must carry a matrix row; fail on any route without one. That is the
-      // test-plan.md §4 lock that makes the suite fail on future drift.
-      const matrixSrc = readFileSync(MATRIX_PATH, "utf8");
-      expect(matrixSrc.length).toBeGreaterThan(0);
-      const routes = scanAuthenticatedRoutes();
-      expect(routes.length).toBeGreaterThan(250);
-    });
-  },
-);
+describe("key-scope — route matrix drift guard", () => {
+  it("matrix and api/openapi.json cover exactly the same operations (row-by-row diff)", () => {
+    const specPath = join(BACKEND_SRC, "..", "..", "api", "openapi.json");
+    const spec = JSON.parse(readFileSync(specPath, "utf8")) as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const specOps = new Set<string>();
+    for (const [routePath, item] of Object.entries(spec.paths)) {
+      for (const method of ["get", "post", "put", "patch", "delete"] as const) {
+        if (method in item) specOps.add(`${method.toUpperCase()} ${routePath}`);
+      }
+    }
+    const matrixOps = new Set(
+      ALL_CONTRACT_ROWS.filter((row) => !row.nonOpenapi).map((row) => row.op),
+    );
 
-it.skip("TODO-activate: full drift diff completes with audit-server-core's matrix format", () => {
-  // The skipIf describe above turns on automatically when
-  // src/__tests__/route-contract.matrix.ts lands; this marker records that
-  // the full row-by-row diff still needs the matrix's real shape.
+    const missingRow = [...specOps].filter((op) => !matrixOps.has(op)).sort();
+    const staleRow = [...matrixOps].filter((op) => !specOps.has(op)).sort();
+    expect(missingRow, `openapi operations without a matrix row: ${missingRow.join(", ")}`).toEqual([]);
+    expect(staleRow, `matrix rows no longer in openapi.json: ${staleRow.join(", ")}`).toEqual([]);
+    expect(specOps.size).toBeGreaterThan(250);
+  });
+
+  it("no keyScope 'W' row remains unwired without an issue-linked allowlist entry", () => {
+    const unwired = ALL_CONTRACT_ROWS
+      .filter((row) => row.keyScope === "W")
+      .map((row) => row.op)
+      .filter((op) => {
+        const issue = KEY_SCOPE_WIRE_ALLOWLIST[op];
+        return !issue || !/https?:\/\//.test(issue);
+      });
+    expect(unwired, `keyScope 'W' rows must be wired or allowlisted with an issue link: ${unwired.join(", ")}`).toEqual([]);
+  });
 });

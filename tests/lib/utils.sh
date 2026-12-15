@@ -21,6 +21,13 @@ export COLOR_BLUE=$BLUE
 export COLOR_CYAN=$CYAN
 export COLOR_RESET=$NC
 
+# Repository directories (computed from this file's location; override via env
+# for out-of-tree runs instead of hard-coding a checkout path).
+_UTILS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export CATALYST_REPO_ROOT="${CATALYST_REPO_ROOT:-$(cd "$_UTILS_DIR/../.." && pwd)}"
+export BACKEND_DIR="${BACKEND_DIR:-$CATALYST_REPO_ROOT/catalyst-backend}"
+export AGENT_DIR="${AGENT_DIR:-$CATALYST_REPO_ROOT/catalyst-agent}"
+
 # Test counters
 TESTS_RUN=0
 TESTS_PASSED=0
@@ -123,7 +130,8 @@ assert_json_field() {
     local expected="$3"
     local message="${4:-JSON field assertion}"
     
-    local actual=$(echo "$json" | jq -r ".$field")
+    local actual
+    actual=$(echo "$json" | jq -r ".$field")
     assert_equals "$actual" "$expected" "$message"
 }
 
@@ -132,7 +140,8 @@ assert_json_field_exists() {
     local field="$2"
     local message="${3:-JSON field should exist: $field}"
     
-    local value=$(echo "$json" | jq -r ".$field")
+    local value
+    value=$(echo "$json" | jq -r ".$field")
     assert_not_empty "$value" "$message"
 }
 
@@ -380,19 +389,19 @@ print_test_summary() {
 # Database helpers
 reset_test_database() {
     log_info "Resetting test database..."
-    cd /root/catalyst3/catalyst-backend
-    pnpm run db:push --force-reset > /dev/null 2>&1
-    pnpm run db:seed > /dev/null 2>&1
+    cd "$BACKEND_DIR" || { log_error "backend directory not found: $BACKEND_DIR"; return 1; }
+    pnpm run db:push --force-reset > /dev/null 2>&1 || return 1
+    pnpm run db:seed > /dev/null 2>&1 || return 1
     log_success "Database reset complete"
 }
 
 # Service management
 start_backend_test_mode() {
     log_info "Starting backend in test mode..."
-    cd /root/catalyst3/catalyst-backend
-    NODE_ENV=test pnpm run dev > /tmp/catalyst-backend-test.log 2>&1 &
+    cd "$BACKEND_DIR" || { log_error "backend directory not found: $BACKEND_DIR"; return 1; }
+    env NODE_ENV=test pnpm run dev > /tmp/catalyst-backend-test.log 2>&1 &
     local pid=$!
-    echo $pid > /tmp/catalyst-backend-test.pid
+    echo "$pid" > /tmp/catalyst-backend-test.pid
     
     wait_for_service "${BACKEND_URL}/health" 30
     return $?
@@ -400,9 +409,10 @@ start_backend_test_mode() {
 
 stop_backend_test_mode() {
     if [ -f /tmp/catalyst-backend-test.pid ]; then
-        local pid=$(cat /tmp/catalyst-backend-test.pid)
+        local pid
+        pid=$(cat /tmp/catalyst-backend-test.pid)
         log_info "Stopping backend (PID: $pid)..."
-        kill $pid 2>/dev/null || true
+        kill "$pid" 2>/dev/null || true
         rm -f /tmp/catalyst-backend-test.pid
     fi
 }
@@ -413,7 +423,7 @@ start_agent_test_mode() {
     local node_api_key="${3:-}"
     
     log_info "Starting agent in test mode..."
-    cd /root/catalyst3/catalyst-agent
+    cd "$AGENT_DIR" || { log_error "agent directory not found: $AGENT_DIR"; return 1; }
     
     # Create test config
     cat > /tmp/catalyst-agent-test.toml <<EOF
@@ -435,6 +445,7 @@ level = "info"
 format = "json"
 EOF
     
+    # shellcheck disable=SC2024  # log target is a user-writable /tmp file
     sudo RUST_LOG=info ./target/release/catalyst-agent --config /tmp/catalyst-agent-test.toml > /tmp/catalyst-agent-test.log 2>&1 &
     local pid=$!
     echo $pid > /tmp/catalyst-agent-test.pid
@@ -445,9 +456,10 @@ EOF
 
 stop_agent_test_mode() {
     if [ -f /tmp/catalyst-agent-test.pid ]; then
-        local pid=$(cat /tmp/catalyst-agent-test.pid)
+        local pid
+        pid=$(cat /tmp/catalyst-agent-test.pid)
         log_info "Stopping agent (PID: $pid)..."
-        sudo kill $pid 2>/dev/null || true
+        sudo kill "$pid" 2>/dev/null || true
         rm -f /tmp/catalyst-agent-test.pid
     fi
 }
@@ -455,6 +467,7 @@ stop_agent_test_mode() {
 # Trap helper for cleanup
 setup_cleanup_trap() {
     local cleanup_function="$1"
+    # shellcheck disable=SC2064  # capture the function name now; locals are gone at signal time
     trap "$cleanup_function" EXIT INT TERM
 }
 
@@ -483,7 +496,6 @@ wait_for_compose_services() {
     log_info "Waiting for compose services to be healthy (timeout: ${timeout}s)..."
 
     while [ $elapsed -lt $timeout ]; do
-        local all_healthy=true
         local services
         services=$(docker compose $compose_files ps --format json 2>/dev/null | jq -sr '.[] | select(.Health != "healthy" and .Health != "" and .Health != null) | .Name' 2>/dev/null || true)
 

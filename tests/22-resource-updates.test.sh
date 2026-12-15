@@ -391,7 +391,7 @@ if [ "$http_code" = "200" ] || [ "$(echo "$body" | jq -r '.success')" = "true" ]
     # Verify server is running
     response=$(http_get "${BACKEND_URL}/api/servers/${SERVER_ID}" "Authorization: Bearer $TOKEN")
     body=$(parse_response "$response")
-    server_status=$(echo "$body" | jq -r '.data.status')
+_server_status=
     assert_json_field "$body" "data.status" "running" "Server should be running"
     assert_json_field "$body" "data.allocatedMemoryMb" "$APPLY_MEMORY" "Running server memory should match"
     assert_json_field "$body" "data.allocatedCpuCores" "$APPLY_CPU" "Running server CPU should match"

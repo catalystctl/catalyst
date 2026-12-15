@@ -11,10 +11,13 @@
  */
 
 import 'dotenv/config';
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { nanoid } from 'nanoid';
 import Fastify from 'fastify';
 import { prisma } from '../db.js';
 import { setupRoutes } from '../routes/setup.js';
+
+let userId = '';
 
 async function buildTestApp() {
   const app = Fastify({ logger: false });
@@ -23,13 +26,22 @@ async function buildTestApp() {
 }
 
 describe('GET /api/setup/status — wizard re-arm is loud', () => {
-  afterAll(async () => {
-    // Restore the flag row no matter what happened above.
-    await prisma.systemSetting.upsert({
-      where: { id: 'setup' },
-      create: { id: 'setup' },
-      update: {},
+  beforeAll(async () => {
+    const user = await prisma.user.create({
+      data: {
+        email: `setup-backfill-${nanoid(8)}@example.com`,
+        username: `setupbackfill${nanoid(4)}`,
+        name: 'Setup backfill fixture',
+        emailVerified: true,
+      },
     });
+    userId = user.id;
+  });
+
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: userId } });
+    await prisma.systemSetting.deleteMany({ where: { id: 'setup' } });
+    await prisma.systemError.deleteMany({ where: { component: 'Setup' } });
   });
 
   it('raises a warn system error when backfilling on a cold cache', async () => {

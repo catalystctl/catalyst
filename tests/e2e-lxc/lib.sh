@@ -3,7 +3,7 @@
 set -euo pipefail
 
 E2E_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck disable=SC1091
+# shellcheck disable=SC1090,SC1091
 source "${CONFIG:-$E2E_LIB_DIR/config.env}"
 
 E2E_REPO_ROOT="${E2E_REPO_ROOT:-$(cd "$E2E_LIB_DIR/../.." && pwd)}"
@@ -96,8 +96,8 @@ e2e_lxc_exec() {
 }
 
 e2e_wait_for_ip() {
-  local name="$1" expected="${2:-}" i ip
-  for i in $(seq 1 60); do
+  local name="$1" expected="${2:-}" ip
+  for _ in $(seq 1 60); do
     # Match ANY reported address: containers can briefly hold extra
     # (e.g. secondary dynamic) addresses besides the expected static one.
     ip="$(lxc-info -n "$name" -iH 2>/dev/null | tr ' ' '\n' | grep -E '^10\.' || true)"
@@ -117,8 +117,8 @@ e2e_wait_for_ip() {
 }
 
 e2e_wait_http() {
-  local url="$1" tries="${2:-60}" i
-  for i in $(seq 1 "$tries"); do
+  local url="$1" tries="${2:-60}"
+  for _ in $(seq 1 "$tries"); do
     if curl -fsS --max-time 5 "$url" >/dev/null 2>&1; then
       return 0
     fi
@@ -201,7 +201,9 @@ e2e_api_ex() {
   fi
   local out
   out="$(curl "${args[@]}" "$url")"
+  # shellcheck disable=SC2034  # consumed by callers of e2e_api_ex
   E2E_LAST_STATUS="${out##*$'\n'}"
+  # shellcheck disable=SC2034
   E2E_LAST_BODY="${out%$'\n'*}"
 }
 

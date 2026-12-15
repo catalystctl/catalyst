@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { serverCreateSchema } from "../src/lib/validation.js";
 
 // 模拟 CreateServerModal 针对 ReHLDS 模板生成的 payload
@@ -46,4 +45,3 @@ console.log("success:", r.success);
 if (!r.success) {
   console.log("issues:", JSON.stringify(r.error.issues, null, 2));
 }
-console.log("zod version:", z?.z ? "v3-style" : "check package");

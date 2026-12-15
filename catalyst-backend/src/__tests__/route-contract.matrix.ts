@@ -1,5 +1,5 @@
 /**
- * ROUTE-CONTRACT MATRIX — the 296 OpenAPI operations × persona expectations.
+ * ROUTE-CONTRACT MATRIX — every published OpenAPI operation × persona expectations.
  * Data only (no .test suffix). Generated from audit/permission-audit/test-plan.md
  * §3 with the lead-approved corrections applied:
  *  - POST /api/servers/bulk/status → read-class, admin.read admitted;
@@ -16,8 +16,9 @@
  * 'masked' = deliberate masquerade denial — 403 OR 404 (server detail
  * routes hide existence from unauthorized callers; both prove no access).
  * 'skip' = persona not asserted (NA rows carry naReason).
- * The runner asserts AR/AW/PU/STAR; the KEY persona (§5b key-scope ceilings)
- * is deliberately NOT part of the generated runner — keyScope is data only.
+ * The runner asserts AR/AW/PU/STAR plus the read-only KEY persona: rows with
+ * keyScope 'Y' must deny write-class requests from a narrow key and allow
+ * read-class ones; 'W' rows are unwired and fail the drift guard.
  *
  * Drift guard: every api/openapi.json operation must have a row here —
  * a new route without a row fails the suite (route-contract.test.ts).
@@ -44,8 +45,10 @@ export interface ContractRow {
   denySideOnly?: boolean;
   /** Reason a row is N/A (agent/token/unauth/state-machine routes). */
   naReason?: string;
-  /** Key-scope wiring state (§5b owns enforcement): Y wired · W to wire · — n/a. */
+  /** Key-scope wiring state: Y wired (runner asserts the read-only KEY persona) · W to wire (fails the drift guard unless allowlisted) · — n/a. */
   keyScope: 'Y' | 'W' | '-';
+  /** Optional override when the handler adds a key scope stricter than the route config. */
+  keyCell?: 'allow' | 'deny';
   /** Body for write ops — default {} in the runner. Must pass route schemas
    * but die semantically AFTER the gate (nonexistent ids → 404/409/400). */
   payload?: Record<string, unknown>;
@@ -277,7 +280,7 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
   { op: 'POST /api/servers/invites/accept', method: 'POST', path: '/api/servers/invites/accept', klass: 'none', ar: 'skip', aw: 'skip', pu: 'skip', star: 'skip', tier: 'NA', keyScope: '-', naReason: 'TOKEN+auth (invite flow — §5b special)' },
   { op: 'POST /api/servers/invites/register', method: 'POST', path: '/api/servers/invites/register', klass: 'none', ar: 'skip', aw: 'skip', pu: 'skip', star: 'skip', tier: 'NA', keyScope: '-', naReason: 'TOKEN: by design' },
   { op: 'GET /api/servers/invites/{token}', method: 'GET', path: '/api/servers/invites/{token}', klass: 'none', ar: 'skip', aw: 'skip', pu: 'skip', star: 'skip', tier: 'NA', keyScope: '-', naReason: 'TOKEN: invite-token auth, by design' },
-  { op: 'PATCH /api/servers/{serverId}/backup-settings', method: 'PATCH', path: '/api/servers/{serverId}/backup-settings', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
+  { op: 'PATCH /api/servers/{serverId}/backup-settings', method: 'PATCH', path: '/api/servers/{serverId}/backup-settings', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
   { op: 'POST /api/servers/{serverId}/reset-crash-count', method: 'POST', path: '/api/servers/{serverId}/reset-crash-count', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'PATCH /api/servers/{serverId}/restart-policy', method: 'PATCH', path: '/api/servers/{serverId}/restart-policy', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/servers/{serverId}/transfer', method: 'POST', path: '/api/servers/{serverId}/transfer', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
@@ -295,15 +298,15 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
   { op: 'POST /api/servers/{serverId}/allocations/primary', method: 'POST', path: '/api/servers/{serverId}/allocations/primary', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'DELETE /api/servers/{serverId}/allocations/{containerPort}', method: 'DELETE', path: '/api/servers/{serverId}/allocations/{containerPort}', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/servers/{serverId}/archive', method: 'POST', path: '/api/servers/{serverId}/archive', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-' },
-  { op: 'GET /api/servers/{serverId}/backups', method: 'GET', path: '/api/servers/{serverId}/backups', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'GET /api/servers/{serverId}/backups/secondary-drive', method: 'GET', path: '/api/servers/{serverId}/backups/secondary-drive', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'POST /api/servers/{serverId}/backups', method: 'POST', path: '/api/servers/{serverId}/backups', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W',
+  { op: 'GET /api/servers/{serverId}/backups', method: 'GET', path: '/api/servers/{serverId}/backups', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'GET /api/servers/{serverId}/backups/secondary-drive', method: 'GET', path: '/api/servers/{serverId}/backups/secondary-drive', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'POST /api/servers/{serverId}/backups', method: 'POST', path: '/api/servers/{serverId}/backups', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     payload: {"name": "contract-probe"},},
-  { op: 'GET /api/servers/{serverId}/backups/{backupId}', method: 'GET', path: '/api/servers/{serverId}/backups/{backupId}', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'DELETE /api/servers/{serverId}/backups/{backupId}', method: 'DELETE', path: '/api/servers/{serverId}/backups/{backupId}', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'GET /api/servers/{serverId}/backups/{backupId}/download', method: 'GET', path: '/api/servers/{serverId}/backups/{backupId}/download', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'POST /api/servers/{serverId}/backups/{backupId}/restore', method: 'POST', path: '/api/servers/{serverId}/backups/{backupId}/restore', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'PATCH /api/servers/{serverId}/backups/{backupId}/pin', method: 'PATCH', path: '/api/servers/{serverId}/backups/{backupId}/pin', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W',
+  { op: 'GET /api/servers/{serverId}/backups/{backupId}', method: 'GET', path: '/api/servers/{serverId}/backups/{backupId}', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'DELETE /api/servers/{serverId}/backups/{backupId}', method: 'DELETE', path: '/api/servers/{serverId}/backups/{backupId}', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'GET /api/servers/{serverId}/backups/{backupId}/download', method: 'GET', path: '/api/servers/{serverId}/backups/{backupId}/download', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'POST /api/servers/{serverId}/backups/{backupId}/restore', method: 'POST', path: '/api/servers/{serverId}/backups/{backupId}/restore', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'PATCH /api/servers/{serverId}/backups/{backupId}/pin', method: 'PATCH', path: '/api/servers/{serverId}/backups/{backupId}/pin', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     payload: {"pinned": true},},
   { op: 'POST /api/servers/{serverId}/cancel-install', method: 'POST', path: '/api/servers/{serverId}/cancel-install', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/servers/{serverId}/clone', method: 'POST', path: '/api/servers/{serverId}/clone', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
@@ -318,7 +321,7 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
   { op: 'GET /api/servers/{serverId}/cs2/plugins', method: 'GET', path: '/api/servers/{serverId}/cs2/plugins', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/servers/{serverId}/cs2/plugins/uninstall', method: 'POST', path: '/api/servers/{serverId}/cs2/plugins/uninstall', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     payload: {"filename": "x.jar"},},
-  { op: 'GET /api/servers/{serverId}/databases', method: 'GET', path: '/api/servers/{serverId}/databases', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
+  { op: 'GET /api/servers/{serverId}/databases', method: 'GET', path: '/api/servers/{serverId}/databases', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
   { op: 'POST /api/servers/{serverId}/databases', method: 'POST', path: '/api/servers/{serverId}/databases', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     payload: {"hostId": "cnonexistent00000000contract", "name": "contractprobe"},},
   { op: 'DELETE /api/servers/{serverId}/databases/{databaseId}', method: 'DELETE', path: '/api/servers/{serverId}/databases/{databaseId}', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
@@ -415,8 +418,8 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
   { op: 'POST /api/servers/{serverId}/transfer-ownership', method: 'POST', path: '/api/servers/{serverId}/transfer-ownership', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     payload: {"newOwnerId": "cnonexistent00000000contract"},},
   { op: 'POST /api/servers/{serverId}/unsuspend', method: 'POST', path: '/api/servers/{serverId}/unsuspend', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-' },
-  { op: 'GET /api/servers/{serverId}/variables', method: 'GET', path: '/api/servers/{serverId}/variables', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
-  { op: 'PATCH /api/servers/{serverId}/variables', method: 'PATCH', path: '/api/servers/{serverId}/variables', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
+  { op: 'GET /api/servers/{serverId}/variables', method: 'GET', path: '/api/servers/{serverId}/variables', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
+  { op: 'PATCH /api/servers/{serverId}/variables', method: 'PATCH', path: '/api/servers/{serverId}/variables', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
   { op: 'GET /api/settings/locale', method: 'GET', path: '/api/settings/locale', klass: 'none', ar: 'skip', aw: 'skip', pu: 'skip', star: 'skip', tier: 'NA', keyScope: '-', naReason: 'PUBLIC: no auth, settings.ts:30-48' },
   { op: 'POST /api/setup/complete', method: 'POST', path: '/api/setup/complete', klass: 'none', ar: 'skip', aw: 'skip', pu: 'skip', star: 'skip', tier: 'NA', keyScope: '-', naReason: 'STATE-MACHINE' },
   { op: 'GET /api/setup/environment', method: 'GET', path: '/api/setup/environment', klass: 'none', ar: 'skip', aw: 'skip', pu: 'skip', star: 'skip', tier: 'NA', keyScope: '-', naReason: 'STATE-MACHINE: pre-init only' },
@@ -533,7 +536,8 @@ const NON_OPENAPI_ROWS: readonly ContractRow[] = [
     klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     query: { serverId: '__SERVER__' } },
   { op: 'DELETE /api/sftp/tokens/{targetUserId}', method: 'DELETE', path: '/api/sftp/tokens/{targetUserId}',
-    klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
+    klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y', keyCell: 'deny',
+    // Revoking another user's token additionally needs server.update in-handler.
     query: {"serverId": "__SERVER__"},},
   { op: 'DELETE /api/sftp/tokens', method: 'DELETE', path: '/api/sftp/tokens',
     klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',

@@ -93,7 +93,7 @@ print_section "STEP 1: User Authentication"
 log_info "Test 1.1: Login as admin"
 response=$(http_post "${BACKEND_URL}/api/auth/login" "{\"email\":\"admin@example.com\",\"password\":\"admin123\"}")
 TOKEN=$(echo "$response" | head -n-1 | jq -r '.data.token')
-USER_ID=$(echo "$response" | head -n-1 | jq -r '.data.userId')
+_USER_ID=
 
 assert_not_empty "$TOKEN" "Authentication token"
 log_success "✓ Admin authenticated"
@@ -416,7 +416,7 @@ echo ""
 
 log_info "Test 5.2: Check container resource limits"
 CONTAINER_MEMORY=$(nerdctl inspect "$SERVER_UUID" | jq -r '.[0].HostConfig.Memory')
-CONTAINER_CPUS=$(nerdctl inspect "$SERVER_UUID" | jq -r '.[0].HostConfig.CpuQuota')
+_CONTAINER_CPUS=
 
 if [ "$CONTAINER_MEMORY" = "2147483648" ]; then
     log_success "✓ Memory limit: 2GB (correct)"

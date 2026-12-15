@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Remaining public/admin/auth/node routes not covered by other stages.
 
 stage_everything() {

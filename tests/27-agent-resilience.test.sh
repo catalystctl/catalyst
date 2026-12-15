@@ -166,7 +166,8 @@ LOCATION_ID=$(http_get "${BACKEND_URL}/api/locations" "Authorization: Bearer $TO
 
 # Helper: create node + API key, echoing "<node_id> <api_key>"
 create_chaos_node() {
-    local name="chaos-$(random_string)"
+    local name
+    name="chaos-$(random_string)"
     local resp node_id key_resp
     resp=$(http_post "${BACKEND_URL}/api/nodes" "{\"name\":\"$name\",\"locationId\":\"$LOCATION_ID\",\"hostname\":\"$name.example.com\",\"publicAddress\":\"127.0.0.1\",\"maxMemoryMb\":16384,\"maxCpuCores\":8}" "Authorization: Bearer $TOKEN")
     node_id=$(echo "$resp" | head -n-1 | jq -r '.data.id // empty')
@@ -242,8 +243,8 @@ record_result $?
 print_section "Phase 5: Reconnect storm — simultaneous agents"
 
 STORM_NODES=()
-STORM_OK=0
-for i in 1 2 3; do
+_STORM_OK=0
+for _ in 1 2 3; do
     read -r nid key <<< "$(create_chaos_node)"
     if [ -n "$nid" ] && [ -n "$key" ]; then
         spawn_agent "$nid" "$key" >/dev/null

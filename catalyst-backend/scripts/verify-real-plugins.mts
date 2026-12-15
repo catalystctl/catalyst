@@ -173,7 +173,7 @@ async function main() {
         // gate that is too strict for the plugin corpus, which is the failure
         // mode a classification-only check would miss.
         const grants = loader.getEffectivePermissions(manifest.name);
-        for (const op of new Set(fileTunnel.calls)) {
+        for (const op of new Set<string>(fileTunnel.calls as string[])) {
           const cls = classifyFileTunnelOp(op);
           if (cls === 'unknown') {
             problems.push(`unclassified file op used: ${op}`);

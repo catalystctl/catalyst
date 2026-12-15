@@ -147,7 +147,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // and a directory label — never the configured path.
   app.get(
     "/:serverId/backups/secondary-drive",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Get the secondary backup drive availability", description: "Whether a finished backup can also be copied to the admin-configured secondary drive.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.read", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Get the secondary backup drive availability", description: "Whether a finished backup can also be copied to the admin-configured secondary drive.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const accessServer = await ensureBackupAccess(serverId, request.user.userId, reply, "backup.read", request.user);
@@ -173,7 +173,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // Create a backup
   app.post(
     "/:serverId/backups",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Create a server backup", description: "Start creating a backup for a server.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, body: { type: "object", properties: { name: { type: "string" }, compressed: { type: "boolean" }, pinned: { type: "boolean" }, secondaryDrive: { type: "boolean" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.create", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Create a server backup", description: "Start creating a backup for a server.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, body: { type: "object", properties: { name: { type: "string" }, compressed: { type: "boolean" }, pinned: { type: "boolean" }, secondaryDrive: { type: "boolean" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const { name, compressed, pinned, secondaryDrive } = request.body as { name?: string; compressed?: boolean; pinned?: boolean; secondaryDrive?: boolean };
@@ -248,7 +248,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // List backups for a server
   app.get(
     "/:serverId/backups",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "List server backups", description: "List backups for a server.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.read", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "List server backups", description: "List backups for a server.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const { limit, page } = request.query as {
@@ -332,7 +332,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // Get a specific backup
   app.get(
     "/:serverId/backups/:backupId",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Get a server backup", description: "Get a specific backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.read", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Get a server backup", description: "Get a specific backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, backupId } = request.params as {
         serverId: string;
@@ -375,7 +375,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // Restore from backup
   app.post(
     "/:serverId/backups/:backupId/restore",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Restore a server backup", description: "Start restoring a server from a backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.restore", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Restore a server backup", description: "Start restoring a server from a backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, backupId } = request.params as {
         serverId: string;
@@ -537,7 +537,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // Delete a backup
   app.delete(
     "/:serverId/backups/:backupId",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Delete a server backup", description: "Delete a backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.delete", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Delete a server backup", description: "Delete a backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, backupId } = request.params as {
         serverId: string;
@@ -611,7 +611,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // Pin or unpin a backup (exempt it from the retention limit)
   app.patch(
     "/:serverId/backups/:backupId/pin",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Pin or unpin a server backup", description: "Toggle whether the retention job ignores a backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, body: { type: "object", required: ["pinned"], properties: { pinned: { type: "boolean" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.pin", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Pin or unpin a server backup", description: "Toggle whether the retention job ignores a backup.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, body: { type: "object", required: ["pinned"], properties: { pinned: { type: "boolean" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, backupId } = request.params as {
         serverId: string;
@@ -651,7 +651,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // Download a backup
   app.get(
     "/:serverId/backups/:backupId/download",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Download a server backup", tags: ["Backups"], produces: ["application/gzip", "application/x-tar"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "string", contentMediaType: "application/gzip" }, 401: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true }, 423: { type: "object", additionalProperties: true }, 500: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.download", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Download a server backup", tags: ["Backups"], produces: ["application/gzip", "application/x-tar"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "string", contentMediaType: "application/gzip" }, 401: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true }, 423: { type: "object", additionalProperties: true }, 500: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, backupId } = request.params as {
         serverId: string;

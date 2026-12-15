@@ -13,10 +13,56 @@ allowBuilds:
   esbuild: true
   prisma: true
   ssh2: true
-# Disable pnpm's default 24-hour minimum release age policy.
-# Packages like vitest are frequently updated and the policy blocks
-# fresh releases, causing CI to fail on newly-generated lockfiles.
-minimumReleaseAge: 0
+# Keep pnpm's release-age protection on (1 day). Freshly published test/build
+# tooling needed for lockfile updates is explicitly exempted below; everything
+# else waits for the age window before it can enter the tree.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - vitest
+  - '@vitest/*'
+  - vite
+  - '@vitejs/*'
+  - tsx
+  - '@typescript-eslint/*'
+  - '@typescript/native'
+  - '@types/node'
+  - eslint
+  - '@eslint/js'
+  - globals
+  - typescript
+  - "@aws-sdk/checksums@3.1002.10"
+  - "@aws-sdk/client-s3@3.1190.0"
+  - "@aws-sdk/core@3.982.0"
+  - "@aws-sdk/credential-provider-env@3.972.89"
+  - "@aws-sdk/credential-provider-http@3.973.0"
+  - "@aws-sdk/credential-provider-ini@3.974.0"
+  - "@aws-sdk/credential-provider-login@3.973.0"
+  - "@aws-sdk/credential-provider-node@3.973.0"
+  - "@aws-sdk/credential-provider-process@3.972.89"
+  - "@aws-sdk/credential-provider-sso@3.974.0"
+  - "@aws-sdk/credential-provider-web-identity@3.973.0"
+  - "@aws-sdk/middleware-sdk-s3@3.972.96"
+  - "@aws-sdk/nested-clients@3.998.8"
+  - "@aws-sdk/token-providers@3.1190.0"
+  - "@hono/node-server@2.1.12"
+  - "@hookform/resolvers@7.0.17"
+  - "@smithy/core@3.43.0"
+  - "@types/react@19.3.4"
+  - "@typescript-eslint/eslint-plugin@8.76.0"
+  - "@typescript-eslint/parser@8.76.0"
+  - "@typescript-eslint/project-service@8.76.0"
+  - "@typescript-eslint/scope-manager@8.76.0"
+  - "@typescript-eslint/tsconfig-utils@8.76.0"
+  - "@typescript-eslint/type-utils@8.76.0"
+  - "@typescript-eslint/types@8.76.0"
+  - "@typescript-eslint/typescript-estree@8.76.0"
+  - "@typescript-eslint/utils@8.76.0"
+  - "@typescript-eslint/visitor-keys@8.76.0"
+  - "fastq@1.20.5"
+  - "hono@4.13.27"
+  - "js-tokens@10.0.3"
+  - "typescript-eslint@8.76.0"
+  - "vite@8.4.3"
 catalog:
   '@types/node': ~22.20.8
   '@typescript/native': npm:typescript@~7.0.2

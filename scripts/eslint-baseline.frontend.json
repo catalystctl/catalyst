@@ -1,0 +1,20 @@
+{
+  "note": "Ratchet baseline for type-aware ESLint rules. Counts may only go down: fix violations and run `node scripts/eslint-ratchet.mjs <package> --update` to tighten the baseline.",
+  "rules": {
+    "@typescript-eslint/consistent-type-imports": 9,
+    "@typescript-eslint/no-base-to-string": 133,
+    "@typescript-eslint/no-duplicate-type-constituents": 1,
+    "@typescript-eslint/no-explicit-any": 598,
+    "@typescript-eslint/no-floating-promises": 624,
+    "@typescript-eslint/no-misused-promises": 98,
+    "@typescript-eslint/no-redundant-type-constituents": 1,
+    "@typescript-eslint/no-unnecessary-type-assertion": 261,
+    "@typescript-eslint/only-throw-error": 2,
+    "@typescript-eslint/restrict-template-expressions": 1,
+    "@typescript-eslint/unbound-method": 6,
+    "react-hooks/exhaustive-deps": 3,
+    "react-hooks/incompatible-library": 1,
+    "react-refresh/only-export-components": 14
+  },
+  "total": 1752
+}

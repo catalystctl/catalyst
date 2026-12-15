@@ -21,6 +21,7 @@ mkdir -p /var/lib/catalyst/servers \
          /tmp/catalyst-backup-transfer
 
 PRISMA_CLIENT="/app/node_modules/.prisma/client/index.js"
+# shellcheck disable=SC3013  # busybox/dash test -nt is available in the Alpine image
 if [ -f "$PRISMA_CLIENT" ] && [ prisma/schema.prisma -nt "$PRISMA_CLIENT" ]; then
     echo "==> prisma/schema.prisma is newer than the generated client - regenerating..."
     pnpm exec prisma generate --config prisma/prisma.config.ts

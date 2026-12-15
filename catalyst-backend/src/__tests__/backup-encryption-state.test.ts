@@ -336,7 +336,7 @@ describe("a plaintext archive is never published as an encrypted backup", () => 
     expect(db.backups[0].metadata.remoteUploadStatus).toBe("failed");
     expect(String(db.backups[0].metadata.remoteUploadError)).toMatch(/encryption was requested/i);
     expect(
-      db.logs.some((log: any) => String(log.data).toLowerCase().includes("refusing")),
+      db.logs.some((log: { data: unknown }) => String(log.data).toLowerCase().includes("refusing")),
     ).toBe(true);
     expect(routed.some((entry) => entry.msg.type === "backup_updated")).toBe(true);
     gw.destroy();

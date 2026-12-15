@@ -531,6 +531,7 @@ EOF
     sleep 2
   fi
   e2e_log "Starting isolated host agent"
+  # shellcheck disable=SC2024  # log file is owned by the invoking user
   sudo nohup "$E2E_HOST_AGENT_BIN" --config "$E2E_HOST_AGENT_CONFIG" > "$E2E_HOST_AGENT_LOG" 2>&1 &
   sleep 3
   if p=$(e2e_host_agent_pid "$E2E_HOST_AGENT_CONFIG"); then
@@ -778,8 +779,7 @@ stage_minecraft() {
   local node_addr
   node_addr="$(e2e_node_addr)"
   e2e_log "Probing Minecraft query port ${node_addr}:${E2E_MC_PORT}"
-  local probe_i
-  for probe_i in $(seq 1 6); do
+  for _ in $(seq 1 6); do
     if e2e_lxc_exec "$E2E_PANEL_LXC" bash -lc "timeout 10 bash -c 'cat < /dev/null > /dev/tcp/${node_addr}/${E2E_MC_PORT}'"; then
       e2e_log "Minecraft Paper is running and reachable"
       return 0
@@ -803,8 +803,7 @@ stage_verify() {
   logs="$(e2e_api GET "/api/servers/${E2E_MC_SERVER_ID}/logs?lines=60")"
   printf '%s\n' "$logs" > "${E2E_LOG_DIR}/verify-logs.json"
   printf '%s' "$logs" | grep -qi "done" || e2e_warn "no 'Done' marker in last 60 log lines yet (server may still be starting)"
-  local vprobe_i
-  for vprobe_i in $(seq 1 6); do
+  for _ in $(seq 1 6); do
     if e2e_lxc_exec "$E2E_PANEL_LXC" bash -lc "timeout 10 bash -c 'cat < /dev/null > /dev/tcp/$(e2e_node_addr)/${E2E_MC_PORT}'"; then
       e2e_log "Verify OK: panel healthy, Paper running, port reachable"
       return 0
@@ -835,6 +834,7 @@ stage_status() {
     echo "$E2E_NODE_LXC not running"
   fi
   if [[ -n "${E2E_AUTH_TOKEN:-}" && -n "${E2E_NODE_ID:-}" ]]; then
+    # shellcheck disable=SC2034  # consumed by sourced e2e_api helpers
     E2E_API_BASE="${E2E_PUBLIC_URL}"
     echo "=== API ==="
     e2e_api GET /api/nodes | jq '{nodes:(.data|map({id,name,publicAddress,isOnline}))}' || true

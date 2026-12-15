@@ -31,6 +31,9 @@ use crate::{
     runtime_manager::{ContainerLiveness, parse_ctr_event_line, rotate_logs},
 };
 
+#[cfg(test)]
+mod protocol_fixtures;
+
 /// Process-wide slot for layers that hold no `WebSocketHandler` reference —
 /// currently the SFTP server — to push unsolicited control-plane events.
 ///

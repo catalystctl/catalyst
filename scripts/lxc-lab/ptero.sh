@@ -740,7 +740,7 @@ ptero_seed_bulk_files_backups() {
 
   # Bulk servers are tiny fixtures. Use the supported build endpoint to give
   # each server a backup slot before using the Client API.
-  local servers id uuid node_index lxc ip volume backups backup_uuid status attempt tmp server_json build_body
+  local servers id uuid node_index lxc ip volume backups backup_uuid status tmp server_json build_body
   servers="$(ptero_api GET '/api/application/servers?per_page=100')"
   while IFS=$'\t' read -r id uuid node_index; do
     [[ -n "$id" ]] || continue
@@ -776,7 +776,7 @@ ptero_seed_bulk_files_backups() {
     backup_uuid="$(printf '%s' "$LAST_BODY" | jq -r '.attributes.uuid // .data.attributes.uuid // empty')"
     [[ -n "$backup_uuid" && "$backup_uuid" != "null" ]] || fail "backup create returned no UUID for server ${id}: ${LAST_BODY:0:200}"
 
-    for attempt in $(seq 1 60); do
+for _ in $(seq 1 60); do
       ptero_client_api_ex GET "/api/client/servers/${uuid}/backups"
       status="$(printf '%s' "$LAST_BODY" | jq -r --arg uuid "$backup_uuid" '.data[]? | select(.attributes.uuid==$uuid) | if .attributes.is_successful==true or .attributes.completed_at!=null then "completed" elif .attributes.failed==true then "failed" else "pending" end' | head -1)"
       case "$status" in
@@ -846,7 +846,7 @@ ptero_bulk_seed() {
 }
 
 ptero_bulk_verify() {
-  local s n egg_names
+local s n
   s="$(ptero_api GET '/api/application/servers?per_page=100')"
   n="$(ptero_api GET '/api/application/nodes?per_page=100')"
   printf '%s\n' "$s" | jq '{servers:(.data|length),duplicates:(.data|group_by(.attributes.name)|map(select(length>1)|.[0].attributes.name)),eggs:(.data|group_by(.attributes.egg)|map({egg:.[0].attributes.egg,count:length}))}'

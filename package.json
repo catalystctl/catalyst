@@ -38,9 +38,11 @@
 		"db:seed:admin": "pnpm --filter catalyst-backend run db:seed:admin",
 		"db:studio": "pnpm --filter catalyst-backend run db:studio",
 		"lint": "pnpm -r run lint",
+		"typecheck": "pnpm --filter catalyst-backend run typecheck && pnpm --filter catalyst-frontend run typecheck && pnpm --filter @catalyst/mcp-server run typecheck && pnpm --filter @catalyst/plugin-sdk run typecheck",
 		"test": "pnpm -r run test",
+		"test:tooling": "node --test scripts/__tests__/*.test.mjs",
 		"test:e2e": "pnpm --filter catalyst-frontend run test:e2e",
-		"i18n:check": "node scripts/i18n-check.mjs",
+		"i18n:check": "node scripts/i18n-check.mjs --strict",
 		"i18n:hardcoded": "node scripts/i18n-hardcoded-check.mjs",
 		"audit:ignores": "node scripts/audit-ignores-check.mjs",
 		"i18n:extract": "pnpm --filter catalyst-frontend run i18n:extract",
@@ -52,6 +54,10 @@
 		"@commitlint/cli": "^21.3.0",
 		"@commitlint/config-conventional": "^21.3.0",
 		"autocannon": "^9.0.0",
-		"husky": "^9.1.7"
+		"husky": "^9.1.7",
+		"typescript": "npm:@typescript/typescript6@~6.0.2"
+	},
+	"engines": {
+		"node": ">=22 <23 || >=24"
 	}
 }

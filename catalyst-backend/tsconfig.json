@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "target": "ES2024",
+    "target": "ES2023",
     "module": "NodeNext",
-    "lib": ["ES2024"],
+    "lib": ["ES2023"],
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
@@ -17,7 +17,8 @@
     "moduleResolution": "NodeNext",
     "paths": {
       "@prisma/client": ["./node_modules/@prisma/client"]
-    }
+    },
+    "noImplicitAny": true
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "src/**/__tests__/**"]

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Husky pre-push entry point: run the shared repository pre-push gate.
+set -euo pipefail
+exec "$(git rev-parse --show-toplevel)/.githooks/pre-push" "$@"

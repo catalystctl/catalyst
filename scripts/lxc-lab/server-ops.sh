@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # File explorer + server-control stages for the LXC lab.
 # Sourced from lab.sh after login_or_setup exists.
 
@@ -43,8 +44,8 @@ wait_server_status() {
   local id="$1"
   local want="$2"
   local tries="${3:-40}"
-  local i got
-  for i in $(seq 1 "$tries"); do
+  local got
+for _ in $(seq 1 "$tries"); do
     got="$(api GET "/api/servers/${id}" | jq -r '.data.status // empty')"
     if [[ "$got" == "$want" ]]; then
       return 0

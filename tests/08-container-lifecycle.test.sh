@@ -59,9 +59,8 @@ assert_not_empty "$API_KEY" "API key value received"
 log_section "Step 4: Start Agent"
 AGENT_BIN=""
 for candidate in \
-    /root/catalyst3/catalyst-agent/target/release/catalyst-agent \
-    /home/karutoil/catalyst/catalyst-agent/target/release/catalyst-agent \
-    /home/karutoil/catalyst/catalyst-agent/target/debug/catalyst-agent; do
+    "$AGENT_DIR/target/release/catalyst-agent" \
+    "$AGENT_DIR/target/debug/catalyst-agent"; do
     [ -f "$candidate" ] && AGENT_BIN="$candidate" && break
 done
 

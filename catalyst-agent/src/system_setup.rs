@@ -1105,3 +1105,83 @@ impl SystemSetup {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_sha256_hex_from_checksum_formats() {
+        let hex = "58c037b23b0792b91c1a464f3c5d6d2d124ea74df761911c2c5ec8c714e5432d";
+        assert_eq!(
+            SystemSetup::extract_sha256_hex(&format!("{hex}  cni.tgz")),
+            Some(hex.to_string())
+        );
+        assert_eq!(
+            SystemSetup::extract_sha256_hex(&format!("SHA256 (cni.tgz) = {}", hex.to_uppercase())),
+            Some(hex.to_string())
+        );
+        assert_eq!(SystemSetup::extract_sha256_hex("not a checksum"), None);
+    }
+
+    #[test]
+    fn pins_expected_cni_plugin_checksums() {
+        assert_eq!(
+            SystemSetup::expected_cni_plugins_sha256("v1.9.0", "amd64"),
+            Some("58c037b23b0792b91c1a464f3c5d6d2d124ea74df761911c2c5ec8c714e5432d")
+        );
+        assert_eq!(
+            SystemSetup::expected_cni_plugins_sha256("v1.9.0", "arm64"),
+            Some("259604308a06b35957f5203771358fbb9e89d09579b65b3e50551ffefc536d63")
+        );
+        assert_eq!(
+            SystemSetup::expected_cni_plugins_sha256("v0.0.0", "amd64"),
+            None
+        );
+        assert_eq!(
+            SystemSetup::expected_cni_plugins_sha256("v1.9.0", "riscv64"),
+            None
+        );
+    }
+
+    #[test]
+    fn checks_required_cni_plugins_across_directories() {
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!SystemSetup::has_required_cni_plugins_check_paths(&[empty
+            .path()
+            .to_path_buf()]));
+
+        let partial = tempfile::tempdir().unwrap();
+        std::fs::write(partial.path().join("bridge"), b"").unwrap();
+        std::fs::write(partial.path().join("host-local"), b"").unwrap();
+        assert!(!SystemSetup::has_required_cni_plugins_check_paths(&[
+            partial.path().to_path_buf()
+        ]));
+
+        let complete = tempfile::tempdir().unwrap();
+        for name in ["bridge", "host-local", "macvlan"] {
+            std::fs::write(complete.path().join(name), b"").unwrap();
+        }
+        assert!(SystemSetup::has_required_cni_plugins_check_paths(&[
+            empty.path().to_path_buf(),
+            complete.path().to_path_buf(),
+        ]));
+        assert!(SystemSetup::has_required_cni_plugins_check_paths(&[
+            complete.path().to_path_buf()
+        ]));
+    }
+
+    #[tokio::test]
+    async fn sha256_file_hashes_file_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("payload.txt");
+        tokio::fs::write(&file, b"abc").await.unwrap();
+        let digest = SystemSetup::sha256_file(file.to_string_lossy().as_ref())
+            .await
+            .unwrap();
+        assert_eq!(
+            digest,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

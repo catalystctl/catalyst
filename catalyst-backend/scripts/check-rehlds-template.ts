@@ -7,7 +7,7 @@ const prisma = new PrismaClient({ adapter });
 async function main() {
   const templates = await prisma.serverTemplate.findMany({
     where: { name: { contains: "ounter", mode: "insensitive" } },
-    select: { id: true, name: true, allocatedMemoryMb: true, allocatedCpuCores: true, supportedPorts: true, variables: true },
+    select: { id: true, name: true, allocatedMemoryMb: true, allocatedCpuCores: true, allocatedDiskMb: true, supportedPorts: true, variables: true },
   });
 
   for (const t of templates) {

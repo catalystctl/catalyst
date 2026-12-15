@@ -53,16 +53,18 @@ export function createConfigSchema(definitions: Record<string, ConfigFieldDef>):
       default:
         schema = z.any();
     }
-    if (def.default !== undefined) {
-      schema = (schema as any).default(def.default);
-    } else if (!def.required) {
-      schema = schema.optional();
-    }
+    // Bounds must be applied before default/optional wrapping: once wrapped
+    // the schema is a ZodDefault/ZodOptional and has no .min()/.max().
     if (def.type === 'string' && def.min !== undefined) {
       schema = (schema as z.ZodString).min(def.min);
     }
     if (def.type === 'string' && def.max !== undefined) {
       schema = (schema as z.ZodString).max(def.max);
+    }
+    if (def.default !== undefined) {
+      schema = (schema as any).default(def.default);
+    } else if (!def.required) {
+      schema = schema.optional();
     }
     shape[key] = schema;
   }

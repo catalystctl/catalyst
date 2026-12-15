@@ -468,12 +468,18 @@ step_install_deps() {
       fi
     fi
 
-    # Push database schema so DB-dependent tests can run
-    # Maps to: pnpm run db:push in ci.yml test: job
-    if [[ "$overall_exit" -eq 0 && "$EVENT" != "pull_request" && ("$TARGET" == "backend" || "$TARGET" == "all") ]]; then
-      echo -e "  ${C_BOLD}[prisma] Pushing database schema...${C_RESET}"
-      if ! run_step "${step_name}_db_push" bash -c "cd catalyst-backend && pnpm run db:push"; then
+    # Apply committed migrations and verify they match schema.prisma.
+    # Maps to: pnpm run db:migrate:deploy + db:migrate:diff in ci.yml test: job
+    if [[ "$overall_exit" -eq 0 && ("$TARGET" == "backend" || "$TARGET" == "all") ]]; then
+      echo -e "  ${C_BOLD}[prisma] Applying committed migrations...${C_RESET}"
+      if ! run_step "${step_name}_db_migrate_deploy" bash -c "node scripts/ci/ensure-shadow-db.mjs && pnpm --filter catalyst-backend run db:migrate:deploy"; then
         overall_exit=1
+      fi
+      if [[ "$overall_exit" -eq 0 ]]; then
+        echo -e "  ${C_BOLD}[prisma] Checking migration drift...${C_RESET}"
+        if ! run_step "${step_name}_db_migrate_diff" bash -c "pnpm --filter catalyst-backend run db:migrate:diff"; then
+          overall_exit=1
+        fi
       fi
     fi
   fi
@@ -540,9 +546,15 @@ step_lint() {
       overall_exit=1
     fi
 
+    # Typecheck backend (maps to: pnpm --filter catalyst-backend run typecheck in ci.yml lint: job)
+    echo -e "  ${C_BOLD}[pnpm] Typechecking backend...${C_RESET}"
+    if ! run_step "${step_name}_typecheck_backend" bash -c "pnpm --filter catalyst-backend run typecheck"; then
+      overall_exit=1
+    fi
+
     # Typecheck frontend (maps to: cd catalyst-frontend && npx tsc --noEmit in ci.yml lint: job)
     echo -e "  ${C_BOLD}[pnpm] Typechecking frontend...${C_RESET}"
-    if ! run_step "${step_name}_typecheck_frontend" bash -c "cd catalyst-frontend && npx tsc --noEmit"; then
+    if ! run_step "${step_name}_typecheck_frontend" bash -c "pnpm --filter catalyst-frontend run typecheck"; then
       overall_exit=1
     fi
 
@@ -562,18 +574,51 @@ step_lint() {
       overall_exit=1
     fi
 
+    # Shell lint (maps to: shell-lint job in ci.yml)
+    echo -e "  ${C_BOLD}[shell] Checking shell scripts...${C_RESET}"
+    if ! run_step "${step_name}_shell_lint" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); for f in $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; do bash -n "$f" || exit 1; done; if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning -x $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; else echo "shellcheck not installed - skipped"; fi'; then
+      overall_exit=1
+    fi
+
     # Published API contract (maps to: pnpm --filter catalyst-backend run openapi:check in ci.yml lint: job)
     echo -e "  ${C_BOLD}[pnpm] Verifying OpenAPI contract is current...${C_RESET}"
     if ! run_step "${step_name}_openapi_check" bash -c "pnpm --filter catalyst-backend run openapi:check"; then
       overall_exit=1
     fi
 
-    # Security audit (non-blocking — maps to: continue-on-error: true in ci.yml)
+    # Validation contract helper (maps to: node scripts/audit-validation-contract.mjs in ci.yml lint: job)
+    echo -e "  ${C_BOLD}[pnpm] Checking request-body validation contract...${C_RESET}"
+    if ! run_step "${step_name}_validation_contract" bash -c "cd catalyst-backend && node scripts/audit-validation-contract.mjs"; then
+      overall_exit=1
+    fi
+
+    # Tooling regression tests (maps to: pnpm test:tooling in ci.yml lint: job)
+    echo -e "  ${C_BOLD}[pnpm] Running tooling regression tests...${C_RESET}"
+    if ! run_step "${step_name}_tooling_tests" bash -c "pnpm test:tooling"; then
+      overall_exit=1
+    fi
+
+    # Workspace packages (maps to: MCP server / plugin SDK steps in ci.yml)
+    echo -e "  ${C_BOLD}[pnpm] Linting and typechecking MCP server...${C_RESET}"
+    if ! run_step "${step_name}_mcp_lint" bash -c "pnpm --filter @catalyst/mcp-server run lint"; then
+      overall_exit=1
+    fi
+    if ! run_step "${step_name}_mcp_typecheck" bash -c "pnpm --filter @catalyst/mcp-server run typecheck"; then
+      overall_exit=1
+    fi
+    echo -e "  ${C_BOLD}[pnpm] Linting and typechecking plugin SDK...${C_RESET}"
+    if ! run_step "${step_name}_sdk_lint" bash -c "pnpm --filter @catalyst/plugin-sdk run lint"; then
+      overall_exit=1
+    fi
+    if ! run_step "${step_name}_sdk_typecheck" bash -c "pnpm --filter @catalyst/plugin-sdk run typecheck"; then
+      overall_exit=1
+    fi
+
+    # Security audit (blocking — maps to: pnpm audit --audit-level=high in ci.yml lint: job)
     if [[ "$overall_exit" -eq 0 ]]; then
       echo -e "  ${C_BOLD}[pnpm] Security audit...${C_RESET}"
-      if ! run_step "${step_name}_audit" bash -c "pnpm audit 2>/dev/null || true"; then
-        # Non-blocking — continue even on audit findings
-        echo -e "  ${C_YELLOW}  (security audit warnings — non-blocking)${C_RESET}"
+      if ! run_step "${step_name}_audit" bash -c "pnpm audit --audit-level=high"; then
+        overall_exit=1
       fi
     fi
   fi
@@ -589,6 +634,20 @@ step_lint() {
     if [[ "$overall_exit" -eq 0 ]]; then
       echo -e "  ${C_BOLD}[cargo] Running Clippy...${C_RESET}"
       if ! run_step "${step_name}_clippy" cargo clippy --manifest-path catalyst-agent/Cargo.toml -- -D warnings; then
+        overall_exit=1
+      fi
+    fi
+
+    if [[ "$overall_exit" -eq 0 ]]; then
+      echo -e "  ${C_BOLD}[cargo] Cargo audit (blocking)...${C_RESET}"
+      if ! run_step "${step_name}_cargo_audit" bash -c 'cargo install --locked cargo-audit 2>/dev/null || cargo install cargo-audit; mkdir -p /tmp/audit-home; printf "\''[advisories]\nignore = [\"RUSTSEC-2023-0071\"]\n\''" > /tmp/audit-home/audit.toml; CARGO_HOME=/tmp/audit-home cargo audit -f catalyst-agent/Cargo.lock'; then
+        overall_exit=1
+      fi
+    fi
+
+    if [[ "$overall_exit" -eq 0 ]]; then
+      echo -e "  ${C_BOLD}[cargo] Cargo deny (blocking)...${C_RESET}"
+      if ! run_step "${step_name}_cargo_deny" bash -c 'cargo install --locked cargo-deny 2>/dev/null || cargo install cargo-deny; if [ ! -f catalyst-agent/deny.toml ] && [ ! -f deny.toml ]; then printf "[advisories]\nversion = 2\n[licenses]\nversion = 2\n[bans]\nversion = 2\n[sources]\nversion = 2\n" > /tmp/catalyst-deny.toml; cargo deny --manifest-path catalyst-agent/Cargo.toml --config /tmp/catalyst-deny.toml check; else cargo deny --manifest-path catalyst-agent/Cargo.toml check; fi'; then
         overall_exit=1
       fi
     fi
@@ -640,9 +699,19 @@ step_test() {
       overall_exit=1
     fi
 
-    # Frontend Vitest (maps to: pnpm --filter catalyst-frontend exec vitest run in ci.yml test: job)
+    # Frontend Vitest (maps to: pnpm --filter catalyst-frontend run test in ci.yml test: job)
     echo -e "  ${C_BOLD}[pnpm] Running frontend Vitest...${C_RESET}"
-    if ! run_step "${step_name}_vitest_frontend" bash -c "pnpm --filter catalyst-frontend exec vitest run"; then
+    if ! run_step "${step_name}_vitest_frontend" bash -c "pnpm --filter catalyst-frontend run test"; then
+      overall_exit=1
+    fi
+
+    # Workspace package tests (maps to: MCP server / plugin SDK test steps in ci.yml)
+    echo -e "  ${C_BOLD}[pnpm] Running MCP server tests...${C_RESET}"
+    if ! run_step "${step_name}_mcp_tests" bash -c "pnpm --filter @catalyst/mcp-server run test"; then
+      overall_exit=1
+    fi
+    echo -e "  ${C_BOLD}[pnpm] Running plugin SDK tests...${C_RESET}"
+    if ! run_step "${step_name}_sdk_tests" bash -c "pnpm --filter @catalyst/plugin-sdk run test"; then
       overall_exit=1
     fi
   fi

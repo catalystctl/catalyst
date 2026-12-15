@@ -57,7 +57,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
 
   app.get(
     "/:serverId/databases",
-    { schema: { summary: "Manage databases", description: "Manage databases.", tags: ["Databases"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+    { schema: { summary: "Manage databases", description: "Manage databases.", tags: ["Databases"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "database.read" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;

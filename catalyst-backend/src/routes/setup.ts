@@ -730,8 +730,20 @@ export async function setupRoutes(app: FastifyInstance) {
 				// later deleted (see the isSetupCompleted guard on POST /complete).
 				await markSetupCompleted();
 
-				// 10. Forward auth headers (set-cookie) so user is immediately logged in
-				forwardAuthHeaders(response, reply);
+				// 10. Sign the newly created (and now verified) admin in so the
+				// wizard lands on an authenticated session. better-auth does not
+				// create a session during sign-up while email verification is
+				// required, so signUpEmail's headers carry no session cookie.
+				const sessionResponse = await auth.api.signInEmail({
+					headers: getHeaders(request),
+					body: { email, password, rememberMe: false },
+					returnHeaders: true,
+				});
+				forwardAuthHeaders(sessionResponse, reply);
+				if (!(sessionResponse as any)?.headers?.get?.("set-cookie")) {
+					// Fallback to sign-up headers (non-verifying setups).
+					forwardAuthHeaders(response, reply);
+				}
 
 				// 10. Fetch full user record and return success
 				const fullUser = await prisma.user.findUnique({

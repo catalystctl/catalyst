@@ -291,6 +291,13 @@ export async function authRoutes(app: FastifyInstance) {
           if (errorCode === "PASSKEY_REQUIRED") {
             return reply.status(403).send({ error: "Passkey required", code: "PASSKEY_REQUIRED" });
           }
+          if (errorCode === "EMAIL_VERIFICATION_REQUIRED") {
+            await logAuthAttempt(normalizedEmail, false, request.ip, request.headers["user-agent"]);
+            return reply.status(403).send({
+              error: "Email verification required. Please check your inbox.",
+              code: "EMAIL_VERIFICATION_REQUIRED",
+            });
+          }
           throw new Error(data?.error?.message || data?.error || "Invalid credentials");
         }
 
@@ -800,8 +807,10 @@ export async function authRoutes(app: FastifyInstance) {
       }
 
       try {
+        // Better Auth stores reset tokens as identifier `reset-password:<token>`
+        // with the user id in `value` (see password.mjs resetPassword).
         const verification = await prisma.verification.findFirst({
-          where: { value: token, expiresAt: { gt: new Date() }, identifier: { startsWith: 'reset-password' } },
+          where: { identifier: `reset-password:${token}`, expiresAt: { gt: new Date() } },
         });
         await new Promise((r) => setTimeout(r, 100 + Math.floor(Math.random() * 100)));
         return reply.send({ success: Boolean(verification), valid: Boolean(verification), ...(verification ? {} : { error: "Invalid or expired token", code: ErrorCodes.AUTH_INVALID_RESET_TOKEN }) });
