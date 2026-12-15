@@ -486,6 +486,7 @@ describe("console output is relayed verbatim", () => {
       subscriptions: new Set(["s1"]),
       consoleSubscriptions: new Set(["s1"]),
     });
+    gw.indexClientSubscription("c1", "s1");
 
     const raw = "server started with args <extra> >/dev/null 2>&1\n";
     await gw.handleAgentMessage(

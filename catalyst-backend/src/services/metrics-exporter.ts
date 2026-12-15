@@ -72,13 +72,6 @@ export class MetricsExporter {
 	}
 
 	async getMetrics(): Promise<string> {
-		try {
-			const idle = Math.max(0, pool.idleCount ?? 0);
-			const active = Math.max(0, (pool.totalCount ?? 0) - idle);
-			this.setDbConnectionPoolSize(idle, active);
-		} catch {
-			/* pool stats are best-effort */
-		}
 		return this.registry.metrics();
 	}
 }
@@ -102,6 +95,13 @@ export function registerMetricsEndpoint(app: FastifyInstance): void {
 		if (!exporter) {
 			return reply.status(503).send({ error: "Metrics not initialized" });
 
+		}
+		try {
+			const idle = Math.max(0, pool.idleCount ?? 0);
+			const active = Math.max(0, (pool.totalCount ?? 0) - idle);
+			exporter.setDbConnectionPoolSize(idle, active);
+		} catch {
+			/* pool stats are best-effort */
 		}
 		const metrics = await exporter.getMetrics();
 		return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics);

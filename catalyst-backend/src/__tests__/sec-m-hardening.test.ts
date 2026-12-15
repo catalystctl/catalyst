@@ -205,9 +205,11 @@ describe("SEC-M contracts (static)", () => {
     const block = src.slice(deployIdx, deployIdx + 4000);
     expect(block).toContain("bearerKey");
     expect(block).toContain("apiKey in query string");
-    // Script template (same file): key via 0600 file, never argv/query.
-    expect(src).toContain("CATALYST_API_KEY_FILE");
-    expect(src).toContain("chmod 600");
+    // Script template (extracted to lib/deploy-script.ts): key via 0600 file,
+    // never argv/query.
+    const deployScript = await readSrc("lib/deploy-script.ts");
+    expect(deployScript).toContain("CATALYST_API_KEY_FILE");
+    expect(deployScript).toContain("chmod 600");
   });
 
   it("SEC-M-03b deploy script consumes the bootstrap's 0600 key file", async () => {
@@ -218,7 +220,7 @@ describe("SEC-M contracts (static)", () => {
     expect(script).toContain("CATALYST_API_KEY_FILE");
     expect(script).toContain('NODE_API_KEY="$(cat "$CATALYST_API_KEY_FILE")"');
     expect(script).toContain("--preserve-env=CATALYST_API_KEY_FILE");
-    const bootstrap = await readSrc("server.ts");
+    const bootstrap = await readSrc("lib/deploy-script.ts");
     expect(bootstrap).toContain('CATALYST_API_KEY_FILE="$KEY_FILE" "$TMP_SCRIPT"');
   });
 

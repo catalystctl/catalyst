@@ -271,15 +271,13 @@ describe('audit retention under a rate-limit override', () => {
     await seedSecurityRow({ auditRetentionDays: 365 });
     process.env.DISABLE_RATE_LIMIT = 'true';
 
-    // A stub client: the pruner only needs the cutoff it passes to findMany.
+    // A stub client: the pruner only needs the cutoff it passes to the
+    // batched ctid DELETE.
     let cutoff: Date | null = null;
     const stubPrisma = {
-      auditLog: {
-        findMany: async (args: { where?: { timestamp?: { lt?: Date } } }) => {
-          cutoff = args?.where?.timestamp?.lt ?? null;
-          return [];
-        },
-        deleteMany: async () => ({ count: 0 }),
+      $executeRaw: async (query: { values?: unknown[] }) => {
+        cutoff = (query?.values?.find((v) => v instanceof Date) as Date) ?? null;
+        return 0;
       },
     } as unknown as PrismaClient;
 

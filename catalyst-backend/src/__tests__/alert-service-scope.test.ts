@@ -58,6 +58,15 @@ function offlineMatches(row: Row, where: Row): boolean {
 const prismaFake = {
   alert: {
     findFirst: async ({ where }: any) => db.alerts.find((alert) => matches(alert, where)) ?? null,
+    findMany: async ({ where = {} }: any = {}) =>
+      db.alerts.filter((alert) => {
+        for (const key of ['ruleId', 'type', 'resolved', 'userId']) {
+          if (where[key] !== undefined && alert[key] !== where[key]) return false;
+        }
+        if (where.nodeId?.in && !where.nodeId.in.includes(alert.nodeId)) return false;
+        if (where.serverId?.in && !where.serverId.in.includes(alert.serverId)) return false;
+        return true;
+      }),
     findUnique: async ({ where }: any) => db.alerts.find((alert) => alert.id === where.id) ?? null,
     create: async ({ data }: any) => {
       const alert = {

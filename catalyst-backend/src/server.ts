@@ -149,9 +149,9 @@ async function waitForServerState(
 	});
 }
 
-// TRUST_PROXY config contract (config.server.trustProxy): defaults FALSE;
-// client IPs must not be taken from X-Forwarded-* unless the process is
-// behind a known proxy.
+// TRUST_PROXY config contract (config.server.trustProxy) — defaults FALSE:
+// client IPs must not be taken from X-Forwarded-* unless the process is behind
+// a known proxy (1/true/yes/on enables it).
 const trustProxy = config.server.trustProxy;
 
 const app = Fastify({

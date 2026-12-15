@@ -95,6 +95,7 @@ export interface EnvVarSpec {
  */
 const BOOTSTRAP_KEYS = new Set([
 	"DATABASE_URL",
+	"HOST",
 	"NODE_ENV",
 	"PORT",
 	"POSTGRES_PASSWORD",
@@ -195,6 +196,10 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		min: 1,
 		max: 65535,
 		description: "HTTP listen port. Set in .env / the container environment.",
+	}),
+	base("HOST", "server", "string", {
+		default: "0.0.0.0",
+		description: "HTTP listen address. Set in .env / the container environment.",
 	}),
 
 	// ── Database ──────────────────────────────────────────────────────────
