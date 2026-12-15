@@ -4353,7 +4353,7 @@ export class WebSocketGateway {
       try { sub.push(eventType, wire); } catch (err) { this.warnEmitFailure('global-sse', eventType, err); }
     }
 
-    publishFanout({ scope: 'server', serverId, eventType, payload: messageToSend });
+    publishFanout({ scope: 'server', serverId, eventType, payload: messageToSend, wire });
   }
 
   private async deliverToLocalSubscribers(serverId: string, message: unknown): Promise<void> {
@@ -4528,7 +4528,7 @@ export class WebSocketGateway {
           if (isAdminRead || (await this.serverAllowsUser(payload.serverId, sub.userId))) deliver(sub);
         }
       }
-      publishFanout({ scope: 'global', eventType, payload: data });
+      publishFanout({ scope: 'global', eventType, payload: data, wire: eventData });
     } catch (err) {
       this.logger.warn({ err, eventType }, 'pushToGlobalSubscribers failed');
     }
@@ -4552,7 +4552,7 @@ export class WebSocketGateway {
         }
       }
     }
-    publishFanout({ scope: 'admin', eventType, payload: data });
+    publishFanout({ scope: 'admin', eventType, payload: data, wire: eventData });
   }
 
   /**
@@ -4774,7 +4774,7 @@ export class WebSocketGateway {
     }
     // Always fan out so viewers on other instances receive console output
     // even when this instance has no local SSE subscribers.
-    publishFanout({ scope: 'server', serverId, eventType: event, payload });
+    publishFanout({ scope: 'server', serverId, eventType: event, payload, wire: eventData });
   }
 
   // ── SSE Subscriber Management ────────────────────────────────────────────────

@@ -10,8 +10,8 @@
  */
 
 import { createHash, randomUUID } from 'crypto';
-import { RedisChannels } from './cache-keys';
-import { getRedis } from './redis';
+import { RedisChannels, RedisKeys } from './cache-keys';
+import { getRedis, type CatalystRedis } from './redis';
 import { broadcastCacheInvalidate as broadcastIpc, getCacheBusInstanceId, type CacheInvalidateChannel, type CacheInvalidatePayload } from './cache-bus';
 import { tryAcquireLock } from './distributed-lock';
 
@@ -110,7 +110,36 @@ export type FanoutEvent = {
   serverId?: string;
   eventType: string;
   payload: unknown;
+  /** Already-serialized JSON for `payload`; avoids re-stringifying on the hot path. */
+  wire?: string;
 };
+
+// Atomically claim the ephemeral dedupe key (SET NX PX) and publish in one
+// round trip. No release: the key expires on its own. Returns the PUBLISH
+// receiver count when this instance won the claim, -1 when another worker
+// already published the same sample.
+const FANOUT_DEDUPE_PUBLISH_LUA = `
+if redis.call("SET", KEYS[1], "1", "NX", "PX", ARGV[1]) then
+  return redis.call("PUBLISH", KEYS[2], ARGV[2])
+end
+return -1`;
+
+function buildFanoutEnvelope(event: FanoutEvent): string {
+  const meta: Record<string, unknown> = {
+    scope: event.scope,
+    eventType: event.eventType,
+    origin: instanceId,
+    ts: Date.now(),
+  };
+  if (event.serverId !== undefined) meta.serverId = event.serverId;
+  const metaJson = JSON.stringify(meta);
+  if (typeof event.wire === 'string') {
+    // Splice the pre-serialized payload in without parsing/stringifying it.
+    return `${metaJson.slice(0, -1)},"payload":${event.wire}}`;
+  }
+  const withPayload = JSON.stringify({ ...meta, payload: event.payload });
+  return withPayload;
+}
 
 // Dropped-publish observability: a silent .catch() here hid sustained
 // cross-instance fan-out loss. Count every failure and warn throttled
@@ -139,18 +168,27 @@ function recordFanoutPublishFailure(eventType: string, err: unknown): void {
   );
 }
 
-export function publishFanout(event: FanoutEvent): void {
-  const redis = getRedis();
+export function publishFanout(event: FanoutEvent, redisOverride?: Pick<CatalystRedis, 'publish' | 'evalSha'> | null): void {
+  const redis = redisOverride !== undefined ? redisOverride : getRedis();
   if (!redis) return;
-  const envelope = JSON.stringify({ ...event, origin: instanceId, ts: Date.now() });
+  const envelope = buildFanoutEnvelope(event);
   const publish = async (): Promise<void> => {
     // resource_stats is already delivered to this worker's subscribers. Use a
-    // content-addressed short lock so duplicate serialized samples published
-    // by multiple workers only consume one cross-instance fan-out message.
+    // content-addressed short key so duplicate serialized samples published
+    // by multiple workers only consume one cross-instance fan-out message —
+    // claim + publish in one Lua round trip.
     if (event.eventType === 'resource_stats') {
-      const digest = createHash('sha256').update(JSON.stringify(event.payload)).digest('hex');
-      const acquisition = await tryAcquireLock(`metrics-fanout:${event.serverId ?? 'unknown'}:${digest}`, 2_000, 0, redis);
-      if (acquisition.status === 'held') return;
+      const digestSource = typeof event.wire === 'string' ? event.wire : JSON.stringify(event.payload);
+      const digest = createHash('sha256').update(digestSource).digest('hex');
+      await redis.evalSha(
+        FANOUT_DEDUPE_PUBLISH_LUA,
+        [
+          RedisKeys.lock(`metrics-fanout:${event.serverId ?? 'unknown'}:${digest}`),
+          RedisChannels.fanout(),
+        ],
+        [2_000, envelope],
+      );
+      return;
     }
     await redis.publish(RedisChannels.fanout(), envelope);
   };
