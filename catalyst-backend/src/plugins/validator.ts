@@ -87,7 +87,15 @@ export const PluginManifestSchema = z.object({
   displayName: z.string().min(1).max(100),
   description: z.string().min(1).max(500),
   author: z.string().min(1).max(100),
-  catalystVersion: z.string().min(1),
+  // Must be a semver range the loader's isVersionCompatible() understands
+  // (>=, >, =, <, <= followed by a full semver) — otherwise "anything"
+  // passed validation and silently failed later at load time.
+  catalystVersion: z
+    .string()
+    .min(1)
+    .refine((value) => /^([><=]+)?\s*\d+\.\d+\.\d+$/.test(value), {
+      message: 'catalystVersion must be a semver range such as ">=1.95.0"',
+    }),
   permissions: z.array(z.string()).default([]),
   /**
    * Author-supplied reviewer descriptions for DECLARED permission scopes.
