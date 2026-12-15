@@ -1,0 +1,44 @@
+# Compose smoke-test override (tests/34-compose-smoke.test.sh).
+#
+# Runs the REAL base compose file with locally built images and isolated
+# container names. `uts: host` keeps the stack runnable inside restricted
+# sandboxes that forbid creating a new UTS namespace (sethostname EPERM); the
+# smoke test only checks HTTP behaviour, never hostnames.
+services:
+  postgres:
+    container_name: catalyst-smoke-postgres
+    uts: host
+  redis:
+    container_name: catalyst-smoke-redis
+    uts: host
+  backend:
+    container_name: catalyst-smoke-backend
+    image: catalyst-backend:smoke
+    build:
+      context: ..
+      dockerfile: catalyst-backend/Dockerfile
+      args:
+        # Defaults to the digest pinned in the Dockerfile; set SMOKE_NODE_IMAGE
+        # only for a local build on sandboxes that cannot unpack setgid dirs.
+        NODE_IMAGE: ${SMOKE_NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
+    uts: host
+    environment:
+      # podman-compose 1.3 mangles nested ${VAR:-${OTHER:-default}}
+      # expressions in the base compose file; provide the flat values the
+      # smoke test exports (Docker Compose produces the same values).
+      REDIS_URL: ${REDIS_URL}
+      API_KEY_SECRET: ${API_KEY_SECRET}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      FRONTEND_URL: ${FRONTEND_URL}
+      BACKEND_EXTERNAL_ADDRESS: ${BACKEND_EXTERNAL_ADDRESS}
+      BACKEND_URL: ${BACKEND_URL}
+      AUTO_UPDATE_DOCKER_COMPOSE_PATH: ${AUTO_UPDATE_DOCKER_COMPOSE_PATH}
+  frontend:
+    container_name: catalyst-smoke-frontend
+    image: catalyst-frontend:smoke
+    build:
+      context: ..
+      dockerfile: catalyst-frontend/Dockerfile
+      args:
+        NODE_IMAGE: ${SMOKE_NODE_IMAGE:-node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498}
+    uts: host
