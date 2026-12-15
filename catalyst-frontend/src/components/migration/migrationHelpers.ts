@@ -14,19 +14,19 @@ export const statusConfig: Record<string, { variant: 'default' | 'success' | 'de
 export function statusLabel(t: TFunction, status: string): string {
   switch (status) {
     case 'pending':
-      return t('migration.status.pending');
+      return t('admin-infra:migration.status.pending');
     case 'validating':
-      return t('migration.status.validating');
+      return t('admin-infra:migration.status.validating');
     case 'running':
-      return t('migration.status.running');
+      return t('admin-infra:migration.status.running');
     case 'paused':
-      return t('migration.status.paused');
+      return t('admin-infra:migration.status.paused');
     case 'completed':
-      return t('migration.status.completed');
+      return t('admin-infra:migration.status.completed');
     case 'failed':
-      return t('migration.status.failed');
+      return t('admin-infra:migration.status.failed');
     case 'cancelled':
-      return t('migration.status.cancelled');
+      return t('admin-infra:migration.status.cancelled');
     default:
       return status;
   }
@@ -43,15 +43,15 @@ export const stepStatusConfig: Record<string, { color: string; icon: any; bg: st
 export function stepStatusLabel(t: TFunction, status: string): string {
   switch (status) {
     case 'pending':
-      return t('migration.stepStatus.pending');
+      return t('admin-infra:migration.stepStatus.pending');
     case 'running':
-      return t('migration.stepStatus.running');
+      return t('admin-infra:migration.stepStatus.running');
     case 'completed':
-      return t('migration.stepStatus.completed');
+      return t('admin-infra:migration.stepStatus.completed');
     case 'failed':
-      return t('migration.stepStatus.failed');
+      return t('admin-infra:migration.stepStatus.failed');
     case 'skipped':
-      return t('migration.stepStatus.skipped');
+      return t('admin-infra:migration.stepStatus.skipped');
     default:
       return status;
   }
@@ -60,23 +60,23 @@ export function stepStatusLabel(t: TFunction, status: string): string {
 export function phaseLabel(t: TFunction, phaseId: string): string {
   switch (phaseId) {
     case 'validate':
-      return t('migration.phases.validate');
+      return t('admin-infra:migration.phases.validate');
     case 'locations':
-      return t('migration.phases.locations');
+      return t('admin-infra:migration.phases.locations');
     case 'templates':
-      return t('migration.phases.templates');
+      return t('admin-infra:migration.phases.templates');
     case 'users':
-      return t('migration.phases.users');
+      return t('admin-infra:migration.phases.users');
     case 'servers':
-      return t('migration.phases.servers');
+      return t('admin-infra:migration.phases.servers');
     case 'databases':
-      return t('migration.phases.databases');
+      return t('admin-infra:migration.phases.databases');
     case 'schedules':
-      return t('migration.phases.schedules');
+      return t('admin-infra:migration.phases.schedules');
     case 'backups':
-      return t('migration.phases.backups');
+      return t('admin-infra:migration.phases.backups');
     case 'files':
-      return t('migration.phases.files');
+      return t('admin-infra:migration.phases.files');
     default:
       return phaseId;
   }
@@ -86,27 +86,27 @@ export function stepLabel(t: TFunction, action: string, metadata?: Record<string
   const base = (() => {
     switch (action) {
       case 'validate_connection':
-        return t('migration.steps.validateConnection');
+        return t('admin-infra:migration.steps.validateConnection');
       case 'import_location':
-        return t('migration.steps.importLocation');
+        return t('admin-infra:migration.steps.importLocation');
       case 'import_nest':
-        return t('migration.steps.importNest');
+        return t('admin-infra:migration.steps.importNest');
       case 'import_template':
-        return t('migration.steps.importTemplate');
+        return t('admin-infra:migration.steps.importTemplate');
       case 'import_user':
-        return t('migration.steps.importUser');
+        return t('admin-infra:migration.steps.importUser');
       case 'import_server':
-        return t('migration.steps.importServer');
+        return t('admin-infra:migration.steps.importServer');
       case 'import_database_host':
-        return t('migration.steps.importDatabaseHost');
+        return t('admin-infra:migration.steps.importDatabaseHost');
       case 'import_database':
-        return t('migration.steps.importDatabase');
+        return t('admin-infra:migration.steps.importDatabase');
       case 'import_schedule':
-        return t('migration.steps.importSchedule');
+        return t('admin-infra:migration.steps.importSchedule');
       case 'import_backup':
-        return t('migration.steps.importBackup');
+        return t('admin-infra:migration.steps.importBackup');
       case 'download_files':
-        return t('migration.steps.downloadFiles');
+        return t('admin-infra:migration.steps.downloadFiles');
       default:
         return action.replace(/_/g, ' ');
     }
@@ -119,14 +119,14 @@ export function skipReason(t: TFunction, status: string, metadata?: Record<strin
   if (status !== 'skipped' && status !== 'completed') return null;
   if (!metadata?.skipped && !metadata?.reason) return null;
   const reason = (metadata.reason as string) || '';
-  if (reason.includes('already exists') || reason.includes('already done')) return t('migration.skipReasons.alreadyExists');
-  if (reason.includes('not migrated') || reason.includes('User not migrated')) return t('migration.skipReasons.notApplicable');
-  if (reason.includes('server owner') || reason.includes('is server owner')) return t('migration.skipReasons.notApplicable');
-  if (reason.includes('No client API key')) return t('migration.skipReasons.noClientApiKey');
-  if (reason.includes('backup limit') || reason.includes('backup slot')) return t('migration.skipReasons.noBackupSlots');
-  if (reason.includes('No schedules') || reason.includes('no schedules')) return t('migration.skipReasons.noSchedules');
-  if (reason.includes('not accessible') || reason.includes('404')) return t('migration.skipReasons.notAvailable');
-  return reason || t('migration.skipReasons.skipped');
+  if (reason.includes('already exists') || reason.includes('already done')) return t('admin-infra:migration.skipReasons.alreadyExists');
+  if (reason.includes('not migrated') || reason.includes('User not migrated')) return t('admin-infra:migration.skipReasons.notApplicable');
+  if (reason.includes('server owner') || reason.includes('is server owner')) return t('admin-infra:migration.skipReasons.notApplicable');
+  if (reason.includes('No client API key')) return t('admin-infra:migration.skipReasons.noClientApiKey');
+  if (reason.includes('backup limit') || reason.includes('backup slot')) return t('admin-infra:migration.skipReasons.noBackupSlots');
+  if (reason.includes('No schedules') || reason.includes('no schedules')) return t('admin-infra:migration.skipReasons.noSchedules');
+  if (reason.includes('not accessible') || reason.includes('404')) return t('admin-infra:migration.skipReasons.notAvailable');
+  return reason || t('admin-infra:migration.skipReasons.skipped');
 }
 
 export function formatDuration(ms?: number | null) {

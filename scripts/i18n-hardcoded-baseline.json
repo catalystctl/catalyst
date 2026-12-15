@@ -226,28 +226,28 @@
       "reason": "Database product name."
     },
     {
-      "file": "src/pages/admin/MigrationPage.tsx",
+      "file": "src/components/migration/migrationParts.tsx",
       "type": "hardcoded",
       "text": "://",
       "count": 1,
       "reason": "URL fragment: part of a placeholder around a user-typed URL."
     },
     {
-      "file": "src/pages/admin/MigrationPage.tsx",
+      "file": "src/components/migration/migrationParts.tsx",
       "type": "hardcoded",
       "text": "% CPU",
       "count": 1,
       "reason": "Unit symbol combined with a value in a compact stat."
     },
     {
-      "file": "src/pages/admin/MigrationPage.tsx",
+      "file": "src/components/migration/migrationParts.tsx",
       "type": "hardcoded",
       "text": "MB",
       "count": 1,
       "reason": "Unit symbol rendered next to a number."
     },
     {
-      "file": "src/pages/admin/MigrationPage.tsx",
+      "file": "src/components/migration/migrationParts.tsx",
       "type": "hardcoded",
       "text": "MB ·",
       "count": 2,
