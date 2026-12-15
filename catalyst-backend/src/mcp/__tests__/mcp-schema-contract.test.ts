@@ -18,7 +18,8 @@ interface CatalogProperty {
 
 function createServerProperties(): Record<string, CatalogProperty> {
   const tool = MCP_TOOL_CATALOG.find((entry) => entry.name === 'create_server')!;
-  return (tool.inputSchema as { properties: Record<string, CatalogProperty> }).properties;
+  const schema = tool.inputSchema as unknown as { properties: Record<string, CatalogProperty> };
+  return schema.properties;
 }
 
 const baseCreate = {
