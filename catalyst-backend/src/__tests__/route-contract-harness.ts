@@ -12,6 +12,8 @@
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from '../db.js';
+import { READ_PERMISSIONS } from '../lib/permission-vocabulary.js';
+import { enforceRouteKeyScope } from '../middleware/authenticate.js';
 import { authRoutes } from '../routes/auth.js';
 import { setupRoutes } from '../routes/setup.js';
 import { settingsRoutes } from '../routes/settings.js';
@@ -43,7 +45,17 @@ import { mcpRoutes } from '../routes/mcp.js';
 import { sftpRoutes } from '../routes/sftp.js';
 import type { ContractFixtures, PersonaInfo } from './route-contract-fixtures.js';
 
-export type PersonaId = 'star' | 'ar' | 'aw' | 'pu' | 'owner';
+export type PersonaId = 'star' | 'ar' | 'aw' | 'pu' | 'owner' | 'key';
+
+/** Narrow read-only permissions used by the API-key contract persona. */
+export const CONTRACT_KEY_PERMISSIONS: readonly string[] = [...READ_PERMISSIONS];
+
+/** Captured route config declarations keyed by `METHOD /normalized/path`. */
+export const contractRouteConfigs = new Map<string, Record<string, any>>();
+
+export function normalizeRoutePath(routePath: string): string {
+  return routePath.replace(/:[^/]+/g, '{}').replace(/\{[^}]+\}/g, '{}');
+}
 
 let currentPersona: PersonaId = 'pu';
 
@@ -56,7 +68,7 @@ export function getContractPersona(): PersonaId {
 }
 
 function personaOf(fx: ContractFixtures, persona: PersonaId): PersonaInfo {
-  return fx[persona];
+  return persona === 'key' ? fx.star : fx[persona];
 }
 
 /**
@@ -67,8 +79,40 @@ function personaOf(fx: ContractFixtures, persona: PersonaId): PersonaInfo {
 export function buildContractApp(fx: ContractFixtures): FastifyInstance {
   const app = Fastify({ logger: false });
 
-  app.decorate('authenticate', async (request: any) => {
+  app.addHook('onRoute', (routeOptions) => {
+    const methods = Array.isArray(routeOptions.method) ? routeOptions.method : [routeOptions.method];
+    const normalized = normalizeRoutePath(routeOptions.url);
+    for (const method of methods) {
+      if (method === 'HEAD') continue;
+      contractRouteConfigs.set(`${method} ${normalized}`, (routeOptions.config ?? {}) as Record<string, any>);
+    }
+  });
+
+  // Production wiring (src/server.ts): route-declared key-scope ceilings run
+  // app-wide for API-key requests (sessions are inert).
+  app.addHook('preHandler', async (request, reply) => {
+    if (!enforceRouteKeyScope(request as any, reply)) return reply;
+  });
+
+  app.decorate('authenticate', async (request: any, reply: any) => {
     const persona = personaOf(fx, currentPersona);
+    if (currentPersona === 'key') {
+      // A narrow read-only API key owned by an admin/owner account: the DB
+      // owner still has '*' roles, so only the key-scope ceiling can stop
+      // write operations.
+      request.user = {
+        userId: persona.userId,
+        email: `contract-${currentPersona}@example.com`,
+        username: `contract-${currentPersona}`,
+        permissions: [...CONTRACT_KEY_PERMISSIONS],
+        apiKeyId: 'contract-key',
+      };
+      // Route-level preHandler runs after app-level hooks, so enforce the
+      // route's declared key ceiling again now that request.user exists
+      // (mirrors createAuthenticate in middleware/authenticate.ts).
+      enforceRouteKeyScope(request, reply);
+      return;
+    }
     // Session truth = the persona's DB roles (exactly like production
     // resolveUserPermissions) so DB-driven gates agree with injected perms.
     const user = await prisma.user.findUnique({
