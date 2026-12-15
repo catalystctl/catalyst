@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Exhaustive server-API stage. Sourced after server-ops.sh.
 # Hits every user-facing /api/servers/* route that is not already
 # covered by files/ops/sftp/backups/alerts/automations.

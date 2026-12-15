@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Admin + panel management APIs. Sourced after server-apis.sh.
 
 stage_admin() {
@@ -15,7 +16,8 @@ stage_admin() {
   # --- identity ---
   api_ex GET "/api/auth/me"
   accept_http "auth me" "$LAST_STATUS" 200
-  admin_id="$(printf '%s' "$LAST_BODY" | jq -r '.data.id // .user.id // .id // empty')"
+# shellcheck disable=SC2034
+admin_id="$(printf '%s' "$LAST_BODY" | jq -r '.data.id // .user.id // .id // empty')"
   api_ex GET "/api/auth/profile"
   accept_http "auth profile" "$LAST_STATUS" 200
   api_ex GET "/api/auth/profile/audit-log"

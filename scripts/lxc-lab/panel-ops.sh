@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # SFTP, backups, alerts, and scheduled-task stages.
 # Sourced from lab.sh after server-ops.sh (uses ops_ok / require_paper).
 
@@ -131,8 +132,8 @@ stage_backups() {
     ops_fail "create backup $LAST_STATUS ${LAST_BODY:0:200}"
   fi
 
-  local i st
-  for i in $(seq 1 40); do
+  local st
+for _ in $(seq 1 40); do
     st="$(api GET "/api/servers/${id}" | jq -r '.data.status // empty')"
     if [[ "$st" != "creating_backup" ]]; then
       break

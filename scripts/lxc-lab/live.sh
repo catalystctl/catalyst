@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Behavioral live checks the HTTP sweep cannot see.
 # Sourced from lab.sh after server-ops.sh (uses ops_ok / require_paper).
 
@@ -183,7 +184,8 @@ stage_live() {
   local sotf="$SOTF_SERVER_ID"
   local probe="$STATE_DIR/run/live-probe.py"
   local paper_ct sotf_ct paper_pid sotf_pid
-  local token="lab-live-$(date +%s)"
+  local token
+  token="lab-live-$(date +%s)"
   OPS_PASS=0
   OPS_FAIL=0
   mkdir -p "$STATE_DIR/run"
@@ -237,8 +239,8 @@ stage_live() {
     "$(jq -n --arg c "say ${token}" '{command:$c}')"
   if [[ "$LAST_STATUS" == "200" || "$LAST_STATUS" == "202" ]]; then
     ops_ok "console say accepted ($LAST_STATUS)"
-    local i logs
-    for i in $(seq 1 15); do
+    local logs
+    for _ in $(seq 1 15); do
       logs="$(api GET "/api/servers/${paper}/logs?lines=80")"
       if printf '%s' "$logs" | grep -Fq "$token"; then
         ops_ok "console output contains $token"
@@ -275,8 +277,8 @@ stage_live() {
   else
     ops_fail "create restore backup $LAST_STATUS ${LAST_BODY:0:200}"
   fi
-  local st i backup_id
-  for i in $(seq 1 40); do
+  local st backup_id
+  for _ in $(seq 1 40); do
     st="$(api GET "/api/servers/${paper}" | jq -r '.data.status // empty')"
     [[ "$st" != "creating_backup" ]] && break
     sleep 3
@@ -312,7 +314,7 @@ stage_live() {
     else
       ops_fail "restore $LAST_STATUS ${LAST_BODY:0:200}"
     fi
-    for i in $(seq 1 80); do
+    for _ in $(seq 1 80); do
       st="$(api GET "/api/servers/${paper}" | jq -r '.data.status // empty')"
       [[ "$st" == "stopped" || "$st" == "running" ]] && break
       sleep 3
@@ -382,11 +384,12 @@ EOF
   # 6. Crash / kill → reconcile → start
   paper_ct="$(container_name_for "$paper")"
   if [[ -n "$paper_ct" ]]; then
+    # shellcheck disable=SC2024  # redirect targets are user-writable /tmp files
     sudo nerdctl --namespace catalyst kill "$paper_ct" >/tmp/live-kill.out 2>/tmp/live-kill.err \
       && ops_ok "killed paper container $paper_ct" \
       || ops_fail "nerdctl kill failed $(head -c 160 /tmp/live-kill.err)"
     local got=""
-    for i in $(seq 1 30); do
+    for _ in $(seq 1 30); do
       got="$(api GET "/api/servers/${paper}" | jq -r '.data.status // empty')"
       if [[ "$got" == "crashed" || "$got" == "stopped" || "$got" == "offline" ]]; then
         ops_ok "agent reconciled kill to $got"
@@ -426,7 +429,7 @@ EOF
     && ops_ok "started catalyst-backend" \
     || ops_fail "docker start backend $(head -c 160 /tmp/live-be-start.err)"
   local healthy=0
-  for i in $(seq 1 40); do
+  for _ in $(seq 1 40); do
     if curl -sf --max-time 2 "http://${BACKEND_IP}:3000/health" >/dev/null; then
       healthy=1
       break
@@ -436,7 +439,7 @@ EOF
   [[ "$healthy" == "1" ]] && ops_ok "backend /health after blip" || ops_fail "backend never became healthy after blip"
   login_or_setup
   local online
-  for i in $(seq 1 20); do
+  for _ in $(seq 1 20); do
     online="$(api GET /api/nodes | jq -r --arg id "${NODE_ID}" '.data[]? | select(.id==$id) | .isOnline')"
     [[ "$online" == "true" ]] && break
     sleep 3
@@ -515,7 +518,7 @@ EOF
     local task last0 last1 saw_transition=""
     task="$(printf '%s' "$LAST_BODY" | jq -r '.task.id // .data.id // empty')"
     last0="$(api GET "/api/servers/${paper}/tasks/${task}" | jq -r '.task.lastRunAt // .data.lastRunAt // empty')"
-    for i in $(seq 1 50); do
+    for _ in $(seq 1 50); do
       st="$(api GET "/api/servers/${paper}" | jq -r '.data.status // empty')"
       if [[ "$st" == "stopping" || "$st" == "starting" || "$st" == "restarting" ]]; then
         saw_transition=1
@@ -554,7 +557,7 @@ EOF
     ops_ok "create live alert rule"
     local rule fired=""
     rule="$(printf '%s' "$LAST_BODY" | jq -r '.rule.id // .data.id // empty')"
-    for i in $(seq 1 20); do
+for _ in $(seq 1 20); do
       live_api GET "/api/alerts?scope=all"
       if printf '%s' "$LAST_BODY" | grep -Fq "$paper"; then
         fired=1

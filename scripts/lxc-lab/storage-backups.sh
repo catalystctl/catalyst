@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Real S3 (MinIO) and SFTP backup API coverage.
 # Expects lab-minio (:9000) and lab-backup-sftp (:2222) in the backend LXC.
 
@@ -38,8 +39,8 @@ ensure_storage_targets() {
 
 wait_backup_idle() {
   local id="$1"
-  local i st
-  for i in $(seq 1 60); do
+  local st
+  for _ in $(seq 1 60); do
     st="$(api GET "/api/servers/${id}" | jq -r '.data.status // empty' 2>/dev/null || true)"
     if [[ "$st" != "creating_backup" && "$st" != "restoring" && -n "$st" ]]; then
       echo "$st"
@@ -73,8 +74,7 @@ wait_remote_upload() {
   local id="$1"
   local bid="$2"
   local remote=""
-  local i
-  for i in $(seq 1 90); do
+for _ in $(seq 1 90); do
     api_ex GET "/api/servers/${id}/backups/${bid}" || true
     remote="$(printf '%s' "$LAST_BODY" | jq -r '.data.metadata.remoteUploadStatus // .metadata.remoteUploadStatus // empty' 2>/dev/null || true)"
     [[ "$remote" == "completed" || "$remote" == "failed" ]] && break

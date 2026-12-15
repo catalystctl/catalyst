@@ -5,6 +5,7 @@ set -euo pipefail
 
 LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
+# shellcheck disable=SC1090
 source "${CONFIG:-$LAB_DIR/config.env}"
 
 REPO_ROOT="${REPO_ROOT:-$(cd "$LAB_DIR/../.." && pwd)}"
@@ -39,8 +40,7 @@ lxc_exec() {
 wait_for_ip() {
   local name="$1"
   local expected="${2:-}"
-  local i
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     local ip
     ip="$(lxc-info -n "$name" -iH 2>/dev/null | awk '/^10\./ {print $1; exit}')"
     if [[ -n "$ip" ]]; then
@@ -57,8 +57,7 @@ wait_for_ip() {
 wait_http() {
   local url="$1"
   local tries="${2:-60}"
-  local i
-  for i in $(seq 1 "$tries"); do
+for _ in $(seq 1 "$tries"); do
     if curl -fsS --max-time 5 "$url" >/dev/null 2>&1; then
       return 0
     fi
@@ -133,8 +132,10 @@ api_upload() {
   fi
   local out
   out="$(curl "${args[@]}" "$url")"
-  LAST_STATUS="${out##*$'\n'}"
-  LAST_BODY="${out%$'\n'*}"
+# shellcheck disable=SC2034
+LAST_STATUS="${out##*$'\n'}"
+# shellcheck disable=SC2034
+LAST_BODY="${out%$'\n'*}"
 }
 
 api_download() {

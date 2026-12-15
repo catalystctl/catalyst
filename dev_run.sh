@@ -40,6 +40,7 @@ if [[ -t 1 ]]; then
   C_GRAY='\033[90m'
 else
   C_RESET='' C_BOLD='' C_DIM='' C_RED='' C_GREEN='' C_YELLOW=''
+  # shellcheck disable=SC2034
   C_BLUE='' C_MAGENTA='' C_CYAN='' C_GRAY=''
 fi
 

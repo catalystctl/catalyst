@@ -84,6 +84,7 @@ if [[ -z "$PTERO_URL" ]]; then PTERO_URL="http://10.0.3.30"; fi
 
 AUTH_TOKEN="$(load_state_var AUTH_TOKEN)"
 PTERO_APP_KEY="$(load_state_var PTERO_APP_KEY)"
+# shellcheck disable=SC2034
 PTERO_CLIENT_KEY="$(load_state_var PTERO_CLIENT_KEY)"
 PAPER_ID="$(load_state_var PAPER_SERVER_ID)"
 PTERO_SERVER_ID="$(load_state_var PTERO_SERVER_ID)"
