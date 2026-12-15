@@ -8,7 +8,9 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { serialize } from '../utils/serialize';
-import { getUserAccessibleNodes, hasGrant } from '../lib/permissions';
+import { getUserAccessibleNodes, hasGrant, hasNodeAccess } from '../lib/permissions';
+import { decideServerAccess } from '../lib/server-access';
+import { resolveServerPermissions } from '../lib/permissions-catalog';
 import { enrichAuditDetails, resolveActorDetails, buildServerAuditDetails } from '../middleware/audit.js';
 import { apiError } from "../lib/http-error";
 import { ErrorCodes } from "../shared-types";
@@ -37,6 +39,39 @@ export async function bulkServerRoutes(app: FastifyInstance) {
     }
     apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
     return false;
+  };
+
+  /**
+   * Per-server authorization for bulk suspend/unsuspend. Mirrors the single
+   * /:serverId/suspend contract (decideServerAccess + key-scope ceiling):
+   * admins pass, otherwise the caller must own the server, hold an explicit
+   * ServerAccess grant of server.suspend, hold a matching role grant, or hold
+   * node.server_manage on the server's node.
+   */
+  const canSuspendServer = async (
+    request: any,
+    userId: string,
+    server: { id: string; ownerId: string; nodeId: string },
+  ): Promise<boolean> => {
+    const perms: string[] = request.user?.permissions ?? [];
+    if (perms.includes('*') || perms.includes('admin.write')) return true;
+    if (request.user?.apiKeyId && !hasGrant(perms, 'server.suspend')) return false;
+    if (server.ownerId === userId) return true;
+    const [access, rolePerms, nodeAccess] = await Promise.all([
+      prisma.serverAccess.findFirst({
+        where: { serverId: server.id, userId },
+        select: { permissions: true },
+      }),
+      resolveServerPermissions(userId, server.id, server.nodeId),
+      hasNodeAccess(prisma, userId, server.nodeId),
+    ]);
+    return decideServerAccess({
+      isOwner: false,
+      hasExplicitServerAccess: access ? hasGrant(access.permissions, 'server.suspend') : false,
+      rolePermissions: rolePerms,
+      hasNodeAccess: nodeAccess,
+      requiredPermission: 'server.suspend',
+    }).allowed;
   };
 
   /**
@@ -89,6 +124,11 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         const server = serverMap.get(serverId);
         if (!server) {
           result.failed.push({ id: serverId, error: 'Server not found' });
+          return;
+        }
+
+        if (!(await canSuspendServer(request, userId, server))) {
+          result.failed.push({ id: serverId, error: 'Forbidden' });
           return;
         }
 
@@ -269,6 +309,11 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         const server = serverMap.get(serverId);
         if (!server) {
           result.failed.push({ id: serverId, error: 'Server not found' });
+          return;
+        }
+
+        if (!(await canSuspendServer(request, userId, server))) {
+          result.failed.push({ id: serverId, error: 'Forbidden' });
           return;
         }
 

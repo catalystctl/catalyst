@@ -6,6 +6,7 @@
 import * as http2 from "node:http2";
 import * as http from "node:http";
 import * as https from "node:https";
+import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import type { URL as URLType } from "node:url";
 import { EventEmitter } from "node:events";
@@ -242,6 +243,8 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
   private closed = false;
   /** Whether to reject unauthorized TLS certificates (default: true for security) */
   private readonly rejectUnauthorized: boolean;
+  /** Optional SHA-256 leaf-certificate pin (enables self-signed panels safely) */
+  private readonly pinnedCertificateSha256: string | null;
   private useHttp1 = false; // Fallback when server doesn't support HTTP/2
   private http1Agent: http.Agent | https.Agent | null = null;
   private reconnectAttempt = 0;
@@ -256,7 +259,14 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
   }>();
   private requestIdCounter = 0;
 
-  constructor(panelUrl: string, apiKey: string, logger?: any, clientApiKey?: string, rejectUnauthorized?: boolean) {
+  constructor(
+    panelUrl: string,
+    apiKey: string,
+    logger?: any,
+    clientApiKey?: string,
+    rejectUnauthorized?: boolean,
+    pinnedCertificateSha256?: string,
+  ) {
     super();
     // Normalize URL — strip trailing slash
     const cleanUrl = panelUrl.replace(/\/+$/, "");
@@ -264,8 +274,41 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
     this.apiKey = apiKey;
     this.clientApiKey = clientApiKey || null;
     this.logger = logger || console;
-    // Default to true for security; allow override for self-signed certs in migration scenarios
-    this.rejectUnauthorized = rejectUnauthorized !== false;
+    this.pinnedCertificateSha256 = pinnedCertificateSha256
+      ? pinnedCertificateSha256.replace(/[:\s-]/g, "").toLowerCase()
+      : null;
+    // A pinned certificate replaces CA-chain verification with an exact
+    // SHA-256 match in checkServerIdentity; otherwise default to true.
+    this.rejectUnauthorized = this.pinnedCertificateSha256
+      ? false
+      : rejectUnauthorized !== false;
+  }
+
+  /** checkServerIdentity hook: enforce the pinned leaf fingerprint when set. */
+  private readonly checkPinnedCertificate = (
+    _hostname: string,
+    cert: { raw?: Buffer },
+  ): Error | undefined => {
+    if (!this.pinnedCertificateSha256) return undefined;
+    const digest = cert?.raw
+      ? crypto.createHash("sha256").update(cert.raw).digest("hex")
+      : "";
+    if (digest !== this.pinnedCertificateSha256) {
+      return new Error("TLS certificate fingerprint does not match the pinned SHA-256");
+    }
+    return undefined;
+  };
+
+  private get tlsOptions(): {
+    rejectUnauthorized: boolean;
+    checkServerIdentity?: (hostname: string, cert: any) => Error | undefined;
+  } {
+    return {
+      rejectUnauthorized: this.rejectUnauthorized,
+      ...(this.pinnedCertificateSha256
+        ? { checkServerIdentity: this.checkPinnedCertificate }
+        : {}),
+    };
   }
 
   /**
@@ -339,9 +382,7 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
       // For HTTPS, try HTTP/2 with ALPN negotiation
       let session: http2.ClientHttp2Session;
       try {
-        session = http2.connect(`https://${host}:${port}`, {
-          rejectUnauthorized: this.rejectUnauthorized,
-        });
+        session = http2.connect(`https://${host}:${port}`, this.tlsOptions);
       } catch (err: any) {
         // Synchronous error from http2.connect — fall back to HTTP/1.1
         this.logger?.info?.({ err: err.message }, "HTTP/2 connect failed, falling back to HTTP/1.1");
@@ -489,8 +530,8 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
         this.http1Agent = new https.Agent({
           keepAlive: true,
           maxSockets: 4,
-          rejectUnauthorized: this.rejectUnauthorized,
           ALPNProtocols: ["http/1.1"],
+          ...this.tlsOptions,
         });
       } else {
         this.http1Agent = new http.Agent({
@@ -653,7 +694,7 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
           method: opts.method || "GET",
           headers: reqHeaders,
           agent: this.http1Agent || undefined,
-          rejectUnauthorized: isHttps ? this.rejectUnauthorized : undefined,
+          ...(isHttps ? this.tlsOptions : {}),
         },
         (res) => {
           const status = res.statusCode || 0;

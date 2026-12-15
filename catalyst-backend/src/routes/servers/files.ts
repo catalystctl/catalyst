@@ -541,7 +541,19 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       }
 
       // Get logs from database (no agent/file-tunnel involved)
-      const lineCount = lines ? parseInt(lines) : 100;
+      const MAX_LOG_LINES = 5000;
+      let requestedLines = 100;
+      if (lines !== undefined && lines !== "") {
+        const trimmedLines = String(lines).trim();
+        if (!/^-?\d+$/.test(trimmedLines)) {
+          return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Invalid lines — expected an integer");
+        }
+        const parsedLines = Number(trimmedLines);
+        if (!Number.isFinite(parsedLines)) {
+          return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Invalid lines — expected an integer");
+        }
+        requestedLines = Math.min(Math.max(parsedLines, 1), MAX_LOG_LINES);
+      }
       const streamFilter = stream || undefined;
 
       // Optional cursor (P1-18): epoch ms or ISO string. When present, return
@@ -556,11 +568,8 @@ export async function serverFilesRoutes(app: FastifyInstance) {
         sinceDate = new Date(parsedMs);
       }
 
-      // Cap cursor queries to protect the DB from unbounded reads.
-      const SINCE_TS_CAP = 5000;
-      const take = sinceDate
-        ? (lines && Number.isFinite(lineCount) ? Math.min(lineCount, SINCE_TS_CAP) : SINCE_TS_CAP)
-        : lineCount;
+      // Both the tail and the cursor path are bounded to 1..MAX_LOG_LINES.
+      const take = requestedLines;
 
       const logs = await prisma.serverLog.findMany({
         where: {
