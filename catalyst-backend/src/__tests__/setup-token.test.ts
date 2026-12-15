@@ -140,7 +140,7 @@ async function loadSetup(options: HarnessOptions = {}) {
   const validBody = {
     email: "admin@example.com",
     username: "admin",
-    password: "correct-horse-battery-staple",
+    password: "StrongPassword!123",
     panelName: "Catalyst",
   };
 

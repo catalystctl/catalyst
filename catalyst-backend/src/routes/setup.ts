@@ -10,7 +10,7 @@ import { withRegistrationBypass } from "../lib/registration-gate.js";
 import { invalidateConfig } from "../lib/config-cache.js";
 import { apiError } from "../lib/http-error";
 import { ErrorCodes } from "../shared-types";
-import { formatZodIssues } from "../lib/validation";
+import { formatZodIssues, passwordSchema } from "../lib/validation";
 import {
 	applySetupEnvVars,
 	getEnvRestartStatus,
@@ -20,7 +20,7 @@ import {
 const setupSchema = z.object({
 	email: z.string().email("Invalid email format"),
 	username: z.string().min(2).max(32),
-	password: z.string().min(8, "Password must be at least 8 characters"),
+	password: passwordSchema,
 	// One-time proof for the empty-database branch. The partial-setup
 	// recovery branch authenticates with the existing account password
 	// instead, so this field is optional at the schema level.
@@ -466,7 +466,7 @@ export async function setupRoutes(app: FastifyInstance) {
 	app.post(
 		"/complete",
 		{
-			schema: { summary: "Complete initial panel setup", tags: ["Setup"], body: { type: "object", required: ["email", "username", "password"], properties: { email: { type: "string", format: "email" }, username: { type: "string", minLength: 2, maxLength: 32 }, password: { type: "string", minLength: 8 }, setupToken: { type: "string" }, panelName: { type: "string", minLength: 1, maxLength: 50 }, primaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, secondaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, accentColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, defaultTheme: { type: "string", enum: ["light", "dark"] }, logoUrl: { type: "string" }, metadata: { type: "object", additionalProperties: true }, environment: { type: "object", additionalProperties: { type: "string" } } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 409: { type: "object", additionalProperties: true } } },
+			schema: { summary: "Complete initial panel setup", tags: ["Setup"], body: { type: "object", required: ["email", "username", "password"], properties: { email: { type: "string", format: "email" }, username: { type: "string", minLength: 2, maxLength: 32 }, password: { type: "string", minLength: 12 }, setupToken: { type: "string" }, panelName: { type: "string", minLength: 1, maxLength: 50 }, primaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, secondaryColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, accentColor: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" }, defaultTheme: { type: "string", enum: ["light", "dark"] }, logoUrl: { type: "string" }, metadata: { type: "object", additionalProperties: true }, environment: { type: "object", additionalProperties: { type: "string" } } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 409: { type: "object", additionalProperties: true } } },
 			config: {
 				rateLimit: { max: 5, timeWindow: "1 minute" },
 			},
