@@ -107,7 +107,7 @@ RUN set -eu; \
     cd /app/deploy; \
     node -e "import('dotenv').then(() => console.log('dotenv ok'))"; \
     node -e "import('fastify').then(() => console.log('fastify ok'))"; \
-    node -e "import('@prisma/client').then((m) => { if (typeof m.PrismaClient !== 'function') process.exit(1); console.log('prisma client ok'); })"; \
+    node -e "import('./dist/generated/prisma/client.js').then((m) => { if (typeof m.PrismaClient !== 'function') process.exit(1); console.log('prisma client ok'); })"; \
     if [ -x ./node_modules/.bin/prisma ]; then \
       ./node_modules/.bin/prisma --version; \
     elif [ -f ./node_modules/prisma/build/index.js ]; then \

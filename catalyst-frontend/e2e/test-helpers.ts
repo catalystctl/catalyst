@@ -191,7 +191,16 @@ export async function readLatestResetToken(email: string): Promise<string> {
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is required to read the reset token issued by the forgot-password flow');
   }
-  const { PrismaClient } = await import('@prisma/client');
+  // Prisma 7's prisma-client generator no longer types @prisma/client's
+  // PrismaClient, so describe the two delegates this helper uses.
+  type ResetTokenClient = {
+    user: { findUnique(args: unknown): Promise<{ id: string } | null> };
+    verification: { findMany(args: unknown): Promise<Array<{ identifier: string }>> };
+    $disconnect(): Promise<void>;
+  };
+  const { PrismaClient } = (await import('../../catalyst-backend/src/generated/prisma/client.ts')) as unknown as {
+    PrismaClient: new (options: unknown) => ResetTokenClient;
+  };
   const { PrismaPg } = await import('@prisma/adapter-pg');
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }), log: [] });
   try {
