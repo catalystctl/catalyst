@@ -1,7 +1,7 @@
 import { prisma } from '../db.js'
-import pino from 'pino'
 import { describeError } from '../utils/describe-error.js'
 import { capMetadata, redactSecrets } from '../lib/secret-redaction.js'
+import { createLogger } from '../lib/logging.js'
 
 let wsGatewayRef: any = null
 
@@ -20,18 +20,14 @@ export interface CaptureOpts {
   nodeId?: string
 }
 
-const logger = pino(
-  process.env.NODE_ENV === 'production'
-    ? { level: process.env.LOG_LEVEL || 'info' }
-    : {
-        transport: {
-          target: 'pino-pretty',
-          options: { colorize: true },
-        },
-      }
-).child({ component: 'SystemErrorLogger' })
+const logger = createLogger({ base: { component: 'SystemErrorLogger' } })
 
-export async function captureSystemError(opts: CaptureOpts) {
+export interface CaptureDeps {
+  /** Override the diagnostic logger (tests capture its output). */
+  logger?: { error: (obj: unknown, msg?: string) => void }
+}
+
+export async function captureSystemError(opts: CaptureOpts, deps: CaptureDeps = {}) {
   const level = opts.level || 'error'
   // Central redaction + caps: secrets (tokens, API keys, DB URLs,
   // Authorization/Cookie headers) never reach the DB or admin fan-out.
@@ -62,8 +58,25 @@ export async function captureSystemError(opts: CaptureOpts) {
 
     return record
   } catch (err) {
-    // Intentionally not calling captureSystemError here to avoid infinite loop
-    logger.error({ err, opts }, 'Failed to capture system error')
+    // Intentionally not calling captureSystemError here to avoid infinite loop.
+    // Log the already-redacted/capped values, never the raw opts: the failure
+    // path used to write tokens/API keys from opts.metadata to stdout.
+    (deps.logger ?? logger).error(
+      {
+        err,
+        opts: {
+          level,
+          component: opts.component,
+          message,
+          stack,
+          metadata,
+          requestId: opts.requestId,
+          userId: opts.userId,
+          nodeId: opts.nodeId,
+        },
+      },
+      'Failed to capture system error',
+    )
   }
 }
 

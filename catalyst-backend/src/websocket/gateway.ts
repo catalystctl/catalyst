@@ -41,6 +41,7 @@ import {
 } from "./relay-flow-control.js";
 import { acknowledgeAgentCommand, onFanoutResubscribed, publishAgentCommand, publishFanout, subscribeAgentCommand, subscribeFanout, type AgentCommandRelayResult, type FanoutEvent } from "../lib/event-bus.js";
 import { config, isSuspensionEnforced } from "../config.js";
+import { attachTraceparent } from "../lib/tracing.js";
 const INT4_MAX = 2_147_483_647;
 import {
   sanitizeMetric,
@@ -5813,6 +5814,9 @@ export class WebSocketGateway {
   }
 
   async sendToAgent(nodeId: string, message: any): Promise<boolean> {
+    // Propagate the active W3C trace context to the node agent (no-op when no
+    // span is active, so tracing stays off by default).
+    message = attachTraceparent(message);
     const agent = this.agents.get(nodeId);
     if (!agent || !agent.authenticated || agent.socket.readyState !== 1) {
       // Multi-instance: hand the command to the sibling that owns the agent

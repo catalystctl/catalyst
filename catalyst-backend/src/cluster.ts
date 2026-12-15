@@ -4,6 +4,7 @@ import { config } from './config.js';
 import { initCacheBusPrimary } from './lib/cache-bus.js';
 import { isRedisConfigured } from './lib/redis.js';
 import { RESTART_MESSAGE_TYPE } from './lib/panel-restart.js';
+import { createClusterPrimaryShutdown, type ClusterSignal } from './lib/cluster-shutdown.js';
 
 /**
  * PID of the clustered worker that owns background jobs. Tracked by PID (not
@@ -59,108 +60,139 @@ if (cluster.isWorker && config.cluster.backgroundJobOwner) {
  * Note: cluster.worker.id is 1-based and assigned by the primary. Using id 0
  * is incorrect — Node never assigns worker id 0.
  */
+export function bootstrapClusterPrimary() {
+  const workers = config.server.workers || os.cpus().length;
+  // Arm IPC relay before any worker can broadcast cache invalidations.
+  initCacheBusPrimary();
+  console.warn(
+    `[cluster] Primary ${process.pid} forking ${workers} worker(s). ` +
+      `Background jobs will run only on the tracked background-job worker. ` +
+      `Cache invalidations use cluster IPC with Redis pub/sub across hosts.`,
+  );
+  if (workers > 1) {
+    // Agent WebSocket sessions and requestFromAgent pending maps are
+    // process-local: an agent socket lives in exactly one worker, so HTTP
+    // requests that need to reach the agent must land on the same worker.
+    // Without sticky routing, node operations will fail intermittently.
+    console.error(
+      `[cluster] WORKERS=${workers} with agent WebSocket connections is NOT fully supported.\n` +
+        `[cluster] Agent sockets live in one worker while API requests round-robin across workers,\n` +
+        `[cluster] so sendToAgent()/requestFromAgent() fail when they hit a worker without the socket.\n` +
+        `[cluster] Fix: set WORKERS=0 or 1 (recommended), or terminate TLS at a sticky load balancer\n` +
+        `[cluster] that routes by nodeId/cookie to a single backend instance.`,
+    );
+    if (!isRedisConfigured()) {
+      // publishFanout()/publishAgentCommand() no-op without REDIS_URL, so
+      // every cross-worker realtime event is silently dropped. Repeated so
+      // it cannot scroll out of view in a busy log.
+      const redisMsg =
+        `[cluster] CRITICAL: WORKERS=${workers} but REDIS_URL is not set — cross-worker SSE fan-out is TOTALLY BROKEN.\n` +
+        `[cluster] Events emitted on one worker (server state, console, metrics, admin stream, task\n` +
+        `[cluster] scheduler, alerts, retention) never reach clients connected to the other workers.\n` +
+        `[cluster] Fix: set REDIS_URL (required for WORKERS>1), or run single-process (WORKERS=0/1).`;
+      console.error(redisMsg);
+      const reminder = setInterval(() => console.error(redisMsg), 60_000);
+      reminder.unref?.();
+      // Dynamic import keeps the Prisma client out of the primary on the
+      // normal (correctly configured) path.
+      void import('./services/error-logger.js')
+        .then(({ captureSystemError }) =>
+          captureSystemError({
+            level: 'critical',
+            component: 'Cluster',
+            message:
+              `WORKERS=${workers} without REDIS_URL: cross-worker SSE fan-out is totally broken — ` +
+              'events emitted on one worker never reach subscribers on the others. Set REDIS_URL or run single-process.',
+            metadata: { workers },
+          }),
+        )
+        .catch(() => { /* error logging must not crash the primary */ });
+    }
+  }
+
+  // The first worker forked owns background jobs. Track it by PID: after a
+  // worker dies and is re-forked, the replacement gets a NEW worker.id, so
+  // an id-based gate would never match again and background jobs would
+  // silently stop. Exactly one worker owns jobs at any time. The flag env
+  // var lets the designated worker recognize itself after fork (module
+  // state is process-local).
+  let backgroundJobsAssigned = false;
+  let shuttingDown = false;
+
+  // Workers get their own full SHUTDOWN_TIMEOUT_MS grace before the primary
+  // gives up and SIGKILLs them.
+  const shutdownTimeoutMs =
+    Math.max(1000, Number(process.env.SHUTDOWN_TIMEOUT_MS ?? 15_000) || 15_000) + 2000;
+  const primaryShutdown = createClusterPrimaryShutdown({
+    getWorkers: () =>
+      Object.values(cluster.workers ?? {})
+        .filter((worker): worker is NonNullable<typeof worker> => Boolean(worker))
+        .map((worker) => ({
+          pid: worker.process.pid,
+          kill: (signal: ClusterSignal) => worker.process.kill(signal),
+        })),
+    onWorkerExit: (listener) => {
+      cluster.on('exit', (worker) => listener({ pid: worker.process.pid }));
+    },
+    exit: (code) => process.exit(code),
+    timeoutMs: shutdownTimeoutMs,
+  });
+  const requestPrimaryShutdown = (reason: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    primaryShutdown(reason);
+  };
+
+  const forkWorker = () => {
+    const worker = cluster.fork({
+      ...(backgroundJobsAssigned
+        ? {}
+        : { CATALYST_BACKGROUND_JOB_OWNER: '1' }),
+    });
+    if (!backgroundJobsAssigned) {
+      backgroundJobsAssigned = true;
+      backgroundJobWorkerPid = worker.process.pid ?? null;
+    }
+    return worker;
+  };
+  for (let i = 0; i < workers; i++) forkWorker();
+  cluster.on('exit', (worker, code, signal) => {
+    // While shutting down, exiting workers are expected: never re-fork them.
+    if (shuttingDown) return;
+    if (worker.process.pid === backgroundJobWorkerPid) {
+      backgroundJobWorkerPid = null;
+      backgroundJobsAssigned = false;
+      console.error(
+        `Worker ${worker.process.pid} (id=${worker.id}) owned background jobs — reassigning to its replacement.`,
+      );
+    }
+    console.error(
+      `Worker ${worker.process.pid} (id=${worker.id}) died (code=${code}, signal=${signal}). Restarting...`,
+    );
+    forkWorker();
+  });
+
+  // A worker asked for a full panel restart (an environment change that needs
+  // a reboot): stop every worker and exit the primary, so the container /
+  // systemd unit restarts the whole panel with the new environment. Restarting
+  // only the requesting worker would leave the others on the old env.
+  cluster.on('message', (_worker, message: { type?: string } | undefined) => {
+    if (message?.type !== RESTART_MESSAGE_TYPE) return;
+    console.warn(
+      '[cluster] Panel restart requested — stopping workers and exiting for the supervisor to restart.',
+    );
+    requestPrimaryShutdown('panel-restart');
+  });
+
+  // PID 1 container signal: forward SIGTERM to every worker and wait for
+  // their graceful teardown before exiting (audit P1).
+  process.on('SIGTERM', () => requestPrimaryShutdown('SIGTERM'));
+  process.on('SIGINT', () => requestPrimaryShutdown('SIGINT'));
+}
+
 export function bootstrapCluster(mainFn: () => Promise<void>) {
   if (cluster.isPrimary) {
-    const workers = config.server.workers || os.cpus().length;
-    // Arm IPC relay before any worker can broadcast cache invalidations.
-    initCacheBusPrimary();
-    console.warn(
-      `[cluster] Primary ${process.pid} forking ${workers} worker(s). ` +
-        `Background jobs will run only on the tracked background-job worker. ` +
-        `Cache invalidations use cluster IPC with Redis pub/sub across hosts.`,
-    );
-    if (workers > 1) {
-      // Agent WebSocket sessions and requestFromAgent pending maps are
-      // process-local: an agent socket lives in exactly one worker, so HTTP
-      // requests that need to reach the agent must land on the same worker.
-      // Without sticky routing, node operations will fail intermittently.
-      console.error(
-        `[cluster] WORKERS=${workers} with agent WebSocket connections is NOT fully supported.\n` +
-          `[cluster] Agent sockets live in one worker while API requests round-robin across workers,\n` +
-          `[cluster] so sendToAgent()/requestFromAgent() fail when they hit a worker without the socket.\n` +
-          `[cluster] Fix: set WORKERS=0 or 1 (recommended), or terminate TLS at a sticky load balancer\n` +
-          `[cluster] that routes by nodeId/cookie to a single backend instance.`,
-      );
-      if (!isRedisConfigured()) {
-        // publishFanout()/publishAgentCommand() no-op without REDIS_URL, so
-        // every cross-worker realtime event is silently dropped. Repeated so
-        // it cannot scroll out of view in a busy log.
-        const redisMsg =
-          `[cluster] CRITICAL: WORKERS=${workers} but REDIS_URL is not set — cross-worker SSE fan-out is TOTALLY BROKEN.\n` +
-          `[cluster] Events emitted on one worker (server state, console, metrics, admin stream, task\n` +
-          `[cluster] scheduler, alerts, retention) never reach clients connected to the other workers.\n` +
-          `[cluster] Fix: set REDIS_URL (required for WORKERS>1), or run single-process (WORKERS=0/1).`;
-        console.error(redisMsg);
-        const reminder = setInterval(() => console.error(redisMsg), 60_000);
-        reminder.unref?.();
-        // Dynamic import keeps the Prisma client out of the primary on the
-        // normal (correctly configured) path.
-        void import('./services/error-logger.js')
-          .then(({ captureSystemError }) =>
-            captureSystemError({
-              level: 'critical',
-              component: 'Cluster',
-              message:
-                `WORKERS=${workers} without REDIS_URL: cross-worker SSE fan-out is totally broken — ` +
-                'events emitted on one worker never reach subscribers on the others. Set REDIS_URL or run single-process.',
-              metadata: { workers },
-            }),
-          )
-          .catch(() => { /* error logging must not crash the primary */ });
-      }
-    }
-    // The first worker forked owns background jobs. Track it by PID: after a
-    // worker dies and is re-forked, the replacement gets a NEW worker.id, so
-    // an id-based gate would never match again and background jobs would
-    // silently stop. Exactly one worker owns jobs at any time. The flag env
-    // var lets the designated worker recognize itself after fork (module
-    // state is process-local).
-    let backgroundJobsAssigned = false;
-    const forkWorker = () => {
-      const worker = cluster.fork({
-        ...(backgroundJobsAssigned
-          ? {}
-          : { CATALYST_BACKGROUND_JOB_OWNER: '1' }),
-      });
-      if (!backgroundJobsAssigned) {
-        backgroundJobsAssigned = true;
-        backgroundJobWorkerPid = worker.process.pid ?? null;
-      }
-      return worker;
-    };
-    for (let i = 0; i < workers; i++) forkWorker();
-    cluster.on('exit', (worker, code, signal) => {
-      if (worker.process.pid === backgroundJobWorkerPid) {
-        backgroundJobWorkerPid = null;
-        backgroundJobsAssigned = false;
-        console.error(
-          `Worker ${worker.process.pid} (id=${worker.id}) owned background jobs — reassigning to its replacement.`,
-        );
-      }
-      console.error(
-        `Worker ${worker.process.pid} (id=${worker.id}) died (code=${code}, signal=${signal}). Restarting...`,
-      );
-      forkWorker();
-    });
-
-    // A worker asked for a full panel restart (an environment change that needs
-    // a reboot): stop every worker and exit the primary, so the container /
-    // systemd unit restarts the whole panel with the new environment. Restarting
-    // only the requesting worker would leave the others on the old env.
-    cluster.on('message', (_worker, message: { type?: string } | undefined) => {
-      if (message?.type !== RESTART_MESSAGE_TYPE) return;
-      console.warn(
-        '[cluster] Panel restart requested — stopping workers and exiting for the supervisor to restart.',
-      );
-      for (const worker of Object.values(cluster.workers ?? {})) {
-        try {
-          worker?.process.kill('SIGTERM');
-        } catch {
-          /* already gone */
-        }
-      }
-      setTimeout(() => process.exit(0), 3_000).unref?.();
-    });
+    bootstrapClusterPrimary();
   } else {
     mainFn().catch((err) => {
       console.error(err);

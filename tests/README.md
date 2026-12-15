@@ -75,6 +75,8 @@ stack. See [DOCKER_TESTING.md](DOCKER_TESTING.md).
 | 28 | `28-supply-chain.test.sh` | `install.sh` / `deploy-agent.sh` checksum and fingerprint helpers (offline) | — |
 | 29 | `29-docker-port-wiring.test.sh` | Container-internal port consistency across compose, nginx and healthchecks | — |
 | 30 | `30-fedora44-openat2.test.sh` | Fedora 44 `RestrictSUIDSGID` vs `openat2(2)` | — |
+| 31 | `31-cpu-affinity.test.sh` | CPU pinning (cpuset): node CPU set, create/update validation, container pin | — |
+| 32 | `32-release-pinning.test.sh` | Release-pinning: immutable image digests, release manifest, `update.sh` stays on the release (offline) | — |
 
 The LXC pipeline (`tests/e2e-lxc/`) is documented separately in
 [e2e-lxc/README.md](e2e-lxc/README.md); it is the only suite wired into CI
@@ -82,7 +84,7 @@ The LXC pipeline (`tests/e2e-lxc/`) is documented separately in
 
 ## Configuration
 
-The API-driving suites source `config.env` (`19`, `23`, `28`–`30` don't):
+The API-driving suites source `config.env` (`19`, `23`, `28`–`30`, `32` don't):
 
 ```bash
 BACKEND_URL="http://localhost:3000"

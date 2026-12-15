@@ -14,8 +14,20 @@
  */
 import "dotenv/config";
 
+import cluster from "node:cluster";
 import { initializeEnvOverrides } from "./services/env-settings.js";
 
 await initializeEnvOverrides();
 
-await import("./server.js");
+// In cluster mode the primary only supervises workers: avoid importing the
+// server module (and constructing Fastify/Prisma/Redis connections) there.
+if (Number(process.env.WORKERS || 0) > 0 && cluster.isPrimary) {
+	const { bootstrapClusterPrimary } = await import("./cluster.js");
+	bootstrapClusterPrimary();
+} else {
+	// OpenTelemetry is off by default; start it before the server (and its
+	// instrumented Fastify/pg/http modules) is imported.
+	const { startTracing } = await import("./lib/tracing.js");
+	await startTracing();
+	await import("./server.js");
+}

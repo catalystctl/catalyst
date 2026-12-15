@@ -4636,7 +4636,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1142",
+          "source": "src/server.ts:1147",
           "aliasOf": "/api/v1/agent/deploy-script"
         },
         "deprecated": true
@@ -4696,7 +4696,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1014",
+          "source": "src/server.ts:1019",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -4758,7 +4758,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1096",
+          "source": "src/server.ts:1101",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -4877,7 +4877,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1264",
+          "source": "src/server.ts:1269",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -4941,7 +4941,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:994",
+          "source": "src/server.ts:999",
           "aliasOf": "/api/v1/agent/version"
         },
         "deprecated": true
@@ -6043,7 +6043,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1521",
+          "source": "src/server.ts:1526",
           "aliasOf": "/api/v1/auth/oauth-providers"
         },
         "deprecated": true
@@ -6704,7 +6704,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1609",
+          "source": "src/server.ts:1614",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6939,7 +6939,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1171",
+          "source": "src/server.ts:1176",
           "aliasOf": "/api/v1/deploy/{token}"
         },
         "deprecated": true
@@ -6967,7 +6967,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:792",
+          "source": "src/server.ts:797",
           "aliasOf": "/api/v1/health",
           "responseOpaque": true
         },
@@ -7244,6 +7244,40 @@
         },
         "deprecated": true,
         "description": "Deprecated alias of /api/v1/internal/file-tunnel/upload/{requestId}."
+      }
+    },
+    "/api/livez": {
+      "get": {
+        "operationId": "get_api_livez",
+        "summary": "GET /api/livez",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezOk"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [],
+        "x-catalyst": {
+          "source": "src/server.ts:793",
+          "aliasOf": "/api/v1/livez"
+        },
+        "deprecated": true,
+        "description": "Deprecated alias of /api/v1/livez."
       }
     },
     "/api/locations": {
@@ -10441,7 +10475,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1423",
+          "source": "src/server.ts:1428",
           "aliasOf": "/api/v1/permissions/server"
         },
         "deprecated": true
@@ -11722,6 +11756,45 @@
         },
         "deprecated": true,
         "description": "Deprecated alias of /api/v1/providers/status."
+      }
+    },
+    "/api/readyz": {
+      "get": {
+        "operationId": "get_api_readyz",
+        "summary": "GET /api/readyz",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                },
+                "example": {
+                  "status": "ok",
+                  "redis": "ok",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [],
+        "x-catalyst": {
+          "source": "src/server.ts:795",
+          "aliasOf": "/api/v1/readyz"
+        },
+        "deprecated": true,
+        "description": "Deprecated alias of /api/v1/readyz."
       }
     },
     "/api/roles": {
@@ -20892,7 +20965,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1534",
+          "source": "src/server.ts:1539",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21415,7 +21488,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1463",
+          "source": "src/server.ts:1468",
           "aliasOf": "/api/v1/theme-settings/public"
         },
         "deprecated": true
@@ -21477,7 +21550,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1436",
+          "source": "src/server.ts:1441",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25815,7 +25888,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1142",
+          "source": "src/server.ts:1147",
           "canonical": true
         }
       }
@@ -25874,7 +25947,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1014",
+          "source": "src/server.ts:1019",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -25935,7 +26008,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1096",
+          "source": "src/server.ts:1101",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -26053,7 +26126,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1264",
+          "source": "src/server.ts:1269",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -26116,7 +26189,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:994",
+          "source": "src/server.ts:999",
           "canonical": true
         }
       }
@@ -27195,7 +27268,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1521",
+          "source": "src/server.ts:1526",
           "canonical": true
         }
       }
@@ -27835,7 +27908,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1609",
+          "source": "src/server.ts:1614",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -28066,7 +28139,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1171",
+          "source": "src/server.ts:1176",
           "canonical": true
         }
       }
@@ -28093,7 +28166,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:792",
+          "source": "src/server.ts:797",
           "canonical": true,
           "responseOpaque": true
         }
@@ -28358,6 +28431,38 @@
             "FILE_TUNNEL_UPLOAD_NOT_FOUND",
             "NOT_FOUND"
           ],
+          "canonical": true
+        }
+      }
+    },
+    "/api/v1/livez": {
+      "get": {
+        "operationId": "v1_get_api_livez",
+        "summary": "GET /api/livez",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezOk"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [],
+        "x-catalyst": {
+          "source": "src/server.ts:793",
           "canonical": true
         }
       }
@@ -31508,7 +31613,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1423",
+          "source": "src/server.ts:1428",
           "canonical": true
         }
       }
@@ -32750,6 +32855,43 @@
         ],
         "x-catalyst": {
           "source": "src/routes/provider-keys.ts:14",
+          "canonical": true
+        }
+      }
+    },
+    "/api/v1/readyz": {
+      "get": {
+        "operationId": "v1_get_api_readyz",
+        "summary": "GET /api/readyz",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                },
+                "example": {
+                  "status": "ok",
+                  "redis": "ok",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [],
+        "x-catalyst": {
+          "source": "src/server.ts:795",
           "canonical": true
         }
       }
@@ -41766,7 +41908,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1534",
+          "source": "src/server.ts:1539",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42280,7 +42422,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1463",
+          "source": "src/server.ts:1468",
           "canonical": true
         }
       }
@@ -42341,7 +42483,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1436",
+          "source": "src/server.ts:1441",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -42378,7 +42520,74 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:791"
+          "source": "src/server.ts:796"
+        }
+      }
+    },
+    "/livez": {
+      "get": {
+        "operationId": "get_livez",
+        "summary": "GET /livez",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezOk"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [],
+        "x-catalyst": {
+          "source": "src/server.ts:792"
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "get_readyz",
+        "summary": "GET /readyz",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                },
+                "example": {
+                  "status": "ok",
+                  "redis": "ok",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        },
+        "security": [],
+        "x-catalyst": {
+          "source": "src/server.ts:794"
         }
       }
     }
@@ -43807,6 +44016,18 @@
           "version": {
             "type": "string",
             "description": "Running panel version; the update dialog verifies the restarted backend against the requested release."
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "migrations": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -43820,6 +44041,120 @@
           "status": {
             "type": "string",
             "const": "unhealthy"
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "migrations": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "LivezOk": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LivezShuttingDown": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "shutting_down"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Readiness": {
+        "type": "object",
+        "required": [
+          "status",
+          "redis",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          },
+          "redis": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "object",
+            "required": [
+              "database",
+              "migrations"
+            ],
+            "properties": {
+              "database": {
+                "type": "string",
+                "const": "ok"
+              },
+              "migrations": {
+                "type": "string",
+                "const": "ok"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReadinessUnhealthy": {
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unhealthy"
+          },
+          "checks": {
+            "type": "object",
+            "required": [
+              "database",
+              "migrations"
+            ],
+            "properties": {
+              "database": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "error"
+                ]
+              },
+              "migrations": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "failed",
+                  "pending",
+                  "error"
+                ]
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

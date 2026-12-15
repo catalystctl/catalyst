@@ -327,12 +327,40 @@ function addBuiltinVariables(
 // Startup Command Conversion
 // ============================================================================
 
-/** Convert Pterodactyl startup command variables from $VAR / ${VAR} to {{VAR}} syntax. */
-export function convertStartupCommand(startup: string): string {
+const BUILTIN_VAR_NAMES = new Set(PTDL_BUILTIN_VARIABLES.map((b) => b.name));
+
+/**
+ * Convert Pterodactyl startup command variables from $VAR / ${VAR} to {{VAR}} syntax.
+ *
+ * Only names the egg actually declares (or the built-in Pterodactyl variables)
+ * are converted: an undeclared `$UPPER_VAR` is a shell variable such as
+ * `$LD_LIBRARY_PATH` or `$HOME` and must stay literal for the shell to expand.
+ * A pre-existing `{{VAR}}` the egg never declares can never be substituted by
+ * the agent, so it becomes a shell reference instead of reaching the server as
+ * literal braces (validateEgg reports it as a warning).
+ */
+export function convertStartupCommand(
+	startup: string,
+	declaredVariables: Iterable<string> = [],
+): string {
+	const allowed = new Set<string>(BUILTIN_VAR_NAMES);
+	for (const name of declaredVariables) {
+		if (name) allowed.add(name);
+	}
 	// First handle ${VAR} syntax (including nested ${SERVER_MEMORY})
-	let result = startup.replace(/\$\{([A-Z_][A-Z0-9_]*)\}/g, "{{$1}}");
+	let result = startup.replace(/\$\{([A-Z_][A-Z0-9_]*)\}/g, (match, name: string) =>
+		allowed.has(name) ? `{{${name}}}` : match,
+	);
 	// Then handle $VAR syntax (only uppercase env var names to avoid false matches)
-	result = result.replace(/\$([A-Z_][A-Z0-9_]*)(?![A-Z0-9_])/g, "{{$1}}");
+	result = result.replace(
+		/\$([A-Z_][A-Z0-9_]*)(?![A-Z0-9_])/g,
+		(match, name: string) => (allowed.has(name) ? `{{${name}}}` : match),
+	);
+	// Existing {{VAR}} placeholders: keep the ones the runtime can resolve,
+	// turn undeclared ones into shell references.
+	result = result.replace(/\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g, (match, name: string) =>
+		allowed.has(name) ? match : `\${${name}}`,
+	);
 	return result;
 }
 
@@ -503,12 +531,16 @@ export function importPterodactylEgg(
 	let mappedVariables = rawVars.map(mapVariable);
 
 	// ── Startup Command ───────────────────────────────────────────────
-	// Convert $VAR / ${VAR} → {{VAR}} for Catalyst native syntax, then restore
-	// shell-variable references (VAR=$! / VAR=$(…) pattern) that the conversion
-	// bracketed into placeholders — they are not egg variables and must stay
-	// literal so the runtime shell can expand them.
+	// Convert declared/built-in $VAR / ${VAR} → {{VAR}} for Catalyst native
+	// syntax; undeclared shell variables stay literal, and sanitizeStartupCommand
+	// restores any shell-variable reference (VAR=$! / VAR=$(…) pattern) that
+	// the conversion bracketed into a placeholder so the runtime shell can
+	// expand it.
+	const declaredVarNames = rawVars
+		.map((v) => v.env_variable || v.name)
+		.filter((name): name is string => Boolean(name));
 	const startup = egg.startup
-		? sanitizeStartupCommand(convertStartupCommand(egg.startup))
+		? sanitizeStartupCommand(convertStartupCommand(egg.startup, declaredVarNames))
 		: "";
 
 	// ── Install Script ─────────────────────────────────────────────────
@@ -931,6 +963,32 @@ function validateEgg(egg: PteroEgg): ImportError[] {
 				message: `Variable '${v.env_variable}' has a non-string default_value. Pterodactyl variables must have string defaults.`,
 				field: `variables[${i}].default_value`,
 				severity: "error",
+			});
+		}
+	}
+
+	// ── Unresolved placeholders in the startup command ─────────────────
+	// A {{VAR}} the egg neither declares nor gets from the built-ins can never
+	// be substituted by the agent; the importer turns it into a shell reference
+	// (see convertStartupCommand) and the operator should know the egg looks
+	// broken upstream. Warning only: import proceeds.
+	if (typeof egg.startup === "string" && egg.startup.trim()) {
+		const knownStartupVars = new Set<string>(builtinNames);
+		for (const v of rawVars) {
+			if (v.env_variable) knownStartupVars.add(v.env_variable);
+		}
+		const placeholderRefs = [
+			...new Set(
+				[...egg.startup.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g)].map((m) => m[1]),
+			),
+		];
+		for (const name of placeholderRefs) {
+			if (knownStartupVars.has(name)) continue;
+			errors.push({
+				code: "UNRESOLVED_PLACEHOLDER",
+				message: `Startup references {{${name}}} but '${name}' is not declared in 'variables' or provided as a built-in. Declare the variable or fix the egg; the import keeps it as a shell reference \${${name}} so the command does not receive literal braces.`,
+				field: "startup",
+				severity: "warning",
 			});
 		}
 	}

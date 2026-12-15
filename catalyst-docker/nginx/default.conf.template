@@ -23,6 +23,12 @@ set_real_ip_from 192.168.0.0/16;
 real_ip_header X-Forwarded-For;
 real_ip_recursive on;
 
+# Access logs must never record query strings: agent endpoints accept ?token=
+# credentials and nginx's default "combined" format logs the full request line.
+log_format catalyst_combined '$remote_addr - $remote_user [$time_local] '
+                             '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                             '"$http_referer" "$http_user_agent"';
+
 # PORT (nginx listen port) and BACKEND_UPSTREAM_PORT (backend upstream port,
 # set from BACKEND_INTERNAL_PORT in .env) are substituted at container startup
 # by the nginx image's envsubst template renderer
@@ -35,6 +41,7 @@ server {
     server_tokens off;
     root /usr/share/nginx/html;
     index index.html;
+    access_log /var/log/nginx/access.log catalyst_combined;
 
     # Security headers (applied to all responses)
     add_header X-Content-Type-Options nosniff always;

@@ -470,6 +470,14 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		description:
 			"How long a healthy /api/health database probe is cached (0 = probe on every hit). Failures are never cached.",
 	}),
+	base("SHUTDOWN_TIMEOUT_MS", "performance", "number", {
+		default: "15000",
+		min: 1000,
+		max: 120000,
+		restartRequired: true,
+		description:
+			"Maximum time for graceful SIGTERM shutdown before the process force-closes connections and exits non-zero. Keep it below the container stop_grace_period.",
+	}),
 	base("MAX_AGENT_CONNECTIONS", "performance", "number", {
 		default: "2000",
 		min: 1,
@@ -495,6 +503,10 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		default: "30",
 		min: 1,
 		description: "How long server/node metrics are retained.",
+	}),
+	base("METRICS_TOKEN", "performance", "secret", {
+		description:
+			"Scrape token for GET /metrics (sent as Authorization: Bearer <token> or X-Metrics-Token). When unset the endpoint is disabled.",
 	}),
 	base("AGENT_RELEASE_REPO", "performance", "string", {
 		default: "catalystctl/catalyst",
@@ -601,6 +613,47 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 	base("REGISTRATION_ENABLED", "auth", "boolean", {
 		default: "false",
 		description: "Allow open self-registration from the public sign-up page.",
+	}),
+
+	// ── Observability / OpenTelemetry ─────────────────────────────────────
+	base("OTEL_ENABLED", "developer", "boolean", {
+		default: "false",
+		description:
+			"Enable OpenTelemetry tracing (also enabled when an OTLP endpoint or OTEL_TRACES_EXPORTER is set). Requires a restart.",
+	}),
+	base("OTEL_SDK_DISABLED", "developer", "boolean", {
+		default: "false",
+		description: "Force-disable the OpenTelemetry SDK even when other OTEL_* variables are set.",
+	}),
+	base("OTEL_SERVICE_NAME", "developer", "string", {
+		default: "catalyst-backend",
+		description: "service.name resource attribute reported on exported traces.",
+	}),
+	base("OTEL_EXPORTER_OTLP_ENDPOINT", "developer", "url", {
+		description:
+			"OTLP collector endpoint (e.g. http://collector:4318). Setting it enables tracing and OTLP/HTTP export.",
+	}),
+	base("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "developer", "url", {
+		description: "Trace-specific OTLP endpoint; overrides OTEL_EXPORTER_OTLP_ENDPOINT for spans.",
+	}),
+	base("OTEL_TRACES_EXPORTER", "developer", "enum", {
+		options: ["otlp", "console", "none"],
+		description:
+			"Trace exporter override. Unset exports via OTLP when an endpoint is set; 'console' prints spans for debugging; 'none' keeps trace ids without exporting.",
+	}),
+	base("OTEL_TRACES_SAMPLER", "developer", "enum", {
+		options: [
+			"always_on",
+			"always_off",
+			"parentbased_always_on",
+			"parentbased_always_off",
+			"traceidratio",
+			"parentbased_traceidratio",
+		],
+		description: "Standard OpenTelemetry sampler (default parentbased_always_on).",
+	}),
+	base("OTEL_TRACES_SAMPLER_ARG", "developer", "string", {
+		description: "Sampler argument, e.g. 0.1 with parentbased_traceidratio.",
 	}),
 
 	// ── Managed elsewhere (hidden from Admin > Environment) ───────────────

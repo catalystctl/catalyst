@@ -58,7 +58,7 @@ export const MAX_ERROR_METADATA_BYTES = 4096;
 /** Max top-level metadata keys kept (prevents key-spam DoS on the column). */
 export const MAX_ERROR_METADATA_KEYS = 20;
 
-function isSensitiveKey(key: string): boolean {
+export function isSensitiveKey(key: string): boolean {
   const lower = key.toLowerCase();
   return SENSITIVE_EXACT_KEYS.has(lower) || SENSITIVE_KEY_RE.test(key);
 }

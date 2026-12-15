@@ -12,6 +12,9 @@ allowBuilds:
   cpu-features: true
   esbuild: true
   prisma: true
+  # @opentelemetry/otlp-grpc-exporter-base (via sdk-node) depends on
+  # @grpc/proto-loader -> protobufjs, which carries a postinstall script.
+  protobufjs: true
   ssh2: true
 # Keep pnpm's release-age protection on (1 day). Freshly published test/build
 # tooling needed for lockfile updates is explicitly exempted below; everything
@@ -111,6 +114,9 @@ overrides:
   # `minimatch(path, pattern, options)` API, and the whole suite (lint,
   # backend archiver tests, frontend tests) runs against the forced version.
   'minimatch@<11.0.10': '>=11.0.10 <12'
+  # OpenTelemetry's pg instrumentation pulls @types/pg 8.15 while
+  # @prisma/adapter-pg needs 8.23+; one copy keeps PrismaPg(pool) type-safe.
+  '@types/pg@<8.23.1': '>=8.23.1 <9'
   'mysql2@<4': '>=3.23.1 <4'
   'nodemailer@<10': '>=9.1.1 <10'
   # source-map-js: ReDoS (GHSA-68fv-2mgg-jv7q), patched in 1.2.2; transitive
