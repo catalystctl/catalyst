@@ -76,116 +76,41 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { FormSection } from '@/components/ui/form-section';
+import { generatePassword, copyToClipboard, GRID } from '../../components/admin/users/userHelpers.js';
+import { RoleChip, ServerChip, SummaryList } from '../../components/admin/users/UserChips.js';
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const pageSize = 20;
-
-/**
- * Password alphabet for the generator. Excludes `l`, `I`, `O`, `0`, `1` — an
- * admin reads this value out loud or pastes it into a chat, and those glyphs
- * are the ones that get mistyped.
- */
-const PASSWORD_ALPHABET = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#%^*-_=+';
-
-/** Cryptographically random password of `length` characters. */
-function generatePassword(length = 16): string {
-  const values = new Uint32Array(length);
-  crypto.getRandomValues(values);
-  return Array.from(
-    values,
-    (value) => PASSWORD_ALPHABET[value % PASSWORD_ALPHABET.length],
-  ).join('');
-}
-
-/** Copy `value` to the clipboard and toast the outcome. */
-async function copyToClipboard(
-  value: string,
-  successMessage: string,
-  report: (error: unknown) => void,
-): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(value);
-    notifySuccess(successMessage);
-  } catch (error: unknown) {
-    report(error);
-  }
-}
-
-// ── Role Chip ──
-function RoleChip({ role, selected, onToggle }: { role: { id: string; name: string }; selected: boolean; onToggle: () => void }) {
- const { t } = useTranslation('admin-access');
- return (
- <button
- type="button"
- onClick={onToggle}
- className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-mini font-medium transition-colors ${
- selected
- ? 'border-primary/30 bg-primary/10 text-primary shadow-sm'
- : 'border-border/30 bg-card text-muted-foreground hover:border-primary/20 hover:text-foreground'
- }`}
- >
- <Shield className={`h-3 w-3 ${selected ? 'text-primary' : ''}`} />
- {selected && <Check className="h-2.5 w-2.5" />}
- {roleLabel(t, role.name)}
- </button>
- );
-}
-
-// ── Server Chip ──
-function ServerChip({ server, selected, onToggle }: { server: { id: string; name: string }; selected: boolean; onToggle: () => void }) {
- return (
- <button
- type="button"
- onClick={onToggle}
- className={`inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-mini font-medium transition-colors ${
- selected
- ? 'border-primary/30 bg-primary/10 text-primary shadow-sm'
- : 'border-border/30 bg-card text-muted-foreground hover:border-primary/20 hover:text-foreground'
- }`}
- >
- <Server className={`h-3 w-3 ${selected ? 'text-primary' : ''}`} />
- {selected && <Check className="h-2.5 w-2.5" />}
- {server.name}
- </button>
- );
-}
-
-/** First few names plus a "+N more" line, so the aside stays short. */
-function SummaryList({ names, moreLabel, limit = 5 }: {
- names: string[];
- moreLabel?: (count: number) => string;
- limit?: number;
-}) {
- if (names.length === 0) {
- return <p className="text-micro italic text-muted-foreground/70">—</p>;
- }
- return (
- <ul className="space-y-1">
- {names.slice(0, limit).map((name, index) => (
- <li key={`${index}-${name}`} className="flex items-start gap-1.5 text-micro leading-snug text-muted-foreground">
- <span aria-hidden className="mt-1 h-1 w-1 shrink-0 rounded-full bg-primary" />
- <span className="min-w-0">{name}</span>
- </li>
- ))}
- {names.length > limit && moreLabel && (
- <li className="pl-2.5 text-micro text-muted-foreground/70">
- {moreLabel(names.length - limit)}
- </li>
- )}
- </ul>
- );
-}
-
-/**
- * One grid template shared by the column header and every row so columns line
- * up. Extra columns appear only when the deck itself has enough width.
- *   narrow : identity · actions
- *   wide   : identity · role · status · actions
- */
-const GRID =
- 'grid grid-cols-1 items-center gap-x-3 gap-y-1.5 ' +
- '@md:grid-cols-[minmax(0,1fr)_auto] ' +
- '@4xl:grid-cols-[minmax(0,1fr)_8rem_7rem_9rem]';
-
 
 // ── Main Component ──
 function UsersPage() {

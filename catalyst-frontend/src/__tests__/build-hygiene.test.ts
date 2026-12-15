@@ -26,10 +26,11 @@ describe('F2 — eager imports stay off the entry path', () => {
 
   it('keeps FileManager and BackupSection under the lazy server tabs', () => {
     const page = read('src/pages/servers/ServerDetailsPage.tsx');
+    const config = read('src/components/servers/serverDetailsConfig.tsx');
     expect(page).not.toMatch(/import FileManager from/);
     expect(page).not.toMatch(/import BackupSection from/);
-    expect(page).toMatch(/lazy\(\(\) => import\('\.\.\/\.\.\/components\/files\/FileManager'\)\)/);
-    expect(page).toMatch(/lazy\(\(\) => import\('\.\.\/\.\.\/components\/backups\/BackupSection'\)\)/);
+    expect(config).toMatch(/lazy\(\(\) => import\('\.\.\/files\/FileManager(\.js)?'\)\)/);
+    expect(config).toMatch(/lazy\(\(\) => import\('\.\.\/backups\/BackupSection(\.js)?'\)\)/);
   });
 });
 

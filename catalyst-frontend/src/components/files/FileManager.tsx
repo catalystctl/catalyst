@@ -1,40 +1,10 @@
-import {
-  type DragEvent,
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type DragEvent, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useSearchParams } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
-
-import { motion, AnimatePresence, type Variants } from 'motion/react';
-import {
-  ArrowUp,
-  ChevronRight,
-  FilePlus,
-  FolderPlus,
-  RefreshCw,
-  Upload,
-  Archive,
-  ArchiveRestore,
-  Trash2,
-  XCircle,
-  Home,
-  File,
-  Folder,
-  X,
-  Loader2,
-  AlertTriangle,
-  Menu,
-  Search,
-  Download,
-} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { ArrowUp, ChevronRight, FilePlus, FolderPlus, RefreshCw, Upload, Archive, ArchiveRestore, Trash2, XCircle, Home, X, Loader2, AlertTriangle, Menu, Search, Download } from 'lucide-react';
 import FileEditor from './FileEditor';
 import { hasInlineTextPreview } from './fileTypes';
 import { describeError } from '../../utils/errors';
@@ -53,80 +23,46 @@ import { collectDroppedFiles, groupByTargetDir, isFileDrag, type DroppedFile } f
 import { buildBreadcrumbs, getParentPath, joinPath, normalizePath } from '../../utils/filePaths';
 import { useUploadStore } from '../../stores/uploadStore';
 import { useDownloadStore } from '../../stores/downloadStore';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogToolbar,
-  DialogBody,
-  DialogFooter,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogToolbar, DialogBody, DialogFooter, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { reportSystemError } from '../../services/api/systemErrors';
+import { isArchive, isBufferError, parseSort, containerVariants, itemVariants } from './fileManagerHelpers.js';
+import type { CreatePayload, SortField, SortDirection, UrlState } from './fileManagerHelpers.js';
+import ArchiveListing from './ArchiveListing.js';
 
-type CreatePayload = {
-  name: string;
-  isDirectory: boolean;
-  content?: string;
-};
 
-type SortField = 'name' | 'size' | 'modified' | 'mode';
-type SortDirection = 'asc' | 'desc';
 
-const isArchive = (name: string) =>
-  name.endsWith('.tar.gz') || name.endsWith('.tgz') || name.endsWith('.zip');
 
-const isBufferError = (
-  error: any,
-): { currentMaxBufferMb: number; recommendedMaxBufferMb: number } | null => {
-  const msg = (error as { message?: string } | null | undefined)?.message ?? '';
-  if (msg.includes('MAX_BUFFER_EXCEEDED') || msg.includes('buffer limit')) {
-    const currentMatch = msg.match(/(\d+)\s*MB/i);
-    const recommendedMatch = msg.match(/(\d+)\s*MB/gi);
-    return {
-      currentMaxBufferMb: currentMatch ? parseInt(currentMatch[1], 10) : 50,
-      recommendedMaxBufferMb: recommendedMatch?.[1] ? parseInt(recommendedMatch[1], 10) : 100,
-    };
-  }
-  return null;
-};
 
-const containerVariants: Variants = {
-  hidden: { opacity: 0 },
-  visible: { opacity: 1, transition: { staggerChildren: 0.04, delayChildren: 0.05 } },
-};
 
-const itemVariants: Variants = {
-  hidden: { opacity: 0, y: 8 },
-  visible: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 350, damping: 26 } },
-};
 
-/**
- * Files-tab state that must survive a tab switch lives in the URL: the folder
- * (`?path=`), the filter (`?q=`) and the sort (`?sort=field:dir`). Returning to
- * the Files tab therefore resumes where the user left off instead of at root.
- * Selection is deliberately not persisted — it is a transient clipboard.
- */
-type UrlState = {
-  path?: string;
-  onPathChange?: (next: string) => void;
-  searchQuery?: string;
-  onSearchQueryChange?: (next: string) => void;
-  sortField?: SortField;
-  sortDirection?: SortDirection;
-  onSortChange?: (field: SortField, direction: SortDirection) => void;
-};
 
-const parseSort = (raw: string | null): { field: SortField; direction: SortDirection } | null => {
-  if (!raw) return null;
-  const [field, direction] = raw.split(':');
-  if (field !== 'name' && field !== 'size' && field !== 'modified' && field !== 'mode') return null;
-  return { field, direction: direction === 'desc' ? 'desc' : 'asc' };
-};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function FileManager({
   serverId,
@@ -1747,129 +1683,6 @@ function FileManagerImpl({
         </DialogContent>
       </Dialog>
     </motion.div>
-  );
-}
-
-/* ── Archive virtual directory listing ── */
-
-type ArchiveItem = { name: string; size: number; isDirectory: boolean; modified?: string };
-
-/** Shared by the archive column header and its rows so sizes stay aligned. */
-const ARCHIVE_GRID = 'grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-2';
-
-function formatSize(bytes: number) {
-  if (bytes === 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function ArchiveListing({
-  entries,
-  currentDir,
-  onNavigate,
-}: {
-  entries: ArchiveItem[];
-  currentDir: string;
-  onNavigate: (dir: string) => void;
-}) {
-  const { t } = useTranslation('server-tabs');
-  const prefix = currentDir === '/' ? '' : currentDir.replace(/^\//, '') + '/';
-  const archiveRef = useRef<HTMLDivElement>(null);
-
-  const visible = useMemo(() => {
-    const seen = new Set<string>();
-    const items: (ArchiveItem & { displayName: string })[] = [];
-
-    for (const entry of entries) {
-      const { name } = entry;
-      if (prefix && !name.startsWith(prefix)) continue;
-      const rest = name.slice(prefix.length);
-      if (!rest) continue;
-
-      const slashIdx = rest.indexOf('/');
-      if (slashIdx === -1) {
-        if (!seen.has(rest)) {
-          seen.add(rest);
-          items.push({ ...entry, displayName: rest });
-        }
-      } else {
-        const dirName = rest.slice(0, slashIdx);
-        if (!seen.has(dirName)) {
-          seen.add(dirName);
-          items.push({ name: prefix + dirName, displayName: dirName, size: 0, isDirectory: true });
-        }
-      }
-    }
-
-    items.sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-      return a.displayName.localeCompare(b.displayName);
-    });
-    return items;
-  }, [entries, prefix]);
-  const archiveVirtualizer = useVirtualizer({
-    count: visible.length,
-    getScrollElement: () => archiveRef.current,
-    estimateSize: () => 40,
-    overscan: 8,
-    getItemKey: (index) => visible[index]?.name ?? index,
-  });
-
-  if (visible.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center gap-2 py-12 text-mini text-muted-foreground">
-        <Folder className="h-5 w-5 text-muted-foreground/30" />
-        {t('files.manager.emptyDirectory')}
-      </div>
-    );
-  }
-
-  return (
-    <div className="deck-panel overflow-hidden">
-      {/* Column header — same grid template as the rows */}
-      <div
-        className={`${ARCHIVE_GRID} border-b border-border/50 bg-surface-1 px-3 py-1.5 type-overline text-muted-foreground/70`}
-      >
-        <span>{t('files.list.name')}</span>
-        <span className="text-right">{t('files.list.size')}</span>
-      </div>
-      <div ref={archiveRef} className="max-h-[28rem] overflow-y-auto">
-        <div className="relative" style={{ height: archiveVirtualizer.getTotalSize() }}>
-          {archiveVirtualizer.getVirtualItems().map((virtualRow) => {
-            const item = visible[virtualRow.index];
-            if (!item) return null;
-            return (
-              <div
-                ref={archiveVirtualizer.measureElement}
-                data-index={virtualRow.index}
-                key={item.name}
-                className={`${ARCHIVE_GRID} absolute left-0 right-0 px-3 py-1.5 transition-colors hover:bg-surface-1/40 ${virtualRow.index > 0 ? 'border-t border-border/40' : ''}`}
-                style={{ transform: `translateY(${virtualRow.start}px)` }}
-                onDoubleClick={() => item.isDirectory && onNavigate('/' + item.name)}
-              >
-                <button
-                  type="button"
-                  className="flex min-w-0 items-center gap-2 text-left text-data text-foreground disabled:cursor-default"
-                  onClick={() => item.isDirectory && onNavigate('/' + item.name)}
-                  disabled={!item.isDirectory}
-                >
-                  {item.isDirectory ? (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <File className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="truncate">{item.displayName}</span>
-                </button>
-                <span className="text-right font-mono text-micro tabular-nums text-muted-foreground">
-                  {item.isDirectory ? '—' : formatSize(item.size)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
   );
 }
 

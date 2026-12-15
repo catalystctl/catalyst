@@ -1,38 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, lazy, Suspense } from 'react';
-
+import { useCallback, useEffect, useMemo, useState, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router';
-
-import {
-  Package,
-  Puzzle,
-  Terminal,
-  FolderOpen,
-  HardDrive,
-  Clock,
-  Database,
-  BarChart3,
-  Bell,
-  Wrench,
-  Users,
-  Settings,
-  Shield,
-  FolderSync,
-  Activity,
-  AlertTriangle,
-  Copy,
-  Plug,
-  BookOpen,
-} from 'lucide-react';
-
-
+import { Terminal, AlertTriangle, Copy, Plug } from 'lucide-react';
 import { useServer } from '../../hooks/useServer';
 import { useSeedOnIdentity } from '../../hooks/useSeedOnIdentity';
 import { useServerMetrics } from '../../hooks/useServerMetrics';
-import {
- useServerMetricsHistory,
- type MetricsTimeRange,
-} from '../../hooks/useServerMetricsHistory';
+import { useServerMetricsHistory, type MetricsTimeRange } from '../../hooks/useServerMetricsHistory';
 import { useTasks, normalizeTasks } from '../../hooks/useTasks';
 import { useServerDatabases, useAvailableDatabaseHosts } from '../../hooks/useServerDatabases';
 import { useAuthStore } from '../../stores/authStore';
@@ -48,105 +21,75 @@ import { notifyError, notifySuccess } from '../../utils/notify';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';
 import { canShowServerDatabasesTab, canShowServerSftpTab } from '../../utils/serverTabs';
 import { reportSystemError } from '../../services/api/systemErrors';
-import type {
- ServerInvite,
- ServerPermissionsResponse,
-} from '../../types/server';
+import type { ServerInvite, ServerPermissionsResponse } from '../../types/server';
 import type { ServerDatabase } from '../../types/database';
-
 import ServerControls from '../../components/servers/ServerControls';
 import ServerStatusBadge from '../../components/servers/ServerStatusBadge';
 import ServerHeaderStats from '../../components/servers/ServerHeaderStats';
 import ServerTabBar, { type ServerNavTab } from '../../components/servers/ServerTabBar';
 import WorkspaceHeader from '../../components/layout/WorkspaceHeader';
-
 import ErrorBoundary from '../../components/shared/ErrorBoundary';
 import { usePluginTabs } from '../../plugins/hooks';
 import { matchesTemplateFilter } from '../../plugins/templateFilter';
 import PluginErrorBoundary from '../../plugins/PluginErrorBoundary';
 import { hasAnyPermission } from '../../components/auth/ProtectedRoute';
-import {
- restoreServerTab,
- writeLastServerTab,
-} from '../../components/servers/serverTabPreference';
+import { restoreServerTab, writeLastServerTab } from '../../components/servers/serverTabPreference';
 import InviteLinkModal from '../../components/servers/InviteLinkModal';
 import ServerTabCard from '../../components/servers/tabs/ServerTabCard';
 import TabErrorState from '../../components/servers/tabs/TabErrorState';
 import { SERVER_NAME_PATTERN, MAX_SERVER_NAME_LENGTH } from '../../lib/serverLimits';
+import { ServerOverviewTab, ServerConsoleTab, ServerSftpTab, ServerTasksTab, ServerDatabasesTab, ServerMetricsTab, ServerSettingsTab, ServerAdminTab, ServerUsersTab, ServerConfigurationTab, ServerModManagerTab, ServerPluginManagerTab, ServerActivityLogTab, AlertsPage, FileManager, BackupSection, TabSkeleton } from '../../components/servers/serverDetailsConfig.js';
+import { TAB_KEYS, tabIcons } from '../../components/servers/serverDetailsTabs.js';
+import type { TabKey } from '../../components/servers/serverDetailsTabs.js';
 
 
 
 
-const ServerOverviewTab = lazy(() => import('../../components/servers/tabs/ServerOverviewTab'));
-const ServerConsoleTab = lazy(() => import('../../components/servers/ServerConsoleTab'));
-const ServerSftpTab = lazy(() => import('../../components/servers/tabs/ServerSftpTab'));
-const ServerTasksTab = lazy(() => import('../../components/servers/tabs/ServerTasksTab'));
-const ServerDatabasesTab = lazy(() => import('../../components/servers/tabs/ServerDatabasesTab'));
-const ServerMetricsTab = lazy(() => import('../../components/servers/tabs/ServerMetricsTab'));
-const ServerSettingsTab = lazy(() => import('../../components/servers/tabs/ServerSettingsTab'));
-const ServerAdminTab = lazy(() => import('../../components/servers/tabs/ServerAdminTab'));
-const ServerUsersTab = lazy(() => import('../../components/servers/tabs/ServerUsersTab'));
-const ServerConfigurationTab = lazy(() => import('../../components/servers/tabs/ServerConfigurationTab'));
-const ServerModManagerTab = lazy(() => import('../../components/servers/tabs/ServerModManagerTab'));
-const ServerPluginManagerTab = lazy(() => import('../../components/servers/tabs/ServerPluginManagerTab'));
-const ServerActivityLogTab = lazy(() => import('../../components/servers/tabs/ServerActivityLogTab'));
-const AlertsPage = lazy(() => import('../alerts/AlertsPage'));
-// Files + backups are heavy (Monaco, uploader, archive UI) and sit inside the
-// tab content Suspense below — lazy so opening a server does not preload them (F2).
-const FileManager = lazy(() => import('../../components/files/FileManager'));
-const BackupSection = lazy(() => import('../../components/backups/BackupSection'));
 
-const TAB_KEYS = [
-  // A template's operator guide (#450) leads when the template ships one.
-  'overview',
-  'console',
-  'files',
-  'sftp',
-  'backups',
-  'tasks',
-  'databases',
-  'metrics',
-  'alerts',
-  'activity',
-  'modManager',
-  'pluginManager',
-  'configuration',
-  'users',
-  'settings',
-  'admin',
-] as const;
 
-type TabKey = (typeof TAB_KEYS)[number];
 
-const tabIcons: Record<
- TabKey,
- React.ComponentType<{ className?: string }>
-> = {
- overview: BookOpen,
- console: Terminal,
- files: FolderOpen,
- sftp: FolderSync,
- backups: HardDrive,
- tasks: Clock,
- databases: Database,
- metrics: BarChart3,
- alerts: Bell,
- activity: Activity,
- modManager: Package,
- pluginManager: Puzzle,
- configuration: Wrench,
- users: Users,
- settings: Settings,
- admin: Shield,
-};
 
-function TabSkeleton() {
- return (
- <div className="flex h-96 items-center justify-center">
- <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
- </div>
- );
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function ServerDetailsPage() {
  const { t } = useTranslation('servers');

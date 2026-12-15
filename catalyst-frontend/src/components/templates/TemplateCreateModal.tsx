@@ -39,61 +39,32 @@ import { Input } from '@/components/ui/input';
 import { reportSystemError } from '../../services/api/systemErrors';
 import { describeError } from '../../utils/errors';
 import { BracketLabel } from '../../components/deck/primitives';
+import { createDraftId, createVariableDraft, createImageOptionDraft, eggDeclaredPorts } from './templateCreateHelpers.js';
+import type { VariableDraft, ImageOptionDraft } from './templateCreateHelpers.js';
+import TemplateCreateSummary from './TemplateCreateSummary.js';
 
-type VariableDraft = {
- id: string;
- name: string;
- description: string;
- defaultValue: string;
- required: boolean;
- input: TemplateVariable['input'];
- rules: string;
-};
 
-type ImageOptionDraft = TemplateImageOption & { id: string };
 
-const createDraftId = () =>
- crypto.randomUUID?.() ?? `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-const createVariableDraft = (): VariableDraft => ({
- id: createDraftId(),
- name: '',
- description: '',
- defaultValue: '',
- required: false,
- input: 'text',
- rules: '',
-});
 
-const createImageOptionDraft = (option?: Partial<TemplateImageOption>): ImageOptionDraft => ({
- id: createDraftId(),
- name: option?.name ?? '',
- label: option?.label ?? '',
- image: option?.image ?? '',
-});
 
-/**
- * Ports declared by an egg's Catalyst `ports` extension.
- *
- * `normalizeTemplateImport` collapses that list to the primary port; a
- * multi-port egg (game + query, RCON) should arrive with its full set seeded in
- * the Ports field instead of only the first entry.
- */
-function eggDeclaredPorts(raw: unknown): number[] {
- const ports = (raw as { ports?: unknown } | null | undefined)?.ports;
- if (!Array.isArray(ports)) return [];
- const parsed = ports
- .map((entry) =>
- entry && typeof entry === 'object'
- ? Number(
- (entry as Record<string, unknown>).port ??
- (entry as Record<string, unknown>).default,
- )
- : Number(entry),
- )
- .filter((port) => Number.isInteger(port) && port > 0 && port <= 65535);
- return Array.from(new Set(parsed));
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 function TemplateCreateModal() {
  const { t } = useTranslation('templates');
@@ -1391,106 +1362,16 @@ function TemplateCreateModal() {
  </div>
 
  {/* ── Summary ── */}
- <aside className="min-w-0 space-y-3 overflow-y-auto border-t border-border/70 bg-surface-1/40 p-4 lg:border-l lg:border-t-0">
- <BracketLabel tone="muted">{t('details.title')}</BracketLabel>
-
- <div className="overflow-hidden rounded-sm border border-border bg-card">
- <div className="border-b border-border/70 px-3 py-2.5">
- <span className="block truncate text-data font-semibold text-foreground">
- {name.trim() || '—'}
- </span>
- <p className="mt-1 line-clamp-2 text-micro text-muted-foreground">
- {description.trim() || '—'}
- </p>
- </div>
-
- <SummaryRow label={t('form.nestOptional')}>
- {selectedNest ? (
- <span className="flex min-w-0 items-center gap-2">
- {selectedNest.icon ? (
- <img
- src={selectedNest.icon}
- alt=""
- className="h-4 w-4 rounded-sm object-cover"
- />
- ) : (
- <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-surface-2 font-display text-micro font-semibold text-muted-foreground">
- {selectedNest.name.slice(0, 2)}
- </span>
- )}
- <span className="truncate text-micro text-foreground">{selectedNest.name}</span>
- </span>
- ) : (
- <span className="text-micro text-muted-foreground">{t('state.notAvailable')}</span>
- )}
- </SummaryRow>
-
- <SummaryRow label={t('details.runtime')}>
- <span className="truncate text-micro text-foreground">
- {image.trim() || '—'}
- </span>
- </SummaryRow>
-
- <SummaryRow label={t('details.imageVariants')}>
- <span className="text-micro text-foreground">
- {validImageOptions.length ? validImageOptions.length : '—'}
- </span>
- </SummaryRow>
-
- <SummaryRow label={t('details.variables')}>
- <span className="text-micro text-foreground">
- {definedVariables.length ? definedVariables.length : '—'}
- </span>
- </SummaryRow>
-
- <SummaryRow label={t('details.ports')}>
- <span className="truncate text-micro text-foreground">
- {parsedPorts.length ? parsedPorts.join(', ') : '—'}
- </span>
- </SummaryRow>
- </div>
-
- {/* ── Effective runtime behavior (#433): read-only, so the author sees
- the optional agent behavior this template selects before creating it. ── */}
- <div className="overflow-hidden rounded-sm border border-border bg-card">
- <div className="border-b border-border/70 px-3 py-2.5">
- <span className="block text-data font-semibold text-foreground">
- {t('create.runtimeBehaviourTitle')}
- </span>
- <p className="mt-1 text-micro text-muted-foreground">
- {t('create.runtimeBehaviourHint')}
- </p>
- </div>
-
- <SummaryRow label={t('create.runtimeJavaMemory')}>
- <span className="text-micro text-foreground">
- {runtimePolicy.javaMemory.enabled ? t('create.runtimeOn') : t('create.runtimeOff')}
- </span>
- </SummaryRow>
-
- <SummaryRow label={t('create.runtimeEula')}>
- <span className="text-micro text-foreground">
- {runtimePolicy.eula.enabled ? t('create.runtimeOn') : t('create.runtimeOff')}
- </span>
- </SummaryRow>
-
- <SummaryRow label={t('create.runtimeSteamcmd')}>
- <span className="text-micro text-foreground">
- {runtimePolicy.steamcmd.retryOnSelfUpdate
- ? t('create.runtimeAttempts', { max: runtimePolicy.steamcmd.maxAttempts })
- : t('create.runtimeOff')}
- </span>
- </SummaryRow>
-
- <SummaryRow label={t('create.runtimeSteamCompat')}>
- <span className="text-micro text-foreground">
- {runtimePolicy.steamCompat.implicitDefaults
- ? t('create.runtimeOn')
- : t('create.runtimeOff')}
- </span>
- </SummaryRow>
- </div>
- </aside>
+ 				<TemplateCreateSummary
+					name={name}
+					description={description}
+					selectedNest={selectedNest}
+					image={image}
+					validImageOptions={validImageOptions}
+					definedVariables={definedVariables}
+					parsedPorts={parsedPorts}
+					runtimePolicy={runtimePolicy}
+				/>
  </div>
  </DialogBody>
 
@@ -1737,20 +1618,5 @@ function TemplateCreateModal() {
  );
 }
 
-/** Aside row: a muted label on the left, the live value on the right. */
-function SummaryRow({
- label,
- children,
-}: {
- label: string;
- children: React.ReactNode;
-}) {
- return (
- <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2 last:border-b-0">
- <span className="shrink-0 text-micro text-muted-foreground">{label}</span>
- <span className="flex min-w-0 items-center justify-end">{children}</span>
- </div>
- );
-}
 
 export default TemplateCreateModal;

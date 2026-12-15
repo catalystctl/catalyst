@@ -1,6 +1,5 @@
-import { useState, useMemo, useCallback, useId, useEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { useMutation } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
@@ -15,351 +14,34 @@ import { buildSharedTheme, parseSharedTheme, contrastRatio } from '../../utils/t
 import { adminApi } from '../../services/api/admin';
 import { notifyError } from '../../utils/notify';
 import { formatNumber } from '../../i18n/format';
-import { useThemeStore, defaultThemeColors } from '../../stores/themeStore';
-import {
- CPU_DISPLAY_FORMATS,
- DEFAULT_CPU_DISPLAY_FORMAT,
- formatCpuReading,
- resolveCpuFormat,
-} from '../../utils/cpu';
-
-// A fixed sample for the format preview, so the admin sees how each option
-// prints the same load regardless of which servers exist.
-const CPU_PREVIEW_PERCENT = 260;
-const CPU_PREVIEW_CORES = 4;
+import { useThemeStore } from '../../stores/themeStore';
+import { CPU_DISPLAY_FORMATS, DEFAULT_CPU_DISPLAY_FORMAT, formatCpuReading, resolveCpuFormat } from '../../utils/cpu';
 import type { ThemeColors } from '../../services/api/theme';
 import TabHeader from '../../components/servers/tabs/TabHeader';
-import { BracketLabel } from '../../components/deck/primitives';
-import {
- Sun,
- Moon,
- Layers,
- Layout,
- Code2,
- RotateCcw,
- Check,
- Save,
- Shield,
- AlertTriangle,
- Info,
- Wand2,
- Shuffle,
- Eye,
- Globe,
- Palette,
- Download,
- Upload,
- Copy,
- Sparkles,
-} from 'lucide-react';
-
-// ─── Defaults ───
-
-const DEFAULTS = {
- primaryColor: '#c48d5a',
- secondaryColor: '#5ac4c2',
- accentColor: '#5a5cc4',
- themeColors: { ...defaultThemeColors } satisfies ThemeColors,
-} as const;
-
-type TabId = 'presets' | 'brand' | 'palette' | 'colors' | 'surfaces' | 'layout' | 'manage' | 'advanced';
-
-/**
- * Stable section anchors for deep links (`/admin/theme-settings#<id>`).
- *
- * These ids are a cross-page contract — `SearchPalette` links to them and the
- * docs reference them — so they must not be renamed or reordered casually.
- */
-const THEME_SECTION_IDS = {
-  branding: 'branding',
-  paletteGenerator: 'palette-generator',
-  brandColors: 'brand-colors',
-  semanticColors: 'semantic-colors',
-  darkSurfaces: 'dark-surfaces',
-  lightSurfaces: 'light-surfaces',
-  themeMode: 'theme-mode',
-  layoutRadius: 'layout-radius',
-  customCss: 'custom-css',
-  sso: 'sso',
-} as const;
-
-type ThemeSectionId = (typeof THEME_SECTION_IDS)[keyof typeof THEME_SECTION_IDS];
-
-/** Which tab owns each anchored section — a hash has to open its tab first. */
-const SECTION_TAB: Record<ThemeSectionId, TabId> = {
-  [THEME_SECTION_IDS.branding]: 'brand',
-  [THEME_SECTION_IDS.themeMode]: 'brand',
-  [THEME_SECTION_IDS.paletteGenerator]: 'palette',
-  [THEME_SECTION_IDS.brandColors]: 'colors',
-  [THEME_SECTION_IDS.semanticColors]: 'colors',
-  [THEME_SECTION_IDS.darkSurfaces]: 'surfaces',
-  [THEME_SECTION_IDS.lightSurfaces]: 'surfaces',
-  [THEME_SECTION_IDS.layoutRadius]: 'layout',
-  [THEME_SECTION_IDS.customCss]: 'advanced',
-  [THEME_SECTION_IDS.sso]: 'advanced',
-};
-
-const isSectionId = (value: string): value is ThemeSectionId =>
-  Object.prototype.hasOwnProperty.call(SECTION_TAB, value);
-
-/** The section named by `location.hash`, without the `#`. */
-const hashSection = (): ThemeSectionId | null => {
-  if (typeof window === 'undefined') return null;
-  const id = window.location.hash.replace(/^#/, '');
-  return id && isSectionId(id) ? id : null;
-};
-
-interface Tab {
- id: TabId;
- icon: React.ComponentType<{ className?: string }>;
-}
-
-const TABS: Tab[] = [
- { id: 'presets', icon: Sparkles },
- { id: 'brand', icon: Globe },
- { id: 'palette', icon: Wand2 },
- { id: 'colors', icon: Palette },
- { id: 'surfaces', icon: Layers },
- { id: 'layout', icon: Layout },
- { id: 'manage', icon: Copy },
- { id: 'advanced', icon: Code2 },
-];
-
-/** Tab label for a settings section. */
-function tabLabel(t: TFunction<'admin-system'>, id: TabId): string {
- switch (id) {
- case 'presets': return t('theme.presets');
- case 'brand': return t('theme.brand');
- case 'palette': return t('theme.palette');
- case 'colors': return t('theme.colors');
- case 'surfaces': return t('theme.surfaces');
- case 'layout': return t('theme.layout');
- case 'manage': return t('theme.manage');
- case 'advanced': return t('theme.advanced');
- }
-}
-
-/** Preset display name, keyed by preset id. */
-function presetName(t: TFunction<'admin-system'>, id: string): string {
- switch (id) {
- case 'catalyst-teal': return t('theme.presetName.catalystTeal');
- case 'ocean': return t('theme.presetName.ocean');
- case 'sunset': return t('theme.presetName.sunset');
- case 'forest': return t('theme.presetName.forest');
- case 'royal': return t('theme.presetName.royal');
- case 'crimson': return t('theme.presetName.crimson');
- case 'slate-mono': return t('theme.presetName.slateMono');
- case 'neon-nights': return t('theme.presetName.neonNights');
- case 'brutalist': return t('theme.presetName.brutalist');
- default: return id;
- }
-}
-
-/** Preset description, keyed by preset id. */
-function presetDescription(t: TFunction<'admin-system'>, id: string): string {
- switch (id) {
- case 'catalyst-teal': return t('theme.presetDescription.catalystTeal');
- case 'ocean': return t('theme.presetDescription.ocean');
- case 'sunset': return t('theme.presetDescription.sunset');
- case 'forest': return t('theme.presetDescription.forest');
- case 'royal': return t('theme.presetDescription.royal');
- case 'crimson': return t('theme.presetDescription.crimson');
- case 'slate-mono': return t('theme.presetDescription.slateMono');
- case 'neon-nights': return t('theme.presetDescription.neonNights');
- case 'brutalist': return t('theme.presetDescription.brutalist');
- default: return id;
- }
-}
-
-// ─── Color Picker ───
-
-function ColorPicker({
- label,
- description,
- value,
- onChange,
- icon: Icon,
- compact = false,
-}: {
- label: string;
- description?: string;
- value: string;
- onChange: (v: string) => void;
- icon?: React.ComponentType<{ className?: string }>;
- compact?: boolean;
-}) {
- const id = useId();
- const isValid = /^#[0-9A-Fa-f]{6}$/.test(value);
-
- if (compact) {
- return (
- <div className="flex items-center gap-2">
- <div className="relative flex-shrink-0">
- <div
- className="h-8 w-8 cursor-pointer rounded-sm ring-1 ring-border"
- style={{ backgroundColor: isValid ? value : 'hsl(var(--muted-foreground))' }}
- />
- <input
- type="color"
- aria-label={label}
- value={isValid ? value : '#000000'}
- onChange={(e) => onChange(e.target.value)}
- className="absolute inset-0 h-full w-full cursor-pointer rounded-sm opacity-0"
- />
- </div>
- <div className="min-w-0 flex-1">
- {Icon && <Icon className="mb-0.5 h-3 w-3 text-muted-foreground" />}
- <p className="truncate text-micro font-medium text-foreground">{label}</p>
- </div>
- <input
- id={id}
- aria-label={label}
- type="text"
- value={value}
- onChange={(e) => onChange(e.target.value)}
- placeholder="#000"
- className={`h-8 w-[76px] rounded-sm border px-2 font-mono text-micro transition-colors focus:outline-none focus:ring-1 ${
- isValid
- ? 'border-border/40 text-foreground focus:border-primary focus:ring-primary/20'
- : 'border-danger/40 text-danger focus:border-danger focus:ring-danger/20'
- }`}
- />
- </div>
- );
- }
-
- return (
- <div className="space-y-2">
- <div className="flex items-center gap-1.5">
- {Icon && <Icon className="h-3.5 w-3.5 text-muted-foreground" />}
- <label htmlFor={id} className="type-overline">{label}</label>
- </div>
- {description && (
- <p className="text-micro leading-relaxed text-muted-foreground">{description}</p>
- )}
- <div className="flex items-center gap-2">
- <div className="relative flex-shrink-0">
- <div
- className="h-10 w-10 cursor-pointer rounded-sm ring-1 ring-border transition-transform hover:scale-105"
- style={{ backgroundColor: isValid ? value : 'hsl(var(--muted-foreground))' }}
- />
- <input
- type="color"
- aria-label={label}
- value={isValid ? value : '#000000'}
- onChange={(e) => onChange(e.target.value)}
- className="absolute inset-0 h-full w-full cursor-pointer rounded-sm opacity-0"
- />
- </div>
- <input
- id={id}
- aria-label={label}
- type="text"
- value={value}
- onChange={(e) => onChange(e.target.value)}
- placeholder="#000000"
- className={`min-w-0 flex-1 rounded-sm border bg-card px-3 py-2 font-mono text-mini transition-colors focus:outline-none focus:ring-2 ${
- isValid
- ? 'border-border/40 text-foreground focus:border-primary focus:ring-primary/20'
- : 'border-danger/40 text-danger focus:border-danger focus:ring-danger/20'
- }`}
- />
- </div>
- </div>
- );
-}
-
-// ─── Swatch (tiny color preview chip) ───
-
-function Swatch({ color, label, mono }: { color: string; label?: string; mono?: boolean }) {
- return (
- <div className="group/swatch flex flex-col items-center gap-1">
- <div
- className="h-10 w-full rounded-sm ring-1 ring-border transition-transform hover:scale-105"
- style={{ backgroundColor: color }}
- />
- {label && (
- <span
- className={`text-micro font-medium ${mono ? 'font-mono text-micro' : ''} text-muted-foreground`}
- >
- {label}
- </span>
- )}
- </div>
- );
-}
+import { Sun, Moon, RotateCcw, Check, Save, Shield, AlertTriangle, Info, Wand2, Shuffle, Eye, Palette, Download, Upload, Copy } from 'lucide-react';
+import { CPU_PREVIEW_PERCENT, CPU_PREVIEW_CORES, DEFAULTS, THEME_SECTION_IDS, SECTION_TAB, TABS, tabLabel, presetName, presetDescription, hashSection } from '../../components/theme/themeSettingsHelpers.js';
+import type { TabId, ThemeSectionId } from '../../components/theme/themeSettingsHelpers.js';
+import { ColorPicker, Swatch, PanelSectionHeader, ElevationPreview } from '../../components/theme/ThemeSettingsParts.js';
 
 
-// ─── Panel Section header ───
 
-function PanelSectionHeader({
- title,
- description,
- onReset,
-}: {
- title: string;
- description: string;
- onReset?: () => void;
-}) {
- const { t } = useTranslation('admin-system');
- return (
- <div className="mb-4 flex items-start justify-between gap-2">
- <div>
- <BracketLabel>{title}</BracketLabel>
- <p className="mt-0.5 text-micro text-muted-foreground">{description}</p>
- </div>
- {onReset && (
- <button
- type="button"
- onClick={onReset}
- className="flex h-7 items-center gap-1 rounded-sm px-2 text-micro text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
- >
- <RotateCcw className="h-3 w-3" />
- {t('common:actions.reset')}
- </button>
- )}
- </div>
- );
-}
 
-// ─── Surface Elevation Preview ───
 
-function ElevationPreview({
- bg,
- s1,
- s2,
- s3,
-}: {
- bg: string;
- s1: string;
- s2: string;
- s3: string;
-}) {
- const levels = [
- { color: bg, label: 'BG' },
- { color: s1, label: 'S1' },
- { color: s2, label: 'S2' },
- { color: s3, label: 'S3' },
- ];
 
- return (
- <div className="flex gap-1.5">
- {levels.map(({ color, label }) => (
- <div key={label} className="flex-1 text-center">
- <div
- className="mx-auto h-12 rounded-sm ring-1 ring-border transition-transform hover:scale-105"
- style={{ backgroundColor: color }}
- />
- <span className="mt-1 block text-micro font-medium text-muted-foreground">
- {label}
- </span>
- </div>
- ))}
- </div>
- );
-}
 
-// ─── Main Page ───
+
+
+
+
+
+
+
+
+
+
+
+
+
 function ThemeSettingsPage() {
  const { t } = useTranslation('admin-system');
  const { data: settings, isLoading } = useThemeSettings();

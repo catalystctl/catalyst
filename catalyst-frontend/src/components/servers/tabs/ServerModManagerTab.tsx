@@ -1,277 +1,60 @@
 import { useTranslation } from 'react-i18next';
 import { useState, useMemo, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
- ArrowLeftRight,
- ArrowUpCircle,
- ChevronLeft,
- ChevronRight,
- Download,
- ExternalLink,
- Loader2,
- Package,
- RefreshCw,
- Search,
- Trash2,
-} from 'lucide-react';
-import { motion, AnimatePresence, type Variants } from 'motion/react';
+import { ArrowLeftRight, ArrowUpCircle, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Package, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { formatBytes } from '../../../utils/formatters';
 import { formatDate, formatNumber } from '@/i18n/format';
 import { modManagerApi } from '../../../services/api/modManager';
-import {
- providerKeysApi,
- providerKeyConfigured,
-} from '../../../services/api/providerKeys';
+import { providerKeysApi, providerKeyConfigured } from '../../../services/api/providerKeys';
 import { qk } from '../../../lib/queryKeys';
 import { useStreamAwareInterval } from '../../../hooks/useStreamAwareInterval';
 import { useModUpdatesSummary } from '../../../hooks/useModUpdates';
 import { useDebounce } from '../../../hooks/useDebounce';
-import {
- notifyError,
- notifySuccess,
-} from '../../../utils/notify';
+import { notifyError, notifySuccess } from '../../../utils/notify';
 import { reportSystemError } from '../../../services/api/systemErrors';
-import {
- titleCase,
- displayProviderName,
- normalizeVersionId,
- normalizeVersionLabel,
- filterAndSortVersions,
- formatDownloadCount,
- isStableRelease,
-} from '../../../utils/modManagerUtils';
-import type {
- ModManagerProviderObject,
-} from '../../../types/server';
+import { titleCase, displayProviderName, normalizeVersionId, filterAndSortVersions, formatDownloadCount } from '../../../utils/modManagerUtils';
+import type { ModManagerProviderObject } from '../../../types/server';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
-import { Skeleton } from '../../../components/ui/skeleton';
 import EmptyState from '../../shared/EmptyState';
 import ConfirmDialog from '../../shared/ConfirmDialog';
-import UpdateConfirmModal, {
- type UpdateItem,
-} from './UpdateConfirmModal';
+import UpdateConfirmModal, { type UpdateItem } from './UpdateConfirmModal';
 import ServerTabCard from './ServerTabCard';
 import ModpackInstallPanel from './ModpackInstallPanel';
 import TabEmptyState from './TabEmptyState';
 import TabHeader from './TabHeader';
+import { containerVariants, itemVariants, RESULTS_PER_PAGE, pickPreferredVersionId, type ModManagerTarget, type ModManagerSort, type ModManagerProviderOption, defaultModManagerTargets, normalizeModManagerTargets, type Props } from './modManagerHelpers.ts';
+import { ResultThumb, BrowseSkeleton, VersionSelector } from './ModManagerParts.tsx';
 
-// ── Animation Variants ──
-const containerVariants = {
- hidden: { opacity: 0 },
- visible: {
- opacity: 1,
- transition: { staggerChildren: 0.04, delayChildren: 0.05 },
- },
-};
 
-const itemVariants: Variants = {
- hidden: { opacity: 0, y: 10 },
- visible: {
- opacity: 1,
- y: 0,
- transition: { type: 'spring', stiffness: 300, damping: 24 },
- },
-};
 
-/**
- * Provider logos are proxied through the node and 404 often; without a failure
- * state the browser paints a torn-page glyph. Fall back to the game tile.
- */
-function ResultThumb({ src }: { src?: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border border-border/50 bg-surface-2 text-muted-foreground">
-        <Package className="h-4 w-4" />
-      </div>
-    );
-  }
-  return (
-    <img
-      src={src}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="h-8 w-8 shrink-0 rounded-sm border border-border/50 object-cover"
-    />
-  );
-}
 
-const RESULTS_PER_PAGE = 12;
 
-/**
- * Stable-first version pick — the single auto-pick rule.
- *
- * The detail picker pre-selects a version for the expanded project, and the
- * one-click Install on a result card must land on that same version without
- * the user opening the picker first (audit D5: installing a mod was 6 clicks).
- * Both paths call this, so "the version the picker would have chosen" and "the
- * version the quick install takes" cannot drift apart.
- *
- * Prefer a stable release, otherwise the first entry of the already
- * game-version-filtered, newest-first list.
- */
-function pickPreferredVersionId(
-  versionOptions: any[],
-  fallbackOptions: any[] = [],
-): string {
-  const list = versionOptions.length ? versionOptions : fallbackOptions;
-  if (!list.length) return '';
-  const preferred =
-    list.find((entry: any) => isStableRelease(entry)) ?? list[0];
-  return normalizeVersionId(preferred) || '';
-}
 
-// ── Types ──
-type ModManagerTarget = 'mods' | 'datapacks' | 'modpacks';
-/** Empty string = provider default (relevance when searching, downloads when browsing). */
-type ModManagerSort = '' | 'relevance' | 'downloads' | 'follows' | 'newest' | 'updated';
-type ModManagerProviderOption = {
- key: string;
- providerId: string;
- game?: string;
- label: string;
- targets: ModManagerTarget[];
-};
 
-const defaultModManagerTargets: ModManagerTarget[] = [
- 'mods',
- 'datapacks',
- 'modpacks',
-];
 
-const normalizeModManagerTarget = (
- value: unknown,
-): ModManagerTarget | null => {
- if (typeof value !== 'string') return null;
- const normalized = value.trim().toLowerCase();
- if (
- normalized === 'mods' ||
- normalized === 'datapacks' ||
- normalized === 'modpacks'
- ) {
- return normalized;
- }
- return null;
-};
 
-const normalizeModManagerTargets = (value: unknown): ModManagerTarget[] => {
- if (!Array.isArray(value)) return [];
- const targets = value
- .map((entry) => normalizeModManagerTarget(entry))
- .filter((entry): entry is ModManagerTarget => Boolean(entry));
- return Array.from(new Set(targets));
-};
 
-interface Props {
- serverId: string | undefined;
- serverGameVersion?: string;
- modManagerConfig: any;
-}
 
-// ── Skeleton Loaders ──
-function BrowseSkeleton() {
- return (
- <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
- {Array.from({ length: 6 }).map((_, i) => (
- <div
- key={i}
- className="rounded-sm border border-border/50 bg-card p-3"
- >
- <div className="flex gap-3">
- <Skeleton className="h-11 w-11 rounded-sm" />
- <div className="flex-1 space-y-2">
- <Skeleton className="h-4 w-3/5 rounded" />
- <Skeleton className="h-3 w-full rounded" />
- <Skeleton className="h-3 w-20 rounded" />
- </div>
- </div>
- </div>
- ))}
- </div>
- );
-}
 
-// ── Version Selector ──
-function VersionSelector({
- versionOptions,
- selectedVersion,
- onVersionChange,
- isLoading,
- isError,
- onInstall,
- isInstalling,
-}: {
- versionOptions: any[];
- selectedVersion: string;
- onVersionChange: (id: string) => void;
- isLoading: boolean;
- isError: boolean;
- onInstall: () => void;
- isInstalling: boolean;
-}) {
- const { t } = useTranslation('server-tabs');
- return (
- <motion.div
- initial={{ height: 0, opacity: 0 }}
- animate={{ height: 'auto', opacity: 1 }}
- exit={{ height: 0, opacity: 0 }}
- transition={{ duration: 0.2, ease: 'easeInOut' }}
- className="overflow-hidden"
- >
- <div className="mt-3 space-y-2 border-t border-border/50 pt-3">
- <label className="type-overline">
- {t('tabs.mods.versionLabel')}
- </label>
- {isError && (
- <p className="text-mini text-danger">{t('tabs.mods.versionsFailed')}</p>
- )}
- {isError && versionOptions.length === 0 ? null : (
- <div className="flex items-end gap-2">
- <div className="relative flex-1">
- <select
- className="h-7 w-full appearance-none rounded-sm border border-border/60 bg-background/40 px-2 pr-8 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
- value={selectedVersion}
- onChange={(event) => onVersionChange(event.target.value)}
- disabled={isLoading}
- >
- <option value="">
- {isLoading ? t('common:actions.loading') : t('tabs.mods.selectVersion')}
- </option>
- {versionOptions.map((version: any) => {
- const vid = normalizeVersionId(version);
- const vlabel = normalizeVersionLabel(version);
- if (!vid) return null;
- return (
- <option key={vid} value={String(vid)}>
- {vlabel}
- </option>
- );
- })}
- </select>
- <ChevronLeft className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
- </div>
- <Button
- size="sm"
- disabled={!selectedVersion || isInstalling}
- onClick={onInstall}
- className="gap-1.5"
- >
- {isInstalling ? (
- <Loader2 className="h-3.5 w-3.5 animate-spin" />
- ) : (
- <Download className="h-3.5 w-3.5" />
- )}
- {isInstalling ? t('tabs.mods.installing') : t('tabs.mods.install')}
- </Button>
- </div>
- )}
- </div>
- </motion.div>
- );
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ── Main Component ──
 export default function ServerModManagerTab({
@@ -620,8 +403,8 @@ export default function ServerModManagerTab({
  projectId,
  }),
  });
- const raw = Array.isArray((versionsPayload as any)?.data)
- ? (versionsPayload as any).data
+ const raw = Array.isArray((versionsPayload)?.data)
+ ? (versionsPayload).data
  : Array.isArray(versionsPayload)
  ? (versionsPayload as any)
  : [];

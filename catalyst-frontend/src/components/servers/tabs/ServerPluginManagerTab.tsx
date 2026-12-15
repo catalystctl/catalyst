@@ -1,292 +1,53 @@
 import { useTranslation } from 'react-i18next';
 import { useState, useMemo, useCallback, useEffect } from 'react';
-import type { TFunction } from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
- ArrowLeftRight,
- ArrowUpCircle,
- ChevronDown,
- ChevronLeft,
- ChevronRight,
- Download,
- ExternalLink,
- Flame,
- History,
- Loader2,
- Package,
- Puzzle,
- RefreshCw,
- Search,
- Sparkles,
- Star,
- Trash2,
- TrendingUp,
- type LucideIcon,
-} from 'lucide-react';
-import { motion, AnimatePresence, type Variants } from 'motion/react';
-import {
- formatBytes,
- formatRelativeTime,
-} from '../../../utils/formatters';
+import { ArrowLeftRight, ArrowUpCircle, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Loader2, Package, Puzzle, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { formatBytes, formatRelativeTime } from '../../../utils/formatters';
 import { formatDate, formatNumber } from '@/i18n/format';
 import { pluginManagerApi } from '../../../services/api/pluginManager';
-import {
- providerKeysApi,
- providerKeyConfigured,
-} from '../../../services/api/providerKeys';
+import { providerKeysApi, providerKeyConfigured } from '../../../services/api/providerKeys';
 import { qk } from '../../../lib/queryKeys';
 import { useStreamAwareInterval } from '../../../hooks/useStreamAwareInterval';
-import {
- notifyError,
- notifySuccess,
-} from '../../../utils/notify';
+import { notifyError, notifySuccess } from '../../../utils/notify';
 import { reportSystemError } from '../../../services/api/systemErrors';
-import {
- titleCase,
- normalizeVersionId,
- normalizeVersionLabel,
- splitVersionsForGameVersion,
- formatDownloadCount,
- isStableRelease,
-} from '../../../utils/modManagerUtils';
+import { titleCase, normalizeVersionId, splitVersionsForGameVersion, formatDownloadCount } from '../../../utils/modManagerUtils';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
-import { Skeleton } from '../../../components/ui/skeleton';
 import EmptyState from '../../shared/EmptyState';
 import ConfirmDialog from '../../shared/ConfirmDialog';
-import UpdateConfirmModal, {
- type UpdateItem,
-} from './UpdateConfirmModal';
+import UpdateConfirmModal, { type UpdateItem } from './UpdateConfirmModal';
 import ServerTabCard from './ServerTabCard';
 import TabEmptyState from './TabEmptyState';
 import TabHeader from './TabHeader';
+import { containerVariants, itemVariants, RESULTS_PER_PAGE, pickPreferredVersionId, type PluginSortId, pluginSortOptions, type Props, EMPTY_PLUGIN_PROVIDERS } from './pluginManagerHelpers.ts';
+import { ResultThumb, BrowseSkeleton, VersionSelector } from './PluginManagerParts.tsx';
 
-// ── Animation Variants ──
-const containerVariants = {
- hidden: { opacity: 0 },
- visible: {
- opacity: 1,
- transition: { staggerChildren: 0.04, delayChildren: 0.05 },
- },
-};
 
-const itemVariants: Variants = {
- hidden: { opacity: 0, y: 10 },
- visible: {
- opacity: 1,
- y: 0,
- transition: { type: 'spring', stiffness: 300, damping: 24 },
- },
-};
 
-/**
- * Provider icons are proxied through the node and 404 often; without a failure
- * state the browser paints a torn-page glyph. Fall back to the letter tile.
- */
-function ResultThumb({ src, fallbackLabel }: { src?: string; fallbackLabel: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border border-border/50 bg-surface-2 text-mini font-semibold text-muted-foreground">
-        {fallbackLabel || 'PL'}
-      </div>
-    );
-  }
-  return (
-    <img
-      src={src}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="h-8 w-8 shrink-0 rounded-sm border border-border/50 object-cover"
-    />
-  );
-}
 
-const RESULTS_PER_PAGE = 12;
 
-/**
- * Stable-first version pick — the single auto-pick rule.
- *
- * Shared by the expanded version picker's pre-selection and the one-click
- * Install on a result card (audit D5), so the quick install always takes the
- * exact version the picker would have chosen: a stable release if the list has
- * one, otherwise the first (newest) entry.
- */
-function pickPreferredVersionId(versionOptions: any[]): string {
-  if (!versionOptions.length) return '';
-  const preferred =
-    versionOptions.find((entry: any) => isStableRelease(entry)) ?? versionOptions[0];
-  return normalizeVersionId(preferred) || '';
-}
 
-// ── Sort presets (mapped server-side to each provider's native params) ──
-type PluginSortId = 'trending' | 'popular' | 'rating' | 'updated' | 'newest';
 
-const pluginSortOptions = (
- t: TFunction,
-): Array<{ id: PluginSortId; label: string; icon: LucideIcon }> => [
- { id: 'trending', label: t('tabs.plugins.sortOptions.trending', { ns: 'server-tabs' }), icon: Flame },
- { id: 'popular', label: t('tabs.plugins.sortOptions.popular', { ns: 'server-tabs' }), icon: TrendingUp },
- { id: 'rating', label: t('tabs.plugins.sortOptions.rating', { ns: 'server-tabs' }), icon: Star },
- { id: 'updated', label: t('tabs.plugins.sortOptions.updated', { ns: 'server-tabs' }), icon: History },
- { id: 'newest', label: t('tabs.plugins.sortOptions.newest', { ns: 'server-tabs' }), icon: Sparkles },
-];
 
-// ── Types ──
-interface Props {
- serverId: string | undefined;
- serverGameVersion?: string;
- pluginManagerConfig: any;
-}
 
-// ── Skeleton Loaders ──
-function BrowseSkeleton() {
- return (
- <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
- {Array.from({ length: 6 }).map((_, i) => (
- <div
- key={i}
- className="rounded-sm border border-border/50 bg-card p-3"
- >
- <div className="flex gap-3">
- <Skeleton className="h-11 w-11 rounded-sm" />
- <div className="flex-1 space-y-2">
- <Skeleton className="h-4 w-3/5 rounded" />
- <Skeleton className="h-3 w-full rounded" />
- <Skeleton className="h-3 w-20 rounded" />
- </div>
- </div>
- </div>
- ))}
- </div>
- );
-}
 
-// ── Version Selector Popover ──
-function VersionSelector({
- versionOptions,
- selectedVersion,
- onVersionChange,
- isLoading,
- isError,
- onInstall,
- isInstalling,
- gameVersionLabel,
- exactMatch,
- rawCount,
-}: {
- versionOptions: any[];
- selectedVersion: string;
- onVersionChange: (id: string) => void;
- isLoading: boolean;
- isError: boolean;
- onInstall: () => void;
- isInstalling: boolean;
- gameVersionLabel?: string;
- exactMatch: boolean;
- rawCount: number;
-}) {
- const { t } = useTranslation('server-tabs');
- const filterNote = (() => {
-  if (!gameVersionLabel) return '';
-  if (exactMatch)
-   return t('tabs.plugins.versionCountFor', {
-    formatted: formatNumber(versionOptions.length),
-    version: gameVersionLabel,
-   });
-  if (versionOptions.length > 0)
-   return t('tabs.plugins.versionFilterNote', { version: gameVersionLabel });
-  return '';
- })();
 
- return (
- // Clicks inside the selector (opening the <select> dropdown, pressing
- // Install) must not bubble to the card, whose onClick toggles selection
- // and would unmount this panel mid-interaction.
- <div onClick={(event) => event.stopPropagation()}>
-   <motion.div
-    initial={{ height: 0, opacity: 0 }}
-    animate={{ height: 'auto', opacity: 1 }}
-    exit={{ height: 0, opacity: 0 }}
-    transition={{ duration: 0.2, ease: 'easeInOut' }}
-    className="overflow-hidden"
-   >
-    <div className="mt-3 space-y-2 border-t border-border/50 pt-3">
-     <div className="flex items-center justify-between gap-2">
-      <label className="type-overline">
-       {t('tabs.plugins.versionLabel')}
-      </label>
-      {filterNote && (
-       <span className="truncate text-micro text-muted-foreground">
-        {filterNote}
-       </span>
-      )}
-     </div>
-     {isError && (
-      <p className="text-mini text-danger">{t('tabs.plugins.versionsFailed')}</p>
-     )}
-     {isError && versionOptions.length === 0 ? null : (
-      <div className="flex items-end gap-2">
-       <div className="relative flex-1">
-        <select
-         className="h-7 w-full appearance-none rounded-sm border border-border/60 bg-background/40 px-2 pr-8 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
-         value={selectedVersion}
-         onChange={(event) => onVersionChange(event.target.value)}
-         disabled={isLoading}
-        >
-         <option value="">
-          {isLoading ? t('common:actions.loading') : t('tabs.plugins.selectVersion')}
-         </option>
-         {versionOptions.map((version: any) => {
-          const vid = normalizeVersionId(version);
-          const rawLabel = normalizeVersionLabel(version);
-          const vlabel =
-            typeof rawLabel === 'string' ? rawLabel : String(rawLabel ?? '');
-          if (!vid) return null;
-          const stabilitySuffix = isStableRelease(version)
-           ? ''
-           : t('tabs.plugins.preRelease');
-          return (
-           <option key={vid} value={String(vid)}>
-            {vlabel}
-            {stabilitySuffix}
-           </option>
-          );
-         })}
-        </select>
-        <ChevronLeft className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
-       </div>
-       <Button
-        size="sm"
-        disabled={!selectedVersion || isInstalling}
-        onClick={onInstall}
-        className="gap-1.5"
-       >
-        {isInstalling ? (
-         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-         <Download className="h-3.5 w-3.5" />
-        )}
-        {isInstalling ? t('tabs.plugins.installing') : t('tabs.plugins.install')}
-       </Button>
-      </div>
-     )}
-     {!isError && !isLoading && versionOptions.length === 0 && rawCount === 0 && (
-      <p className="type-meta">
-       {t('tabs.plugins.noVersions')}
-      </p>
-     )}
-    </div>
-   </motion.div>
-  </div>
- );
-}
 
-// Stable empty fallback — inline `?? []` recreates identity every render and
-// infinite-loops the React 19 prev-state sync below when providers are missing.
-const EMPTY_PLUGIN_PROVIDERS: string[] = [];
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // ── Main Component ──
 export default function ServerPluginManagerTab({
@@ -557,10 +318,10 @@ export default function ServerPluginManagerTab({
  });
  const raw = Array.isArray(versionsPayload)
  ? versionsPayload
- : Array.isArray((versionsPayload as any)?.data)
- ? (versionsPayload as any).data
- : Array.isArray((versionsPayload as any)?.result)
- ? (versionsPayload as any).result
+ : Array.isArray((versionsPayload)?.data)
+ ? (versionsPayload).data
+ : Array.isArray((versionsPayload)?.result)
+ ? (versionsPayload).result
  : [];
  const { list } = splitVersionsForGameVersion(raw, pluginGameVersion);
  versionId = pickPreferredVersionId(list.length ? list : raw);
@@ -623,7 +384,7 @@ export default function ServerPluginManagerTab({
 
  const rawPluginVersions = useMemo(() => {
  if (!pluginVersions) return [];
- const versionsResponse = pluginVersions as any;
+ const versionsResponse = pluginVersions;
  if (Array.isArray(versionsResponse)) return versionsResponse;
  if (Array.isArray(versionsResponse.data)) return versionsResponse.data;
  if (Array.isArray(versionsResponse.result)) return versionsResponse.result;
