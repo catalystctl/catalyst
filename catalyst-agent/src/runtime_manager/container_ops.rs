@@ -4,6 +4,7 @@ use super::*;
 
 impl ContainerdRuntime {
     pub async fn create_container(&self, config: ContainerConfig<'_>) -> AgentResult<String> {
+        Self::validate_image_ref(config.image)?;
         let qualified_image = Self::qualify_image_ref(config.image);
         info!(
             "Creating container: {} from image: {}",
@@ -387,6 +388,7 @@ impl ContainerdRuntime {
         data_dir: &str,
         install_entrypoint: Option<&str>,
     ) -> AgentResult<PreparedInstallerHandle> {
+        Self::validate_image_ref(image)?;
         let container_id = format!("catalyst-installer-{}", uuid::Uuid::new_v4());
         let qualified_image = Self::qualify_image_ref(image);
         info!(

@@ -764,6 +764,36 @@ impl ContainerdRuntime {
         })
     }
 
+    /// Test-only constructor: builds a runtime whose gRPC channel is lazy and
+    /// never connects, so integration tests can exercise WebSocket/supervision
+    /// behaviour without a containerd daemon.
+    #[doc(hidden)]
+    pub fn test_stub(config: ContainerdRuntimeConfig) -> AgentResult<Self> {
+        ensure_state_dirs(&config)?;
+        let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        Ok(Self {
+            namespace: config.namespace,
+            channel,
+            container_io: Arc::new(Mutex::new(HashMap::new())),
+            dns_servers: config.dns_servers,
+            cpu_tracker: Arc::new(CpuTracker::new()),
+            cgroup_paths: Arc::new(RwLock::new(HashMap::new())),
+            container_list_cache: Arc::new(RwLock::new((
+                Vec::new(),
+                Instant::now() - Duration::from_secs(10),
+            ))),
+            console_log_dir: config.console_log_dir,
+            cni_results_dir: config.cni_results_dir,
+            cni_data_dir: config.cni_data_dir,
+            cni_dir: config.cni_dir,
+            cni_bin_dir: config.cni_bin_dir,
+            cni_bridge_name: config.cni_bridge_name,
+            cni_bridge_subnet: config.cni_bridge_subnet,
+            allow_host_network: Arc::new(AtomicBool::new(config.allow_host_network)),
+            error_sink: Arc::new(std::sync::RwLock::new(None)),
+        })
+    }
+
     /// Install the error reporting sink (called once by main.rs after the
     /// WebSocketHandler exists). Errors reported before installation are only
     /// logged locally.

@@ -336,11 +336,27 @@ impl SteamCompatPaths {
             return None;
         }
 
-        let appid = env.get("SRCDS_APPID").map(String::as_str).unwrap_or("");
-        let default_data = if appid.trim().is_empty() {
+        let appid_raw = env.get("SRCDS_APPID").map(String::as_str).unwrap_or("");
+        // SRCDS_APPID is interpolated into a host path under the server jail;
+        // only digits are valid (anything with '/' or '..' would create nested
+        // directories or escape attempts). Invalid values fall back to the
+        // generic Proton default.
+        let appid = appid_raw.trim();
+        let appid = if !appid.is_empty()
+            && appid.len() <= 10
+            && appid.bytes().all(|b| b.is_ascii_digit())
+        {
+            appid
+        } else {
+            if !appid.is_empty() {
+                warn!("Ignoring invalid SRCDS_APPID {:?} (must be digits)", appid);
+            }
+            ""
+        };
+        let default_data = if appid.is_empty() {
             "/data/.proton".to_string()
         } else {
-            format!("/data/.steam/steam/steamapps/compatdata/{}", appid.trim())
+            format!("/data/.steam/steam/steamapps/compatdata/{}", appid)
         };
         let default_client = "/data/Steam".to_string();
 

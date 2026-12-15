@@ -970,6 +970,156 @@ fn should_pull_image(exists_locally: bool, force_pull: bool) -> bool {
 }
 
 impl ContainerdRuntime {
+    /// Validate a panel-supplied image reference against an OCI/Docker
+    /// reference grammar before it reaches `ctr` or containerd. A reference
+    /// beginning with `-` would otherwise be parsed by `ctr` as an option
+    /// (argument injection), and control/whitespace characters have no place
+    /// in a reference at all.
+    pub(crate) fn validate_image_ref(image: &str) -> AgentResult<()> {
+        fn valid_repo_component(c: &str) -> bool {
+            !c.is_empty()
+                && c.len() <= 128
+                && c.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-'
+                })
+                && c.as_bytes()[0].is_ascii_alphanumeric()
+                && c.as_bytes()[c.len() - 1].is_ascii_alphanumeric()
+        }
+        fn valid_registry(c: &str) -> bool {
+            if let Some(rest) = c.strip_prefix('[') {
+                // Bracketed IPv6 host, optionally followed by :port.
+                let Some((host, tail)) = rest.split_once(']') else {
+                    return false;
+                };
+                if host.is_empty()
+                    || !host
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+                {
+                    return false;
+                }
+                return match tail.strip_prefix(':') {
+                    Some(port) => {
+                        !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())
+                    }
+                    None => tail.is_empty(),
+                };
+            }
+            let (host, port) = match c.rsplit_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (c, None),
+            };
+            if host.is_empty()
+                || !host
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+            {
+                return false;
+            }
+            match port {
+                Some(p) => !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()),
+                None => true,
+            }
+        }
+
+        if image.is_empty() || image.len() > 512 {
+            return Err(AgentError::ContainerError(
+                "Invalid image reference: empty or too long".to_string(),
+            ));
+        }
+        if image.starts_with('-') {
+            return Err(AgentError::ContainerError(
+                "Invalid image reference: must not start with '-'".to_string(),
+            ));
+        }
+        if !image
+            .bytes()
+            .all(|b| b.is_ascii_graphic() || b == b'!' || b == b'~')
+            || image.contains("//")
+            || image.starts_with('/')
+            || image.ends_with('/')
+        {
+            return Err(AgentError::ContainerError(
+                "Invalid image reference: illegal characters".to_string(),
+            ));
+        }
+
+        let (reference, digest) = match image.split_once('@') {
+            Some((r, d)) => (r, Some(d)),
+            None => (image, None),
+        };
+        if let Some(digest) = digest {
+            let Some((algo, hex)) = digest.split_once(':') else {
+                return Err(AgentError::ContainerError(
+                    "Invalid image reference: malformed digest".to_string(),
+                ));
+            };
+            let algo_ok = !algo.is_empty()
+                && algo.len() <= 32
+                && algo.as_bytes()[0].is_ascii_lowercase()
+                && algo.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'+' || b == b'.' || b == b'_' || b == b'-'
+                });
+            let hex_ok = (32..=128).contains(&hex.len())
+                && hex.bytes().all(|b| b.is_ascii_hexdigit());
+            if !algo_ok || !hex_ok {
+                return Err(AgentError::ContainerError(
+                    "Invalid image reference: malformed digest".to_string(),
+                ));
+            }
+        }
+
+        let last_slash = reference.rfind('/');
+        let tag_sep = reference
+            .rfind(':')
+            .filter(|colon| last_slash.is_none_or(|slash| *colon > slash));
+        let (name, tag) = match tag_sep {
+            Some(colon) => (&reference[..colon], Some(&reference[colon + 1..])),
+            None => (reference, None),
+        };
+        if let Some(tag) = tag {
+            let tag_ok = !tag.is_empty()
+                && tag.len() <= 128
+                && (tag.as_bytes()[0].is_ascii_alphanumeric() || tag.as_bytes()[0] == b'_')
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-');
+            if !tag_ok {
+                return Err(AgentError::ContainerError(
+                    "Invalid image reference: invalid tag".to_string(),
+                ));
+            }
+        }
+        if name.is_empty() || name.starts_with('/') || name.ends_with('/') {
+            return Err(AgentError::ContainerError(
+                "Invalid image reference: missing name".to_string(),
+            ));
+        }
+        let components: Vec<&str> = name.split('/').collect();
+        if components.iter().any(|c| c.is_empty() || *c == "." || *c == "..") {
+            return Err(AgentError::ContainerError(
+                "Invalid image reference: invalid path component".to_string(),
+            ));
+        }
+        for (i, component) in components.iter().enumerate() {
+            let is_registry = i == 0
+                && components.len() > 1
+                && (component.contains('.') || component.contains(':') || *component == "localhost");
+            if is_registry {
+                if !valid_registry(component) {
+                    return Err(AgentError::ContainerError(
+                        "Invalid image reference: invalid registry".to_string(),
+                    ));
+                }
+            } else if !valid_repo_component(component) {
+                return Err(AgentError::ContainerError(
+                    "Invalid image reference: invalid repository name".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn ensure_image(&self, image: &str) -> AgentResult<()> {
         self.ensure_image_with_pull(image, false).await
     }
@@ -988,7 +1138,9 @@ impl ContainerdRuntime {
         image: &str,
         force_pull: bool,
     ) -> AgentResult<()> {
+        Self::validate_image_ref(image)?;
         let qualified = Self::qualify_image_ref(image);
+        Self::validate_image_ref(&qualified)?;
         // A forced refresh skips the local existence probe entirely: a cached
         // tag must be re-resolved from the registry even when it already exists.
         let exists_locally = if force_pull {
@@ -1137,6 +1289,7 @@ impl ContainerdRuntime {
             return Err(metadata_error("unsupported non-Linux host OS"));
         }
         let host = host_image_platform_for(std::env::consts::ARCH)?;
+        Self::validate_image_ref(image)?;
         let image = Self::qualify_image_ref(image);
         let mut images = ImagesClient::new(self.channel.clone());
         let req = with_namespace!(GetImageRequest { name: image }, &self.namespace);
@@ -1313,6 +1466,7 @@ impl ContainerdRuntime {
         key: &str,
         config_digest: Option<&str>,
     ) -> AgentResult<()> {
+        Self::validate_image_ref(image)?;
         let image = Self::qualify_image_ref(image);
         // Supported containerd pulls unpack by default; `ctr images unpack` is
         // not a portable subcommand (and is absent in ctr v2.4.2). Never treat a
@@ -1833,6 +1987,61 @@ mod tests {
         // 0 MB floors to 1 MB (limit 0 is runc's "unset" = unlimited).
         let (memory, _) = linux_memory_resources(0, 0, 0);
         assert_eq!(memory.get("limit"), Some(&serde_json::json!(1_048_576i64)));
+    }
+
+    #[test]
+    fn validate_image_ref_accepts_valid_references() {
+        let sha = "a".repeat(64);
+        let valid = [
+            "alpine".to_string(),
+            "alpine:3.19".to_string(),
+            "user/img:1.0".to_string(),
+            "ghcr.io/o/i:t".to_string(),
+            "localhost/i".to_string(),
+            "localhost:5000/i:t".to_string(),
+            "127.0.0.1:5000/i:t".to_string(),
+            "[::1]:5000/ns/i:t".to_string(),
+            format!("img@sha256:{}", sha),
+            format!("docker.io/library/alpine:3.19@sha256:{}", sha),
+        ];
+        for raw in valid {
+            ContainerdRuntime::validate_image_ref(&raw)
+                .unwrap_or_else(|e| panic!("{} should be valid: {}", raw, e));
+        }
+    }
+
+    #[test]
+    fn validate_image_ref_rejects_option_injection_and_garbage() {
+        let invalid = [
+            "",
+            "-",
+            "--hosts-dir=/etc",
+            "--user=0",
+            "img --flag",
+            "alpine:3.19\n--user=0",
+            " alpine",
+            "ALPINE:latest",
+            "img:",
+            ":tag",
+            "img:tag/evil",
+            "a/../b",
+            "a//b",
+            "/alpine",
+            "alpine/",
+            "img@sha256:abc123",
+            "img@md5:nothex",
+            "img;rm -rf /",
+            "img$(id)",
+            "img:tag with space",
+            "img@",
+        ];
+        for raw in invalid {
+            assert!(
+                ContainerdRuntime::validate_image_ref(raw).is_err(),
+                "{:?} must be rejected",
+                raw
+            );
+        }
     }
 
     #[test]
