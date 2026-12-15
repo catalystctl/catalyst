@@ -130,8 +130,8 @@ until a restore has proved they decrypt; create the backup again if it does not.
 | Variable | Default | When to Change |
 |---|---|---|
 | `PASSKEY_RP_ID` | `localhost` | Set to hostname from `PUBLIC_URL` for passkeys |
-| `FRONTEND_PORT` | `0.0.0.0:8080` (installed `.env`; bare compose fallback is `0.0.0.0:80`) | Change to `127.0.0.1:8080` to block external access. Ignored when a Caddy/Traefik overlay is active on Compose v2 — the overlay resets the frontend `ports` list (see [TLS / HTTPS](#tls--https-automatic)) |
-| `PORT` | `80` | Nginx listen port inside the frontend container (same mechanism as the backend's `PORT`). Advanced use — to move the panel for users, change `FRONTEND_PORT` instead. |
+| `FRONTEND_PORT` | `0.0.0.0:8080` (installed `.env`; bare compose fallback is `127.0.0.1:8080`) | Change to `127.0.0.1:8080` to block external access. Ignored when a Caddy/Traefik overlay is active on Compose v2 — the overlay resets the frontend `ports` list (see [TLS / HTTPS](#tls--https-automatic)) |
+| `PORT` | `8080` | Nginx listen port inside the frontend container (runs as the non-root nginx user). Advanced use — to move the panel for users, change `FRONTEND_PORT` instead. |
 | `BACKEND_PORT` | `127.0.0.1:3000` | Already loopback-only. Set the host side to `0.0.0.0:3000` only if an external client must reach the API directly |
 | `BACKEND_INTERNAL_PORT` | `3000` | Port the backend listens on inside its container. Advanced use — the frontend nginx upstream, backend healthcheck, and published mapping all follow it. |
 
@@ -350,13 +350,17 @@ NODE_ENV=production
 docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
 ```
 
-**3. (Optional) Access the Traefik dashboard:**
+**3. Traefik dashboard:**
 
-Open `http://127.0.0.1:8080` on the server (localhost only by default).
+The insecure dashboard listener was removed. Traefik discovers containers
+through a read-only `docker-socket-proxy` sidecar (`CONTAINERS`, `NETWORKS`,
+`SERVICES`, `TASKS`, `EVENTS`; no POST endpoints), not the raw Docker socket.
+To use the dashboard, enable `api.dashboard: true` in `traefik/traefik.yml` and
+expose it behind an authenticated router — never on an unauthenticated port.
 
-The overlay no longer publishes the frontend, so the dashboard's `127.0.0.1:8080` cannot collide with the panel's `FRONTEND_PORT` (which used to keep a `0.0.0.0:8080` mapping alive — issue #452).
-
-> **Security:** Never expose the Traefik dashboard on `0.0.0.0` without authentication. Set `TRAEFIK_DASHBOARD_PORT=` to disable it entirely.
+> **Security:** `TRAEFIK_DASHBOARD_PORT` is no longer used; the overlay does
+> not publish a dashboard port. Both Caddy and Traefik drop all capabilities
+> except `NET_BIND_SERVICE` and run with `no-new-privileges`.
 
 ### Switching from Plain HTTP to HTTPS
 
@@ -417,7 +421,19 @@ run from the directory *above* this one.
 `update.sh` backs up your current files first (undo:
 `bash update.sh --restore <backup-dir>`), applies known file renames, and
 appends any new `.env` variables from `.env.example` with their defaults
-(your existing values are never modified).
+(your existing values are never modified). Backups are created with mode 0700
+(they contain `.env`), the last 5 are kept, and a `pg_dump` of the running
+database is stored inside the backup (`postgres-<timestamp>.sql`, mode 0600)
+before any stack file changes — a failed dump aborts the update.
+
+For a pinned release, `update.sh` downloads the release-published
+`catalyst-docker-vX.Y.Z.tar.gz` and verifies its `.sha256`
+(`update.sh --version`; missing checksum fails closed). The install manifest
+also records `stack_commit`, pinning fallback archives to the release commit.
+Set `CATALYST_VERIFY_ATTESTATION=1` to require `gh attestation verify` over the
+manifest/archive/`update.sh`, and `CATALYST_VERIFY_SIGNATURE=1` to require a
+keyless cosign signature on the panel images. `install.sh` verifies the
+refreshed `update.sh` against its published `.sha256` the same way.
 
 A versioned install stays on its release: `update.sh` reads the recorded
 `.install-manifest.json` and re-pins the same immutable image digests instead
@@ -517,7 +533,7 @@ BACKEND_PORT=127.0.0.1:3001
 
 > **Internal vs external frontend port:** `FRONTEND_PORT` changes the host
 > port users visit. The nginx port *inside* the container is `PORT` (default
-> 80, backend-style env var) — Compose publishes `"FRONTEND_HOST:PORT"`, and
+> 8080, backend-style env var) — Compose publishes `"FRONTEND_HOST:PORT"`, and
 > the Caddy/Traefik overlays follow `PORT` automatically. Only change `PORT`
 > for advanced setups (e.g. a proxy you own targets a nonstandard container
 > port); it does not affect which port users type into the browser.
@@ -531,10 +547,13 @@ resolve the backend. Look for the resolver error in the frontend log:
 docker compose logs frontend | grep -i 'backend could not be resolved'
 ```
 
-The bundled compose stack proxies to a fixed `backend:PORT`, which libc
-resolves at startup. If you run the frontend image directly (Kubernetes, Podman,
-host networking) and hit this, set `BACKEND_HOST` — and `NGINX_LOCAL_RESOLVERS`
-if the container's own DNS is wrong — as described in
+The bundled compose stack and the image use the same nginx config, which
+resolves `backend` at request time through nginx's resolver (no startup-only
+`proxy_pass backend:PORT`). If you hit a resolve failure with the bundled
+stack, check the frontend's `/etc/resolv.conf` / `NGINX_LOCAL_RESOLVERS`; when
+running the frontend image directly (Kubernetes, Podman, host networking), set
+`BACKEND_HOST` — and `NGINX_LOCAL_RESOLVERS` if the container's own DNS is
+wrong — as described in
 [Customizing the nginx configuration](#customizing-the-nginx-configuration-advanced).
 `wget http://backend:3000/health` succeeding inside the container while nginx
 logs a resolve failure is the signature of a resolver mismatch.
@@ -543,8 +562,11 @@ logs a resolve failure is the signature of a resolver mismatch.
 
 The frontend container renders its nginx config from a template at startup
 (`/etc/nginx/templates/default.conf.template` → `/etc/nginx/conf.d/default.conf`,
-with `${PORT}` substituted). To customize further, don't edit the running
-container — copy `catalyst-docker/nginx/default.conf.template`, edit the copy,
+with `${PORT}` and the backend variables substituted). The single source of
+truth is **`catalyst-frontend/nginx.conf`**
+(`catalyst-docker/nginx/default.conf.template` is a symlink to it, baked into
+the image — compose does not mount a separate copy). To customize, don't edit
+the running container — copy `catalyst-frontend/nginx.conf`, edit the copy,
 and point an override file at it:
 
 ```yaml
@@ -558,18 +580,30 @@ services:
 Then `docker compose up -d`. Verify your render with:
 `docker compose exec frontend grep listen /etc/nginx/conf.d/default.conf`
 
-The image's built-in template (used when you don't mount an override) resolves
-the backend at request time through nginx's resolver, pointed at the
-container's own `/etc/resolv.conf` by
-`docker-entrypoint.d/16-backend-host.envsh`. Two environment variables tune it:
+The image's built-in template (used by compose too) resolves the backend at
+request time through nginx's resolver, pointed at the container's own
+`/etc/resolv.conf` by `docker-entrypoint.d/16-backend-host.envsh`. Two
+environment variables tune it:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `BACKEND_HOST` | `backend` | Backend hostname. A short name is qualified with a `resolv.conf` search domain when it only resolves that way (a Kubernetes Service, for example); set an FQDN to override. |
 | `NGINX_LOCAL_RESOLVERS` | from `/etc/resolv.conf` | Nameservers nginx resolves `BACKEND_HOST` against. Set `NGINX_ENTRYPOINT_LOCAL_RESOLVERS=0` to stop the image deriving it. |
 
-The bundled compose stack mounts `catalyst-docker/nginx/default.conf.template`
-instead, which keeps a static `proxy_pass` and needs neither variable.
+Security headers (CSP, HSTS behind TLS, X-Frame-Options, nosniff, COOP/CORP,
+…) live in `catalyst-frontend/nginx-security-headers.conf`, included at server
+level and in every location that declares its own `add_header` (nginx drops
+inherited headers in such locations). `X-Forwarded-For` is trusted only from
+the compose network subnet `CATALYST_NETWORK_SUBNET` (default
+`172.28.0.0/24`); a direct LAN client can no longer spoof its address. If that
+subnet collides with another network on the host, set
+`CATALYST_NETWORK_SUBNET` in `.env` (it feeds both the compose network and
+`REAL_IP_FROM` in nginx).
+
+Compose healthchecks use `wget` (busybox, shipped in the nginx image); the
+runtime image does not contain `curl`. Every service runs with dropped
+capabilities and `no-new-privileges`; Redis is additionally read-only, and
+json-file log limits (10 MB × 5) bound every service.
 
 ### Database connection issues
 
