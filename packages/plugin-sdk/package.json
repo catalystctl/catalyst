@@ -1,6 +1,6 @@
 {
 	"name": "@catalyst/plugin-sdk",
-	"version": "1.95.5",
+	"version": "1.96.0",
 	"description": "SDK for building Catalyst plugins",
 	"type": "module",
 	"main": "dist/index.js",
@@ -79,7 +79,6 @@
 		}
 	},
 	"devDependencies": {
-		"@eslint/js": "~10.0.1",
 		"@eslint/js": "~10.0.1",
 		"@types/node": "catalog:",
 		"@types/react": "^19.3.4",
