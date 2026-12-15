@@ -13,6 +13,7 @@ import { normalizeHostIp } from "../../utils/ipam";
 import { hasGrant, hasNodeAccess } from "../../lib/permissions";
 import { READ_PERMISSIONS, expandPermissionAliases } from "../../lib/permission-vocabulary.js";
 import { decideServerAccess } from "../../lib/server-access";
+import { fetchWithTimeout } from "../../lib/http-fetch.js";
 import { getSecuritySettings } from "../../services/mailer";
 import { apiError } from "../../lib/http-error";
 import { ErrorCodes } from "../../shared-types";
@@ -816,7 +817,7 @@ export const resolveCurseforgeGameId = async (
       index: String(index),
       pageSize: String(pageSize),
     });
-    const response = await fetch(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
+    const response = await fetchWithTimeout(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
     if (!response.ok) {
       const body = await response.text();
       throw new Error(`CurseForge game lookup failed: ${body}`);
@@ -888,7 +889,7 @@ export const resolveCurseforgeClassId = async (
     gameId,
     classesOnly: "true",
   });
-  const response = await fetch(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
+  const response = await fetchWithTimeout(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
   if (!response.ok) {
     const body = await response.text();
     throw new Error(`CurseForge category lookup failed: ${body}`);
@@ -1019,7 +1020,7 @@ export const resolveSpigotDownload = async (
   versionId: string
 ): Promise<{ downloadUrl: string; filename: string }> => {
   const resourceUrl = `${baseUrl}/v2/resources/${encodeURIComponent(projectId)}`;
-  const resourceRes = await fetch(resourceUrl, { headers });
+  const resourceRes = await fetchWithTimeout(resourceUrl, { headers });
   let externalUrl = "";
   if (resourceRes.ok) {
     const data = (await resourceRes.json()) as any;
@@ -1052,7 +1053,7 @@ export const resolvePaperDownload = async (
   let filename = `${slug}-${versionId}.jar`;
 
   try {
-    const headRes = await fetch(hangarUrl, { headers, redirect: "manual" });
+    const headRes = await fetchWithTimeout(hangarUrl, { headers, redirect: "manual" });
     if (headRes.status >= 200 && headRes.status < 400) {
       return { downloadUrl: hangarUrl, filename };
     }
@@ -1062,7 +1063,7 @@ export const resolvePaperDownload = async (
 
   // Fetch version metadata to check for externalUrl
   const vUrl = `${baseUrl}/api/v1/projects/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`;
-  const vRes = await fetch(vUrl, { headers });
+  const vRes = await fetchWithTimeout(vUrl, { headers });
   if (!vRes.ok) return { downloadUrl: "", filename };
   const vData = (await vRes.json()) as any;
   const platformDl = vData?.downloads?.PAPER;
@@ -1079,7 +1080,7 @@ export const resolvePaperDownload = async (
     if (ghMatch) {
       const ghApiUrl = `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2]}/releases/tags/${ghMatch[3]}`;
       try {
-        const ghRes = await fetch(ghApiUrl, { headers: { "User-Agent": "CatalystPluginManager/1.0" } });
+        const ghRes = await fetchWithTimeout(ghApiUrl, { headers: { "User-Agent": "CatalystPluginManager/1.0" } });
         if (ghRes.ok) {
           const ghData = (await ghRes.json()) as any;
           const jarAsset = (ghData.assets || []).find((a: any) => a.name?.endsWith(".jar"));
@@ -1105,7 +1106,7 @@ export const resolveGitHubAsset = async (
   assetExcludePattern?: string
 ): Promise<{ downloadUrl: string; filename: string; tagName: string }> => {
   const apiUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
-  const res = await fetch(apiUrl, {
+  const res = await fetchWithTimeout(apiUrl, {
     headers: { "User-Agent": "CatalystPluginManager/1.0", Accept: "application/vnd.github+json" },
   });
   if (!res.ok) {
@@ -1134,7 +1135,7 @@ export const fetchGitHubReleases = async (
 ): Promise<{ releases: any[]; totalCount?: number }> => {
   const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
   const url = `https://api.github.com/repos/${repo}/releases?${params.toString()}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     headers: { "User-Agent": "CatalystPluginManager/1.0", Accept: "application/vnd.github+json" },
   });
   if (!res.ok) {
@@ -1161,7 +1162,7 @@ export const fetchDownload = async (
   const dlHeaders = downloadUrl.startsWith(providerBaseUrl)
     ? providerHeaders
     : { "User-Agent": "CatalystPluginManager/1.0" };
-  return fetch(downloadUrl, { headers: dlHeaders, redirect: "follow" });
+  return fetchWithTimeout(downloadUrl, { headers: dlHeaders, redirect: "follow" });
 };
 
 export const isSuspensionEnforced = () => process.env.SUSPENSION_ENFORCED !== "false";

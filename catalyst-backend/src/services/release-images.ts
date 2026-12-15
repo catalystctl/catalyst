@@ -17,7 +17,6 @@
  */
 import fs from "fs";
 import path from "path";
-import fetch from "node-fetch";
 
 export const RELEASE_MANIFEST_NAME = "install-manifest.json";
 const RELEASE_REPO = "catalystctl/catalyst";

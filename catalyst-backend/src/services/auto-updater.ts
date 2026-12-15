@@ -2,7 +2,6 @@ import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import { spawn } from "child_process";
-import fetch from "node-fetch";
 import { captureSystemError } from "./error-logger";
 import {
 	getCachedDockerSelfLabels,

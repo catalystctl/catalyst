@@ -14,6 +14,7 @@ import { fetchRepositoryText, githubRawFileUrl } from "./github-repo.js";
 import { importPterodactylEggSafe } from "../utils/egg-import.js";
 import type { ImportError } from "../utils/egg-import.js";
 import { findOverviewFile, normalizeOverview } from "./template-overview.js";
+import { fetchWithTimeout } from "./http-fetch.js";
 
 export type TemplateImportSource = "catalyst" | "pterodactyl";
 
@@ -50,7 +51,7 @@ export async function importEggFromRepository(
 	let overview: string | null = null;
 	try {
 		const rawUrl = githubRawFileUrl(entry.repo, BRANCH, entry.path);
-		const res = await fetch(rawUrl, { headers: { "User-Agent": "Catalyst-Panel" } });
+		const res = await fetchWithTimeout(rawUrl, { headers: { "User-Agent": "Catalyst-Panel" } });
 		if (!res.ok) {
 			throw new Error(`HTTP ${res.status}`);
 		}

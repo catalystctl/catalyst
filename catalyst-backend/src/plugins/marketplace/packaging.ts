@@ -7,7 +7,6 @@ import path from 'path';
 import crypto from 'crypto';
 import dns from 'dns';
 import net from 'net';
-import fetch from 'node-fetch';
 import extract from 'extract-zip';
 import { validateManifest } from '../validator';
 import { hasEncryptedPayload } from '../licensing';
@@ -204,9 +203,8 @@ export async function assertInstallableUrl(rawUrl: string, allowLocal = false): 
 // ── Download ────────────────────────────────────────────────────────────────
 
 /**
- * Minimal fetch surface the downloader needs. Structural on purpose: the
- * global `fetch` in this project resolves to node-fetch's `Response`, which is
- * not assignable to the DOM/undici `Response` type, and tests inject fakes.
+ * Minimal fetch surface the downloader needs. Structural so tests can inject
+ * fakes without implementing the full undici Response type.
  */
 export interface PackageFetchResponse {
   status: number;

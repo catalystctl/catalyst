@@ -98,6 +98,7 @@ import {
 } from "./lib/agent-binary";
 import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter";
 import { resolveMetricsRoute } from "./lib/metrics-route";
+import { sendRemoteBody } from "./lib/remote-stream";
 import { requestIdMiddleware } from "./middleware/request-id";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
@@ -1102,7 +1103,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			const localPath = resolveLocalAgentBinary(localDir, normalizedArch, assetName);
 			if (localPath) {
 				app.log.info(`Serving agent binary from local file: ${localPath}`);
-				const stat = fs.statSync(localPath);
+				const stat = await fs.promises.stat(localPath);
 				reply.header("Content-Type", "application/octet-stream");
 				reply.header(
 					"Content-Disposition",
@@ -1145,9 +1146,9 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 				);
 				reply.header("Content-Encoding", "identity");
 
-				const buffer = Buffer.from(await response.arrayBuffer());
-				reply.header("Content-Length", String(buffer.length));
-				return reply.send(buffer);
+				// Stream the upstream body instead of buffering the whole
+				// binary in memory for every concurrent download.
+				return sendRemoteBody(response, reply);
 			} catch (err) {
 				app.log.error(
 					{ err },

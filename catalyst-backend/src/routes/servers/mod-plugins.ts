@@ -6,6 +6,7 @@ import { apiError } from "../../lib/http-error";
 import { ErrorCodes } from "../../shared-types";
 import { buildModrinthSearchParams, CURSEFORGE_SORT_FIELDS, normalizeModSort, parseCategoryList } from "../../lib/mod-manager-search.js";
 import { fetchModrinthCategories } from "../../services/modrinth-categories.js";
+import { fetchWithTimeout } from "../../lib/http-fetch.js";
 
 // ── Plugin-manager search sort presets ──────────────────────────────────
 // Cross-provider sort options, mapped to each provider's native query params.
@@ -94,7 +95,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
       const url = `${baseUrl}/v2/tag/game_version`;
       try {
-        const response = await fetch(url, { headers });
+        const response = await fetchWithTimeout(url, { headers });
         if (!response.ok) {
           return reply.send({ success: true, data: [] });
         }
@@ -247,7 +248,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
         url = `${baseUrl}${providerConfig.endpoints.search}?${params.toString()}`;
       }
 
-      const response = await fetch(url, { headers });
+      const response = await fetchWithTimeout(url, { headers });
       if (!response.ok) {
         const body = await response.text();
         return apiError(reply, response.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -364,7 +365,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           : encodeURIComponent(projectId);
       const url = `${baseUrl}${endpoint.replace("{projectId}", encodedProjectId)}`;
 
-      const response = await fetch(url, { headers });
+      const response = await fetchWithTimeout(url, { headers });
       if (!response.ok) {
         const body = await response.text();
         return apiError(reply, response.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -441,7 +442,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           .replace("{fileId}", encodeURIComponent(String(versionId)))}`;
       }
 
-      const metadataResponse = await fetch(metadataUrl, { headers });
+      const metadataResponse = await fetchWithTimeout(metadataUrl, { headers });
       if (!metadataResponse.ok) {
         const body = await metadataResponse.text();
         return apiError(reply, metadataResponse.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -580,7 +581,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
       const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
       const url = `${baseUrl}/v2/tag/game_version`;
       try {
-        const response = await fetch(url, { headers });
+        const response = await fetchWithTimeout(url, { headers });
         if (!response.ok) {
           return reply.send({ success: true, data: [] });
         }
@@ -701,7 +702,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.MOD_PROVIDER_UNSUPPORTED, "Unsupported provider");
       }
 
-      const response = await fetch(url, { headers });
+      const response = await fetchWithTimeout(url, { headers });
       if (!response.ok) {
         const body = await response.text();
         return apiError(reply, response.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -773,7 +774,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           : encodeURIComponent(rawProjectId);
       const url = `${baseUrl}${endpoint.replace("{projectId}", encodedProjectId)}`;
 
-      const response = await fetch(url, { headers });
+      const response = await fetchWithTimeout(url, { headers });
       if (!response.ok) {
         const body = await response.text();
         return apiError(reply, response.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -835,7 +836,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           "{versionId}",
           encodeURIComponent(String(versionId))
         )}`;
-        const metadataResponse = await fetch(metadataUrl, { headers });
+        const metadataResponse = await fetchWithTimeout(metadataUrl, { headers });
         if (!metadataResponse.ok) {
           const body = await metadataResponse.text();
           return apiError(reply, metadataResponse.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -858,7 +859,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
         const metadataUrl = `${baseUrl}${providerConfig.endpoints.version
           .replace("{projectId}", encodedProjectId)
           .replace("{versionId}", encodeURIComponent(String(versionId)))}`;
-        const metadataResponse = await fetch(metadataUrl, { headers });
+        const metadataResponse = await fetchWithTimeout(metadataUrl, { headers });
         if (!metadataResponse.ok) {
           const body = await metadataResponse.text();
           return apiError(reply, metadataResponse.status, ErrorCodes.MOD_PROVIDER_ERROR, `Provider error: ${body}`, { params: { reason: body } });
@@ -881,7 +882,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           if (ghMatch) {
             const [, owner, repo, tag] = ghMatch;
             const ghApiUrl = `https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}`;
-            const ghRes = await fetch(ghApiUrl, {
+            const ghRes = await fetchWithTimeout(ghApiUrl, {
               headers: { "User-Agent": "CatalystPluginManager/1.0", Accept: "application/vnd.github+json" },
             });
             if (ghRes.ok) {
@@ -1254,7 +1255,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
               ? String(record.projectId).split("/").map(encodeURIComponent).join("/")
               : encodeURIComponent(record.projectId);
           const url = `${baseUrl}${endpoint.replace("{projectId}", encodedProjectId)}`;
-          const response = await fetch(url, { headers });
+          const response = await fetchWithTimeout(url, { headers });
           if (!response.ok) continue;
           const payload = (await response.json()) as any;
 
@@ -1368,7 +1369,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           if (!endpoint) continue;
           const encodedProjectId = encodeURIComponent(record.projectId);
           const url = `${baseUrl}${endpoint.replace("{projectId}", encodedProjectId)}`;
-          const response = await fetch(url, { headers });
+          const response = await fetchWithTimeout(url, { headers });
           if (!response.ok) continue;
           const payload = (await response.json()) as any;
 
@@ -1488,7 +1489,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           if (record.provider === "modrinth") {
             const versionEndpoint = providerConfig.endpoints.version || "/v2/version/{versionId}";
             const vUrl = `${baseUrl}${versionEndpoint.replace("{versionId}", encodeURIComponent(record.latestVersionId))}`;
-            const vRes = await fetch(vUrl, { headers });
+            const vRes = await fetchWithTimeout(vUrl, { headers });
             if (!vRes.ok) throw new Error("Failed to fetch version info");
             const vData = (await vRes.json()) as any;
             const file = vData.files?.[0];
@@ -1499,7 +1500,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           } else if (record.provider === "curseforge") {
             const fileEndpoint = providerConfig.endpoints.file || "/v1/mods/{projectId}/files/{fileId}";
             const fUrl = `${baseUrl}${fileEndpoint.replace("{projectId}", encodeURIComponent(record.projectId)).replace("{fileId}", encodeURIComponent(record.latestVersionId))}`;
-            const fRes = await fetch(fUrl, { headers });
+            const fRes = await fetchWithTimeout(fUrl, { headers });
             if (!fRes.ok) throw new Error("Failed to fetch file info");
             const fData = (await fRes.json()) as any;
             downloadUrl = fData.data?.downloadUrl ?? "";
@@ -1632,7 +1633,7 @@ export async function serverModpluginsRoutes(app: FastifyInstance) {
           if (record.provider === "modrinth") {
             const versionEndpoint = providerConfig.endpoints.version || "/v2/version/{versionId}";
             const vUrl = `${baseUrl}${versionEndpoint.replace("{versionId}", encodeURIComponent(record.latestVersionId))}`;
-            const vRes = await fetch(vUrl, { headers });
+            const vRes = await fetchWithTimeout(vUrl, { headers });
             if (!vRes.ok) throw new Error("Failed to fetch version info");
             const vData = (await vRes.json()) as any;
             const file = vData.files?.[0];

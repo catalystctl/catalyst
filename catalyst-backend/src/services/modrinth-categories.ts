@@ -8,6 +8,8 @@
  * rarely and must not be refetched on every keystroke.
  */
 
+import { fetchWithTimeout } from "../lib/http-fetch.js";
+
 export type ModpackCategoryTarget = "mods" | "datapacks" | "modpacks";
 
 export interface ModrinthCategory {
@@ -78,7 +80,7 @@ export async function fetchModrinthCategories(
   }
 
   try {
-    const response = await fetch(`${key}/v2/tag/category`, { headers });
+    const response = await fetchWithTimeout(`${key}/v2/tag/category`, { headers });
     if (!response.ok) return [];
     const payload = (await response.json()) as unknown;
     if (!Array.isArray(payload)) return [];

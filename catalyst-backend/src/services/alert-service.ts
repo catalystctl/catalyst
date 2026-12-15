@@ -1,6 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
-import fetch from 'node-fetch';
 import dns from 'dns';
 import net from 'net';
 import { renderAlertEmail, sendEmail } from './mailer';

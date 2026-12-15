@@ -2,6 +2,7 @@
  * Strict GitHub owner/repo + raw-path helpers.
  * Used by egg import so user-supplied repo slugs cannot change the request host.
  */
+import { fetchWithTimeout } from "./http-fetch.js";
 
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DEFAULT_EGG_REPO = "pterodactyl/game-eggs";
@@ -58,7 +59,7 @@ const GITHUB_HEADERS = {
  */
 export async function listRepositoryFiles(ownerRepo: string, branch = "main"): Promise<string[]> {
 	const treeUrl = githubRepoTreeUrl(ownerRepo, branch);
-	const res = await fetch(treeUrl, { headers: GITHUB_HEADERS });
+	const res = await fetchWithTimeout(treeUrl, { headers: GITHUB_HEADERS });
 	if (!res.ok) {
 		throw new Error(`GitHub API returned ${res.status}`);
 	}
@@ -75,7 +76,7 @@ export async function fetchRepositoryText(
 	branch = "main",
 ): Promise<string> {
 	const rawUrl = githubRawFileUrl(ownerRepo, branch, filePath);
-	const res = await fetch(rawUrl, { headers: { "User-Agent": "Catalyst-Panel" } });
+	const res = await fetchWithTimeout(rawUrl, { headers: { "User-Agent": "Catalyst-Panel" } });
 	if (!res.ok) {
 		throw new Error(`HTTP ${res.status}`);
 	}
