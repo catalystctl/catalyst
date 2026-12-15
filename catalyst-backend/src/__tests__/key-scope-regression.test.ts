@@ -207,6 +207,9 @@ describe("key-scope — route matrix drift guard", () => {
     };
     const specOps = new Set<string>();
     for (const [routePath, item] of Object.entries(spec.paths)) {
+      // /api/v1/* is the canonical mirror of the unversioned paths; the matrix
+      // tracks each endpoint once (route-contract.test asserts the mirror).
+      if (routePath.startsWith('/api/v1/')) continue;
       for (const method of ["get", "post", "put", "patch", "delete"] as const) {
         if (method in item) specOps.add(`${method.toUpperCase()} ${routePath}`);
       }

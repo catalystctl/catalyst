@@ -34,14 +34,15 @@
 	"devDependencies": {
 		"@eslint/js": "~10.0.1",
 		"@types/node": "catalog:",
+		"@types/yauzl": "^3.4.0",
 		"@typescript-eslint/eslint-plugin": "~8.76.0",
 		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "catalog:",
 		"eslint": "~10.17.0",
-		"extract-zip": "^2.0.1",
 		"globals": "~17.15.0",
 		"typescript": "catalog:",
-		"vitest": "~5.1.2"
+		"vitest": "~5.1.2",
+		"yauzl": "^3.4.0"
 	},
 	"engines": {
 		"node": ">=22 <23 || >=24"

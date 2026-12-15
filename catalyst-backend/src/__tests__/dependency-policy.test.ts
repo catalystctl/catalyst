@@ -94,7 +94,9 @@ describe('dependency and toolchain policy', () => {
     for (const pkg of [backendPkg, frontendPkg, sdkPkg, cliPkg, mcpPkg]) {
       expect(JSON.stringify(pkg)).not.toMatch(/npm:(?:@typescript\/typescript6|typescript)@/);
     }
-    expect(backendPkg.scripts.build).toBe('tsc');
+    expect(backendPkg.scripts.build).toMatch(/^tsc\b/);
+    expect(backendPkg.scripts.build).toContain('copy-build-assets.mjs');
+    expect(backendPkg.scripts.build).not.toContain('fix-esm-extensions');
     expect(existsSync(resolve(ROOT, 'catalyst-backend/scripts/fix-esm-extensions.mjs'))).toBe(false);
   });
 
@@ -103,7 +105,9 @@ describe('dependency and toolchain policy', () => {
       expect(existsSync(resolve(ROOT, legacy)), legacy).toBe(false);
     }
     expect(rootPkg.workspaces).toBeUndefined();
-    expect(read('tsconfig.json')).not.toContain('"references"');
+    // The dead root tsconfig (project references to a missing plugins checkout)
+    // was removed; each workspace package owns its compiler options.
+    expect(existsSync(resolve(ROOT, 'tsconfig.json'))).toBe(false);
   });
 
   it('modernizes the frontend dependency set and keeps ws patched in tests/lib', () => {

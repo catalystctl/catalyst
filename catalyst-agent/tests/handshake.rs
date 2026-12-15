@@ -14,11 +14,11 @@ use catalyst_agent::{
     ContainerdRuntime, ContainerdRuntimeConfig, FileManager, StorageManager, WebSocketHandler,
 };
 use futures::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::RwLock;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
 
 type ServerWs = WebSocketStream<TcpStream>;
 
@@ -321,16 +321,20 @@ async fn streams_and_console_are_gated_until_handshake_verified() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(handler.has_live_writer().await, "writer live after verify");
-    assert!(handler
-        .emit_console_output("srv1", "stdout", "hello-console\n")
-        .await
-        .unwrap());
+    assert!(
+        handler
+            .emit_console_output("srv1", "stdout", "hello-console\n")
+            .await
+            .unwrap()
+    );
     let console = wait_for_type(&mut ws, "console_output").await;
     assert_eq!(console["serverId"], json!("srv1"));
-    assert!(console["data"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("hello-console"));
+    assert!(
+        console["data"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("hello-console")
+    );
 
     // Close from the server; the agent connection attempt finishes cleanly.
     let _ = ws.close(None).await;

@@ -160,7 +160,7 @@ export class TaskScheduler {
     const leaseUntil = () => new Date(Date.now() + this.leaseMs);
     let heartbeat: ReturnType<typeof setInterval> | undefined;
 
-    // Cross-path lock: node-cron and the minute check loop can both fire the
+    // Cross-path lock: the legacy per-task cron path and the minute check loop can both fire the
     // same task in the same second, and multiple workers share the table.
     // Claim a lease (lockedBy/lockedUntil) so only one execution proceeds; the
     // heartbeat below renews it while the task runs, so a legitimate long

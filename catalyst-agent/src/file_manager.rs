@@ -4271,9 +4271,10 @@ mod async_path_resolution_tests {
             .unwrap();
         assert!(created.ends_with("nested/deeper/out.txt"));
         assert!(server.join("nested/deeper").is_dir());
-        assert!(fm
-            .resolve_path_async("srv1", "../../../etc/passwd")
-            .await
-            .is_err());
+        assert!(
+            fm.resolve_path_async("srv1", "../../../etc/passwd")
+                .await
+                .is_err()
+        );
     }
 }

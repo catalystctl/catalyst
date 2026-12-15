@@ -313,7 +313,7 @@ export async function backupRoutes(app: FastifyInstance) {
   // writable action instead of doing stat+UPDATE inside the list GET).
   app.post(
     "/:serverId/backups/:backupId/refresh-size",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Refresh a backup's stored size", description: "Re-stat a local backup file and update its stored size.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { requiredPermission: "backup.read", rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "Refresh a backup's stored size", description: "Re-stat a local backup file and update its stored size.", tags: ["Backups"], params: { type: "object", required: ["serverId", "backupId"], properties: { serverId: { type: "string" }, backupId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, backupId } = request.params as { serverId: string; backupId: string };
       const userId = request.user.userId;

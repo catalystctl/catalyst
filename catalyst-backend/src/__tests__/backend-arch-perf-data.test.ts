@@ -148,7 +148,9 @@ describe("F15 bounded list queries", () => {
     expect(list.statusCode).toBe(200);
     const listBody = list.json();
     expect(listBody.deliveries.length).toBeLessThanOrEqual(50);
-    expect(listBody.pagination).toBeUndefined();
+    // Legacy unpaginated callers get the first bounded page with metadata
+    // (unified page/limit pagination contract).
+    expect(listBody.pagination).toMatchObject({ page: 1, limit: 50, total: 60 });
 
     const detail = await app.inject({ method: "GET", url: `/api/alerts/${alertId}` });
     expect(detail.statusCode).toBe(200);

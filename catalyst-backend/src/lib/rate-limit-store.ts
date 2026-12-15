@@ -45,8 +45,14 @@ export class RedisRateLimitStore {
   }
 
   child(routeOptions: RouteOptions & { path?: string; prefix?: string }): RedisRateLimitStore {
+    // @fastify/rate-limit 11 passes the merged params object, which carries
+    // the route shape under `routeInfo` (older versions passed RouteOptions
+    // directly). Accept both so per-route buckets stay isolated instead of
+    // collapsing into a single shared `:global` bucket.
+    const info = ((routeOptions as { routeInfo?: { url?: string; path?: string; method?: string } })
+      .routeInfo ?? routeOptions) as { url?: string; path?: string; method?: string };
     return new RedisRateLimitStore({
-      prefix: `${routeOptions.method ?? ''}:${routeOptions.url ?? routeOptions.path ?? 'global'}`,
+      prefix: `${info.method ?? ''}:${info.url ?? info.path ?? routeOptions.prefix ?? 'global'}`,
     });
   }
 }

@@ -27,6 +27,7 @@ import {
   formatZodIssues,
 } from "../lib/validation.js";
 import { apiError } from "../lib/http-error.js";
+import { isFairMode } from '../config.js';
 import { ErrorCodes } from "../shared-types.js";
 import { isSupportedLocale, SUPPORTED_LOCALES } from "../i18n/locales.js";
 
@@ -222,7 +223,7 @@ export async function authRoutes(app: FastifyInstance) {
   // Per-route cap; DB-backed brute-force lockout remains the enforcement SoT.
   app.post(
     "/login",
-    { schema: { summary: "Sign in", tags: ["Auth"], body: { type: "object", required: ["email", "password"], properties: { email: { type: "string", format: "email" }, password: { type: "string" } }, additionalProperties: false }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 401: { type: "object", additionalProperties: true }, 429: { type: "object", additionalProperties: true } } }, config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } },
+    { schema: { summary: "Sign in", tags: ["Auth"], body: { type: "object", required: ["email", "password"], properties: { email: { type: "string", format: "email" }, password: { type: "string" } }, additionalProperties: false }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 401: { type: "object", additionalProperties: true }, 429: { type: "object", additionalProperties: true } } }, config: { rateLimit: { max: () => (isFairMode() ? 1_000_000 : 30), timeWindow: '15 minutes' } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       // Validate login fields using the pre-built schema
       const loginValidation = userLoginSchema.safeParse(request.body);

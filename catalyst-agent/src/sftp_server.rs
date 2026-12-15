@@ -273,15 +273,14 @@ pub(crate) fn sftp_enabled_effective(config: &AgentConfig) -> bool {
 
 /// Shared HTTP client: one connection pool/TLS context for every token
 /// validation instead of a fresh `reqwest::Client` per password attempt.
-static SFTP_HTTP_CLIENT: once_cell::sync::Lazy<reqwest::Client> =
-    once_cell::sync::Lazy::new(|| {
-        reqwest::Client::builder()
-            .pool_max_idle_per_host(4)
-            .timeout(Duration::from_secs(10))
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    });
+static SFTP_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(4)
+        .timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
 
 const SFTP_SESSION_REVALIDATE_INTERVAL: Duration = Duration::from_secs(30);
 const SFTP_AUTH_CACHE_TTL: Duration = Duration::from_secs(5);
@@ -410,8 +409,8 @@ impl AuthResultCache {
     }
 }
 
-static AUTH_RESULT_CACHE: once_cell::sync::Lazy<std::sync::Mutex<AuthResultCache>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(AuthResultCache::new(SFTP_AUTH_CACHE_TTL)));
+static AUTH_RESULT_CACHE: std::sync::LazyLock<std::sync::Mutex<AuthResultCache>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(AuthResultCache::new(SFTP_AUTH_CACHE_TTL)));
 
 fn auth_cache() -> std::sync::MutexGuard<'static, AuthResultCache> {
     AUTH_RESULT_CACHE
@@ -520,8 +519,8 @@ impl AuthRateLimiter {
     }
 }
 
-static AUTH_RATE_LIMITER: once_cell::sync::Lazy<std::sync::Mutex<AuthRateLimiter>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(AuthRateLimiter::new()));
+static AUTH_RATE_LIMITER: std::sync::LazyLock<std::sync::Mutex<AuthRateLimiter>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(AuthRateLimiter::new()));
 
 fn auth_rate_limiter() -> std::sync::MutexGuard<'static, AuthRateLimiter> {
     AUTH_RATE_LIMITER
@@ -1818,50 +1817,50 @@ impl russh::server::Handler for SshSession {
         // permission changes, suspension, bans and token expiry end it.
         if let (Some(token), Some(auth_server_id)) =
             (self.token.clone(), self.auth_server_id.clone())
+            && !token.is_empty()
+            && !auth_server_id.is_empty()
         {
-            if !token.is_empty() && !auth_server_id.is_empty() {
-                let reval_config = self.config.clone();
-                let expected_user = self.user_id.clone().unwrap_or_default();
-                let expected_server_uuid = server_id.clone();
-                let reval_auth = auth.clone();
-                let shutdown = self.shutdown.clone();
-                let handle = session.handle();
-                let reval_channel = channel_id;
-                tokio::spawn(async move {
-                    let validate = {
-                        let config = reval_config;
-                        let token = token;
-                        let auth_server_id = auth_server_id;
-                        move || {
-                            let config = config.clone();
-                            let token = token.clone();
-                            let auth_server_id = auth_server_id.clone();
-                            async move {
-                                fetch_sftp_token_validation(&config, &token, &auth_server_id).await
-                            }
+            let reval_config = self.config.clone();
+            let expected_user = self.user_id.clone().unwrap_or_default();
+            let expected_server_uuid = server_id.clone();
+            let reval_auth = auth.clone();
+            let shutdown = self.shutdown.clone();
+            let handle = session.handle();
+            let reval_channel = channel_id;
+            tokio::spawn(async move {
+                let validate = {
+                    let config = reval_config;
+                    let token = token;
+                    let auth_server_id = auth_server_id;
+                    move || {
+                        let config = config.clone();
+                        let token = token.clone();
+                        let auth_server_id = auth_server_id.clone();
+                        async move {
+                            fetch_sftp_token_validation(&config, &token, &auth_server_id).await
                         }
-                    };
-                    if let Some(reason) = revalidate_session_loop(
-                        SFTP_SESSION_REVALIDATE_INTERVAL,
-                        shutdown,
-                        reval_auth,
-                        expected_user,
-                        expected_server_uuid,
-                        validate,
-                    )
-                    .await
-                    {
-                        let _ = handle.close(reval_channel).await;
-                        let _ = handle
-                            .disconnect(
-                                russh::Disconnect::ByApplication,
-                                format!("SFTP session revoked: {}", reason),
-                                "en".to_string(),
-                            )
-                            .await;
                     }
-                });
-            }
+                };
+                if let Some(reason) = revalidate_session_loop(
+                    SFTP_SESSION_REVALIDATE_INTERVAL,
+                    shutdown,
+                    reval_auth,
+                    expected_user,
+                    expected_server_uuid,
+                    validate,
+                )
+                .await
+                {
+                    let _ = handle.close(reval_channel).await;
+                    let _ = handle
+                        .disconnect(
+                            russh::Disconnect::ByApplication,
+                            format!("SFTP session revoked: {}", reason),
+                            "en".to_string(),
+                        )
+                        .await;
+                }
+            });
         }
 
         let stream = channel.into_stream();
@@ -1915,12 +1914,12 @@ async fn load_or_generate_host_key(path: &PathBuf) -> Result<ssh_key::PrivateKey
     let key = ssh_key::PrivateKey::random(&mut rand::rng(), ssh_key::Algorithm::Ed25519)
         .map_err(|e| format!("Failed to generate host key: {}", e))?;
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|e| format!("Failed to create host key directory: {}", e))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Failed to create host key directory: {}", e))?;
     }
 
     let pem = key

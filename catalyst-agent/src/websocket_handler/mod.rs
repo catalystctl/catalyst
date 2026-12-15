@@ -2383,13 +2383,13 @@ impl WebSocketHandler {
                 Ok(None) => {
                     return Err(AgentError::NetworkError(
                         "connection closed before handshake".to_string(),
-                    ))
+                    ));
                 }
                 Err(_) => {
                     return Err(AgentError::NetworkError(format!(
                         "handshake timed out after {}s",
                         HANDSHAKE_TIMEOUT.as_secs()
-                    )))
+                    )));
                 }
             };
             match msg {
@@ -2451,19 +2451,19 @@ impl WebSocketHandler {
                 Ok(Message::Close(_)) => {
                     return Err(AgentError::NetworkError(
                         "backend closed connection before handshake".to_string(),
-                    ))
+                    ));
                 }
                 Ok(Message::Binary(_)) => {
                     return Err(AgentError::SecurityViolation(
                         "binary frame before handshake".to_string(),
-                    ))
+                    ));
                 }
                 Ok(_) => {}
                 Err(e) => {
                     return Err(AgentError::NetworkError(format!(
                         "WebSocket error before handshake: {}",
                         e
-                    )))
+                    )));
                 }
             }
         }

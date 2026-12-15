@@ -67,9 +67,9 @@ present the backend prefers the host update service.
   passes every `-f` in order, and validates the merged config with
   `compose config` before pulling. Re-run `install.sh --compose-files
   docker-compose.yml:docker-compose.caddy.yml` if you add an overlay later.
-- Update output is truncated into `/var/lib/catalyst-update/update.log` on each
-  request (`CATALYST_UPDATE_STATE_DIR` overrides the directory) and the
-  service's own stdout is in `journalctl -u 'catalyst-update@*'`.
+- Update output is truncated at the start of each update request and then written
+  to `/var/lib/catalyst-update/update.log` (`CATALYST_UPDATE_STATE_DIR` overrides
+  the directory); the service's own stdout is in `journalctl -u 'catalyst-update@*'.
 - The systemd unit is hardened (`NoNewPrivileges`, `ProtectSystem=strict`,
   `ProtectHome=read-only`, `PrivateTmp`, `PrivateDevices`, capability bounding
   set, `ReadWritePaths` limited to the compose tree, state dir, `/tmp` and the

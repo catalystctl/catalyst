@@ -308,7 +308,7 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
   { op: 'POST /api/servers/{serverId}/backups/{backupId}/restore', method: 'POST', path: '/api/servers/{serverId}/backups/{backupId}/restore', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
   { op: 'PATCH /api/servers/{serverId}/backups/{backupId}/pin', method: 'PATCH', path: '/api/servers/{serverId}/backups/{backupId}/pin', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     payload: {"pinned": true},},
-  { op: 'POST /api/servers/{serverId}/backups/{backupId}/refresh-size', method: 'POST', path: '/api/servers/{serverId}/backups/{backupId}/refresh-size', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'W' },
+  { op: 'POST /api/servers/{serverId}/backups/{backupId}/refresh-size', method: 'POST', path: '/api/servers/{serverId}/backups/{backupId}/refresh-size', klass: 'write', ar: 'masked', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y' },
   { op: 'POST /api/servers/{serverId}/cancel-install', method: 'POST', path: '/api/servers/{serverId}/cancel-install', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/servers/{serverId}/clone', method: 'POST', path: '/api/servers/{serverId}/clone', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     payload: {"name": "contract-clone-probe", "mode": "full", "targetNodeId": "__NODE__"},},

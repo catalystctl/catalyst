@@ -930,7 +930,9 @@ step_playwright() {
     fi
     if [[ "$overall_exit" -eq 0 ]]; then
       echo -e "  ${C_BOLD}[playwright] Running browser E2E...${C_RESET}"
-      if ! run_step "${step_name}_e2e" bash -c "pnpm --filter catalyst-frontend exec playwright test"; then
+      # Mirrors the playwright: job env in ci.yml — fair mode lifts the
+      # per-route login budget for the browser suite (brute-force stays armed).
+      if ! run_step "${step_name}_e2e" bash -c "DISABLE_RATE_LIMIT='${DISABLE_RATE_LIMIT:-true}' pnpm --filter catalyst-frontend exec playwright test"; then
         overall_exit=1
       fi
     fi

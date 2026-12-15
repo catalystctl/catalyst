@@ -213,7 +213,7 @@ pub fn atomic_write_sync(path: &Path, data: &[u8]) -> AgentResult<()> {
                 return Err(AgentError::IoError(format!(
                     "Failed to create temp file: {}",
                     e
-                )))
+                )));
             }
         }
     }

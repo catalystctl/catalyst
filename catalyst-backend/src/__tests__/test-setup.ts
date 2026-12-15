@@ -30,6 +30,14 @@ if (!/^.*_w\d+$/.test(requestedDb)) {
     if (exists.rowCount === 0) {
       await admin.query(`CREATE DATABASE ${quote(workerDb)} TEMPLATE ${quote(templateDb)}`);
     }
+    // `prisma migrate diff --from-migrations` (schema-drift regression) needs an
+    // empty scratch database; create one per worker so parallel files never
+    // share it (prisma.config.ts derives `<database>_shadow` when none is set).
+    const shadowDb = `${workerDb}_shadow`;
+    const shadowExists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [shadowDb]);
+    if (shadowExists.rowCount === 0) {
+      await admin.query(`CREATE DATABASE ${quote(shadowDb)}`);
+    }
   } finally {
     await admin.end();
   }

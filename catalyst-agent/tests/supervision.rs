@@ -3,8 +3,8 @@
 //! A supervised subsystem that returns or panics must be restarted rather than
 //! bringing the agent process down; only a shutdown signal ends supervision.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use catalyst_agent::supervision::supervise_with_backoff;

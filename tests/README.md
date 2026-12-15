@@ -31,7 +31,7 @@ cd tests
 ```
 
 `run-all-tests.sh` runs only the core suites listed in its `TEST_SUITES` array
-(`01`–`06`, `08`, `10`, `31`). The newer suites (`15`–`30`, `32`) are adopted
+(`01`–`06`, `08`, `10`, `31`). The newer suites (`15`–`34`) are adopted
 by `.github/workflows/e2e-bash.yml`: the offline-safe ones (`28`, `29`, `30`,
 `32`) run on schedule and the stack/agent suites run through
 `workflow_dispatch` on a provisioned self-hosted runner, or locally with
@@ -77,6 +77,8 @@ stack. See [DOCKER_TESTING.md](DOCKER_TESTING.md).
 | 30 | `30-fedora44-openat2.test.sh` | Fedora 44 `RestrictSUIDSGID` vs `openat2(2)` | — |
 | 31 | `31-cpu-affinity.test.sh` | CPU pinning (cpuset): node CPU set, create/update validation, container pin | — |
 | 32 | `32-release-pinning.test.sh` | Release-pinning: immutable image digests, release manifest, `update.sh` stays on the release (offline) | — |
+| 33 | `33-deploy-config.test.sh` | Deploy & CI configuration regression suite (offline) | ✅ |
+| 34 | `34-compose-smoke.test.sh` | Live compose stack smoke test (health, headers, config) | — |
 
 The LXC pipeline (`tests/e2e-lxc/`) is documented separately in
 [e2e-lxc/README.md](e2e-lxc/README.md); it is the only suite wired into CI

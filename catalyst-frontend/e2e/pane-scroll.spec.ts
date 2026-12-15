@@ -88,6 +88,9 @@ test.describe('main pane scrolls from its side gutters', () => {
   });
 
   test('the server workspace tab scrolls from the gutter and keeps its header', async ({ page }) => {
+    // The demo fixtures are short at 900px; a shorter viewport guarantees the
+    // tab body has to scroll, which is the behaviour under test.
+    await page.setViewportSize({ width: 2400, height: 560 });
     await openPane(page, '/servers/demo-server-1/admin');
 
     // The tab area owns the scrolling here — the shell's scroller fits the

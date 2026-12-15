@@ -1268,8 +1268,10 @@ mod attestation_binding_tests {
         AgentUpdater::verify_checksum(&path, &expected)
             .await
             .unwrap();
-        assert!(AgentUpdater::verify_checksum(&path, &"0".repeat(64))
-            .await
-            .is_err());
+        assert!(
+            AgentUpdater::verify_checksum(&path, &"0".repeat(64))
+                .await
+                .is_err()
+        );
     }
 }

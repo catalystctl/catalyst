@@ -710,6 +710,10 @@ jobs:
       E2E_ADMIN_PASSWORD: ${{ github.run_id }}-CiE2ePass1!
       BACKEND_URL: http://localhost:3000
       FRONTEND_URL: http://localhost:5173
+      # A browser suite logs in dozens of times from one IP; the fair-mode flag
+      # lifts the per-route login budget while the DB-backed brute-force
+      # lockout (failed attempts per account/IP) stays armed.
+      DISABLE_RATE_LIMIT: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

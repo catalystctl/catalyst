@@ -45,10 +45,10 @@ fn validate_message(schema: &Value, message_type: &str, message: &Value) -> Resu
 
     if let Some(required) = spec["required"].as_array() {
         for field in required {
-            if let Some(name) = field.as_str() {
-                if !object.contains_key(name) || message[name].is_null() && name != "cpuAffinity" {
-                    return Err(format!("{message_type}: missing required field \"{name}\""));
-                }
+            if let Some(name) = field.as_str()
+                && (!object.contains_key(name) || message[name].is_null() && name != "cpuAffinity")
+            {
+                return Err(format!("{message_type}: missing required field \"{name}\""));
             }
         }
     }

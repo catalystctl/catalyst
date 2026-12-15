@@ -41,12 +41,14 @@ describe('createTypedContext', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('warns on invalid config during construction and rejects route-scoped middleware', () => {
+  it('rejects invalid stored config during construction and rejects route-scoped middleware', () => {
     const ctx = createMockContext(manifest, { greeting: 123 });
-    const warn = vi.spyOn(ctx.logger, 'warn');
-    const typed = createTypedContext(ctx as unknown as PluginBackendContext, { greeting: z.string() });
-    expect(warn).toHaveBeenCalled();
+    expect(() =>
+      createTypedContext(ctx as unknown as PluginBackendContext, { greeting: z.string() }),
+    ).toThrow(/Config "greeting" validation failed/);
 
+    const okCtx = createMockContext(manifest, { greeting: 'hello' });
+    const typed = createTypedContext(okCtx as unknown as PluginBackendContext, { greeting: z.string() });
     expect(() => typed.registerMiddleware(() => {}, { scope: 'route' })).toThrow(/not supported/i);
   });
 });

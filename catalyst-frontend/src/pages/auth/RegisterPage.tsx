@@ -80,7 +80,7 @@ function RegisterPage() {
  </div>
  ) : null}
 
- <form className="mt-6 space-y-4" onSubmit={handleSubmit(onSubmit)}>
+ <form className="mt-6 space-y-4" noValidate onSubmit={handleSubmit(onSubmit)}>
  <div className="space-y-2">
  <Label htmlFor="username">{t('fields.username')}</Label>
  <Input

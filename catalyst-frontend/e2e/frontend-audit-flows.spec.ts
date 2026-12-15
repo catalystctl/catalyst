@@ -98,10 +98,14 @@ test.describe('frontend audit flows', () => {
     await panelName.fill(edited);
 
     // Simulate a background refetch of the settings query (SSE invalidation).
+    // The app exposes its QueryClient on window for diagnostics; using it works
+    // against the production preview build (no /src module URL).
     await page.evaluate(async () => {
-      const clientPath = '/src/lib/queryClient.ts';
-      const mod = await import(/* @vite-ignore */ clientPath);
-      await mod.queryClient.invalidateQueries({ queryKey: ['admin-theme-settings'] });
+      const holder = (window as unknown as {
+        __QUERY_CLIENT__?: { client: { invalidateQueries: (opts: unknown) => Promise<void> } };
+      }).__QUERY_CLIENT__;
+      if (!holder) throw new Error('QueryClient not exposed');
+      await holder.client.invalidateQueries({ queryKey: ['admin-theme-settings'] });
     });
     await page.waitForTimeout(800);
 

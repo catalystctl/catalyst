@@ -448,15 +448,15 @@ impl AgentConfig {
                     matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
             }
         }
-        if let Ok(v) = std::env::var("SFTP_ENABLED") {
-            if !v.trim().is_empty() {
-                self.sftp.enabled = parse_sftp_enabled(&v);
-            }
+        if let Ok(v) = std::env::var("SFTP_ENABLED")
+            && !v.trim().is_empty()
+        {
+            self.sftp.enabled = parse_sftp_enabled(&v);
         }
-        if let Ok(v) = std::env::var("SFTP_PORT") {
-            if let Ok(port) = v.parse::<u16>() {
-                self.sftp.port = port;
-            }
+        if let Ok(v) = std::env::var("SFTP_PORT")
+            && let Ok(port) = v.parse::<u16>()
+        {
+            self.sftp.port = port;
         }
         if let Ok(v) = std::env::var("SFTP_HOST_KEY")
             && !v.trim().is_empty()

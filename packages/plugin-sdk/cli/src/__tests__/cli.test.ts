@@ -4,7 +4,7 @@ import fsSync from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import extract from 'extract-zip';
+import { extractZip } from './zip-helper.js';
 import {
   buildPlugin,
   classifyTestFailure,
@@ -117,7 +117,7 @@ describe('packPlugin', () => {
     expect(sidecar).toBe(`${digest}  ${path.basename(result.outFile)}\n`);
 
     const extracted = await tempDir('catalyst-extract-');
-    await extract(result.outFile, { dir: extracted });
+    await extractZip(result.outFile, extracted);
     expect(await fs.readFile(path.join(extracted, 'backend/index.js'), 'utf-8')).toContain('export default');
     const packagedManifest = JSON.parse(await fs.readFile(path.join(extracted, 'plugin.json'), 'utf-8'));
     expect(packagedManifest.name).toBe('pack-ok');

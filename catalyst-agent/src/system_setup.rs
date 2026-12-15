@@ -165,7 +165,7 @@ impl PrivateTempDir {
                     return Err(AgentError::IoError(format!(
                         "Failed to create private temp dir: {}",
                         e
-                    )))
+                    )));
                 }
             }
         }

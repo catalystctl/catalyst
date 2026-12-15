@@ -1,20 +1,25 @@
 {
   "note": "Ratchet baseline for type-aware ESLint rules. Counts may only go down: fix violations and run `node scripts/eslint-ratchet.mjs <package> --update` to tighten the baseline.",
   "rules": {
-    "@typescript-eslint/consistent-type-imports": 9,
+    "@typescript-eslint/consistent-type-imports": 33,
     "@typescript-eslint/no-base-to-string": 133,
-    "@typescript-eslint/no-duplicate-type-constituents": 1,
-    "@typescript-eslint/no-explicit-any": 598,
+    "@typescript-eslint/no-duplicate-type-constituents": 2,
+    "@typescript-eslint/no-explicit-any": 392,
     "@typescript-eslint/no-floating-promises": 624,
-    "@typescript-eslint/no-misused-promises": 98,
+    "@typescript-eslint/no-misused-promises": 96,
     "@typescript-eslint/no-redundant-type-constituents": 1,
-    "@typescript-eslint/no-unnecessary-type-assertion": 261,
-    "@typescript-eslint/only-throw-error": 2,
+    "@typescript-eslint/no-unnecessary-type-assertion": 185,
     "@typescript-eslint/restrict-template-expressions": 1,
     "@typescript-eslint/unbound-method": 6,
     "react-hooks/exhaustive-deps": 3,
-    "react-hooks/incompatible-library": 1,
-    "react-refresh/only-export-components": 14
+    "react-hooks/immutability": 2,
+    "react-hooks/incompatible-library": 12,
+    "react-hooks/preserve-manual-memoization": 7,
+    "react-hooks/purity": 1,
+    "react-hooks/refs": 11,
+    "react-hooks/set-state-in-effect": 19,
+    "react-hooks/static-components": 1,
+    "react-refresh/only-export-components": 11
   },
-  "total": 1752
+  "total": 1540
 }

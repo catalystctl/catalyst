@@ -4,7 +4,7 @@ import fsSync from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import extract from 'extract-zip';
+import { extractZip } from './zip-helper.js';
 import { createPlugin, packPlugin, TEMPLATES } from '../index.js';
 
 // The real loader imports the panel's error logger, which instantiates Prisma.
@@ -85,7 +85,7 @@ describe.each(TEMPLATES)('template %s', (template) => {
     const pluginsDir = await tempDir('catalyst-plugins-');
     const installedDir = path.join(pluginsDir, name);
     await fs.mkdir(installedDir, { recursive: true });
-    await extract(packed.outFile, { dir: installedDir });
+    await extractZip(packed.outFile, installedDir);
 
     const loader = new PluginLoader(
       pluginsDir,

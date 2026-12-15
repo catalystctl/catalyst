@@ -3,6 +3,11 @@ import path from 'path';
 
 const backendUrl = process.env.BACKEND_URL || 'http://localhost:3000';
 const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+// Layout/visual specs that assert the canned demo fixtures (`VITE_DEMO_MODE`),
+// not a real panel: no backend, no setup wizard, deterministic data.
+const DEMO_SPEC =
+  /(demo-accessibility-metrics|form-field-padding|navigation-layout|pane-scroll|short-viewport|theme-layout)\.spec\.ts$/;
+const demoUrl = process.env.E2E_DEMO_URL || 'http://localhost:5174';
 const serverEnv: Record<string, string> = Object.fromEntries(
   Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
 );
@@ -54,6 +59,17 @@ export default defineConfig({
           timeout: 120 * 1000,
           env: serverEnv,
         },
+        {
+          // Demo-only specs: Vite dev server in demo mode (canned fixtures, no
+          // backend). The `demo` project points at this port.
+          command:
+            process.env.PLAYWRIGHT_DEMO_COMMAND ||
+            'pnpm --filter catalyst-frontend exec vite --host --port 5174 --strictPort',
+          url: demoUrl,
+          reuseExistingServer: !process.env.CI,
+          timeout: 120 * 1000,
+          env: { ...serverEnv, VITE_DEMO_MODE: 'true' },
+        },
       ],
   projects: [
     {
@@ -66,8 +82,18 @@ export default defineConfig({
     {
       name: 'chromium',
       dependencies: ['setup'],
-      testIgnore: /setup\.spec\.ts/,
+      testIgnore: [/setup\.spec\.ts/, DEMO_SPEC],
       use: { ...devices['Desktop Chrome'], viewport: { width: 1920, height: 1080 } },
+    },
+    {
+      // Demo-fixture layout/a11y specs; no backend, no setup dependency.
+      name: 'demo',
+      testMatch: DEMO_SPEC,
+      use: {
+        ...devices['Desktop Chrome'],
+        baseURL: demoUrl,
+        viewport: { width: 1920, height: 1080 },
+      },
     },
   ],
 });

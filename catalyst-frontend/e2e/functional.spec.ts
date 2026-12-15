@@ -324,8 +324,10 @@ test.describe('Navigation', () => {
 
   test('Sidebar navigation items are present', async ({ page }) => {
     test.setTimeout(30_000);
-    await expect.soft(page.locator('a[href="/dashboard"]')).toBeVisible({ timeout: 10_000 });
-    await expect.soft(page.locator('a[href="/servers"]')).toBeVisible();
+    await expect
+      .soft(page.locator('a[href="/dashboard"]').first())
+      .toBeVisible({ timeout: 10_000 });
+    await expect.soft(page.locator('a[href="/servers"]').first()).toBeVisible();
   });
 
   test('Sidebar navigation items are clickable and navigate', async ({ page }) => {
@@ -337,10 +339,10 @@ test.describe('Navigation', () => {
 
   test('Active sidebar item is highlighted', async ({ page }) => {
     test.setTimeout(30_000);
-    await page.locator('a[href="/dashboard"]').first().click();
+    await page.locator('aside nav a[href="/dashboard"]').first().click();
     await page.waitForURL('**/dashboard', { timeout: 10_000 }).catch(() => {});
 
-    const activeLink = page.locator('a[href="/dashboard"]').first();
+    const activeLink = page.locator('aside nav a[href="/dashboard"]').first();
     const classes = (await activeLink.getAttribute('class')) ?? '';
     // Active link should have a distinctive class or aria attribute
     expect.soft(classes).toMatch(/active|bg-|font-|text-primary/);
@@ -441,9 +443,9 @@ test.describe('Navigation', () => {
     await navAndWait(page, '/dashboard');
 
     // Cmd+K / Ctrl+K opens search palette
-    await page.keyboard.press('Meta+k');
+    await page.keyboard.press('Control+k');
 
-    // Search dialog should appear (cmdk-based)
+    // Search dialog should appear (Radix modal, keyboard-indexed options)
     const searchDialog = page.locator(
       '[cmdk-root], [data-command], [role="dialog"] input[placeholder*="earch"], input[placeholder*="ype"]',
     ).first();
@@ -535,9 +537,7 @@ test.describe('User Dashboard', () => {
     await navAndWait(page, '/dashboard');
 
     // Activity feed — could be a list, table, or timeline
-    const activityFeed = page.locator(
-      'text=/recent.*activity|activity|latest/i, [class*="activity"], [class*="timeline"]',
-    );
+    const activityFeed = page.getByText(/recent.*activity|activity|latest/i);
     const hasFeed =
       (await activityFeed.count().catch(() => 0)) > 0 ||
       (await page.locator('table, [class*="list"]').count().catch(() => 0)) > 0;
@@ -814,7 +814,9 @@ test.describe('Admin Pages', () => {
     await navAndWait(page, '/admin');
 
     // Charts could be SVG (Recharts) or canvas
-    const chart = page.locator('svg, canvas, [class*="chart"], [class*="recharts"]').first();
+    const chart = page
+      .locator('svg.recharts-surface, [class*="recharts"], canvas, svg[class*="chart"]')
+      .first();
     await expect.soft(chart).toBeVisible({ timeout: 10_000 });
   });
 
@@ -837,9 +839,7 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/roles');
 
-    const roleContent = page.locator(
-      'text=/role|permission/i, [class*="role"], [class*="card"]',
-    ).first();
+    const roleContent = page.locator('[class*="role"], [class*="card"]').first();
     await expect.soft(roleContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -847,7 +847,10 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/nodes');
 
-    const nodeContent = page.locator('text=/node/i, [class*="node"]').first();
+    const nodeContent = page
+      .locator('[class*="node"]')
+      .first()
+      .or(page.getByText(/node/i).first());
     await expect.soft(nodeContent).toBeVisible({ timeout: 10_000 });
 
     const statusBadges = page.locator('[class*="badge"], [class*="status"]');
@@ -859,9 +862,10 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/templates');
 
-    const templateContent = page.locator(
-      'text=/template/i, [class*="template"]',
-    ).first();
+    const templateContent = page
+      .locator('[class*="template"]')
+      .first()
+      .or(page.getByText(/template/i).first());
     await expect.soft(templateContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -869,9 +873,7 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/database');
 
-    const dbContent = page.locator(
-      'text=/database|host|mysql|postgres/i, [class*="database"], [class*="host"]',
-    ).first();
+    const dbContent = page.locator('[class*="database"], [class*="host"]').first();
     await expect.soft(dbContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -879,9 +881,10 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/system');
 
-    const smtpField = page.locator(
-      'text=/smtp|email|mail/i, input[name*="smtp"], input[name*="mail"], input[name*="host"]',
-    ).first();
+    const smtpField = page
+      .locator('input[name*="smtp"], input[name*="mail"], input[name*="host"]')
+      .first()
+      .or(page.getByText(/smtp|email|mail/i).first());
     await expect.soft(smtpField).toBeVisible({ timeout: 10_000 });
   });
 
@@ -889,9 +892,10 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/security');
 
-    const securityField = page.locator(
-      'text=/rate.?limit|security|throttl/i, input[name*="rate"], input[name*="limit"]',
-    ).first();
+    const securityField = page
+      .locator('input[name*="rate"], input[name*="limit"]')
+      .first()
+      .or(page.getByText(/rate.?limit|security|throttl/i).first());
     await expect.soft(securityField).toBeVisible({ timeout: 10_000 });
   });
 
@@ -899,9 +903,10 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/theme-settings');
 
-    const themeContent = page.locator(
-      'text=/color|theme|layout/i, input[type="color"], [class*="color-picker"], input[name*="color"]',
-    ).first();
+    const themeContent = page
+      .locator('input[type="color"], [class*="color-picker"], input[name*="color"]')
+      .first()
+      .or(page.getByText(/color|theme|layout/i).first());
     await expect.soft(themeContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -909,9 +914,7 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/audit-logs');
 
-    const logContent = page.locator(
-      'table, text=/audit|log/i, [class*="log"]',
-    ).first();
+    const logContent = page.locator('table, [class*="log"]').first();
     await expect.soft(logContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -919,9 +922,7 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/api-keys');
 
-    const keyContent = page.locator(
-      'text=/api.*key|key/i, [class*="key"], table',
-    ).first();
+    const keyContent = page.locator('table, [class*="key"]').first();
     await expect.soft(keyContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -929,9 +930,10 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/plugins');
 
-    const pluginContent = page.locator(
-      'text=/plugin/i, [class*="plugin"]',
-    ).first();
+    const pluginContent = page
+      .locator('[class*="plugin"]')
+      .first()
+      .or(page.getByText(/plugin/i).first());
     await expect.soft(pluginContent).toBeVisible({ timeout: 10_000 });
   });
 
@@ -939,9 +941,7 @@ test.describe('Admin Pages', () => {
     test.setTimeout(30_000);
     await navAndWait(page, '/admin/migration');
 
-    const migrationContent = page.locator(
-      'text=/migrat|import|pterodactyl/i, form, input',
-    ).first();
+    const migrationContent = page.locator('form, input').first();
     await expect.soft(migrationContent).toBeVisible({ timeout: 10_000 });
   });
 });
@@ -989,16 +989,15 @@ test.describe('Modals & Dialogs', () => {
       await createBtn.click();
       await page.waitForTimeout(500);
 
-      const dialog = page.locator('[role="dialog"], [data-state="open"]').first();
+      const dialog = page.getByRole('dialog').first();
       if (await dialog.isVisible().catch(() => false)) {
         // Tab key should cycle within dialog
         await page.keyboard.press('Tab');
         await page.keyboard.press('Tab');
         // Focus should still be inside dialog
-        const focusedInDialog = await page.evaluate(() => {
-          const dialog = document.querySelector('[role="dialog"], [data-state="open"]');
-          return dialog?.contains(document.activeElement) ?? false;
-        });
+        const focusedInDialog = await dialog.evaluate(
+          (el) => el.contains(document.activeElement) ?? false,
+        );
         expect.soft(focusedInDialog).toBe(true);
 
         // Cleanup
@@ -1095,7 +1094,7 @@ test.describe('Form Validation', () => {
     await page.locator('button:has-text("Sign in")').first().click();
 
     // Should show inline error below email field
-    const errorText = page.locator('text=/required|email.*required|enter.*email/i').first();
+    const errorText = page.locator('text=/required|invalid email|email.*required|enter.*email/i').first();
     await expect.soft(errorText).toBeVisible({ timeout: 5_000 });
   });
 
@@ -1121,7 +1120,7 @@ test.describe('Form Validation', () => {
     await page.locator('input[id="email"]').fill('user@example.com');
     await page.locator('button:has-text("Sign in")').first().click();
 
-    const errorText = page.locator('text=/required|password.*required|enter.*password/i').first();
+    const errorText = page.locator('text=/required|password.*required|enter.*password|at least 8/i').first();
     await expect.soft(errorText).toBeVisible({ timeout: 5_000 });
   });
 
@@ -1179,8 +1178,8 @@ test.describe('Form Validation', () => {
     await page.waitForTimeout(300);
 
     // Error messages should be in small text near the fields (not a global alert)
-    const inlineErrors = page.locator('p.text-xs, p.text-sm, span.text-xs, span.text-sm').filter({
-      hasText: /required|invalid|min|must|>=|too small/i,
+    const inlineErrors = page.locator('[role="alert"]').filter({
+      hasText: /required|invalid|min|must|at least|too small/i,
     });
     const count = await inlineErrors.count().catch(() => 0);
     expect.soft(count).toBeGreaterThan(0);
@@ -1442,18 +1441,18 @@ test.describe('Keyboard Navigation', () => {
 });
 
 
-// ─── Catalyst Sync (csync) smoke ─────────────────────────────────────────────
+// ─── Server-state cache (TanStack Query) smoke ───────────────────────────────
 
-test.describe('Catalyst Sync server-state layer', () => {
+test.describe('Server-state cache layer', () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
   });
 
-  test('window.__CSYNC__ dump is available after login', async ({ page }) => {
+  test('window.__QUERY_CLIENT__ dump is available after login', async ({ page }) => {
     test.setTimeout(45_000);
     await navAndWait(page, '/servers');
     const dump = await page.evaluate(() => {
-      const api = (window as any).__CSYNC__;
+      const api = (window as any).__QUERY_CLIENT__;
       if (!api?.dump) return null;
       const rows = api.dump();
       return { count: Array.isArray(rows) ? rows.length : -1, hasClient: Boolean(api.client) };
@@ -1464,7 +1463,7 @@ test.describe('Catalyst Sync server-state layer', () => {
     expect.soft(typeof dump?.count).toBe('number');
   });
 
-  test('Servers page loads list data without TanStack runtime', async ({ page }) => {
+  test('Servers page loads list data without devtools', async ({ page }) => {
     test.setTimeout(45_000);
     await navAndWait(page, '/servers');
     // No React Query devtools portal
@@ -1479,14 +1478,16 @@ test.describe('Catalyst Sync server-state layer', () => {
     expect.soft(hasContent).toBe(true);
   });
 
-  test('Dashboard uses csync without hard crash', async ({ page }) => {
+  test('Dashboard uses the query cache without hard crash', async ({ page }) => {
     test.setTimeout(45_000);
     const ok = await navAndWait(page, '/');
     expect.soft(ok).toBe(true);
     // Ensure no uncaught pageerror from csync
     // (Playwright fails test on pageerror if listener set — soft check via evaluate)
-    const hasCsync = await page.evaluate(() => Boolean((window as any).__CSYNC__?.client));
-    expect.soft(hasCsync).toBe(true);
+    const hasQueryClient = await page.evaluate(() =>
+      Boolean((window as any).__QUERY_CLIENT__?.client),
+    );
+    expect.soft(hasQueryClient).toBe(true);
   });
 
   test('Profile page mutation path still navigable', async ({ page }) => {

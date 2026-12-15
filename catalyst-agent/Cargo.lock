@@ -304,7 +304,6 @@ dependencies = [
  "futures",
  "libc",
  "nix",
- "once_cell",
  "prost",
  "prost-types",
  "rand",

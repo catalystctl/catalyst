@@ -4,10 +4,10 @@
 //! library crate lets integration tests exercise supervision, the WebSocket
 //! handshake state machine and background tasks in-process.
 
-use nix::sys::signal::{kill, Signal};
+use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::sync::Arc;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{RwLock, broadcast};
 use tokio::task::JoinSet;
 use tracing::{error, info, warn};
 
@@ -356,21 +356,21 @@ impl CatalystAgent {
         // Wait for all tasks to finish (short bounded wait so shutdown can't hang)
         let shutdown_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         while let Some(result) = join_set.join_next().await {
-            if let Err(e) = result {
-                if e.is_panic() {
-                    error!("Task panicked during shutdown: {}", e);
-                    // Buffered to disk if the socket is already down; delivered
-                    // to the panel's System Errors page on the next boot.
-                    self.ws_handler
-                        .report_error(
-                            crate::error_reporter::ErrorLevel::Error,
-                            "agent:task_panic:shutdown",
-                            &format!("Task panicked during shutdown: {}", e),
-                            None,
-                            None,
-                        )
-                        .await;
-                }
+            if let Err(e) = result
+                && e.is_panic()
+            {
+                error!("Task panicked during shutdown: {}", e);
+                // Buffered to disk if the socket is already down; delivered
+                // to the panel's System Errors page on the next boot.
+                self.ws_handler
+                    .report_error(
+                        crate::error_reporter::ErrorLevel::Error,
+                        "agent:task_panic:shutdown",
+                        &format!("Task panicked during shutdown: {}", e),
+                        None,
+                        None,
+                    )
+                    .await;
             }
             if tokio::time::Instant::now() >= shutdown_deadline {
                 warn!("Shutdown wait timed out; remaining tasks will be dropped");

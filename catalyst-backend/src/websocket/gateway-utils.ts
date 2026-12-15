@@ -38,11 +38,14 @@ export function parseSplitDiskIo(
 export function toStatBlockIo(
   split: { diskReadMb: number; diskWriteMb: number } | null,
   totalMb: number,
-): { blockRead: number | null; blockWrite: number | null } {
+): { blockRead: bigint | null; blockWrite: bigint | null } {
   if (split) {
-    return { blockRead: Math.round(split.diskReadMb * 1024 * 1024), blockWrite: Math.round(split.diskWriteMb * 1024 * 1024) };
+    return {
+      blockRead: BigInt(Math.round(split.diskReadMb * 1024 * 1024)),
+      blockWrite: BigInt(Math.round(split.diskWriteMb * 1024 * 1024)),
+    };
   }
-  return { blockRead: totalMb ? Math.round(totalMb * 1024 * 1024) : null, blockWrite: null };
+  return { blockRead: totalMb ? BigInt(Math.round(totalMb * 1024 * 1024)) : null, blockWrite: null };
 }
 
 /**

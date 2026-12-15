@@ -1,7 +1,7 @@
 use catalyst_agent::systemd_compat;
 use catalyst_agent::{AgentConfig, AgentError, AgentResult, CatalystAgent, SystemSetup};
 use tokio::signal::ctrl_c;
-use tokio::signal::unix::{signal, SignalKind};
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::broadcast;
 use tracing::{error, info, warn};
 

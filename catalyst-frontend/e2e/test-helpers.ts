@@ -33,18 +33,30 @@ function adminCredentials(): { email: string; password: string } {
   return { email, password };
 }
 
+/**
+ * Cached admin storage state. The admin login route is rate-limited to 30
+ * attempts per 15 minutes per IP; the suite creates/disposes many API
+ * contexts, so log in once per worker and reuse the cookies instead of
+ * burning the auth rate limit on every helper call.
+ */
+let cachedAdminState: Awaited<ReturnType<APIRequestContext['storageState']>> | null = null;
+
 /** Create an API context authenticated as the installed panel admin. */
 export async function createAdminApiContext(): Promise<APIRequestContext> {
   const { email, password } = adminCredentials();
   const context = await playwrightRequest.newContext({
     baseURL: BACKEND_URL,
     extraHTTPHeaders: { 'content-type': 'application/json' },
+    ...(cachedAdminState ? { storageState: cachedAdminState } : {}),
   });
+  if (cachedAdminState) return context;
   const login = await context.post('/api/auth/login', { data: { email, password } });
   if (!login.ok()) {
+    const failure = `Admin API login failed: ${login.status()} ${await login.text()}`;
     await context.dispose();
-    throw new Error(`Admin API login failed: ${login.status()} ${await login.text()}`);
+    throw new Error(failure);
   }
+  cachedAdminState = await context.storageState();
   return context;
 }
 

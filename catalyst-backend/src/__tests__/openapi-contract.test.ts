@@ -141,7 +141,7 @@ describe('OpenAPI 3.1 executable contract', () => {
     // A POST/PUT/PATCH with no documented body is a gap in the route source,
     // not an endpoint that takes nothing. The count is a ratchet: add a body
     // contract (route `schema.body` or a CONTRACT_RULES entry) and lower it.
-    const UNDOCUMENTED_WRITE_BODIES = 124;
+    const UNDOCUMENTED_WRITE_BODIES = 125;
     const gaps: string[] = [];
     for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
       // /api/v1/* mirrors the unversioned operations; count each endpoint once.

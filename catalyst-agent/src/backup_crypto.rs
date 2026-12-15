@@ -5,7 +5,7 @@
 use std::io::Read;
 
 use aes_gcm::aead::Generate;
-use aes_gcm::aead::{Aead, KeyInit, consts::U12, Payload};
+use aes_gcm::aead::{Aead, KeyInit, Payload, consts::U12};
 use aes_gcm::{Aes256Gcm, Nonce};
 
 /// Magic header prepended to encrypted backups for format identification.
@@ -177,7 +177,7 @@ fn decrypt_v2_streaming(
                 match reader.read(&mut trailing) {
                     Ok(0) => return Ok(total),
                     Ok(_) => {
-                        return Err("Trailing data after encrypted backup end marker".to_string())
+                        return Err("Trailing data after encrypted backup end marker".to_string());
                     }
                     Err(e) => return Err(format!("read failed: {}", e)),
                 }
@@ -187,7 +187,7 @@ fn decrypt_v2_streaming(
                 return Err(
                     "Chunk authentication failed (reordered, duplicated or tampered backup)"
                         .to_string(),
-                )
+                );
             }
         }
     }
@@ -220,7 +220,7 @@ fn decrypt_v1_streaming(
     if (12..=BACKUP_CRYPTO_CHUNK + 64).contains(&first_len) {
         let mut frame = vec![0u8; first_len];
         if reader.read_exact(&mut frame).is_ok()
-            && let Ok(pt) = decrypt_chunk(&cipher, &frame)
+            && let Ok(pt) = decrypt_chunk(cipher, &frame)
         {
             chunked = true;
             total = total.saturating_add(pt.len() as u64);
@@ -647,7 +647,7 @@ mod security_hardening_tests {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Unsupported,
                         "not supported",
-                    ))
+                    ));
                 }
             }
             Ok(self.pos)
