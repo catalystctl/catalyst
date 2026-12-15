@@ -25,7 +25,7 @@ Catalyst is a complete platform built for enterprise game server hosts, game com
 ### 1. Download & configure
 
 ```bash
-VERSION=v1.95.4  # replace with the release you want
+VERSION=v1.95.5  # replace with the release you want
 curl -fsSL -o install.sh "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh"
 curl -fsSL -o install.sh.sha256 "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh.sha256"
 sha256sum -c install.sh.sha256 && bash install.sh
@@ -235,7 +235,7 @@ Contributor and operator references stay in this repo:
 | Task Scheduling | ✅ Stable |
 | Alerting | ✅ Stable |
 | Agent (Rust, containerd) | ✅ Stable |
-| Testing | ✅ 266 backend and 188 frontend Vitest files, 12 Playwright E2E specs, 28 bash E2E suites |
+| Testing | ✅ 266 backend and 190 frontend Vitest files, 12 Playwright E2E specs, 28 bash E2E suites |
 | Container Deployment | ✅ Docker Compose, Podman Compose |
 | v2 (Scaling, CLI, Mobile) | 🔮 Planned |
 
