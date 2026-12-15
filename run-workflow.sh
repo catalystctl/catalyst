@@ -468,12 +468,18 @@ step_install_deps() {
       fi
     fi
 
-    # Push database schema so DB-dependent tests can run
-    # Maps to: pnpm run db:push in ci.yml test: job
-    if [[ "$overall_exit" -eq 0 && "$EVENT" != "pull_request" && ("$TARGET" == "backend" || "$TARGET" == "all") ]]; then
-      echo -e "  ${C_BOLD}[prisma] Pushing database schema...${C_RESET}"
-      if ! run_step "${step_name}_db_push" bash -c "cd catalyst-backend && pnpm run db:push"; then
+    # Apply committed migrations and verify they match schema.prisma.
+    # Maps to: pnpm run db:migrate:deploy + db:migrate:diff in ci.yml test: job
+    if [[ "$overall_exit" -eq 0 && ("$TARGET" == "backend" || "$TARGET" == "all") ]]; then
+      echo -e "  ${C_BOLD}[prisma] Applying committed migrations...${C_RESET}"
+      if ! run_step "${step_name}_db_migrate_deploy" bash -c "node scripts/ci/ensure-shadow-db.mjs && cd catalyst-backend && pnpm run db:migrate:deploy"; then
         overall_exit=1
+      fi
+      if [[ "$overall_exit" -eq 0 ]]; then
+        echo -e "  ${C_BOLD}[prisma] Checking migration drift...${C_RESET}"
+        if ! run_step "${step_name}_db_migrate_diff" bash -c "cd catalyst-backend && pnpm run db:migrate:diff"; then
+          overall_exit=1
+        fi
       fi
     fi
   fi
@@ -537,6 +543,12 @@ step_lint() {
 
     echo -e "  ${C_BOLD}[pnpm] Running ESLint (frontend)...${C_RESET}"
     if ! run_step "${step_name}_eslint_frontend" bash -c "pnpm --filter catalyst-frontend run lint"; then
+      overall_exit=1
+    fi
+
+    # Typecheck backend (maps to: pnpm --filter catalyst-backend run typecheck in ci.yml lint: job)
+    echo -e "  ${C_BOLD}[pnpm] Typechecking backend...${C_RESET}"
+    if ! run_step "${step_name}_typecheck_backend" bash -c "pnpm --filter catalyst-backend run typecheck"; then
       overall_exit=1
     fi
 

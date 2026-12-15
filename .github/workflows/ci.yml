@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: catalystctl/catalyst-plugins
-          ref: 8e2d87975fe05a33793e03024f4e6e8c65a0ab38 # pinned main 2026-10-14 (backup-gauge 1.0.0)
+          ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
 
       - name: Setup Node.js
@@ -184,6 +184,9 @@ jobs:
       - name: Run ESLint (frontend)
         run: pnpm --filter catalyst-frontend run lint
 
+      - name: Typecheck backend (includes tests)
+        run: pnpm --filter catalyst-backend run typecheck
+
       - name: Typecheck frontend
         run: cd catalyst-frontend && npx tsc --noEmit
 
@@ -286,7 +289,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: catalystctl/catalyst-plugins
-          ref: 8e2d87975fe05a33793e03024f4e6e8c65a0ab38 # pinned main 2026-10-14 (backup-gauge 1.0.0)
+          ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
 
       - name: Setup Node.js
@@ -367,9 +370,16 @@ jobs:
       - name: Start Postgres (ephemeral per-job cluster)
         run: bash scripts/ci/ci-postgres.sh
 
-      - name: Push database schema
+      - name: Create shadow database for migration drift check
+        run: node scripts/ci/ensure-shadow-db.mjs
+
+      - name: Apply committed database migrations
         working-directory: catalyst-backend
-        run: pnpm run db:push
+        run: pnpm run db:migrate:deploy
+
+      - name: Check schema matches committed migrations (blocking drift check)
+        working-directory: catalyst-backend
+        run: pnpm run db:migrate:diff
 
       # Local compilation cache on the per-slot volume (see lint job).
       - name: Configure Rust build caching
@@ -425,7 +435,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: catalystctl/catalyst-plugins
-          ref: 8e2d87975fe05a33793e03024f4e6e8c65a0ab38 # pinned main 2026-10-14 (backup-gauge 1.0.0)
+          ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
 
       - name: Setup Node.js

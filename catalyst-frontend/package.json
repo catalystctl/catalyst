@@ -12,6 +12,7 @@
 		"start": "vite preview --host --port 5173",
 		"preview": "vite preview",
 		"lint": "eslint . --ext .ts,.tsx",
+		"typecheck": "tsc --noEmit",
 		"format": "prettier --write .",
 		"test": "vitest",
 		"test:e2e": "playwright test",
