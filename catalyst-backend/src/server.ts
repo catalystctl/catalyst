@@ -1,6 +1,7 @@
 // Load .env before anything else — Bun did this automatically, Node.js does not
 import "dotenv/config";
 
+import cluster from "cluster";
 import Fastify from "fastify";
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
 import fastifyCompress from "@fastify/compress";
@@ -99,8 +100,10 @@ import {
 import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter";
 import { requestIdMiddleware } from "./middleware/request-id";
 import { createProbeHandlers, evaluateReadiness } from "./lib/health";
-import { isShuttingDown } from "./lib/lifecycle-state";
-import { isTracingActive } from "./lib/tracing";
+import { isShuttingDown, markShuttingDown } from "./lib/lifecycle-state";
+import { isTracingActive, shutdownTracing } from "./lib/tracing";
+import { closeLiveStreams } from "./lib/live-streams";
+import { createShutdownRunner } from "./lib/shutdown";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
 // neither is set so deployment-token / API-key routes never 500 mid-request.
@@ -282,13 +285,8 @@ const pluginLoader = new PluginLoader(
 	app,
 	{ hotReload: process.env.PLUGIN_HOT_RELOAD !== "false" },
 );
-let auditRetentionInterval: ReturnType<typeof setInterval> | null = null;
-let statRetentionInterval: ReturnType<typeof setInterval> | null = null;
-let backupRetentionInterval: ReturnType<typeof setInterval> | null = null;
-let stuckBackupStateInterval: ReturnType<typeof setInterval> | null = null;
-let logRetentionInterval: ReturnType<typeof setInterval> | null = null;
-let metricsRetentionInterval: ReturnType<typeof setInterval> | null = null;
-let authRetentionInterval: ReturnType<typeof setInterval> | null = null;
+const retentionIntervals: Array<ReturnType<typeof setInterval>> = [];
+const retentionStartTimers: Array<ReturnType<typeof setTimeout>> = [];
 
 // Set task executor for the scheduler
 taskScheduler.setTaskExecutor({
@@ -1839,41 +1837,26 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			}
 
 			const retentionJitter = () => Math.floor(Math.random() * 60_000);
-
-			setTimeout(() => {
-				auditRetentionInterval = startAuditRetention(prisma, logger);
-				logger.info("Audit retention job scheduled");
-			}, retentionJitter());
-
-			setTimeout(() => {
-				statRetentionInterval = startStatRetention(prisma, logger);
-				logger.info("Stat retention job scheduled");
-			}, retentionJitter());
-
-			setTimeout(() => {
-				backupRetentionInterval = startBackupRetention(prisma, logger, wsGateway);
-				logger.info("Backup retention job scheduled");
-			}, retentionJitter());
-
-			setTimeout(() => {
-				stuckBackupStateInterval = startStuckBackupStateWatchdog(prisma, logger, wsGateway);
-				logger.info("Stuck backup state watchdog scheduled");
-			}, retentionJitter());
-
-			setTimeout(() => {
-				logRetentionInterval = startLogRetention(prisma, logger);
-				logger.info("Log retention job scheduled");
-			}, retentionJitter());
-
-			setTimeout(() => {
-				metricsRetentionInterval = startMetricsRetention(prisma, logger);
-				logger.info("Metrics retention job scheduled");
-			}, retentionJitter());
-
-			setTimeout(() => {
-				authRetentionInterval = startAuthRetention(prisma, logger);
-				logger.info("Auth retention job scheduled");
-			}, retentionJitter());
+			const scheduleRetention = (
+				start: () => ReturnType<typeof setInterval>,
+				label: string,
+			) => {
+				const timer = setTimeout(() => {
+					const idx = retentionStartTimers.indexOf(timer);
+					if (idx >= 0) retentionStartTimers.splice(idx, 1);
+					retentionIntervals.push(start());
+					logger.info(`${label} scheduled`);
+				}, retentionJitter());
+				(timer as { unref?: () => void }).unref?.();
+				retentionStartTimers.push(timer);
+			};
+			scheduleRetention(() => startAuditRetention(prisma, logger), "Audit retention job");
+			scheduleRetention(() => startStatRetention(prisma, logger), "Stat retention job");
+			scheduleRetention(() => startBackupRetention(prisma, logger, wsGateway), "Backup retention job");
+			scheduleRetention(() => startStuckBackupStateWatchdog(prisma, logger, wsGateway), "Stuck backup state watchdog");
+			scheduleRetention(() => startLogRetention(prisma, logger), "Log retention job");
+			scheduleRetention(() => startMetricsRetention(prisma, logger), "Metrics retention job");
+			scheduleRetention(() => startAuthRetention(prisma, logger), "Auth retention job");
 		} else {
 			logger.info(
 				{ owner: backgroundJobOwnerLabel() },
@@ -1978,32 +1961,111 @@ CATALYST_API_KEY_FILE="$KEY_FILE" "$TMP_SCRIPT" "$BACKEND_HTTP_URL" "$NODE_ID" "
 `;
 }
 
-async function shutdown(signal: string) {
-	if (shutdown.started) return;
-	shutdown.started = true;
-	logger.info(`Received ${signal}, shutting down gracefully...`);
-	await app.close();
-	taskScheduler?.stop();
-	alertService?.stop();
-	wsGateway?.destroy();
-	pluginLoader?.shutdown().catch(() => {});
-	fileTunnel?.destroy();
-	await closeRedis().catch(() => {});
-	if (auditRetentionInterval) clearInterval(auditRetentionInterval);
-	if (statRetentionInterval) clearInterval(statRetentionInterval);
-	if (backupRetentionInterval) clearInterval(backupRetentionInterval);
-	if (stuckBackupStateInterval) clearInterval(stuckBackupStateInterval);
-	if (logRetentionInterval) clearInterval(logRetentionInterval);
-	if (metricsRetentionInterval) clearInterval(metricsRetentionInterval);
-	if (authRetentionInterval) clearInterval(authRetentionInterval);
-	await prisma.$disconnect();
-	process.exit(0);
+// ── Graceful shutdown (audit P1) ─────────────────────────────────────────
+// Ordered teardown with a hard timeout: close long-lived streams and
+// WebSocket/tunnel connections first so app.close() does not wait on them,
+// stop schedulers, unload plugins (bounded), close the HTTP server, then
+// release Redis/Postgres and flush tracing. On timeout the process force-closes
+// connections and exits non-zero.
+const SHUTDOWN_TIMEOUT_MS = Math.max(
+	1000,
+	Number(process.env.SHUTDOWN_TIMEOUT_MS ?? 15_000) || 15_000,
+);
+const runShutdown = createShutdownRunner({
+	timeoutMs: SHUTDOWN_TIMEOUT_MS,
+	logger,
+	steps: [
+		{
+			name: "connections",
+			run: async () => {
+				const closedStreams = closeLiveStreams();
+				wsGateway?.destroy();
+				await fileTunnel?.destroy();
+				if (closedStreams > 0) {
+					logger.info({ closedStreams }, "Closed open SSE streams");
+				}
+			},
+		},
+		{
+			name: "schedulers",
+			run: () => {
+				taskScheduler?.stop();
+				alertService?.stop();
+				for (const timer of retentionStartTimers) clearTimeout(timer);
+				retentionStartTimers.length = 0;
+				for (const interval of retentionIntervals) clearInterval(interval);
+				retentionIntervals.length = 0;
+			},
+		},
+		{
+			name: "plugins",
+			timeoutMs: 5000,
+			run: async () => {
+				await pluginLoader?.shutdown();
+			},
+		},
+		{
+			name: "http-server",
+			run: async () => {
+				const closePromise = app.close();
+				// Idle keep-alive sockets must not hold app.close() open.
+				const idleTimer = setTimeout(() => {
+					try {
+						(app.server as { closeIdleConnections?: () => void }).closeIdleConnections?.();
+					} catch {
+						/* ignore */
+					}
+				}, 500);
+				(idleTimer as { unref?: () => void }).unref?.();
+				try {
+					await closePromise;
+				} finally {
+					clearTimeout(idleTimer);
+				}
+			},
+		},
+		{
+			name: "redis",
+			run: async () => {
+				await closeRedis();
+			},
+		},
+		{
+			name: "database",
+			run: async () => {
+				await prisma.$disconnect();
+			},
+		},
+		{
+			name: "tracing",
+			run: async () => {
+				await shutdownTracing();
+			},
+		},
+	],
+	onTimeout: () => {
+		try {
+			(app.server as { closeAllConnections?: () => void }).closeAllConnections?.();
+		} catch {
+			/* ignore */
+		}
+	},
+});
+
+// The cluster primary only supervises workers; its signal handling lives in
+// cluster.ts (forward SIGTERM to workers, bounded wait, then exit).
+const runningAsClusterPrimary =
+	Number(process.env.WORKERS || 0) > 0 && cluster.isPrimary;
+if (!runningAsClusterPrimary) {
+	process.on("SIGTERM", () => {
+		markShuttingDown();
+		void runShutdown("SIGTERM");
+	});
+	process.on("SIGINT", () => {
+		markShuttingDown();
+		void runShutdown("SIGINT");
+	});
 }
-
-shutdown.started = false;
-
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
 
 let capturingFatal = false;
 function captureFatalProcessError(

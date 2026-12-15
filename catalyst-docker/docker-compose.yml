@@ -114,6 +114,9 @@ services:
     image: ${CATALYST_BACKEND_IMAGE:-ghcr.io/catalystctl/catalyst-backend:latest}
     container_name: catalyst-backend
     restart: unless-stopped
+    # Graceful shutdown: the backend tears down within SHUTDOWN_TIMEOUT_MS
+    # (default 15s); leave room for it before Docker sends SIGKILL.
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy

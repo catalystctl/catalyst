@@ -6,6 +6,7 @@
  * open then "failed loading" as the socket closes after the first frames.
  */
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { trackLiveStream } from '../lib/live-streams.js';
 
 export function formatSse(event: string, data: unknown): string {
   const json = typeof data === 'string' ? data : JSON.stringify(data);
@@ -93,6 +94,7 @@ export function openSseStream(
   };
 
   let failed = false;
+  let releaseStream: (() => void) | null = null;
   // Idempotent: mark the stream dead and destroy the socket so the browser's
   // EventSource observes the close and reconnects instead of sitting on a
   // stream that will never deliver again. No error is forwarded to destroy()
@@ -103,6 +105,8 @@ export function openSseStream(
     if (failed) return;
     failed = true;
     clearDrainListener();
+    releaseStream?.();
+    releaseStream = null;
     try {
       raw.destroy?.();
     } catch {
@@ -111,6 +115,13 @@ export function openSseStream(
   };
   // Socket-level errors (ECONNRESET etc.) arrive as events, not write throws.
   raw.on('error', markFailed);
+  raw.on('close', () => {
+    releaseStream?.();
+    releaseStream = null;
+  });
+  // Graceful shutdown destroys every open SSE stream before closing the HTTP
+  // server; otherwise the hijacked keep-alive connection holds app.close().
+  releaseStream = trackLiveStream({ destroy: markFailed });
 
   // Backpressure accounting: bytes handed to a full kernel/userland buffer
   // (write() returned false) and not yet drained. Above the cap the reader is

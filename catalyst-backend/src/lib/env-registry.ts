@@ -465,6 +465,14 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		description:
 			"How long a healthy /api/health database probe is cached (0 = probe on every hit). Failures are never cached.",
 	}),
+	base("SHUTDOWN_TIMEOUT_MS", "performance", "number", {
+		default: "15000",
+		min: 1000,
+		max: 120000,
+		restartRequired: true,
+		description:
+			"Maximum time for graceful SIGTERM shutdown before the process force-closes connections and exits non-zero. Keep it below the container stop_grace_period.",
+	}),
 	base("MAX_AGENT_CONNECTIONS", "performance", "number", {
 		default: "2000",
 		min: 1,
