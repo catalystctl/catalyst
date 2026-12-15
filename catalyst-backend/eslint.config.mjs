@@ -35,7 +35,6 @@ export default [
       'max-depth': 'off',
       'object-shorthand': 'off',
       '@typescript-eslint/no-floating-promises': 'error',
-      '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
       '@typescript-eslint/no-unsafe-assignment': 'off',

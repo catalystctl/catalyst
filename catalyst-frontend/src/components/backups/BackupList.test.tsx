@@ -34,7 +34,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
       },
     }),
   };
-})
+});
 // One virtual row per item, laid out exactly like the real virtualizer.
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({

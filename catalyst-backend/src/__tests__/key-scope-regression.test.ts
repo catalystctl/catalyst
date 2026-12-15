@@ -21,7 +21,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { ALL_CONTRACT_ROWS } from './route-contract.matrix.js';
-import { readFileSync, readdirSync, statSync, existsSync } from "fs";
+import { readFileSync, readdirSync, statSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -125,31 +125,6 @@ function extractOptions(src: string, from: number): string {
 
 function stripComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
-}
-
-interface AuthedRoute {
-  file: string;
-  method: string;
-  path: string;
-}
-
-function scanAuthenticatedRoutes(): AuthedRoute[] {
-  const routes: AuthedRoute[] = [];
-  for (const file of listRouteFiles()) {
-    const src = readFileSync(file, "utf8");
-    const matches = [...src.matchAll(ROUTE_RE)];
-    for (let i = 0; i < matches.length; i++) {
-      const m = matches[i];
-      const opts = extractOptions(src, m.index + m[0].length);
-      if (!/\bauthenticate\b|\bwithAuth\b/.test(opts)) continue;
-      routes.push({
-        file: file.replace(`${BACKEND_SRC}/`, ""),
-        method: m[1].toUpperCase(),
-        path: m[3],
-      });
-    }
-  }
-  return routes;
 }
 
 describe("key-scope — every authenticated route carries a gate (Guard B)", () => {

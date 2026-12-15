@@ -41,7 +41,6 @@ describe("secret hygiene: tracked files", () => {
   it("does not track any file containing raw agent API key material", () => {
     const files = gitLsFiles();
     if (!files) return;
-    const tracked = files.split("\n").filter(Boolean);
     // Scan the working-tree contents of every tracked text file for a
     // raw (unhashed) agent API key. Hashed keys in src are fine — they
     // never start with the "catalyst_" prefix.

@@ -113,15 +113,19 @@ export function pluginConfigHasPlaintextSecret(
 
 type OidcProviderRecord = Record<string, any>;
 
+// Provider names are user-supplied map keys; never let them reach the prototype.
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function encryptOidcProviders(
   providers: Record<string, OidcProviderRecord>,
 ): Record<string, OidcProviderRecord> {
-  const out: Record<string, OidcProviderRecord> = {};
+  const out: Record<string, OidcProviderRecord> = Object.create(null);
   for (const [name, cfg] of Object.entries(providers ?? {})) {
     const copy = { ...(cfg ?? {}) };
     if (typeof copy.clientSecret === "string" && copy.clientSecret !== "") {
       copy.clientSecret = encryptAtRest(copy.clientSecret);
     }
+    if (UNSAFE_KEYS.has(name)) continue;
     out[name] = copy;
   }
   return out;
@@ -130,12 +134,13 @@ export function encryptOidcProviders(
 export function decryptOidcProviders(
   providers: Record<string, OidcProviderRecord>,
 ): Record<string, OidcProviderRecord> {
-  const out: Record<string, OidcProviderRecord> = {};
+  const out: Record<string, OidcProviderRecord> = Object.create(null);
   for (const [name, cfg] of Object.entries(providers ?? {})) {
     const copy = { ...(cfg ?? {}) };
     if (typeof copy.clientSecret === "string" && copy.clientSecret !== "") {
       copy.clientSecret = decryptAtRest(copy.clientSecret);
     }
+    if (UNSAFE_KEYS.has(name)) continue;
     out[name] = copy;
   }
   return out;
@@ -145,12 +150,13 @@ export function decryptOidcProviders(
 export function maskOidcProviders(
   providers: Record<string, OidcProviderRecord>,
 ): Record<string, OidcProviderRecord> {
-  const out: Record<string, OidcProviderRecord> = {};
+  const out: Record<string, OidcProviderRecord> = Object.create(null);
   for (const [name, cfg] of Object.entries(providers ?? {})) {
     const copy = { ...(cfg ?? {}) };
     if ("clientSecret" in copy) {
       copy.clientSecret = copy.clientSecret ? SECRET_MASK : "";
     }
+    if (UNSAFE_KEYS.has(name)) continue;
     out[name] = copy;
   }
   return out;
@@ -191,9 +197,9 @@ export function mergeThemeMetadataOidcSecrets(
     ? existing.oidcProviders
     : {}) as Record<string, OidcProviderRecord>;
   const incomingProviders = incoming.oidcProviders as Record<string, OidcProviderRecord>;
-  const merged: Record<string, OidcProviderRecord> = {};
+  const merged: Record<string, OidcProviderRecord> = Object.create(null);
   for (const [name, cfg] of Object.entries(incomingProviders)) {
-    const stored = existingProviders[name] ?? {};
+    const stored = Object.hasOwn(existingProviders, name) ? existingProviders[name] ?? {} : {};
     const copy = { ...(cfg ?? {}) };
     if (copy.clientSecret === undefined || isMaskedSecretInput(copy.clientSecret)) {
       if (stored.clientSecret !== undefined) {
@@ -207,6 +213,7 @@ export function mergeThemeMetadataOidcSecrets(
           ? ""
           : encryptAtRest(copy.clientSecret.trim());
     }
+    if (UNSAFE_KEYS.has(name)) continue;
     merged[name] = copy;
   }
   return { ...incoming, oidcProviders: merged };
@@ -246,13 +253,14 @@ export async function migratePlaintextSecretsAtRest(
   const meta = (theme?.metadata ?? null) as Record<string, any> | null;
   if (meta?.oidcProviders && typeof meta.oidcProviders === "object") {
     let changed = false;
-    const updated: Record<string, OidcProviderRecord> = {};
+    const updated: Record<string, OidcProviderRecord> = Object.create(null);
     for (const [name, cfg] of Object.entries(meta.oidcProviders as Record<string, OidcProviderRecord>)) {
       const copy = { ...(cfg ?? {}) };
       if (typeof copy.clientSecret === "string" && copy.clientSecret !== "" && !isEncryptedSecret(copy.clientSecret)) {
         copy.clientSecret = encryptAtRest(copy.clientSecret);
         changed = true;
       }
+      if (UNSAFE_KEYS.has(name)) continue;
       updated[name] = copy;
     }
     if (changed) {

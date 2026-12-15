@@ -40,7 +40,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     ...actual,
     useQuery: () => ({ data: [] }),
   };
-})
+});
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (i: number) => unknown }) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 50 })),

@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-query', () => ({
     return { data: undefined };
   },
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
-}))
+}));
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, i) => ({

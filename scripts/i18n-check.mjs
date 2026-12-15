@@ -255,7 +255,6 @@ export function i18nCheck(options = {}) {
     repoRoot = defaultRepoRoot,
     strict = false,
     log = console.log,
-    warn = console.warn,
   } = options;
   const problems = [];
   const warnings = [];

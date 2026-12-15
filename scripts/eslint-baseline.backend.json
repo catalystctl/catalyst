@@ -4,7 +4,7 @@
     "@typescript-eslint/consistent-type-imports": 10,
     "@typescript-eslint/no-explicit-any": 2434,
     "@typescript-eslint/no-misused-promises": 20,
-    "@typescript-eslint/no-unused-vars": 32
+    "@typescript-eslint/no-unused-vars": 21
   },
-  "total": 2496
+  "total": 2485
 }

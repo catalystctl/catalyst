@@ -7,7 +7,6 @@ import { getAuth } from '../auth.js';
 import { runInternalSignIn } from '../lib/auth-call-context.js';
 import { authHeadersFromRequest } from '../lib/auth-forward-headers.js';
 import { captureSystemError } from "../services/error-logger.js";
-import { fromNodeHeaders } from "better-auth/node";
 import { logAuthAttempt } from "../middleware/audit.js";
 import { serialize } from '../utils/serialize.js';
 import { revokeSftpTokensForUser } from '../services/sftp-token-manager.js';

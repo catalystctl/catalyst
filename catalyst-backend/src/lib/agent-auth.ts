@@ -2,7 +2,6 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import { createHash } from "crypto";
 import {
   apiKeyLookupValue,
-  hashApiKeyLegacyUnsalted,
   isLegacyHashAllowed,
   matchApiKeyHash,
   warnApiKeySecretRotationNeeded,

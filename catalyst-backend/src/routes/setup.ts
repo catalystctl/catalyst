@@ -4,7 +4,6 @@ import { prisma } from "../db.js";
 import { auth } from "../auth.js";
 import { runInternalSignIn } from "../lib/auth-call-context.js";
 import { authHeadersFromRequest } from "../lib/auth-forward-headers.js";
-import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 import { captureSystemError } from "../services/error-logger.js";
 import { withRegistrationBypass } from "../lib/registration-gate.js";
@@ -556,7 +555,6 @@ export async function setupRoutes(app: FastifyInstance) {
 				if (!verifySetupToken(reply, parsed.data.setupToken)) {
 					return reply;
 				}
-				setupTokenVerified = true;
 				const namedUser = await prisma.user.findUnique({
 					where: { email: parsed.data.email },
 				});
@@ -616,7 +614,6 @@ export async function setupRoutes(app: FastifyInstance) {
 					if (!verifySetupToken(reply, parsed.data.setupToken)) {
 						return reply;
 					}
-					setupTokenVerified = true;
 				}
 				if (userCount > 0) {
 					const namedUser = await prisma.user.findUnique({

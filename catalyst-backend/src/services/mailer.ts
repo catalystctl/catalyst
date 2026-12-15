@@ -3,7 +3,7 @@ import { prisma } from '../db.js';
 import { cachedConfig, invalidateConfig } from '../lib/config-cache.js';
 import { translatorFor } from '../i18n/translate.js';
 import { DEFAULT_LOCALE, type SupportedLocale } from '../i18n/locales.js';
-import { decryptAtRest, encryptAtRest, SECRET_MASK } from '../lib/secrets-at-rest.js';
+import { decryptAtRest, encryptAtRest } from '../lib/secrets-at-rest.js';
 import {
   EMAIL_LOGO_DISPLAY_PX,
   clampEmailText,

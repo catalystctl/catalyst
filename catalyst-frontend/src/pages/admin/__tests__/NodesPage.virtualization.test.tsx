@@ -10,7 +10,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     useQuery: ({ queryFn }: any) => ({ data: queryFn ? h.locations : { nodes: h.nodes }, isLoading: false, isError: false, refetch: vi.fn() }),
     useMutation: () => ({ mutate: vi.fn(), isPending: false }),
   };
-})
+});
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 50 })),

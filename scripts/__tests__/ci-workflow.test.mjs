@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ciJob, ciJobNames, readJson, readRepo, repoRoot } from './helpers.mjs';
+import { ciJob, readJson, readRepo, repoRoot } from './helpers.mjs';
 
 test('CI applies committed Prisma migrations instead of db push', () => {
   const testJob = ciJob('test');

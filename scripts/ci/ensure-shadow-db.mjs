@@ -12,7 +12,6 @@ if (!baseUrl) {
   process.exit(1);
 }
 
-const url = new URL(baseUrl);
 const shadow = process.env.SHADOW_DATABASE_URL ?? (() => {
   const next = new URL(baseUrl);
   const db = next.pathname.replace(/^\//, '');

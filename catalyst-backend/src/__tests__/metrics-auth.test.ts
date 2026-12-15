@@ -11,7 +11,6 @@ import Fastify from 'fastify';
 import {
 	extractMetricsToken,
 	initializeMetrics,
-	isMetricsAuthorized,
 	metricsTokenMatches,
 	registerMetricsEndpoint,
 } from '../services/metrics-exporter.js';

@@ -45,7 +45,7 @@ vi.mock('@tanstack/react-query', () => ({
       }
     },
   }),
-}))
+}));
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 58,

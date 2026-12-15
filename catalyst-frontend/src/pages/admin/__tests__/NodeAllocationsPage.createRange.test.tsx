@@ -42,7 +42,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
       isPending: false,
     }),
   };
-})
+});
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () =>

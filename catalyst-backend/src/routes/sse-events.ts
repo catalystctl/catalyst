@@ -29,8 +29,6 @@ import { requestImmediateStatsCoalesced } from '../lib/event-bus.js';
 import { requireSessionUser } from '../middleware/authenticate.js';
 import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 
-const HEARTBEAT_INTERVAL_MS = 25_000;
-
 interface SseSubscriber {
   unsubscribe: () => void;
   heartbeatTimer?: ReturnType<typeof setInterval>;

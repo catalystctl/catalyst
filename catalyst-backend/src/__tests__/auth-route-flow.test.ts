@@ -32,7 +32,6 @@ vi.mock('../services/mailer', async (importOriginal) => {
   };
 });
 
-const suffix = nanoid(8).toLowerCase();
 const PASSWORD = 'InitialPass123!';
 const NEW_PASSWORD = 'ResetPass456!';
 let app: FastifyInstance;
