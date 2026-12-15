@@ -14,10 +14,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write # SLSA provenance + cosign signing
-  attestations: write
+  # Minimal workflow-level default; every job/tool that needs more declares it
+  # on the job (audit B8 — zizmor excessive-permissions).
+  contents: read
 
 # Release pipelines must be serialized. Cancelling an in-flight release after
 # it has created a tag can leave an orphaned tag with no published artifacts,
@@ -43,7 +42,7 @@ jobs:
   # artifact in the release. It now runs in `release-notes` in parallel.
   version:
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     if: github.actor != 'github-actions[bot]'
     timeout-minutes: 10
@@ -57,7 +56,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Determine version bump
         id: bump
@@ -174,11 +173,41 @@ jobs:
           echo "new_version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
           echo "Bumping $CURRENT → $NEW_VERSION"
 
-      - name: Update package.json files
-        if: steps.bump.outputs.bump != 'none'
-        run: |
-          VERSION="${{ steps.version.outputs.new_version }}"
+  # ══════════════════════════════════════════════════════════════════════════════
+  # Pre-release CI gate (audit A1). ci.yml is a reusable workflow
+  # (workflow_call); this job runs every PR gate — lint, secret scan, test,
+  # build, deploy verification and the compose smoke test — before anything is
+  # tagged or published. No tag, image or release exists unless this succeeds.
+  # ══════════════════════════════════════════════════════════════════════════════
+  ci:
+    name: CI Gates
+    needs: version
+    if: needs.version.outputs.bump != 'none'
+    uses: ./.github/workflows/ci.yml
 
+  # ══════════════════════════════════════════════════════════════════════════════
+  # Release commit + tag. Runs only after the CI gate above passed (audit A1).
+  # ══════════════════════════════════════════════════════════════════════════════
+  release:
+    name: Commit and Tag Release
+    needs: [version, ci]
+    if: needs.version.outputs.bump != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Update package.json files
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+        run: |
+          set -euo pipefail
           # Find all package.json files (excluding node_modules)
           mapfile -t FILES < <(find . -name 'package.json' -not -path '*/node_modules/*' -not -path './catalyst-agent/*')
 
@@ -186,22 +215,23 @@ jobs:
             # Skip if not a regular file
             [ -f "$file" ] || continue
 
-            node -e "
+            FILE="$file" node -e "
               const fs = require('fs');
-              const path = '$file';
+              const path = process.env.FILE;
               const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
               if (pkg.version) {
-                pkg.version = '$VERSION';
+                pkg.version = process.env.VERSION;
                 fs.writeFileSync(path, JSON.stringify(pkg, null, '\t') + '\n');
-                console.log('Updated', path, '→', '$VERSION');
+                console.log('Updated', path, '→', process.env.VERSION);
               }
             " 2>/dev/null || true
           done
 
       - name: Update Cargo.toml and Cargo.lock
-        if: steps.bump.outputs.bump != 'none'
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
         run: |
-          VERSION="${{ steps.version.outputs.new_version }}"
+          set -euo pipefail
           if [ -f catalyst-agent/Cargo.toml ]; then
             sed -i "s/^version = \"[^\"]*\"/version = \"$VERSION\"/" catalyst-agent/Cargo.toml
             echo "Updated catalyst-agent/Cargo.toml → $VERSION"
@@ -214,48 +244,42 @@ jobs:
           fi
 
       - name: Commit, tag and push
-        if: steps.bump.outputs.bump != 'none'
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${{ steps.version.outputs.new_version }}"
-
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Credentials are not persisted by checkout (zizmor artipacked);
+          # authenticate this push explicitly for the duration of the step.
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          # Strict gate (audit A1): only tag the exact commit CI ran on. If
+          # main advanced while CI was running, refuse to tag an untested
+          # commit — the queued auto-version run will gate and release it.
+          git fetch origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "main advanced after CI gates ran (HEAD $(git rev-parse --short HEAD), origin/main $(git rev-parse --short origin/main)) — refusing to release an untested commit"
+            exit 1
+          fi
 
           git add -A
           git commit -m "chore(release): bump version to $VERSION" || true
 
-           # Several main pushes can arrive while this job is running. Rebase
-           # the release commit onto the latest main and retry instead of
-           # leaving a tag on an unreachable commit after a non-fast-forward.
-           for attempt in 1 2 3 4 5; do
-             git fetch origin main --tags
+          if ! git push origin HEAD:main; then
+            echo "Unable to push release commit (main moved) — refusing to tag"
+            exit 1
+          fi
 
-             if ! git merge-base --is-ancestor origin/main HEAD; then
-               git rebase origin/main
-             fi
-
-             if git push origin HEAD:main; then
-               break
-             fi
-
-             if [ "$attempt" -eq 5 ]; then
-               echo "Unable to push release commit after $attempt attempts"
-               exit 1
-             fi
-             echo "main moved during release push; retrying (attempt $((attempt + 1))/5)"
-             sleep 2
-           done
-
-           # Create and push the tag only after its commit is reachable from
-           # main. This prevents orphaned tags when a rebase was required.
-           if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-             echo "Tag v$VERSION already exists — refusing to retag"
-             exit 1
-           fi
-           git tag -a "v$VERSION" -m "Release v$VERSION"
-           git push origin "v$VERSION"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Create and push the tag only after its commit is reachable from main.
+          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            echo "Tag v$VERSION already exists — refusing to retag"
+            exit 1
+          fi
+          git tag -a "v$VERSION" -m "Release v$VERSION"
+          git push origin "v$VERSION"
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
 
   # ══════════════════════════════════════════════════════════════════════════════
   # Agent Release Build — static musl agent binaries as release assets.
@@ -283,7 +307,7 @@ jobs:
       id-token: write # SLSA provenance via attest-build-provenance
       attestations: write
       actions: write # sccache GHA cache backend
-    needs: version
+    needs: [version, release]
     if: needs.version.outputs.bump != 'none'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -313,6 +337,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.version.outputs.new_version }}
+          persist-credentials: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -320,20 +345,10 @@ jobs:
           targets: ${{ matrix.target }}
 
       # ── Install protoc (the agent's protobuf build dependency) ──
-      # Self-hosted images shipped protoc preinstalled; hosted runners do not,
-      # so download the release matching this runner's architecture and verify
-      # it against the digest pinned in the matrix.
-      - name: Cache protoc
-        id: cache-protoc
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.local/bin/protoc
-            ~/.local/include/google
-          key: protoc-${{ env.PROTOC_VERSION }}-${{ matrix.protoc_arch }}
-
+      # Downloaded and checksum-verified on every release build. No actions/cache
+      # here: zizmor cache-poisoning flags cache restores in publishing
+      # workflows, and a few seconds of download is cheaper than the risk.
       - name: Install protoc
-        if: steps.cache-protoc.outputs.cache-hit != 'true'
         run: |
           mkdir -p ~/.local/bin ~/.local/include
           curl -fsSL -o /tmp/protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${{ env.PROTOC_VERSION }}/protoc-${{ env.PROTOC_VERSION }}-${{ matrix.protoc_arch }}.zip"
@@ -348,17 +363,9 @@ jobs:
           "$HOME/.local/bin/protoc" --version
 
       # ── Install sccache ──
-      # Cached across runs because the tarball is large relative to the rest of
-      # setup. Same version as the self-hosted runner image.
-      - name: Cache sccache
-        id: cache-sccache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/bin/sccache
-          key: sccache-0.17.0-${{ matrix.sccache_arch }}
-
+      # Downloaded and checksum-verified on every release build (no cache
+      # restore in the publishing workflow — zizmor cache-poisoning).
       - name: Install sccache
-        if: steps.cache-sccache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p ~/.local/bin
@@ -425,7 +432,7 @@ jobs:
       - name: Build release
         run: |
           cd catalyst-agent
-          cargo build --release --target ${{ matrix.target }}
+          cargo build --release --locked --frozen --target ${{ matrix.target }}
 
       - name: Show sccache stats
         run: sccache --show-stats || true
@@ -512,7 +519,7 @@ jobs:
   # ══════════════════════════════════════════════════════════════════════════════
   release-notes:
     name: Generate Release Notes
-    needs: version
+    needs: [version, release]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -524,6 +531,7 @@ jobs:
         with:
           ref: v${{ needs.version.outputs.new_version }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Generate AI Release Notes
         id: release_notes
@@ -642,7 +650,7 @@ jobs:
   # `curl -o install.sh && sha256sum -c` flow always has matching artifacts.
   publish-install-script:
     name: Publish Install Script
-    needs: version
+    needs: [version, release]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     permissions:
@@ -654,8 +662,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.version.outputs.new_version }}
+          persist-credentials: false
 
-      - name: Pin install.sh default to this release
+      - name: Patch release versions into stack files
         env:
           VERSION: ${{ needs.version.outputs.new_version }}
         run: |
@@ -672,10 +681,33 @@ jobs:
           sha256sum install.sh > /tmp/install.sh.sha256
           cat /tmp/install.sh.sha256
 
+      - name: Build stack archive and update.sh checksum
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="catalyst-docker-v${VERSION}.tar.gz"
+          # Archive layout matches the repository tree: catalyst-docker/... at
+          # the root, so install.sh/update.sh unpack it into WORK_DIR directly.
+          tar -czf "/tmp/${ARCHIVE}" catalyst-docker
+          ( cd /tmp && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256" )
+          sha256sum catalyst-docker/update.sh | awk '{print $1 "  update.sh"}' > /tmp/update.sh.sha256
+          cat /tmp/update.sh.sha256 "/tmp/${ARCHIVE}.sha256"
+
       - name: Attest install.sh provenance (SLSA/Sigstore)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: install.sh
+
+      - name: Attest update.sh provenance (SLSA/Sigstore)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: catalyst-docker/update.sh
+
+      - name: Attest stack archive provenance (SLSA/Sigstore)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: /tmp/catalyst-docker-v${{ needs.version.outputs.new_version }}.tar.gz
 
       - name: Upload install.sh + checksum as release assets
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -688,6 +720,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Upload update.sh + verified stack archive assets
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: v${{ needs.version.outputs.new_version }}
+          files: |
+            catalyst-docker/update.sh
+            /tmp/update.sh.sha256
+            /tmp/catalyst-docker-v${{ needs.version.outputs.new_version }}.tar.gz
+            /tmp/catalyst-docker-v${{ needs.version.outputs.new_version }}.tar.gz.sha256
+          draft: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   # Release-specific install manifest: the immutable multi-arch INDEX digests of
   # both panel images. install.sh downloads this for a versioned install and
   # writes repo@sha256:... references into .env, so a release keeps resolving
@@ -695,7 +740,7 @@ jobs:
   # :latest moves on.
   publish-install-manifest:
     name: Publish Install Manifest
-    needs: [version, merge-images]
+    needs: [version, release, promote-images]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -709,6 +754,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.version.outputs.new_version }}
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -751,6 +797,7 @@ jobs:
             --registry "$REGISTRY" \
             --owner "$OWNER" \
             --repo "$GITHUB_REPOSITORY" \
+            --stack-commit "$(git rev-parse HEAD)" \
             --output /tmp/install-manifest.json
           cat /tmp/install-manifest.json
 
@@ -773,7 +820,7 @@ jobs:
   # at it (Node 20+ only). Built here so every version tag ships one.
   mcp-release:
     name: Publish MCP Server Bundle
-    needs: version
+    needs: [version, release]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -786,19 +833,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.version.outputs.new_version }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+          # No implicit package-manager cache in the publishing workflow
+          # (zizmor cache-poisoning).
+          package-manager-cache: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          version: 12.29.0
 
       - name: Install pnpm dependencies
-        run: pnpm install --frozen-lockfile --config.minimumReleaseAge=0
+        run: pnpm install --frozen-lockfile
 
       - name: Build MCP bundle
         run: pnpm --filter @catalyst/mcp-server run build:bundle
@@ -865,7 +916,7 @@ jobs:
   # keeps each arch addressable by digest until merge-images retags them.
   publish-images:
     name: Build ${{ matrix.image }} (${{ matrix.arch }})
-    needs: version
+    needs: [version, release]
     if: needs.version.outputs.bump != 'none'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -902,6 +953,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ needs.version.outputs.new_version }}
+          persist-credentials: false
 
       # catalyst-frontend/Dockerfile COPYs catalyst-plugins/ (embedded plugin
       # frontends) — the plugins live in their own repo, not in this checkout.
@@ -912,6 +964,7 @@ jobs:
           repository: catalystctl/catalyst-plugins
           ref: 8e2d87975fe05a33793e03024f4e6e8c65a0ab38 # pinned main 2026-10-14 (backup-gauge 1.0.0)
           path: catalyst-plugins
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -946,6 +999,10 @@ jobs:
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
+          # Audit A3: attach an SBOM attestation and full SLSA provenance to
+          # every per-arch manifest; merge-images signs the final index.
+          sbom: true
+          provenance: mode=max
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
 
@@ -970,7 +1027,7 @@ jobs:
   # served as :latest.
   merge-images:
     name: Merge ${{ matrix.image }} manifest
-    needs: [version, publish-images]
+    needs: [version, release, publish-images]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1004,18 +1061,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata
+      - name: Extract metadata (staging tag + labels)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}
+          # Audit A2: only a per-release CANDIDATE tag is published here. The
+          # customer-facing tags (latest, X.Y.Z, vX.Y.Z, sha) are applied by
+          # promote-images, which runs only after smoke-test-images passes.
           tags: |
-            type=raw,value=latest
-            type=raw,value=${{ needs.version.outputs.new_version }}
-            type=raw,value=v${{ needs.version.outputs.new_version }}
-            type=sha,prefix=
+            type=raw,value=v${{ needs.version.outputs.new_version }}-candidate
 
-      - name: Create manifest list and push
+      - name: Create manifest list and push (staging tag only)
         id: merge
         working-directory: /tmp/digests
         run: |
@@ -1029,29 +1086,39 @@ jobs:
             printf '%s\n' "${digests[@]}"
             exit 1
           fi
-          # Build the source refs and the tag flags as arrays so nothing is
-          # re-split by the shell (SC2046 / SC2086).
+          # Build the source refs as an array so nothing is re-split by the
+          # shell (SC2046 / SC2086).
           srcs=()
           for d in "${digests[@]}"; do
             srcs+=("${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}@sha256:${d}")
           done
-          mapfile -t tags < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          tag_flags=()
-          for t in "${tags[@]}"; do
-            tag_flags+=("-t" "$t")
-          done
-          docker buildx imagetools create "${tag_flags[@]}" "${srcs[@]}"
+          CANDIDATE_TAG="v${{ needs.version.outputs.new_version }}-candidate"
+          CANDIDATE_REF="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:${CANDIDATE_TAG}"
+          docker buildx imagetools create -t "$CANDIDATE_REF" "${srcs[@]}"
           # Capture the digest of the manifest list we just published — this is
-          # what provenance must be attested against (not a per-arch digest).
-          digest="$(docker buildx imagetools inspect \
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:latest \
+          # what smoke tests pull, provenance attests and promotion re-tags.
+          digest="$(docker buildx imagetools inspect "$CANDIDATE_REF" \
             --format '{{json .Manifest}}' | jq -r '.digest')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: could not resolve merged index digest for $CANDIDATE_REF (got '${digest}')"
+            exit 1
+          fi
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$digest" > /tmp/merged-digest.txt
+          echo "Candidate manifest: $CANDIDATE_REF@${digest}"
+
+      - name: Upload merged digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merged-digest-${{ matrix.image }}
+          path: /tmp/merged-digest.txt
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Inspect
         run: |
           docker buildx imagetools inspect \
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:latest
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:v${{ needs.version.outputs.new_version }}-candidate
 
       - name: Attest image provenance (SLSA/Sigstore)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -1062,15 +1129,26 @@ jobs:
           subject-digest: ${{ steps.merge.outputs.digest }}
           push-to-registry: true
 
+      # Audit A3: keyless cosign signature over the multi-arch index digest.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign manifest index (keyless)
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}
+          DIGEST: ${{ steps.merge.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
   # ══════════════════════════════════════════════════════════════════════════════
-  # Docker image smoke tests: verify multi-arch manifests and basic runtime.
-  # Runs after merge-images to validate both architectures before publishing.
-  # A failing smoke test blocks the release — better to catch broken images
-  # here than after customers pull them.
+  # Docker image smoke tests (audit A2): verify the multi-arch INDEX DIGEST
+  # assembled by merge-images and basic runtime BEFORE any customer-facing tag
+  # (:latest / X.Y.Z / vX.Y.Z / sha) is applied. promote-images depends on this
+  # job, so a failing smoke test leaves every published tag on the previous
+  # release.
   # ══════════════════════════════════════════════════════════════════════════════
   smoke-test-images:
     name: Smoke Test ${{ matrix.image }}
-    needs: [version, merge-images]
+    needs: [version, release, merge-images]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1084,7 +1162,7 @@ jobs:
             port: 3000
             healthcheck: /api/health
           - image: frontend
-            port: 80
+            port: 8080
             healthcheck: /
 
     steps:
@@ -1095,9 +1173,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Download merged digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merged-digest-${{ matrix.image }}
+          path: /tmp/merged
+
+      - name: Resolve merged image reference (by digest)
+        run: |
+          set -euo pipefail
+          digest="$(tr -d '[:space:]' < /tmp/merged/digest.txt)"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid merged digest '${digest}'"
+            exit 1
+          fi
+          ref="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}@${digest}"
+          echo "IMAGE_REF=${ref}" >> "$GITHUB_ENV"
+          echo "Testing digest-pinned index: ${ref}"
+
       - name: Verify multi-arch manifest exists
         run: |
-          IMAGE="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:${{ needs.version.outputs.new_version }}"
+          IMAGE="$IMAGE_REF"
           echo "Inspecting manifest for $IMAGE"
           
           # Fetch the manifest and verify it is a manifest list (multi-arch)
@@ -1128,7 +1224,7 @@ jobs:
 
       - name: Pull and verify image size
         run: |
-          IMAGE="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:${{ needs.version.outputs.new_version }}"
+          IMAGE="$IMAGE_REF"
           docker pull "$IMAGE"
           SIZE=$(docker image inspect "$IMAGE" --format='{{.Size}}' | awk '{print int($1/1024/1024)}')
           echo "Image size: ${SIZE} MB"
@@ -1145,7 +1241,7 @@ jobs:
       - name: Smoke test runtime (backend)
         if: matrix.image == 'backend'
         run: |
-          IMAGE="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:${{ needs.version.outputs.new_version }}"
+          IMAGE="$IMAGE_REF"
           
           # Backend needs PostgreSQL for startup
           docker network create catalyst-smoke-test
@@ -1156,7 +1252,7 @@ jobs:
             -e POSTGRES_USER=catalyst \
             -e POSTGRES_PASSWORD=test_password \
             -e POSTGRES_DB=catalyst_db \
-            postgres:16-alpine
+            postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
           
           # Wait for Postgres to be ready
           for i in {1..30}; do
@@ -1206,11 +1302,11 @@ jobs:
       - name: Smoke test runtime (frontend)
         if: matrix.image == 'frontend'
         run: |
-          IMAGE="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:${{ needs.version.outputs.new_version }}"
+          IMAGE="$IMAGE_REF"
           
           docker run -d \
             --name smoke-frontend \
-            -p 8080:80 \
+            -p 8080:8080 \
             "$IMAGE"
           
           # Wait for nginx to start
@@ -1238,10 +1334,106 @@ jobs:
             exit 1
           fi
           echo "✅ Frontend serving HTML"
-          
+
+          # Security headers must be present on the SPA document and SW (C6).
+          HEADERS=$(curl -sI http://localhost:8080/)
+          for h in content-security-policy x-content-type-options x-frame-options referrer-policy cross-origin-opener-policy; do
+            if ! echo "$HEADERS" | grep -qi "^${h}:"; then
+              echo "ERROR: missing ${h} header on /"
+              echo "$HEADERS"
+              exit 1
+            fi
+          done
+          SW_HEADERS=$(curl -sI http://localhost:8080/sw.js)
+          if ! echo "$SW_HEADERS" | grep -qi '^content-security-policy:'; then
+            echo "ERROR: missing CSP header on /sw.js"
+            echo "$SW_HEADERS"
+            exit 1
+          fi
+          echo "✅ Security headers present"
+
+          # The compose healthcheck command must work inside the image (C2/C3):
+          # nginx runtime images ship busybox wget, not curl.
+          docker exec smoke-frontend wget -q -O /dev/null http://127.0.0.1:8080/
+          echo "✅ Image healthcheck command (wget) works"
+
           # Cleanup
           docker stop smoke-frontend
           docker rm smoke-frontend
+
+  # ══════════════════════════════════════════════════════════════════════════════
+  # Promote the smoke-tested digest to the customer-facing tags (audit A2).
+  # Runs only after smoke-test-images passed; :latest, X.Y.Z, vX.Y.Z and sha
+  # tags are applied here, and publish-install-manifest/publish-release depend
+  # on this job.
+  # ══════════════════════════════════════════════════════════════════════════════
+  promote-images:
+    name: Promote ${{ matrix.image }} tags
+    needs: [version, release, merge-images, smoke-test-images]
+    if: needs.version.outputs.bump != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+          - image: frontend
+
+    steps:
+      - name: Download merged digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merged-digest-${{ matrix.image }}
+          path: /tmp/merged
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract release tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}
+          tags: |
+            type=raw,value=latest
+            type=raw,value=${{ needs.version.outputs.new_version }}
+            type=raw,value=v${{ needs.version.outputs.new_version }}
+            type=sha,prefix=
+
+      - name: Promote smoke-tested digest to release tags
+        run: |
+          set -euo pipefail
+          digest="$(tr -d '[:space:]' < /tmp/merged/digest.txt)"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid merged digest '${digest}'"
+            exit 1
+          fi
+          IMAGE="${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}"
+          mapfile -t tags < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          tag_flags=()
+          for t in "${tags[@]}"; do
+            tag_flags+=("-t" "$t")
+          done
+          docker buildx imagetools create "${tag_flags[@]}" "${IMAGE}@${digest}"
+          echo "Promoted ${IMAGE}@${digest} to: ${tags[*]}"
+
+      - name: Inspect promoted latest
+        run: |
+          docker buildx imagetools inspect \
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/catalyst-${{ matrix.image }}:latest
 
   # ══════════════════════════════════════════════════════════════════════════════
   # Publish the draft release created by the release-notes job. Runs only after
@@ -1258,7 +1450,7 @@ jobs:
   # ══════════════════════════════════════════════════════════════════════════════
   publish-release:
     name: Publish GitHub Release
-    needs: [version, agent-release, publish-install-script, publish-install-manifest, mcp-release, merge-images, smoke-test-images, release-notes]
+    needs: [version, release, agent-release, publish-install-script, publish-install-manifest, mcp-release, merge-images, smoke-test-images, promote-images, release-notes]
     if: needs.version.outputs.bump != 'none'
     runs-on: ubuntu-latest
     permissions:

@@ -32,13 +32,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout plugins repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: catalystctl/catalyst-plugins
-          ref: 4e735b0411a67e54a38e9fdf5fb85e4ec55ff569 # pinned main 2026-09-10
+          ref: 8e2d87975fe05a33793e03024f4e6e8c65a0ab38 # pinned main 2026-10-14 (backup-gauge 1.0.0)
           path: catalyst-plugins
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -48,7 +51,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          version: 12.29.0
 
       - name: Get pnpm store directory
         shell: bash
@@ -63,7 +66,7 @@ jobs:
             pnpm-store-demo-${{ runner.os }}-
 
       - name: Install pnpm dependencies
-        run: pnpm install --frozen-lockfile --config.minimumReleaseAge=0
+        run: pnpm install --frozen-lockfile
 
       - name: Build demo frontend
         env:
@@ -73,8 +76,10 @@ jobs:
       # NOTE: cloudflare/wrangler-action is intentionally not used — v3 shells
       # out to `pnpm add wrangler`, which refuses to run in a pnpm workspace
       # root (ERR_PNPM_ADDING_TO_ROOT). The CLI direct works everywhere.
+      # wrangler is pinned to an exact version (audit B9) — never @latest with
+      # the deploy token in the environment.
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx -y wrangler@latest pages deploy catalyst-frontend/dist --project-name=catalyst-demo
+        run: npx -y wrangler@4.173.1 pages deploy catalyst-frontend/dist --project-name=catalyst-demo

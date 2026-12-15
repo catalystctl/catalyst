@@ -12,10 +12,51 @@ allowBuilds:
   esbuild: true
   prisma: true
   ssh2: true
-# Disable pnpm's default 24-hour minimum release age policy.
-# Packages like vitest are frequently updated and the policy blocks
-# fresh releases, causing CI to fail on newly-generated lockfiles.
-minimumReleaseAge: 0
+# pnpm 12's release-age gate: a package version must be at least 24 hours old
+# before it can be installed. This closes the window where a freshly published
+# malicious release is picked up by a lockfile PR or image build (audit B5).
+# CI no longer passes --config.minimumReleaseAge=0; this setting is the single
+# policy. If a fast-moving dev tool blocks a legitimate update, add it to
+# minimumReleaseAgeExclude rather than disabling the cooldown globally.
+minimumReleaseAge: 1440
+# Exact versions already present in pnpm-lock.yaml when the cooldown was
+# enabled (published < 24h before the 2026-12-14 lockfile). Excluding only
+# these exact package@version pairs grandfathers today's lockfile without
+# weakening the cooldown for any future version. Prune entries as they age out.
+minimumReleaseAgeExclude:
+  - "@aws-sdk/checksums@3.1002.10"
+  - "@aws-sdk/client-s3@3.1190.0"
+  - "@aws-sdk/core@3.982.0"
+  - "@aws-sdk/credential-provider-env@3.972.89"
+  - "@aws-sdk/credential-provider-http@3.973.0"
+  - "@aws-sdk/credential-provider-ini@3.974.0"
+  - "@aws-sdk/credential-provider-login@3.973.0"
+  - "@aws-sdk/credential-provider-node@3.973.0"
+  - "@aws-sdk/credential-provider-process@3.972.89"
+  - "@aws-sdk/credential-provider-sso@3.974.0"
+  - "@aws-sdk/credential-provider-web-identity@3.973.0"
+  - "@aws-sdk/middleware-sdk-s3@3.972.96"
+  - "@aws-sdk/nested-clients@3.998.8"
+  - "@aws-sdk/token-providers@3.1190.0"
+  - "@hono/node-server@2.1.12"
+  - "@hookform/resolvers@7.0.17"
+  - "@smithy/core@3.43.0"
+  - "@types/react@19.3.4"
+  - "@typescript-eslint/eslint-plugin@8.76.0"
+  - "@typescript-eslint/parser@8.76.0"
+  - "@typescript-eslint/project-service@8.76.0"
+  - "@typescript-eslint/scope-manager@8.76.0"
+  - "@typescript-eslint/tsconfig-utils@8.76.0"
+  - "@typescript-eslint/type-utils@8.76.0"
+  - "@typescript-eslint/types@8.76.0"
+  - "@typescript-eslint/typescript-estree@8.76.0"
+  - "@typescript-eslint/utils@8.76.0"
+  - "@typescript-eslint/visitor-keys@8.76.0"
+  - "fastq@1.20.5"
+  - "hono@4.13.27"
+  - "js-tokens@10.0.3"
+  - "typescript-eslint@8.76.0"
+  - "vite@8.4.3"
 peerDependencyRules:
   # vitest 5 is current and this repo's suites pass on it (verified); better-auth
   # and @testing-library/jest-dom still declare <5 peers and lag behind.

@@ -24,5 +24,16 @@ docs/admin-guide.md:curl-auth-header:719
 docs/api-reference.md:curl-auth-header:99
 docs/user-guide.md:curl-auth-header:765
 
+# False positives in tracked source files (verified non-secret test fixtures /
+# identifier names, not credentials):
+#  - backup.rs: deterministic AES test vector (bytes 0..31) in a unit test
+#  - discord-oauth-flow.test.ts: fabricated Discord role snowflake in a test
+#  - DatabaseCredentialsDialog.test.tsx: fabricated test fixture password
+#  - UsersPage.tsx: identifier names (wipePasskeysMutation/wipe2faMutation)
+catalyst-agent/src/websocket_handler/backup.rs:generic-api-key:2834
+catalyst-backend/src/plugins/__tests__/discord-oauth-flow.test.ts:discord-client-id:21
+catalyst-frontend/src/components/servers/tabs/DatabaseCredentialsDialog.test.tsx:generic-api-key:9
+catalyst-frontend/src/pages/admin/UsersPage.tsx:generic-api-key:1835
+
 
 
