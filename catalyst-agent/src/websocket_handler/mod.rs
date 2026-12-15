@@ -31,6 +31,9 @@ use crate::{
     NetworkManager, StorageManager,
 };
 
+#[cfg(test)]
+mod protocol_fixtures;
+
 /// Process-wide slot for layers that hold no `WebSocketHandler` reference —
 /// currently the SFTP server — to push unsolicited control-plane events.
 ///

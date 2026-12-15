@@ -444,13 +444,40 @@ impl CatalystAgent {
     }
 }
 
+/// True when the installer one-shot `--probe-openat2` flag is present.
+fn has_openat2_probe_flag<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|arg| arg.as_ref() == "--probe-openat2")
+}
+
+/// Extract the `--config <path>` value from CLI arguments (last one wins).
+fn parse_config_path<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut config_path = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg.as_ref() == "--config" {
+            config_path = args.next().map(|value| value.as_ref().to_string());
+        }
+    }
+    config_path
+}
+
 #[tokio::main]
 async fn main() -> AgentResult<()> {
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
     // `--probe-openat2` is an installer-facing one-shot: report whether
     // openat2(2) works in this process and exit. It runs before any config
     // load or logging setup so `deploy-agent.sh` can call it on a node whose
     // unit may be broken, and it exits with 0 (usable) or 1 (blocked).
-    if std::env::args().skip(1).any(|arg| arg == "--probe-openat2") {
+    if has_openat2_probe_flag(&cli_args) {
         let usable = systemd_compat::openat2_usable();
         if usable {
             println!("openat2: usable");
@@ -475,14 +502,7 @@ async fn main() -> AgentResult<()> {
         warn!("rustls crypto provider already installed: {:?}", e);
     }
 
-    let mut config_path: Option<String> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--config" {
-            config_path = args.next();
-        }
-    }
-
+    let config_path = parse_config_path(&cli_args);
     let config_path = config_path.as_deref().unwrap_or("./config.toml");
     // Load config first so logging level/format can be applied.
     // Do not silently fall back to env if an explicit config file exists but is invalid.
@@ -602,4 +622,35 @@ async fn main() -> AgentResult<()> {
     agent.run(shutdown_rx).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_openat2_probe_flag_anywhere_in_args() {
+        assert!(has_openat2_probe_flag(["--probe-openat2"]));
+        assert!(has_openat2_probe_flag([
+            "--config",
+            "a.toml",
+            "--probe-openat2"
+        ]));
+        assert!(!has_openat2_probe_flag(["--config", "a.toml"]));
+        assert!(!has_openat2_probe_flag(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn parses_config_path_flag() {
+        assert_eq!(
+            parse_config_path(["--config", "/etc/catalyst-agent.toml"]),
+            Some("/etc/catalyst-agent.toml".to_string())
+        );
+        assert_eq!(parse_config_path(["--other", "x"]), None);
+        assert_eq!(parse_config_path(["--config"]), None);
+        assert_eq!(
+            parse_config_path(["--config", "first.toml", "--config", "second.toml"]),
+            Some("second.toml".to_string())
+        );
+    }
 }

@@ -551,3 +551,112 @@ impl NetworkManager {
         TomlValue::Table(table)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_label_accepts_safe_names() {
+        assert!(NetworkManager::validate_label("catalyst-net_1.0", 63, "network").is_ok());
+        assert!(NetworkManager::validate_label("a", 63, "network").is_ok());
+    }
+
+    #[test]
+    fn validate_label_rejects_unsafe_or_empty_names() {
+        for bad in ["", " ", "-leading", "has space", "a/b", "a\\b", "catalyst%"] {
+            assert!(
+                NetworkManager::validate_label(bad, 63, "network").is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
+        assert!(NetworkManager::validate_label("a".repeat(64).as_str(), 63, "network").is_err());
+    }
+
+    #[test]
+    fn network_and_interface_length_limits_apply() {
+        assert!(NetworkManager::validate_network_name(&"n".repeat(63)).is_ok());
+        assert!(NetworkManager::validate_network_name(&"n".repeat(64)).is_err());
+        assert!(NetworkManager::validate_interface_name("eth0").is_ok());
+        assert!(NetworkManager::validate_interface_name("abcdefghijklmnop").is_err());
+    }
+
+    #[test]
+    fn normalizes_stacked_interfaces() {
+        assert_eq!(NetworkManager::normalize_interface_name("eth0@if3"), "eth0");
+        assert_eq!(NetworkManager::normalize_interface_name("  eth1  "), "eth1");
+        assert_eq!(NetworkManager::normalize_interface_name(""), "");
+    }
+
+    #[test]
+    fn generates_ipv4_and_ipv6_cni_configs() {
+        let v4 = NetworkManager::generate_cni_config(
+            "catalyst-net",
+            "eth0",
+            "10.42.0.0/16",
+            "10.42.0.10",
+            "10.42.0.250",
+            "10.42.0.1",
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&v4).unwrap();
+        assert_eq!(parsed["cniVersion"], "1.0.0");
+        assert_eq!(parsed["plugins"][0]["type"], "macvlan");
+        assert_eq!(parsed["plugins"][0]["master"], "eth0");
+        assert_eq!(
+            parsed["plugins"][0]["ipam"]["ranges"][0][0]["subnet"],
+            "10.42.0.0/16"
+        );
+        assert_eq!(
+            parsed["plugins"][0]["ipam"]["routes"][0]["dst"],
+            "0.0.0.0/0"
+        );
+
+        let v6 = NetworkManager::generate_cni_config(
+            "catalyst-v6",
+            "eth0",
+            "fd00:1::/64",
+            "fd00:1::10",
+            "fd00:1::ff",
+            "fd00:1::1",
+        );
+        let parsed6: serde_json::Value = serde_json::from_str(&v6).unwrap();
+        assert_eq!(parsed6["plugins"][0]["ipam"]["routes"][0]["dst"], "::/0");
+    }
+
+    #[test]
+    fn builds_network_toml_entry() {
+        let entry = NetworkManager::build_network_toml_entry(
+            "catalyst-net",
+            "eth0",
+            "10.42.0.0/16",
+            "10.42.0.1",
+            "10.42.0.10",
+            "10.42.0.250",
+        );
+        let table = entry.as_table().unwrap();
+        assert_eq!(table["name"].as_str(), Some("catalyst-net"));
+        assert_eq!(table["interface"].as_str(), Some("eth0"));
+        assert_eq!(table["cidr"].as_str(), Some("10.42.0.0/16"));
+        assert_eq!(table["gateway"].as_str(), Some("10.42.0.1"));
+        assert_eq!(table["range_start"].as_str(), Some("10.42.0.10"));
+        assert_eq!(table["range_end"].as_str(), Some("10.42.0.250"));
+    }
+
+    #[test]
+    fn networks_array_mut_creates_missing_sections() {
+        let mut config = TomlValue::Table(toml::value::Table::new());
+        let array = NetworkManager::networks_array_mut(&mut config).unwrap();
+        assert!(array.is_empty());
+        array.push(NetworkManager::build_network_toml_entry(
+            "catalyst-net",
+            "eth0",
+            "10.42.0.0/16",
+            "10.42.0.1",
+            "10.42.0.10",
+            "10.42.0.250",
+        ));
+        let roots = config.as_table().unwrap();
+        let networks = roots["networking"]["networks"].as_array().unwrap();
+        assert_eq!(networks.len(), 1);
+    }
+}

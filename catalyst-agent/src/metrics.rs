@@ -150,3 +150,52 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn new_metrics_start_at_zero() {
+        let metrics = AgentMetrics::new();
+        assert_eq!(metrics.container_ops_total(), 0);
+        assert_eq!(metrics.ws_messages_total(), 0);
+        assert_eq!(metrics.memory_rss_bytes(), 0);
+        assert_eq!(metrics.container_ops_avg_seconds(), 0.0);
+        assert_eq!(metrics.ws_processing_avg_seconds(), 0.0);
+    }
+
+    #[test]
+    fn records_container_and_ws_durations() {
+        let metrics = AgentMetrics::new();
+        metrics.record_container_operation(Duration::from_millis(250));
+        metrics.record_container_operation(Duration::from_millis(500));
+        metrics.record_ws_message(Duration::from_millis(100));
+
+        assert_eq!(metrics.container_ops_total(), 2);
+        assert_eq!(metrics.ws_messages_total(), 1);
+        assert!((metrics.container_ops_avg_seconds() - 0.375).abs() < 1e-9);
+        assert!((metrics.ws_processing_avg_seconds() - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn metrics_timer_records_elapsed_on_drop() {
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let slot = recorded.clone();
+        {
+            let _timer = MetricsTimer::new(move |duration| {
+                *slot.lock().unwrap() = Some(duration);
+            });
+        }
+        let duration = recorded.lock().unwrap().expect("timer must record on drop");
+        assert!(duration <= Duration::from_secs(5));
+    }
+
+    #[test]
+    fn update_memory_usage_samples_current_process() {
+        let metrics = AgentMetrics::new();
+        metrics.update_memory_usage();
+        let _ = metrics.memory_rss_bytes();
+    }
+}

@@ -1,0 +1,567 @@
+{
+  "title": "Catalyst panel <-> node agent WebSocket protocol",
+  "description": "Shared wire-contract manifest consumed by catalyst-backend Vitest and catalyst-agent cargo test. Each message declares its direction, required fields and field types (string/number/boolean/object/array/null). type.const pins the discriminator.",
+  "schema_version": 1,
+  "messages": {
+    "start_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "template",
+        "environment",
+        "allocatedMemoryMb",
+        "allocatedCpuCores",
+        "allocatedDiskMb",
+        "allocatedSwapMb",
+        "ioWeight",
+        "cpuAffinity",
+        "primaryPort",
+        "portBindings",
+        "networkMode"
+      ],
+      "properties": {
+        "type": {
+          "const": "start_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "template": "object",
+        "environment": "object",
+        "allocatedMemoryMb": "number",
+        "allocatedCpuCores": "number",
+        "allocatedDiskMb": "number",
+        "allocatedSwapMb": "number",
+        "ioWeight": "number",
+        "cpuAffinity": [
+          "string",
+          "null"
+        ],
+        "primaryPort": "number",
+        "portBindings": "object",
+        "networkMode": "string",
+        "autoRestart": "object"
+      }
+    },
+    "restart_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "template",
+        "environment",
+        "allocatedMemoryMb",
+        "allocatedCpuCores",
+        "allocatedDiskMb",
+        "allocatedSwapMb",
+        "ioWeight",
+        "cpuAffinity",
+        "primaryPort",
+        "portBindings",
+        "networkMode"
+      ],
+      "properties": {
+        "type": {
+          "const": "restart_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "template": "object",
+        "environment": "object",
+        "allocatedMemoryMb": "number",
+        "allocatedCpuCores": "number",
+        "allocatedDiskMb": "number",
+        "allocatedSwapMb": "number",
+        "ioWeight": "number",
+        "cpuAffinity": [
+          "string",
+          "null"
+        ],
+        "primaryPort": "number",
+        "portBindings": "object",
+        "networkMode": "string",
+        "autoRestart": "object"
+      }
+    },
+    "stop_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "template"
+      ],
+      "properties": {
+        "type": {
+          "const": "stop_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "template": "object"
+      }
+    },
+    "kill_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid"
+      ],
+      "properties": {
+        "type": {
+          "const": "kill_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string"
+      }
+    },
+    "install_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "template",
+        "environment",
+        "allocatedMemoryMb",
+        "allocatedCpuCores",
+        "allocatedDiskMb",
+        "primaryPort",
+        "portBindings",
+        "networkMode"
+      ],
+      "properties": {
+        "type": {
+          "const": "install_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "template": "object",
+        "environment": "object",
+        "allocatedMemoryMb": "number",
+        "allocatedCpuCores": "number",
+        "allocatedDiskMb": "number",
+        "primaryPort": "number",
+        "portBindings": "object",
+        "networkMode": "string",
+        "pullLatestImage": "boolean"
+      }
+    },
+    "reinstall_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "template",
+        "environment",
+        "allocatedMemoryMb",
+        "allocatedCpuCores",
+        "allocatedDiskMb",
+        "primaryPort",
+        "portBindings",
+        "networkMode"
+      ],
+      "properties": {
+        "type": {
+          "const": "reinstall_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "template": "object",
+        "environment": "object",
+        "allocatedMemoryMb": "number",
+        "allocatedCpuCores": "number",
+        "allocatedDiskMb": "number",
+        "primaryPort": "number",
+        "portBindings": "object",
+        "networkMode": "string",
+        "pullLatestImage": "boolean"
+      }
+    },
+    "rebuild_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "template",
+        "environment",
+        "allocatedMemoryMb",
+        "allocatedCpuCores",
+        "allocatedDiskMb",
+        "primaryPort",
+        "portBindings",
+        "networkMode"
+      ],
+      "properties": {
+        "type": {
+          "const": "rebuild_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "template": "object",
+        "environment": "object",
+        "allocatedMemoryMb": "number",
+        "allocatedCpuCores": "number",
+        "allocatedDiskMb": "number",
+        "primaryPort": "number",
+        "portBindings": "object",
+        "networkMode": "string",
+        "pullLatestImage": "boolean"
+      }
+    },
+    "delete_server": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid"
+      ],
+      "properties": {
+        "type": {
+          "const": "delete_server"
+        },
+        "serverId": "string",
+        "serverUuid": "string"
+      }
+    },
+    "create_backup": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "serverDir",
+        "backupName",
+        "backupPath",
+        "backupId",
+        "compressed"
+      ],
+      "properties": {
+        "type": {
+          "const": "create_backup"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "serverDir": "string",
+        "backupName": "string",
+        "backupPath": "string",
+        "backupId": "string",
+        "compressed": "boolean",
+        "encryptionKey": "string"
+      }
+    },
+    "restore_backup": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "backupPath",
+        "backupId",
+        "serverDir"
+      ],
+      "properties": {
+        "type": {
+          "const": "restore_backup"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "backupPath": "string",
+        "backupId": "string",
+        "serverDir": "string",
+        "encryptionKey": "string"
+      }
+    },
+    "delete_backup": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "backupPath"
+      ],
+      "properties": {
+        "type": {
+          "const": "delete_backup"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "backupPath": "string"
+      }
+    },
+    "server_control": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "action"
+      ],
+      "properties": {
+        "type": {
+          "const": "server_control"
+        },
+        "serverId": "string",
+        "action": "string",
+        "requestId": "string"
+      }
+    },
+    "console_input": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "console_input"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "data": "string"
+      }
+    },
+    "request_immediate_stats": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId"
+      ],
+      "properties": {
+        "type": {
+          "const": "request_immediate_stats"
+        },
+        "serverId": "string"
+      }
+    },
+    "server_state_update": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "serverId",
+        "state",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "server_state_update"
+        },
+        "serverId": "string",
+        "state": "string",
+        "timestamp": "number",
+        "reason": "string",
+        "portBindings": "object",
+        "exitCode": "number"
+      }
+    },
+    "console_output": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "serverId",
+        "stream",
+        "data",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "console_output"
+        },
+        "serverId": "string",
+        "stream": "string",
+        "data": "string",
+        "timestamp": "number"
+      }
+    },
+    "resource_stats": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "serverUuid",
+        "cpuPercent",
+        "memoryUsageMb",
+        "networkRxBytes",
+        "networkTxBytes",
+        "diskIoMb",
+        "diskUsageMb",
+        "diskTotalMb",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "resource_stats"
+        },
+        "serverUuid": "string",
+        "cpuPercent": "number",
+        "memoryUsageMb": "number",
+        "networkRxBytes": "number",
+        "networkTxBytes": "number",
+        "networkScope": "string",
+        "diskIoMb": "number",
+        "diskReadMb": "number",
+        "diskWriteMb": "number",
+        "diskUsageMb": "number",
+        "diskTotalMb": "number",
+        "cpuThrottledUsec": "number",
+        "cpuThrottledRatio": "number",
+        "timestamp": "number"
+      }
+    },
+    "resource_stats_batch": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "metrics",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "resource_stats_batch"
+        },
+        "metrics": "array",
+        "timestamp": "number"
+      }
+    },
+    "backup_complete": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "serverId",
+        "backupName",
+        "backupPath",
+        "sizeMb",
+        "checksum",
+        "backupId",
+        "encrypted",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "backup_complete"
+        },
+        "serverId": "string",
+        "backupName": "string",
+        "backupPath": "string",
+        "sizeMb": "number",
+        "checksum": "string",
+        "backupId": "string",
+        "encrypted": "boolean",
+        "timestamp": "number"
+      }
+    },
+    "backup_failed": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "serverId",
+        "backupName",
+        "error"
+      ],
+      "properties": {
+        "type": {
+          "const": "backup_failed"
+        },
+        "serverId": "string",
+        "backupName": "string",
+        "backupId": "string",
+        "error": "string"
+      }
+    },
+    "agent_error_report": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "nodeId",
+        "level",
+        "component",
+        "message",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "agent_error_report"
+        },
+        "nodeId": "string",
+        "level": "string",
+        "component": "string",
+        "message": "string",
+        "stack": "string",
+        "metadata": "object",
+        "timestamp": "number"
+      }
+    },
+    "heartbeat": {
+      "direction": "agent->backend",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "heartbeat"
+        }
+      }
+    },
+    "eula_required": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "eulaText",
+        "serverDir",
+        "timestamp"
+      ],
+      "properties": {
+        "type": {
+          "const": "eula_required"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "eulaText": "string",
+        "serverDir": "string",
+        "timestamp": "number"
+      }
+    },
+    "health_report": {
+      "direction": "agent->backend",
+      "required": [
+        "type",
+        "nodeId",
+        "timestamp",
+        "agentVersion",
+        "cpuPercent",
+        "memoryUsageMb",
+        "memoryTotalMb",
+        "diskUsageMb",
+        "diskTotalMb",
+        "containerCount",
+        "uptimeSeconds",
+        "networkRxBytes",
+        "networkTxBytes"
+      ],
+      "properties": {
+        "type": {
+          "const": "health_report"
+        },
+        "nodeId": "string",
+        "timestamp": "number",
+        "agentVersion": "string",
+        "cpuPercent": "number",
+        "memoryUsageMb": "number",
+        "memoryTotalMb": "number",
+        "diskUsageMb": "number",
+        "diskTotalMb": "number",
+        "containerCount": "number",
+        "uptimeSeconds": "number",
+        "networkRxBytes": "number",
+        "networkTxBytes": "number",
+        "hostCpuSet": "string"
+      }
+    }
+  }
+}
