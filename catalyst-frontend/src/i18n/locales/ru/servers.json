@@ -39,7 +39,6 @@
     "stopConfirmTitle_other": "Остановить {{count}} серверов?"
   },
   "card": {
-    "console": "Консоль",
     "manage": "Управлять"
   },
   "cloneServer": {
@@ -108,9 +107,7 @@
     "ownerSearchPlaceholder": "Поиск по имени пользователя, адресу электронной почты или идентификатору...",
     "preflightPending": "Проверка исходного и целевого узла…",
     "review": {
-      "back": "Назад",
       "blockersTitle": "Пока не могу клонировать",
-      "changeField": "Поле",
       "changeFrom": "Источник",
       "changesTitle": "Что изменится",
       "changeTo": "Клонировать",
@@ -367,7 +364,6 @@
     "untitledServer": "Сервер"
   },
   "errors": {
-    "serverSuspended": "Сервер приостановлен",
     "unableToLoadServerDetails": "Не удалось загрузить сведения о сервере."
   },
   "eula": {
@@ -446,8 +442,7 @@
       "diskIo": "Дисковый ввод-вывод",
       "diskUsage": "Использование диска",
       "memory": "Память",
-      "network": "Сеть",
-      "ram": "БАРАН"
+      "network": "Сеть"
     },
     "last60Min": "Последние 60 минут",
     "live": "В реальном времени",

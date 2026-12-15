@@ -131,12 +131,6 @@
   },
   "card": {
     "cpu": "CPU",
-    "effectiveCpu": "effective: {{cores}} cores ({{percent}}%)",
-    "effectiveMemory": "effective: {{gb}} GB ({{percent}}%)",
-    "effectiveUnlimited": "effective: ∞",
-    "hostnameUnknown": "hostname n/a",
-    "lastSeen": "Last seen {{time}}",
-    "manage": "Manage",
     "memory": "Memory"
   },
   "create": {
@@ -250,10 +244,6 @@
     "template": "Template *",
     "title": "Import discovered servers",
     "unknownImage": "Unknown image"
-  },
-  "list": {
-    "emptyDescription": "Install the Catalyst agent and register nodes to begin.",
-    "emptyTitle": "No nodes detected"
   },
   "locations": {
     "add": "Add location",

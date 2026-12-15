@@ -93,8 +93,7 @@ const DialogContent = ({ ref, className, children, size = 'md', showClose = true
 };
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
-export interface DialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
-}
+export type DialogHeaderProps = React.HTMLAttributes<HTMLDivElement>;
 
 const DialogHeader = ({
   className,

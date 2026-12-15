@@ -25,7 +25,6 @@
     "stopConfirmTitle_other": "Stop {{count}} servers?"
   },
   "card": {
-    "console": "Console",
     "manage": "Manage"
   },
   "cloneServer": {
@@ -94,9 +93,7 @@
     "ownerSearchPlaceholder": "Search by username, email, or ID...",
     "preflightPending": "Checking the source and target node…",
     "review": {
-      "back": "Back",
       "blockersTitle": "Cannot clone yet",
-      "changeField": "Field",
       "changeFrom": "Source",
       "changesTitle": "What will change",
       "changeTo": "Clone",
@@ -347,7 +344,6 @@
     "untitledServer": "Server"
   },
   "errors": {
-    "serverSuspended": "Server is suspended",
     "unableToLoadServerDetails": "Unable to load server details."
   },
   "eula": {
@@ -426,8 +422,7 @@
       "diskIo": "Disk IO",
       "diskUsage": "Disk Usage",
       "memory": "Memory",
-      "network": "Network",
-      "ram": "RAM"
+      "network": "Network"
     },
     "last60Min": "Last 60 min",
     "live": "Live",

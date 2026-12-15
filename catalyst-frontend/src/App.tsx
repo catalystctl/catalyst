@@ -83,7 +83,7 @@ function SessionCheckFailedPage() {
  const isRefreshing = useAuthStore((s) => s.isRefreshing);
  const retrySession = useAuthStore((s) => s.init);
  return (
- <div className="flex h-screen items-center justify-center bg-background px-6">
+ <div className="flex min-h-[100dvh] items-center justify-center bg-background px-6">
  <div className="max-w-md space-y-3 text-center">
  <p className="text-sm text-muted-foreground">{t('sessionCheck.failed')}</p>
  <button

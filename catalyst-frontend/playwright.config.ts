@@ -10,7 +10,8 @@ export default defineConfig({
     ['html', { outputFolder: 'playwright-report' }],
   ],
   use: {
-    baseURL: 'http://localhost:5173',
+    // Override when running against a dev stack on another port.
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5173',
     // Pin the browser locale so language detection always resolves to English;
     // specs assert English copy. The locale-switching spec sets its own value.
     locale: 'en-US',
@@ -21,7 +22,7 @@ export default defineConfig({
   outputDir: path.join(process.cwd(), 'screenshots'),
   webServer: process.env.SKIP_WEB_SERVER ? undefined : {
     command: 'npm run dev',
-    url: 'http://localhost:5173',
+    url: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:5173',
     reuseExistingServer: true,
     timeout: 120 * 1000,
   },

@@ -57,7 +57,7 @@ import { useNodes, useAccessibleNodes } from '../../hooks/useNodes';
 import { useTemplates } from '../../hooks/useTemplates';
 import { useAvailableDatabaseHosts } from '../../hooks/useServerDatabases';
 import { usePluginTabs } from '../../plugins/hooks';
-import { useQuery } from '@tanstack/react-query';
+import { queryClient } from '@/lib/queryClient';
 import { qk } from '@/lib/queryKeys';
 import type { AdminUser, Role } from '../../types/admin';
 import type { Alert } from '../../types/alert';
@@ -836,33 +836,19 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  // ── Entity index from data already in the cache (no new requests, F12) ──
  //
  // Users, roles, API keys and alerts are only in the cache when the caller has
- // visited (or already loaded) those pages. These observers are disabled (they
- // never fetch) but still subscribe, so the palette reacts if the cache fills
- // or updates while it stays open; typed reads replace the old `as never` casts.
- const usersCache = useQuery<{ users?: AdminUser[] } | AdminUser[]>({
-   queryKey: qk.adminUsers(),
-   queryFn: async (): Promise<{ users?: AdminUser[] } | AdminUser[]> => [],
-   enabled: false,
-   staleTime: Infinity,
- });
- const rolesCache = useQuery<Role[]>({
-   queryKey: qk.adminRoles(),
-   queryFn: async (): Promise<Role[]> => [],
-   enabled: false,
-   staleTime: Infinity,
- });
- const apiKeysCache = useQuery<ApiKey[]>({
-   queryKey: qk.apiKeys(),
-   queryFn: async (): Promise<ApiKey[]> => [],
-   enabled: false,
-   staleTime: Infinity,
- });
- const alertsCache = useQuery<{ alerts?: Alert[] } | Alert[]>({
-   queryKey: qk.alerts(),
-   queryFn: async (): Promise<{ alerts?: Alert[] } | Alert[]> => [],
-   enabled: false,
-   staleTime: Infinity,
- });
+ // visited (or already loaded) those pages. Subscribe to cache events (rather
+ // than building disabled query observers during render, which notifies other
+ // subscribers mid-render) so the palette reacts when the cache fills or
+ // updates while it stays open.
+ const [cacheTick, setCacheTick] = useState(0);
+ useEffect(() => {
+   if (!isOpen) return undefined;
+   return queryClient.getQueryCache().subscribe((event) => {
+     if (event.type === 'added' || event.type === 'updated' || event.type === 'removed') {
+       setCacheTick((tick) => tick + 1);
+     }
+   });
+ }, [isOpen]);
 
  const cachedEntities = useMemo(() => {
    const firstList = <T,>(data: { users?: T[]; roles?: T[]; alerts?: T[] } | T[] | undefined): T[] => {
@@ -870,13 +856,15 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
      if (Array.isArray(data)) return data;
      return data.users ?? data.roles ?? data.alerts ?? [];
    };
+   const roleData = queryClient.getQueryData<Role[]>(qk.adminRoles());
    return {
-     users: firstList<AdminUser>(usersCache.data),
-     roles: Array.isArray(rolesCache.data) ? rolesCache.data : [],
-     apiKeys: apiKeysCache.data ?? [],
-     alerts: firstList<Alert>(alertsCache.data),
+     users: firstList<AdminUser>(queryClient.getQueryData(qk.adminUsers())),
+     roles: Array.isArray(roleData) ? roleData : [],
+     apiKeys: queryClient.getQueryData<ApiKey[]>(qk.apiKeys()) ?? [],
+     alerts: firstList<Alert>(queryClient.getQueryData(qk.alerts())),
    };
- }, [usersCache.data, rolesCache.data, apiKeysCache.data, alertsCache.data]);
+   // eslint-disable-next-line react-hooks/exhaustive-deps -- cacheTick re-reads on cache events while open
+ }, [cacheTick, isOpen]);
 
  const [query, setQuery] = useState('');
  const [selectedIndex, setSelectedIndex] = useState(0);

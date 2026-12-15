@@ -132,12 +132,6 @@
   },
   "card": {
     "cpu": "CPU",
-    "effectiveCpu": "effectif : {{cores}} cœurs ({{percent}} %)",
-    "effectiveMemory": "effectif : {{gb}} GB ({{percent}} %)",
-    "effectiveUnlimited": "effectif : ∞",
-    "hostnameUnknown": "nom d’hôte N/D",
-    "lastSeen": "Dernière activité {{time}}",
-    "manage": "Gérer",
     "memory": "Mémoire"
   },
   "create": {
@@ -251,10 +245,6 @@
     "template": "Modèle *",
     "title": "Importer les serveurs détectés",
     "unknownImage": "Image inconnue"
-  },
-  "list": {
-    "emptyDescription": "Installez l’agent Catalyst et enregistrez des nœuds pour commencer.",
-    "emptyTitle": "Aucun nœud détecté"
   },
   "locations": {
     "add": "Ajouter un emplacement",

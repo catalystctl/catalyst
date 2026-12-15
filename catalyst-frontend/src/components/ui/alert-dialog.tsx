@@ -76,8 +76,7 @@ const AlertDialogContent = ({ ref, className, children, size = 'sm', ...props }:
 );
 AlertDialogContent.displayName = AlertPrimitive.Content.displayName;
 
-export interface AlertDialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
-}
+export type AlertDialogHeaderProps = React.HTMLAttributes<HTMLDivElement>;
 
 const AlertDialogHeader = ({
   className,
