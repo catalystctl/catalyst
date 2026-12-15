@@ -2,8 +2,8 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { admin, bearer, twoFactor, jwt as jwtPlugin, genericOAuth, createAccessControl } from "better-auth/plugins";
 import { passkey } from "@better-auth/passkey";
-import { prisma } from "./db";
-import { captureSystemError } from "./services/error-logger";
+import { prisma } from "./db.js";
+import { captureSystemError } from "./services/error-logger.js";
 import { describeError } from "./utils/describe-error.js";
 import { config } from "./config.js";
 
@@ -257,27 +257,16 @@ export function initAuth() {
     })(),
     emailAndPassword: {
       enabled: true,
-      // Dynamic — reads from the admin-configurable security setting.
-      // When false, users can sign in without verifying their email.
-      // When true (default), unverified users are blocked from signing in.
-      get requireEmailVerification() {
-        // Better Auth reads this at startup and caches it.  To pick up
-        // runtime changes, we use a getter that reads the latest value
-        // from the database.  The getter is invoked on every sign-in
-        // attempt because Better Auth re-evaluates the option.
-        //
-        // NOTE: Better Auth evaluates `requireEmailVerification` only
-        // once during init and caches it in the options object.  To make
-        // it dynamic, we must re-init the auth instance when the setting
-        // changes, or use a before-hook to enforce verification.
-        // The before-hook approach is used below — see the sign-in
-        // before hook that checks emailVerified when the setting is on.
-        return true; // default; actual enforcement is in the before hook
-      },
-      sendResetPassword: async ({ user, url }) => {
-        const { sendEmail } = await import("./services/mailer");
-        const { renderResetPasswordEmail } = await import("./i18n/emails");
-        const { localeForEmail } = await import("./i18n/user-locale");
+      // Dynamic — the admin-configurable requireEmailVerification setting is
+      // enforced by the before-hook below (which reads the live DB value and
+      // returns EMAIL_VERIFICATION_REQUIRED). Better Auth itself caches this
+      // option at startup, so returning true here made the setting impossible
+      // to turn off and surfaced an unmapped EMAIL_NOT_VERIFIED 500.
+      requireEmailVerification: false,
+      sendResetPassword: async ({ user, url }: { user: { email: string; name?: string | null }; url: string }) => {
+        const { sendEmail } = await import("./services/mailer.js");
+        const { renderResetPasswordEmail } = await import("./i18n/emails.js");
+        const { localeForEmail } = await import("./i18n/user-locale.js");
         const rawPanelName = (await prisma.themeSettings.findUnique({ where: { id: 'default' } }))?.panelName || process.env.APP_NAME || 'Catalyst';
         const content = renderResetPasswordEmail({
           locale: await localeForEmail(user.email),
@@ -287,10 +276,28 @@ export function initAuth() {
         });
         await sendEmail({ to: user.email, ...content });
       },
-      sendVerificationEmail: async ({ user, url }) => {
-        const { sendEmail } = await import("./services/mailer");
-        const { renderVerifyEmail } = await import("./i18n/emails");
-        const { localeForEmail } = await import("./i18n/user-locale");
+      // A password reset must invalidate every existing session, otherwise a
+      // stolen session cookie survives the recovery flow.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async () => {
+        try {
+          const { invalidateAuthSessionCache } = await import('./lib/auth-session-cache.js');
+          invalidateAuthSessionCache();
+        } catch { /* best-effort cache flush */ }
+      },
+      // autoSignIn defaults to true.  The custom /register route pre-checks
+      // for duplicate emails/usernames (returns 409) before calling signUpEmail,
+      // so email enumeration via the frontend is already prevented.
+      // Setting autoSignIn to false would prevent session creation on register.
+    },
+    // Verification email delivery must live under `emailVerification`; Better
+    // Auth reads it from there when /send-verification-email or /verify-email
+    // runs (emailAndPassword only owns sign-in/reset delivery).
+    emailVerification: {
+      sendVerificationEmail: async ({ user, url }: { user: { email: string; name?: string | null }; url: string }) => {
+        const { sendEmail } = await import("./services/mailer.js");
+        const { renderVerifyEmail } = await import("./i18n/emails.js");
+        const { localeForEmail } = await import("./i18n/user-locale.js");
         const rawPanelName = (await prisma.themeSettings.findUnique({ where: { id: 'default' } }))?.panelName || process.env.APP_NAME || 'Catalyst';
         const content = renderVerifyEmail({
           locale: await localeForEmail(user.email),
@@ -300,10 +307,6 @@ export function initAuth() {
         });
         await sendEmail({ to: user.email, ...content });
       },
-      // autoSignIn defaults to true.  The custom /register route pre-checks
-      // for duplicate emails/usernames (returns 409) before calling signUpEmail,
-      // so email enumeration via the frontend is already prevented.
-      // Setting autoSignIn to false would prevent session creation on register.
     },
     plugins: [
       bearer(),
@@ -411,7 +414,7 @@ export function initAuth() {
               if (userCount === 0) {
                 // fall through — first-run setup
               } else {
-                const settings = await (await import('./services/mailer')).getSecuritySettings();
+                const settings = await (await import('./services/mailer.js')).getSecuritySettings();
                 if (!settings.registrationEnabled) {
                   return {
                     response: {
@@ -443,7 +446,7 @@ export function initAuth() {
         // enforce it here instead, reading the latest DB value.
         if (path === '/sign-in/email') {
           try {
-            const settings = await (await import('./services/mailer')).getSecuritySettings();
+            const settings = await (await import('./services/mailer.js')).getSecuritySettings();
             if (settings.requireEmailVerification) {
               // Look up the user by email to check verification status
               const email = ctx.body?.email;
@@ -461,7 +464,7 @@ export function initAuth() {
             // Fail closed when verification is required: settings/DB errors must not
             // allow unverified (or potentially unverified) users to sign in.
             try {
-              const settings = await (await import('./services/mailer')).getSecuritySettings();
+              const settings = await (await import('./services/mailer.js')).getSecuritySettings();
               if (settings.requireEmailVerification) {
                 return {
                   response: {
@@ -546,9 +549,9 @@ export function initAuth() {
             const email = user.email;
             const username = user.username || user.name || '';
             try {
-              const { sendEmail } = await import('./services/mailer');
-              const { renderWelcomeEmail } = await import('./i18n/emails');
-              const { localeForEmail } = await import('./i18n/user-locale');
+              const { sendEmail } = await import('./services/mailer.js');
+              const { renderWelcomeEmail } = await import('./i18n/emails.js');
+              const { localeForEmail } = await import('./i18n/user-locale.js');
               const rawPanelName = (await prisma.themeSettings.findUnique({ where: { id: 'default' } }))?.panelName || process.env.APP_NAME || 'Catalyst';
               await sendEmail({
                 to: email,
@@ -583,7 +586,7 @@ export function initAuth() {
 
             // Audit log
             try {
-              const { createAuditLog } = await import('./middleware/audit');
+              const { createAuditLog } = await import('./middleware/audit.js');
               await createAuditLog(user.id, {
                 action: 'user_login',
                 resource: 'user',
@@ -608,7 +611,7 @@ export function initAuth() {
 
             // Audit log
             try {
-              const { createAuditLog } = await import('./middleware/audit');
+              const { createAuditLog } = await import('./middleware/audit.js');
               await createAuditLog(user.id, {
                 action: 'user_login',
                 resource: 'user',
@@ -625,16 +628,16 @@ export function initAuth() {
           if (userId) {
             try {
               // Revoke SFTP tokens for the banned user
-              const { revokeSftpTokensForUser } = await import('./services/sftp-token-manager');
+              const { revokeSftpTokensForUser } = await import('./services/sftp-token-manager.js');
               await revokeSftpTokensForUser(userId);
             } catch { /* non-critical */ }
             try {
-              const { invalidateAgentApiKeyCache } = await import('./lib/agent-auth');
+              const { invalidateAgentApiKeyCache } = await import('./lib/agent-auth.js');
               invalidateAgentApiKeyCache();
             } catch { /* non-critical */ }
             try {
-              const { invalidateUserPermissions } = await import('./lib/permissions-catalog');
-              const { invalidateAdminUserCache, invalidateNodeAccessCache } = await import('./lib/permissions');
+              const { invalidateUserPermissions } = await import('./lib/permissions-catalog.js');
+              const { invalidateAdminUserCache, invalidateNodeAccessCache } = await import('./lib/permissions.js');
               invalidateUserPermissions(userId);
               invalidateAdminUserCache(userId);
               invalidateNodeAccessCache(userId);
@@ -643,7 +646,7 @@ export function initAuth() {
             // revocation (the out-of-band TTL would otherwise keep them warm
             // for up to its duration).
             try {
-              const { invalidateAuthSessionCache } = await import('./lib/auth-session-cache');
+              const { invalidateAuthSessionCache } = await import('./lib/auth-session-cache.js');
               invalidateAuthSessionCache(userId);
             } catch { /* non-critical */ }
 
@@ -651,7 +654,7 @@ export function initAuth() {
             try {
               // The wsGateway is set on the Fastify app after startup.
               // Since we're in a Better Auth hook, access it via the global app.
-              const { getWsGateway } = await import('./websocket/gateway');
+              const { getWsGateway } = await import('./websocket/gateway.js');
               const wsGateway = getWsGateway();
               if (wsGateway?.disconnectUser) {
                 wsGateway.disconnectUser(userId);
@@ -663,7 +666,7 @@ export function initAuth() {
               const adminUserId = ctx.context?.session?.user?.id;
               if (adminUserId) {
                 const bannedUser = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, username: true, twoFactorEnabled: true } });
-                const { createAuditLog } = await import('./middleware/audit');
+                const { createAuditLog } = await import('./middleware/audit.js');
                 await createAuditLog(adminUserId, {
                   action: 'user_ban',
                   resource: 'user',
@@ -681,7 +684,7 @@ export function initAuth() {
 
             // Broadcast user_banned event to admin subscribers
             try {
-              const { getWsGateway } = await import('./websocket/gateway');
+              const { getWsGateway } = await import('./websocket/gateway.js');
               const wsGateway = getWsGateway();
               if (wsGateway?.pushToAdminSubscribers) {
                 const adminUserId = ctx.context?.session?.user?.id;
@@ -707,7 +710,7 @@ export function initAuth() {
               const adminUserId = ctx.context?.session?.user?.id;
               if (adminUserId) {
                 const unbannedUser = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, username: true } });
-                const { createAuditLog } = await import('./middleware/audit');
+                const { createAuditLog } = await import('./middleware/audit.js');
                 await createAuditLog(adminUserId, {
                   action: 'user_unban',
                   resource: 'user',
@@ -722,7 +725,7 @@ export function initAuth() {
 
             // Broadcast user_unbanned event to admin subscribers
             try {
-              const { getWsGateway } = await import('./websocket/gateway');
+              const { getWsGateway } = await import('./websocket/gateway.js');
               const wsGateway = getWsGateway();
               if (wsGateway?.pushToAdminSubscribers) {
                 const adminUserId = ctx.context?.session?.user?.id;
@@ -749,7 +752,7 @@ export function initAuth() {
             (path.includes('session') || path.includes('password')))
         ) {
           try {
-            const { invalidateAuthSessionCache } = await import('./lib/auth-session-cache');
+            const { invalidateAuthSessionCache } = await import('./lib/auth-session-cache.js');
             invalidateAuthSessionCache(ctx.body?.userId ?? ctx.context?.session?.user?.id);
           } catch { /* non-critical */ }
         }
