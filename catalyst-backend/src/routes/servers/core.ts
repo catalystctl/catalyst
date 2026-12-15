@@ -8,15 +8,16 @@ import { describeError } from "../../utils/describe-error.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
 import { SimpleCache } from "../../lib/cache.js";
 import { registerCacheStats } from "../../lib/cache.js";
-import { resolveUserPermissions } from "../../lib/permissions-catalog";
+import { resolveUserPermissions } from "../../lib/permissions-catalog.js";
 import { hasGrant } from "../../lib/permissions.js";
+import { buildPaginationMeta } from "../../lib/pagination.js";
 import { READ_PERMISSIONS } from "../../lib/permission-vocabulary.js";
 import { decideServerAccess } from "../../lib/server-access.js";
 import { publishCacheInvalidate, subscribeCacheInvalidations } from "../../lib/event-bus.js";
-import { apiError } from "../../lib/http-error";
+import { apiError } from "../../lib/http-error.js";
 import { validateCpuAffinityWrite } from "../../lib/cpu-affinity.js";
 import { cpuAffinityWriteError } from "../../lib/cpu-affinity-http.js";
-import { ErrorCodes } from "../../shared-types";
+import { ErrorCodes } from "../../shared-types.js";
 import {
   assertPlanHasNoBlockers,
   buildClonePlan,
@@ -303,7 +304,7 @@ async function runCloneFileCopy(args: {
 export async function serverCoreRoutes(app: FastifyInstance) {
   app.post(
     "/",
-    { schema: { summary: "Create a server", description: "Create a server.", tags: ["Core"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], preHandler: [validateRequestBody(serverCreateSchema)] },
+    { schema: { summary: "Create a server", description: "Create a server.", tags: ["Core"], response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], preHandler: [validateRequestBody(serverCreateSchema)] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const {
         name,
@@ -1009,7 +1010,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
 
   app.post(
     "/:serverId/clone",
-    { schema: { summary: "Clone a server", description: "Clone a server.", tags: ["Core"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], preHandler: [validateRequestBody(serverCloneSchema)] },
+    { schema: { summary: "Clone a server", description: "Clone a server.", tags: ["Core"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], preHandler: [validateRequestBody(serverCloneSchema)] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const body = request.body as any;
@@ -1487,17 +1488,16 @@ export async function serverCoreRoutes(app: FastifyInstance) {
   );
 
   // List user's servers — optimized for max throughput (benchmark hot-path)
-  // Supports ?limit &offset &withMetrics=1 (default limit 50, max 500, metrics off)
+  // Supports ?page &limit &withMetrics=1 (default page 1 / limit 50, max 100)
   app.get(
     "/",
-    { schema: { summary: "List accessible servers", description: "List accessible servers.", tags: ["Core"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
+    { schema: { summary: "List accessible servers", description: "List accessible servers with page/limit pagination.", tags: ["Core"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 }, withMetrics: { type: "string" }, metrics: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
-      const query = request.query as { limit?: string; offset?: string; withMetrics?: string; metrics?: string };
-      const limitRaw = Math.floor(Number(query.limit ?? 50));
-      const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, limitRaw)) : 50;
-      const offsetRaw = Math.floor(Number(query.offset ?? 0));
-      const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+      const query = request.query as { page?: number; limit?: number; withMetrics?: string; metrics?: string };
+      const page = Math.max(1, Math.floor(Number(query.page ?? 1)) || 1);
+      const limit = Math.min(100, Math.max(1, Math.floor(Number(query.limit ?? 50)) || 50));
+      const offset = (page - 1) * limit;
       const withMetrics = query.withMetrics === "1" || query.metrics === "1" || query.withMetrics === "true";
 
       // Cache key: per-user + pagination + metrics flag + wildcard flag
@@ -1527,12 +1527,15 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         }
         const p = (async () => {
           // Single cheap query for admin: no OR, no access join
-          const servers = await prisma.server.findMany({
-            orderBy: { updatedAt: "desc" },
-            take: limit,
-            skip: offset,
-            select: serverListSelect,
-          });
+          const [servers, total] = await Promise.all([
+            prisma.server.findMany({
+              orderBy: { updatedAt: "desc" },
+              take: limit,
+              skip: offset,
+              select: serverListSelect,
+            }),
+            prisma.server.count(),
+          ]);
           let metricsByServer = new Map<string, any>();
           if (withMetrics && servers.length) {
             // Use indexed DISTINCT ON via raw for speed when metrics requested
@@ -1561,6 +1564,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
                   : [...ALL_SERVER_PERMISSIONS],
               };
             }),
+            pagination: buildPaginationMeta(page, limit, total),
           }));
           serverListCache.set(fastKey, responseStr, withMetrics ? 1500 : 5000);
           return responseStr;
@@ -1703,7 +1707,24 @@ export async function serverCoreRoutes(app: FastifyInstance) {
             })
           );
         }
+        const idQueries: Promise<Array<{ id: string }>>[] = [
+          prisma.server.findMany({ where: { ownerId: userId }, select: { id: true } }),
+          prisma.server.findMany({ where: { access: { some: { userId } } }, select: { id: true } }),
+          ...(accessibleNodeIds.length > 0
+            ? [prisma.server.findMany({ where: { nodeId: { in: accessibleNodeIds } }, select: { id: true } })]
+            : []),
+          ...(grantedServerIds.length > 0
+            ? [prisma.server.findMany({ where: { id: { in: grantedServerIds } }, select: { id: true } })]
+            : []),
+          ...(grantedNodeIds.length > 0
+            ? [prisma.server.findMany({ where: { nodeId: { in: grantedNodeIds } }, select: { id: true } })]
+            : []),
+        ];
+        const totalPromise = Promise.all(idQueries).then(
+          (sets) => new Set(sets.flatMap((rows) => rows.map((row) => row.id))).size,
+        );
         const chunks = await Promise.all(promises);
+        const total = await totalPromise;
         // Merge, dedup, sort, then window [offset, offset+limit) — exact
         // pagination over the union (over-fetch ≤ 5×window, cheap vs full
         // scan; offset=0, the benchmark shape, is unchanged by this).
@@ -1774,6 +1795,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
               effectivePermissions,
             };
           }),
+          pagination: buildPaginationMeta(page, limit, total),
         }));
         serverListCache.set(cacheKey, responseStr, withMetrics ? 1500 : 5000);
         return responseStr;

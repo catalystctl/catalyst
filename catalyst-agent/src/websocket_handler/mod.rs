@@ -1,11 +1,11 @@
 use base64::Engine;
 use futures::stream::SplitSink;
 use futures::{SinkExt, StreamExt};
-use nix::sys::signal::{kill, Signal};
+use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use regex::Regex;
 use reqwest::Url;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -14,21 +14,21 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use sysinfo::{Networks, System};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{broadcast, RwLock, Semaphore};
+use tokio::sync::{RwLock, Semaphore, broadcast};
 use tokio_tungstenite::connect_async_with_config;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tracing::{debug, error, info, warn};
 
 use crate::atomic_write;
 use crate::backup_crypto;
 use crate::config::CniNetworkConfig;
-use crate::error_reporter::{ErrorLevel, DEDUP_WINDOW_SECS};
+use crate::error_reporter::{DEDUP_WINDOW_SECS, ErrorLevel};
 use crate::shell_utils;
 use crate::{
-    runtime_manager::{parse_ctr_event_line, rotate_logs, ContainerLiveness},
     AgentConfig, AgentError, AgentResult, ContainerdRuntime, FileManager, FirewallManager,
     NetworkManager, StorageManager,
+    runtime_manager::{ContainerLiveness, parse_ctr_event_line, rotate_logs},
 };
 
 /// Process-wide slot for layers that hold no `WebSocketHandler` reference —
@@ -358,9 +358,9 @@ pub(crate) fn clamp_agent_log_lines(lines: u64) -> usize {
 /// Parse and validate an optional RFC3339 time window from an agent_logs request.
 /// Returns canonical (since, until) strings; invalid or missing values become None.
 pub(crate) fn parse_log_time_window(msg: &Value) -> (Option<String>, Option<String>) {
-    fn parse(v: Option<&Value>) -> Option<(String, chrono::DateTime<chrono::FixedOffset>)> {
-        let dt = chrono::DateTime::parse_from_rfc3339(v?.as_str()?).ok()?;
-        Some((dt.to_rfc3339(), dt))
+    fn parse(v: Option<&Value>) -> Option<(String, time::OffsetDateTime)> {
+        let dt = crate::clock::parse_rfc3339(v?.as_str()?)?;
+        Some((crate::clock::format_rfc3339(dt), dt))
     }
 
     let since = parse(msg.get("since"));
@@ -467,10 +467,9 @@ pub(crate) fn validate_agent_config_update(
             .get("server")
             .and_then(|s| s.get("api_key"))
             .and_then(|v| v.as_str())
+            && key.trim() == "[REDACTED]"
         {
-            if key.trim() == "[REDACTED]" {
-                return Err("server.api_key must not be [REDACTED]".to_string());
-            }
+            return Err("server.api_key must not be [REDACTED]".to_string());
         }
     } else if lower.contains("[redacted]") && lower.contains("api_key") {
         return Err("server.api_key must not be [REDACTED]".to_string());
@@ -1352,10 +1351,10 @@ impl WebSocketHandler {
             let truncated: String = message.chars().take(200).collect();
             let key = format!("{}|{}", component, truncated);
             let now = std::time::Instant::now();
-            if let Some(last) = dedup.get(&key) {
-                if now.duration_since(*last) < std::time::Duration::from_secs(DEDUP_WINDOW_SECS) {
-                    return; // Duplicate suppressed
-                }
+            if let Some(last) = dedup.get(&key)
+                && now.duration_since(*last) < std::time::Duration::from_secs(DEDUP_WINDOW_SECS)
+            {
+                return; // Duplicate suppressed
             }
             dedup.insert(key, now);
         }
@@ -1371,7 +1370,7 @@ impl WebSocketHandler {
             "message": crate::errors::sanitize_error_for_panel(message),
             "stack": stack.map(crate::errors::sanitize_error_for_panel),
             "metadata": metadata,
-            "timestamp": chrono::Utc::now().timestamp_millis(),
+            "timestamp": crate::clock::now_millis(),
         });
 
         // Send via WebSocket; persist for replay if the socket is down so the
@@ -1851,7 +1850,9 @@ impl WebSocketHandler {
                         "Using insecure WebSocket connection (ws://) — allowed for loopback/private LAN"
                     );
                 } else {
-                    warn!("Using insecure WebSocket connection (ws://) — CATALYST_ALLOW_INSECURE_WS=1 is set");
+                    warn!(
+                        "Using insecure WebSocket connection (ws://) — CATALYST_ALLOW_INSECURE_WS=1 is set"
+                    );
                 }
             }
             other => {
@@ -2145,32 +2146,32 @@ impl WebSocketHandler {
                             }
                         }
                     }
-                    if !routed {
-                        if let Some((header, payload)) = backup::parse_backup_binary_frame(&data) {
-                            // Sessions are keyed by full requestId from upload_backup_start.
-                            // Length-prefixed frames carry the full id; legacy 16-byte
-                            // frames only carry a prefix — resolve either form.
-                            let request_id = {
-                                let uploads = self.active_uploads.read().await;
-                                backup::resolve_backup_upload_request_id(
-                                    &header,
-                                    uploads.keys().map(|k| k.as_str()),
-                                )
-                            };
-                            if let Err(e) = self
-                                .handle_upload_backup_chunk_binary(&request_id, payload)
-                                .await
-                            {
-                                error!("Error handling binary backup chunk: {}", e);
-                                self.report_error(
-                                    ErrorLevel::Error,
-                                    "agent:backup_upload",
-                                    &format!("{}", e),
-                                    None,
-                                    None,
-                                )
-                                .await;
-                            }
+                    if !routed
+                        && let Some((header, payload)) = backup::parse_backup_binary_frame(&data)
+                    {
+                        // Sessions are keyed by full requestId from upload_backup_start.
+                        // Length-prefixed frames carry the full id; legacy 16-byte
+                        // frames only carry a prefix — resolve either form.
+                        let request_id = {
+                            let uploads = self.active_uploads.read().await;
+                            backup::resolve_backup_upload_request_id(
+                                &header,
+                                uploads.keys().map(|k| k.as_str()),
+                            )
+                        };
+                        if let Err(e) = self
+                            .handle_upload_backup_chunk_binary(&request_id, payload)
+                            .await
+                        {
+                            error!("Error handling binary backup chunk: {}", e);
+                            self.report_error(
+                                ErrorLevel::Error,
+                                "agent:backup_upload",
+                                &format!("{}", e),
+                                None,
+                                None,
+                            )
+                            .await;
                         }
                     }
                 }
@@ -2301,33 +2302,33 @@ impl WebSocketHandler {
         // carrying a requestId; handshake/error frames bypass the
         // handshake_verified gate below. Duplicates or timestamps outside the
         // 5-minute window are dropped before any mutation.
-        if let Some(rid) = msg.get("requestId").and_then(|v| v.as_str()) {
-            if !rid.is_empty() {
-                if let Some(ts) = msg.get("timestamp").and_then(|v| v.as_i64()).or_else(|| {
-                    msg.get("timestamp")
-                        .and_then(|v| v.as_u64())
-                        .map(|u| u as i64)
-                }) {
-                    let now = chrono::Utc::now().timestamp_millis();
-                    if !timestamp_in_window(ts, now) {
-                        warn!("Dropping requestId {} outside 5-min window", rid);
-                        return Ok(());
-                    }
-                }
-                let mut seen = self.seen_request_ids.lock().await;
-                // Key on (requestId, type), not requestId alone: multi-step
-                // streaming flows (prepare_restore_stream → finish_restore_stream)
-                // deliberately reuse one requestId across different message
-                // types. Keying on the id alone treated the second step as a
-                // replay and dropped it, so a cross-node restore never finished.
-                let dedup_key = match msg.get("type").and_then(|v| v.as_str()) {
-                    Some(kind) if !kind.is_empty() => format!("{}:{}", rid, kind),
-                    _ => rid.to_string(),
-                };
-                if seen.insert_or_duplicate(&dedup_key) {
-                    warn!("Dropping duplicate requestId {}", rid);
+        if let Some(rid) = msg.get("requestId").and_then(|v| v.as_str())
+            && !rid.is_empty()
+        {
+            if let Some(ts) = msg.get("timestamp").and_then(|v| v.as_i64()).or_else(|| {
+                msg.get("timestamp")
+                    .and_then(|v| v.as_u64())
+                    .map(|u| u as i64)
+            }) {
+                let now = crate::clock::now_millis();
+                if !timestamp_in_window(ts, now) {
+                    warn!("Dropping requestId {} outside 5-min window", rid);
                     return Ok(());
                 }
+            }
+            let mut seen = self.seen_request_ids.lock().await;
+            // Key on (requestId, type), not requestId alone: multi-step
+            // streaming flows (prepare_restore_stream → finish_restore_stream)
+            // deliberately reuse one requestId across different message
+            // types. Keying on the id alone treated the second step as a
+            // replay and dropped it, so a cross-node restore never finished.
+            let dedup_key = match msg.get("type").and_then(|v| v.as_str()) {
+                Some(kind) if !kind.is_empty() => format!("{}:{}", rid, kind),
+                _ => rid.to_string(),
+            };
+            if seen.insert_or_duplicate(&dedup_key) {
+                warn!("Dropping duplicate requestId {}", rid);
+                return Ok(());
             }
         }
 
@@ -2357,7 +2358,7 @@ impl WebSocketHandler {
                         "type": "busy",
                         "requestId": rid,
                         "error": "agent busy: too many in-flight commands",
-                        "timestamp": chrono::Utc::now().timestamp_millis(),
+                        "timestamp": crate::clock::now_millis(),
                     });
                     // NOTE: no outer write.lock() here — the helper locks internally.
                     let _ =
@@ -2989,7 +2990,7 @@ impl WebSocketHandler {
                 let handler = self.clone();
                 let write = Arc::clone(write);
                 // Track in-flight update so agent_update_status can report progress.
-                let started_at = chrono::Utc::now().to_rfc3339();
+                let started_at = crate::clock::now_rfc3339();
                 {
                     let mut st = self.agent_update_state.write().await;
                     *st = Some(AgentUpdateState {
@@ -3044,10 +3045,11 @@ impl WebSocketHandler {
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                         {
                             let mut st = progress_handler.agent_update_state.write().await;
-                            if let Some(s) = st.as_mut() {
-                                if s.status == "downloading" && s.progress < 35 {
-                                    s.progress = 35;
-                                }
+                            if let Some(s) = st.as_mut()
+                                && s.status == "downloading"
+                                && s.progress < 35
+                            {
+                                s.progress = 35;
                             }
                         }
                         let payload = json!({
@@ -3067,10 +3069,11 @@ impl WebSocketHandler {
                         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                         {
                             let mut st = progress_handler.agent_update_state.write().await;
-                            if let Some(s) = st.as_mut() {
-                                if s.status == "downloading" && s.progress < 60 {
-                                    s.progress = 60;
-                                }
+                            if let Some(s) = st.as_mut()
+                                && s.status == "downloading"
+                                && s.progress < 60
+                            {
+                                s.progress = 60;
                             }
                         }
                         let payload = json!({
@@ -3278,7 +3281,7 @@ impl WebSocketHandler {
                     let pong = json!({
                         "type": "pong",
                         "requestId": msg_clone.get("requestId"),
-                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                        "timestamp": crate::clock::now_rfc3339(),
                     });
                     let _ =
                         send_ws_with_timeout(&write, Message::Text(pong.to_string().into())).await;
@@ -3292,14 +3295,8 @@ impl WebSocketHandler {
                 let write = Arc::clone(write);
                 self.connection_tasks.lock().await.spawn(async move {
                     // Re-parse the applied window for the fallback comparison.
-                    let since_dt = since
-                        .as_deref()
-                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                        .map(|d| d.with_timezone(&chrono::Utc));
-                    let until_dt = until
-                        .as_deref()
-                        .and_then(|u| chrono::DateTime::parse_from_rfc3339(u).ok())
-                        .map(|d| d.with_timezone(&chrono::Utc));
+                    let since_dt = since.as_deref().and_then(crate::clock::parse_rfc3339_utc);
+                    let until_dt = until.as_deref().and_then(crate::clock::parse_rfc3339_utc);
 
                     // Try journalctl first (systemd-managed agents)
                     let mut journal_args: Vec<String> = vec![
@@ -3335,8 +3332,8 @@ impl WebSocketHandler {
                                         .as_str()
                                         .and_then(|v| v.parse::<u64>().ok())
                                         .map(|us| {
-                                            chrono::DateTime::from_timestamp_micros(us as i64)
-                                                .map(|dt| dt.to_rfc3339())
+                                            crate::clock::from_unix_timestamp_micros(us as i64)
+                                                .map(crate::clock::format_rfc3339)
                                                 .unwrap_or_default()
                                         })
                                         .unwrap_or_default();
@@ -3373,18 +3370,14 @@ impl WebSocketHandler {
                                         }
                                         let (level, target, message) = parse_log_line(line);
                                         let ts = extract_timestamp(line);
-                                        let in_window =
-                                            match chrono::DateTime::parse_from_rfc3339(&ts)
-                                                .ok()
-                                                .map(|d| d.with_timezone(&chrono::Utc))
-                                            {
-                                                Some(t) => {
-                                                    since_dt.is_none_or(|s| t >= s)
-                                                        && until_dt.is_none_or(|u| t <= u)
-                                                }
-                                                // No usable timestamp: only keep when unfiltered.
-                                                None => since_dt.is_none() && until_dt.is_none(),
-                                            };
+                                        let in_window = match crate::clock::parse_rfc3339_utc(&ts) {
+                                            Some(t) => {
+                                                since_dt.is_none_or(|s| t >= s)
+                                                    && until_dt.is_none_or(|u| t <= u)
+                                            }
+                                            // No usable timestamp: only keep when unfiltered.
+                                            None => since_dt.is_none() && until_dt.is_none(),
+                                        };
                                         if !in_window {
                                             continue;
                                         }
@@ -3435,8 +3428,9 @@ impl WebSocketHandler {
                         "content": content,
                         "lastModified": metadata.and_then(|m| m.modified().ok())
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .and_then(|d| chrono::DateTime::from_timestamp(d.as_secs() as i64, 0))
-                            .map(|dt| dt.to_rfc3339()),
+                            .and_then(|d| i64::try_from(d.as_secs()).ok())
+                            .and_then(crate::clock::from_unix_timestamp)
+                            .map(crate::clock::format_rfc3339),
                     });
                     let _ =
                         send_ws_with_timeout(&write, Message::Text(response.to_string().into()))
@@ -3531,8 +3525,8 @@ impl WebSocketHandler {
                                     } else {
                                         // SEC-H-04: with allowUnsafe, back up current config
                                         // + audit before overwriting privileged knobs.
-                                        if allow_unsafe {
-                                            if let Ok(raw) =
+                                        if allow_unsafe
+                                            && let Ok(raw) =
                                                 tokio::fs::read_to_string(&path).await
                                             {
                                                 let bak = path.with_extension("toml.panel-bak");
@@ -3551,7 +3545,6 @@ impl WebSocketHandler {
                                                     )
                                                     .await;
                                             }
-                                        }
                                         match atomic_write::atomic_write(&path, &c).await {
                                             Ok(_) => json!({
                                                 "type": "agent_config_update_response",
@@ -3785,7 +3778,7 @@ impl WebSocketHandler {
                 return Err(AgentError::InvalidRequest(format!(
                     "Unknown action: {}",
                     action
-                )))
+                )));
             }
         }
 
@@ -3873,7 +3866,7 @@ impl WebSocketHandler {
                 return Err(AgentError::InvalidRequest(format!(
                     "Unknown file operation: {}",
                     op_type
-                )))
+                )));
             }
         };
 
@@ -4010,10 +4003,10 @@ impl WebSocketHandler {
             && shell_utils::validate_safe_path_segment(source_uuid, "sourceServerUuid").is_ok()
         {
             let source_dir = self.config.server.data_dir.join(source_uuid);
-            if source_dir.exists() {
-                if let Ok(bytes) = directory_size_bytes(&source_dir).await {
-                    response["sourceBytes"] = json!(bytes);
-                }
+            if source_dir.exists()
+                && let Ok(bytes) = directory_size_bytes(&source_dir).await
+            {
+                response["sourceBytes"] = json!(bytes);
             }
         }
 
@@ -4110,18 +4103,18 @@ impl WebSocketHandler {
         }
 
         // A retry must not merge into a partial copy: start from a clean target.
-        if target_dir.exists() {
-            if let Err(e) = tokio::fs::remove_dir_all(&target_dir).await {
-                let event = json!({
-                    "type": "clone_files_complete",
-                    "requestId": request_id,
-                    "serverId": server_id,
-                    "success": false,
-                    "error": format!("Failed to clear target directory: {}", e),
-                });
-                self.send_or_buffer_event(&event.to_string()).await?;
-                return Ok(());
-            }
+        if target_dir.exists()
+            && let Err(e) = tokio::fs::remove_dir_all(&target_dir).await
+        {
+            let event = json!({
+                "type": "clone_files_complete",
+                "requestId": request_id,
+                "serverId": server_id,
+                "success": false,
+                "error": format!("Failed to clear target directory: {}", e),
+            });
+            self.send_or_buffer_event(&event.to_string()).await?;
+            return Ok(());
         }
         tokio::fs::create_dir_all(&target_dir).await.map_err(|e| {
             AgentError::IoError(format!("Failed to create target directory: {}", e))
@@ -4490,7 +4483,7 @@ impl WebSocketHandler {
             ty: "server_state_update",
             serverId: server_id,
             state,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
             reason,
             portBindings: port_bindings,
             exitCode: exit_code,
@@ -4524,7 +4517,7 @@ impl WebSocketHandler {
             "serverId": server_id,
             "action": action,
             "success": success,
-            "timestamp": chrono::Utc::now().timestamp_millis(),
+            "timestamp": crate::clock::now_millis(),
         });
         if let Some(err) = error {
             payload["error"] = json!(err);
@@ -4578,7 +4571,7 @@ impl WebSocketHandler {
             serverId: server_id,
             stream,
             data: &clean,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
         };
         let text = serde_json::to_string(&msg).unwrap_or_default();
 
@@ -4619,7 +4612,7 @@ impl WebSocketHandler {
             serverUuid: server_uuid,
             eulaText: eula_text,
             serverDir: server_dir,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
         };
         let text = serde_json::to_string(&msg).unwrap_or_default();
 
@@ -5105,10 +5098,11 @@ fn extract_container_id_from_event(event: &prost_types::Any) -> Option<String> {
             }
             let len = data[i] as usize;
             i += 1;
-            if field_number == 1 && i + len <= data.len() {
-                if let Ok(s) = std::str::from_utf8(&data[i..i + len]) {
-                    return Some(s.to_string());
-                }
+            if field_number == 1
+                && i + len <= data.len()
+                && let Ok(s) = std::str::from_utf8(&data[i..i + len])
+            {
+                return Some(s.to_string());
             }
             i += len;
         } else if wire_type == 0 {
@@ -5754,7 +5748,7 @@ mod memory_parse_tests {
 
     #[test]
     fn buffered_batch_replay_flattens_every_sample() {
-        use super::{json, Value, WebSocketHandler};
+        use super::{Value, WebSocketHandler, json};
         let sample_a = json!({ "serverUuid": "server-1", "timestamp": 1000 });
         let sample_b = json!({ "serverUuid": "server-1", "timestamp": 6000 });
         let raw = json!([
@@ -5770,7 +5764,7 @@ mod memory_parse_tests {
 
     #[test]
     fn buffered_replay_caps_expanded_batches_at_500_samples() {
-        use super::{json, Value, WebSocketHandler};
+        use super::{Value, WebSocketHandler, json};
         let samples: Vec<Value> = (0..750)
             .map(|i| json!({ "serverUuid": "server-1", "timestamp": i }))
             .collect();

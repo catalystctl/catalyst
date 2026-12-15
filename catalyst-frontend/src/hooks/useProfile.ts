@@ -38,10 +38,10 @@ export function useSessions() {
   });
 }
 
-export function useAuditLog(limit = 50, offset = 0) {
+export function useAuditLog(limit = 50, page = 1) {
   return useQuery({
-    queryKey: qk.profileAuditLog(limit, offset),
-    queryFn: () => profileApi.getAuditLog(limit, offset),
+    queryKey: qk.profileAuditLog(limit, page),
+    queryFn: () => profileApi.getAuditLog(limit, page),
     staleTime: 60_000,
     // Own-activity audit entries are not pushed to non-admins; 60s safety poll (U7).
     refetchInterval: 60_000,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PluginWorkerHost } from '../plugin-worker-host';
+import { PluginWorkerHost } from '../plugin-worker-host.js';
 
 describe('PluginWorkerHost', () => {
   it('fails closed when the worker entry cannot be loaded', async () => {

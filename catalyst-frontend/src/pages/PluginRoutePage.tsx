@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { usePluginRoutes } from '../plugins/hooks';
 import { usePluginContext } from '../plugins/usePluginContext';
-import { useParams, Navigate } from 'react-router-dom';
+import { useParams, Navigate } from 'react-router';
 import PluginErrorBoundary from '../plugins/PluginErrorBoundary';
 import { useAuthStore } from '../stores/authStore';
 import { hasAnyPermission } from '../components/auth/ProtectedRoute';

@@ -1,8 +1,8 @@
 import { fromNodeHeaders } from 'better-auth/node';
 import type { FastifyRequest } from 'fastify';
-import { prisma } from '../db';
-import { auth } from '../auth';
-import { resolveUserPermissions } from './permissions-catalog';
+import { prisma } from '../db.js';
+import { auth } from '../auth.js';
+import { resolveUserPermissions } from './permissions-catalog.js';
 
 export interface ResolvedSessionUser {
   userId: string;

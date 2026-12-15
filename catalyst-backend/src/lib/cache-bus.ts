@@ -15,8 +15,8 @@
 
 import cluster from 'cluster';
 import { randomUUID } from 'crypto';
-import { RedisChannels } from './cache-keys';
-import { getRedis } from './redis';
+import { RedisChannels } from './cache-keys.js';
+import { getRedis } from './redis.js';
 
 const cacheBusInstanceId = randomUUID();
 

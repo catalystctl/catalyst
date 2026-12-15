@@ -8,6 +8,7 @@ import {
   mapToFastdlPath,
   diffFileLists,
   buildDownloadUrl,
+// @ts-expect-error external plugin backend JS has no declarations
 } from '../../../../catalyst-plugins/fastdl-sync/backend/logic.js';
 
 describe('isDownloadableContent', () => {
@@ -88,7 +89,7 @@ describe('mapToFastdlPath', () => {
 });
 
 describe('diffFileLists', () => {
-  const stat = (size, mtimeMs) => ({ size, mtimeMs });
+  const stat = (size: number, mtimeMs: number) => ({ size, mtimeMs });
 
   it('detects new files', () => {
     const source = new Map([['cstrike/maps/a.bsp', stat(100, 1)]]);
@@ -146,6 +147,7 @@ describe('buildDownloadUrl', () => {
 
 describe('resolvePairingNodes', () => {
   it('reads the persisted sourceServerNodeId / fastdlServerNodeId fields', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { resolvePairingNodes } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     const nodes = resolvePairingNodes({
       sourceServerUuid: 'src',
@@ -163,6 +165,7 @@ describe('resolvePairingNodes', () => {
   });
 
   it('falls back to the shorter aliases', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { resolvePairingNodes } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     const nodes = resolvePairingNodes({
       sourceServerUuid: 'src',
@@ -176,6 +179,7 @@ describe('resolvePairingNodes', () => {
   });
 
   it('reports missing node ids instead of scanning with undefined', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { resolvePairingNodes } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     const nodes = resolvePairingNodes({
       sourceServerUuid: 'src',
@@ -187,6 +191,7 @@ describe('resolvePairingNodes', () => {
 
 describe('summarizeReport', () => {
   it('puts the first error into the summary so the pairing card can show it', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { summarizeReport } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     expect(
       summarizeReport({
@@ -200,6 +205,7 @@ describe('summarizeReport', () => {
   });
 
   it('omits the error clause on a clean run', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { summarizeReport } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     expect(
       summarizeReport({ copied: 3, deleted: 1, bz2Generated: 0, skipped: 0, errors: [] }),
@@ -209,25 +215,28 @@ describe('summarizeReport', () => {
 
 describe('listEntries', () => {
   it('accepts the agent list payload (data is the array itself)', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { listEntries } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     const entries = listEntries([
       { name: 'cstrike', isDirectory: true, size: 0, modified: '2026-01-01T00:00:00Z' },
       { name: 'readme.txt', type: 'file', size: 12 },
     ]);
-    expect(entries.map((e) => e.name)).toEqual(['cstrike', 'readme.txt']);
+    expect(entries.map((e: any) => e.name)).toEqual(['cstrike', 'readme.txt']);
     expect(entries[0].isDirectory).toBe(true);
     expect(entries[1].isDirectory).toBe(false);
     expect(entries[1].size).toBe(12);
   });
 
   it('does not treat Array.prototype.entries as a file list', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { listEntries } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     const data = [{ name: 'cstrike', isDirectory: true, size: 0 }];
     expect(typeof data.entries).toBe('function');
-    expect(listEntries(data).map((e) => e.name)).toEqual(['cstrike']);
+    expect(listEntries(data).map((e: any) => e.name)).toEqual(['cstrike']);
   });
 
   it('accepts { entries: [...] } and type=directory', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { listEntries } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     const entries = listEntries({
       entries: [{ name: 'maps', type: 'directory' }],
@@ -236,6 +245,7 @@ describe('listEntries', () => {
   });
 
   it('returns [] for missing or unusable data', async () => {
+    // @ts-expect-error external plugin backend JS has no declarations
     const { listEntries } = await import('../../../../catalyst-plugins/fastdl-sync/backend/sync-engine.js');
     expect(listEntries(undefined)).toEqual([]);
     expect(listEntries(null)).toEqual([]);

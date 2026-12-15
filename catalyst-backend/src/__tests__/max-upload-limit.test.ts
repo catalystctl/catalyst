@@ -4,8 +4,8 @@ import {
   MAX_UPLOAD_MB_CEILING,
   maxUploadBytesFromMb,
   sanitizeMaxUploadMb,
-} from "../services/mailer";
-import { MAX_UPLOAD_TRANSFER_MS, uploadTransferTimeoutMs } from "../services/file-tunnel";
+} from "../services/mailer.js";
+import { MAX_UPLOAD_TRANSFER_MS, uploadTransferTimeoutMs } from "../services/file-tunnel.js";
 
 describe("sanitizeMaxUploadMb", () => {
   it("defaults invalid values to the panel default", () => {

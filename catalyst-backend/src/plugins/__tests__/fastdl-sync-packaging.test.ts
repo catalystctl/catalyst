@@ -37,14 +37,14 @@ describe('fastdl-sync plugin packaging', () => {
     const logs: string[] = [];
     const ctx = {
       logger: {
-        info: (o, m) => logs.push(m ?? o),
+        info: (o: any, m?: any) => logs.push(m ?? o),
         warn: () => {},
         error: () => {},
         child: () => ctx.logger,
       },
-      getConfig: (k) => undefined,
+      getConfig: (k: string) => undefined,
       requirePermission: () => undefined,
-      registerRoute: (r) => routes.push(r),
+      registerRoute: (r: { method: string; url: string }) => routes.push(r),
       scheduleTask: () => {},
       collection: () => ({
         find: async () => [],

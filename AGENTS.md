@@ -89,6 +89,17 @@ non-trivial, all of them:
   both lists. Changing the image is the Image card's variant picker, never an env
   row.
 
+- TypeScript toolchain: `@typescript/native` (TypeScript 7 native, bin `tsc`) is
+  the build/typecheck compiler in every package; `typescript` (TypeScript 6, bin
+  `tsc6`) exists only where typescript-eslint needs the JS compiler API. Both are
+  pinned once in the `pnpm-workspace.yaml` catalog (`catalog:` protocol).
+- API contract: canonical paths live under `/api/v1`; unversioned `/api/*`
+  paths remain as deprecation-marked aliases (`Deprecation`/`Sunset`/`Link`
+  headers). Errors are RFC 9457 problem details (`application/problem+json`)
+  carrying the stable `code` (plus the legacy `error` alias) — emit them with
+  `apiError`/`sendProblem`, never hand-rolled JSON. List endpoints share the
+  `page`/`limit` convention (default 50, max 100) declared in a typed
+  `querystring` schema and always return `pagination`.
 - Conventional commits: the release workflow derives minor/patch bumps from them (`feat:` minor, `fix:` and `chore(deps):` patch — dependency overhauls must ship; other `chore`/`ci`/`build`/`style` never bump).
 - Tests live next to the code (`src/__tests__/`, `src/**/__tests__/`). Backend tests hit the real dev database and must clean up the rows they create.
 - When behaviour changes, update the matching doc: the `catalyst-doc` page for the feature, this file for contributor-facing rules, or the generated API reference (`pnpm --filter catalyst-backend run openapi:export`).

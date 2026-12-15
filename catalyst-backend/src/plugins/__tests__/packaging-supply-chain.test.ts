@@ -15,7 +15,7 @@ import 'dotenv/config';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
 import { pluginRoutes } from '../../routes/plugins.js';
-import { downloadPackage, isPrivateIp, type PackageFetch } from '../marketplace/packaging';
+import { downloadPackage, isPrivateIp, type PackageFetch } from '../marketplace/packaging.js';
 
 // ── SSRF guard: address-form coverage ───────────────────────────────────────
 

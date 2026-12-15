@@ -1,10 +1,8 @@
 {
-  "files": [],
-  "references": [
-    { "path": "catalyst-frontend" },
-    { "path": "catalyst-frontend/tsconfig.node" },
-    { "path": "catalyst-backend" },
-    { "path": "catalyst-backend/tsconfig.scripts" },
-    { "path": "catalyst-plugins" }
-  ]
+  // Each workspace package owns its compiler options (catalyst-backend/tsconfig.json,
+  // catalyst-frontend/tsconfig.json). The root previously listed project references
+  // without `composite`, so `tsc -b` failed, and the catalyst-plugins reference
+  // resolved an external checkout that is not always present. Typecheck from the
+  // package directory instead.
+  "files": []
 }

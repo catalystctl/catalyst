@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 import type { Server, ServerMetrics as ServerMetricsType } from '../../../types/server';
 import { useThemeStore } from '../../../stores/themeStore';
 import { useAuthStore } from '../../../stores/authStore';

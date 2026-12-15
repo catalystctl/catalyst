@@ -5,7 +5,7 @@ import { QueryClient } from '@/csync';
 const location = { current: '/servers/srv_abc12345/backups' };
 const queryClientRef: { current: QueryClient | null } = { current: null };
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   Link: ({ children, to, ...rest }: { children?: React.ReactNode; to: string }) => (
     <a href={to} {...rest}>{children}</a>
   ),

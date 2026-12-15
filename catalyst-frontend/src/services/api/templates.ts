@@ -40,9 +40,23 @@ export type BatchImportResult = {
 };
 
 export const templatesApi = {
+  /** Follow the backend's page/limit (max 100) pagination until all templates load. */
   list: async () => {
-    const data = await apiClient.get<ApiResponse<Template[]>>('/api/templates');
-    return Array.isArray(data.data) ? data.data : [];
+    const pageSize = 100;
+    const maxPages = 100;
+    const out: Template[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const data = await apiClient.get<
+        ApiResponse<Template[]> & {
+          pagination?: { page: number; limit: number; total: number; totalPages: number };
+        }
+      >('/api/templates', { params: { page, limit: pageSize } });
+      const rows = Array.isArray(data.data) ? data.data : [];
+      out.push(...rows);
+      if (rows.length < pageSize) break;
+      if (data.pagination && page >= data.pagination.totalPages) break;
+    }
+    return out;
   },
   get: async (templateId: string) => {
     const data = await apiClient.get<ApiResponse<Template>>(`/api/templates/${templateId}`);

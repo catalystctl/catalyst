@@ -14,7 +14,7 @@ import { cleanup, render } from '@testing-library/react';
 
 const route = vi.hoisted(() => ({ pathname: '/dashboard' }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   Outlet: () => <div data-testid="page" />,
   useLocation: () => ({ pathname: route.pathname, search: '', hash: '', state: null, key: 'test' }),
 }));

@@ -2,21 +2,57 @@ import i18n from './index';
 import { getErrorMessage } from '../utils/errors';
 import { activeLocale } from './format';
 
+interface ApiErrorBody {
+  code?: unknown;
+  type?: unknown;
+  params?: unknown;
+}
+
 interface ApiErrorShape {
   code?: unknown;
-  response?: { data?: { code?: unknown; params?: unknown } };
+  response?: { data?: ApiErrorBody };
+}
+
+const PROBLEM_TYPE_SUFFIX = '/problems/';
+
+/** Extract a stable code from an RFC 9457 `type` URI when `code` is absent. */
+function codeFromProblemType(type: unknown): string | undefined {
+  if (typeof type !== 'string' || !type) return undefined;
+  const index = type.lastIndexOf(PROBLEM_TYPE_SUFFIX);
+  if (index === -1) return undefined;
+  const code = type.slice(index + PROBLEM_TYPE_SUFFIX.length);
+  return /^[A-Z0-9_]+$/.test(code) ? code : undefined;
 }
 
 /**
- * Stable error code carried by API errors. The backend sends `{ error, code }`;
- * axios-level errors used to expose the code directly on the error object.
+ * Stable error code carried by API errors. The backend sends an RFC 9457
+ * problem-details body `{ type, title, status, detail, code, ... }`; `code` is
+ * the primary key and `type` is accepted during the transition. Axios-level
+ * errors used to expose the code directly on the error object.
  */
 export function getApiErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
   const err = error as ApiErrorShape;
   const bodyCode = err.response?.data?.code;
   if (typeof bodyCode === 'string' && bodyCode) return bodyCode;
+  const problemCode = codeFromProblemType(err.response?.data?.type);
+  if (problemCode) return problemCode;
   if (typeof err.code === 'string' && err.code) return err.code;
+  return undefined;
+}
+
+/**
+ * Response data may be a problem-details body or a legacy `{ error }` shape.
+ * Returns the human message the server attached, if any.
+ */
+export function getApiErrorBodyMessage(error: unknown): string | undefined {
+  const data = (error as ApiErrorShape | undefined)?.response?.data as
+    | (ApiErrorBody & { error?: unknown; detail?: unknown; title?: unknown; message?: unknown })
+    | undefined;
+  if (!data) return undefined;
+  for (const candidate of [data.error, data.detail, data.title, data.message]) {
+    if (typeof candidate === 'string' && candidate) return candidate;
+  }
   return undefined;
 }
 
@@ -28,9 +64,40 @@ export function getApiErrorParams(error: unknown): Record<string, unknown> | und
   return params && typeof params === 'object' ? (params as Record<string, unknown>) : undefined;
 }
 
+/**
+ * Backend `params` are interpolation values, never i18next options. Filtering
+ * the reserved option names stops a param such as `ns`, `lng`, `count` or
+ * `defaultValue` from switching namespace/language/plural form mid-error.
+ */
+const RESERVED_I18N_OPTIONS = new Set([
+  'ns', 'nsSeparator', 'lng', 'languages', 'fallbackLng', 'fallbackNS',
+  'lowerCaseLng', 'cleanCode', 'keySeparator', 'pluralSeparator', 'context',
+  'ordinal', 'count', 'replace', 'interpolation', 'postProcess',
+  'returnObjects', 'returnDetails', 'returnedObjectHandler', 'joinArrays',
+  'defaultValue', 'defaultVariables', 'skipInterpolation', 'missingKeyHandler',
+  'parseMissingKeyHandler', 'appendNamespaceToMissingKey',
+  'missingKeyNoValueFallbackToKey', 'ignoreJSONStructure', 'maxReplaces',
+  'transform', 'supportedLngs',
+]);
+
+export function sanitizeErrorParams(
+  params?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (!params || typeof params !== 'object') return undefined;
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (RESERVED_I18N_OPTIONS.has(key)) continue;
+    safe[key] = value;
+  }
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
 function translateCode(code: string, params?: Record<string, unknown>): string | undefined {
+  const safeParams = sanitizeErrorParams(params);
   for (const namespace of ['errors', 'validation'] as const) {
-    if (i18n.exists(code, { ns: namespace })) return i18n.t(code, { ns: namespace, ...params });
+    if (i18n.exists(code, { ns: namespace })) {
+      return i18n.t(code, { ns: namespace, ...(safeParams ?? {}) });
+    }
   }
   return undefined;
 }
@@ -127,11 +194,14 @@ export function getLocalizedFieldErrors(error: unknown): LocalizedFieldError[] {
       code?: unknown;
       params?: unknown;
     };
+    const safeParams = sanitizeErrorParams(
+      params && typeof params === 'object' ? (params as Record<string, unknown>) : undefined,
+    );
     const translated =
       typeof code === 'string' && i18n.exists(code, { ns: 'validation' })
         ? i18n.t(code, {
             ns: 'validation',
-            ...(params && typeof params === 'object' ? (params as Record<string, unknown>) : {}),
+            ...(safeParams ?? {}),
           })
         : undefined;
     const text = translated ?? (typeof message === 'string' ? message : undefined);

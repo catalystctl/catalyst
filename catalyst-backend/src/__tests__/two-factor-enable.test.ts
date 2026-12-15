@@ -9,7 +9,7 @@ import 'dotenv/config';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { auth, initAuth } from '../auth';
+import { auth, initAuth } from '../auth.js';
 import { hashPassword } from 'better-auth/crypto';
 import { nanoid } from 'nanoid';
 

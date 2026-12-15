@@ -1,9 +1,9 @@
 import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { hasGrant } from "../lib/permissions";
-import { serialize } from "../utils/serialize";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { hasGrant } from "../lib/permissions.js";
+import { serialize } from "../utils/serialize.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 // Catalog permission via the request grant set — hasGrant admits '*', and
 // admin.write for any concrete permission, so admin.read alone never mutates.

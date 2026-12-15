@@ -7,18 +7,18 @@
  * restart for changes that need it.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { ErrorCodes } from "../shared-types";
-import { apiError } from "../lib/http-error";
-import { hasGrant } from "../lib/permissions";
-import { createAuditLog } from "../middleware/audit";
+import { ErrorCodes } from "../shared-types.js";
+import { apiError } from "../lib/http-error.js";
+import { hasGrant } from "../lib/permissions.js";
+import { createAuditLog } from "../middleware/audit.js";
 import {
 	EnvValidationError,
 	getEnvOverview,
 	getEnvRestartStatus,
 	resetEnvSetting,
 	updateEnvSettings,
-} from "../services/env-settings";
-import { panelRestartStrategy, schedulePanelRestart } from "../lib/panel-restart";
+} from "../services/env-settings.js";
+import { panelRestartStrategy, schedulePanelRestart } from "../lib/panel-restart.js";
 
 const RESTART_PERMISSION = "admin.write";
 

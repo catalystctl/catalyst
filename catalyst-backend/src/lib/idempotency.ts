@@ -8,8 +8,8 @@
  */
 
 import { createHash } from 'crypto';
-import { RedisKeys, RedisTTL } from './cache-keys';
-import { getRedis, type CatalystRedis } from './redis';
+import { RedisKeys, RedisTTL } from './cache-keys.js';
+import { getRedis, type CatalystRedis } from './redis.js';
 
 export function fingerprintRequest(parts: Array<string | number | boolean | null | undefined>): string {
   const hash = createHash('sha256');

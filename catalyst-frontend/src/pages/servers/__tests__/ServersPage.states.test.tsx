@@ -5,7 +5,7 @@ const refetch = vi.fn();
 const serversState = { current: { data: undefined as unknown, isLoading: false, isError: false, refetch } };
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   Link: ({ children, to, ...rest }: { children?: React.ReactNode; to: string }) => <a href={to} {...rest}>{children}</a>,
   useNavigate: () => vi.fn(),
   useSearchParams: () => [new URLSearchParams(), vi.fn()],

@@ -85,12 +85,12 @@ pub fn build_process_args(
     let cmd = image_cmd.filter(|c| !c.is_empty());
 
     // Wings-compatible: yolks entrypoint.sh reads STARTUP from the environment.
-    if let Some(cmd) = cmd {
-        if cmd_evaluates_startup(cmd) {
-            let mut args = entrypoint.unwrap_or(&[]).to_vec();
-            args.extend(cmd.iter().cloned());
-            return args;
-        }
+    if let Some(cmd) = cmd
+        && cmd_evaluates_startup(cmd)
+    {
+        let mut args = entrypoint.unwrap_or(&[]).to_vec();
+        args.extend(cmd.iter().cloned());
+        return args;
     }
 
     if let Some(entrypoint) = entrypoint {
@@ -739,11 +739,7 @@ fn select_platform_manifest(
                 .as_ref()
                 .and_then(|platform| platform.variant.as_deref())
                 == host.preferred_variant;
-            if explicit_preferred {
-                0
-            } else {
-                1
-            }
+            if explicit_preferred { 0 } else { 1 }
         })
         .ok_or_else(|| metadata_error("image index has no manifest for the Linux host platform"))
 }
@@ -1014,13 +1010,13 @@ impl ContainerdRuntime {
                     return Err(AgentError::ContainerError(format!(
                         "Image ensure preflight Images.Get failed with gRPC {:?}",
                         e.code()
-                    )))
+                    )));
                 }
                 Err(_) => {
                     return Err(AgentError::ContainerError(format!(
                         "Image ensure preflight Images.Get exceeded its {}ms deadline",
                         IMAGE_PREFLIGHT_TIMEOUT.as_millis()
-                    )))
+                    )));
                 }
             }
         };
@@ -1353,7 +1349,7 @@ impl ContainerdRuntime {
             Err(error) => {
                 return Err(AgentError::ContainerError(format!(
                     "{first_diagnostic}; label-parent lookup failed: {error}"
-                )))
+                )));
             }
         };
         if let Some(parent) = parent {
@@ -2037,11 +2033,13 @@ mod tests {
             "test index",
         )
         .expect("valid wrong-host index");
-        assert!(select_platform_manifest(
-            &index,
-            host_image_platform_for("x86_64").expect("amd64 host")
-        )
-        .is_err());
+        assert!(
+            select_platform_manifest(
+                &index,
+                host_image_platform_for("x86_64").expect("amd64 host")
+            )
+            .is_err()
+        );
         assert!(host_image_platform_for("mips64").is_err());
     }
 

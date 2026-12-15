@@ -1,4 +1,4 @@
-import type { LoadedPlugin, PluginManifest, PluginStatus } from './types';
+import type { LoadedPlugin, PluginManifest, PluginStatus } from './types.js';
 import EventEmitter from 'events';
 
 /**

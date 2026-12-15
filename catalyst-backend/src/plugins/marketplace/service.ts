@@ -6,9 +6,9 @@ import {
   extractPackage,
   promoteIntoPlace,
   PackagingError,
-} from './packaging';
-import { compareVersions, isValidPluginName } from '../validator';
-import { summarizeExecutionTrust, type PluginExecutionTrust } from '../trust';
+} from './packaging.js';
+import { compareVersions, isValidPluginName } from '../validator.js';
+import { summarizeExecutionTrust, type PluginExecutionTrust } from '../trust.js';
 
 export { PackagingError };
 
@@ -155,7 +155,7 @@ const MarketplaceIndexSchema = {
           licensing: parseIndexLicensing(e.licensing),
         };
       })
-      .filter((e): e is MarketplaceEntry => e !== null);
+      .filter((e: MarketplaceEntry | null): e is MarketplaceEntry => e !== null);
   },
 };
 
@@ -414,7 +414,6 @@ export async function browseMarketplaces(
         // protection still applies except for configured index hosts.
         const res = await fetch(url, {
           signal: AbortSignal.timeout(15_000),
-          cache: 'no-store',
           headers: opts.forceRefresh
             ? { 'Cache-Control': 'no-cache', Pragma: 'no-cache' }
             : undefined,
@@ -500,7 +499,7 @@ export class PluginMarketplaceService {
     // Extract onto the plugins volume (hidden `.staging`) so the final
     // promote is a same-filesystem rename. `/tmp` is a different device in
     // the Docker image, and rename(2) then fails with EXDEV. Resolve to an
-    // absolute path first: extract-zip refuses a relative target directory,
+    // absolute path first: the extractor resolves entries against destDir,
     // and PLUGINS_DIR is relative in the shipped .env.example.
     const stagingRoot = path.resolve(this.pluginsDir, '.staging');
     await fsp.mkdir(stagingRoot, { recursive: true });

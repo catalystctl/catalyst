@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 
-import { prisma } from '../../db';
-import { getInstallId, resetInstallIdCache } from '../install-id';
+import { prisma } from '../../db.js';
+import { getInstallId, resetInstallIdCache } from '../install-id.js';
 
 /**
  * PanelIdentity is a deliberate singleton — the id must persist across

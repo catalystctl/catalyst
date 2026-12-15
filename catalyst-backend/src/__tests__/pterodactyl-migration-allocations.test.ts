@@ -9,9 +9,9 @@ import { describe, it, expect } from "vitest";
 import {
   buildPreviewNode,
   buildPreviewServerAllocations,
-} from "../services/migration/pterodactyl-client";
-import { EntityMapper, indexPterodactylAllocations } from "../services/migration/entity-mapper";
-import type { PterodactylAllocation, PterodactylNode, PterodactylServer } from "../services/migration/types";
+} from "../services/migration/pterodactyl-client.js";
+import { EntityMapper, indexPterodactylAllocations } from "../services/migration/entity-mapper.js";
+import type { PterodactylAllocation, PterodactylNode, PterodactylServer } from "../services/migration/types.js";
 
 const node: PterodactylNode = {
   id: 7,

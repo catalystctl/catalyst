@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
-import type { PluginCollectionAPI, PluginCollectionOptions } from '../types';
+import type { PluginCollectionAPI, PluginCollectionOptions } from '../types.js';
 import { randomBytes } from 'crypto';
-import { matchFilter, applyUpdateOperators } from '../path-utils';
+import { matchFilter, applyUpdateOperators } from '../path-utils.js';
 
 function generateId(): string {
   return Date.now().toString(36) + randomBytes(4).toString('hex');

@@ -1,16 +1,16 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
-import type { PluginLoader } from '../plugins/loader';
+import type { PluginLoader } from '../plugins/loader.js';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import { z } from 'zod';
-import { getWsGateway } from '../websocket/gateway';
-import { isValidPluginName } from '../plugins/validator';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
-import { formatZodIssues } from '../lib/validation';
-import { PluginMarketplaceService, browseMarketplaces, annotateMarketplaceEntries, PackagingError, listMarketplaceSources, addMarketplaceSource, setMarketplaceSourceEnabled, removeMarketplaceSource } from '../plugins/marketplace/service';
+import { getWsGateway } from '../websocket/gateway.js';
+import { isValidPluginName } from '../plugins/validator.js';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
+import { formatZodIssues } from '../lib/validation.js';
+import { PluginMarketplaceService, browseMarketplaces, annotateMarketplaceEntries, PackagingError, listMarketplaceSources, addMarketplaceSource, setMarketplaceSourceEnabled, removeMarketplaceSource } from '../plugins/marketplace/service.js';
 import { config } from '../config.js';
 import {
   DISCLAIMER_VERSION,
@@ -18,9 +18,9 @@ import {
   diffGrants,
   normalizePermissionList,
   resolveCapabilitySummaries,
-} from '../plugins/safety';
-import { summarizeLicensing } from '../plugins/licensing';
-import { summarizeExecutionTrust } from '../plugins/trust';
+} from '../plugins/safety.js';
+import { summarizeLicensing } from '../plugins/licensing.js';
+import { summarizeExecutionTrust } from '../plugins/trust.js';
 
 const EnablePluginSchema = z.object({
   enabled: z.boolean(),

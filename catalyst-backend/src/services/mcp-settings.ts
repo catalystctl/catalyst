@@ -1,5 +1,5 @@
-import { prisma } from "../db";
-import { cachedConfig, invalidateConfig } from "../lib/config-cache";
+import { prisma } from "../db.js";
+import { cachedConfig, invalidateConfig } from "../lib/config-cache.js";
 
 /** Row id carrying the panel-hosted MCP toggle. */
 export const MCP_SETTING_ID = "mcp";

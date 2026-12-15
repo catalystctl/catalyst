@@ -13,9 +13,9 @@ import {
   hasAllPermissions,
   isAdminUser,
   permissionMatches,
-} from "../lib/permissions";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+} from "../lib/permissions.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 function requestPermissions(request: FastifyRequest): string[] | null {
   const perms = (request as unknown as { user?: { permissions?: unknown } }).user?.permissions;

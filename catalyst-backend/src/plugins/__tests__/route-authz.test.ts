@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Fastify from 'fastify';
 import type { Logger } from 'pino';
-import { createPluginContext } from '../context';
-import { PluginRouteTable, registerPluginRouteDispatcher } from '../route-table';
+import { createPluginContext } from '../context.js';
+import { PluginRouteTable, registerPluginRouteDispatcher } from '../route-table.js';
 
 /**
  * B3-9 contract: routes declaring `config.requiredPermissions` are

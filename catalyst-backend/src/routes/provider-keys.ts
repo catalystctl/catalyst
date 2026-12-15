@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { getModManagerSettings } from "../services/mailer";
-import { serialize } from "../utils/serialize";
+import { getModManagerSettings } from "../services/mailer.js";
+import { serialize } from "../utils/serialize.js";
 
 /**
  * Reports which provider API keys are configured — booleans only, never key values.

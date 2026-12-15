@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { QRCodeSVG } from 'qrcode.react';
 import { useMutation, useQuery, useQueryClient } from '@/csync';
 import { qk } from '../lib/queryKeys';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
  Shield, ShieldCheck, ShieldOff, Key, KeyRound, Fingerprint, Smartphone,
  Globe, Monitor, Trash2, AlertTriangle, Mail, Calendar,
@@ -161,7 +161,7 @@ export default function ProfilePage() {
  const { data: profile, isLoading } = useProfile();
  const { data: ssoAccounts } = useProfileSsoAccounts();
  const { data: sessions, isLoading: sessionsLoading } = useSessions();
- const { data: auditData } = useAuditLog(50, 0);
+ const { data: auditData } = useAuditLog(50, 1);
  const { data: apiKeys } = useProfileApiKeys();
  const authUser = useAuthStore((s) => s.user);
 

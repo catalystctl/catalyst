@@ -1,9 +1,9 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { Readable } from "node:stream";
 import { promises as fs } from "node:fs";
-import { FileTunnelService } from "../services/file-tunnel";
+import { FileTunnelService } from "../services/file-tunnel.js";
 
-vi.mock("../services/mailer", () => ({
+vi.mock("../services/mailer.js", () => ({
   getSecuritySettings: vi.fn(async () => ({
     fileTunnelMaxPendingPerNode: 100,
     fileTunnelMaxUploadMb: 10,
@@ -11,7 +11,7 @@ vi.mock("../services/mailer", () => ({
 }));
 
 vi.mock("../db.js", () => ({ prisma: {} }));
-vi.mock("../services/error-logger", () => ({ captureSystemError: vi.fn(async () => {}) }));
+vi.mock("../services/error-logger.js", () => ({ captureSystemError: vi.fn(async () => {}) }));
 
 const logger = {
   child: () => logger,

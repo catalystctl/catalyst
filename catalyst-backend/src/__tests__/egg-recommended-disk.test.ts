@@ -4,7 +4,7 @@ import {
 	minimumDiskMbFromHints,
 	recommendedDiskForEgg,
 	type PteroEgg,
-} from "../utils/egg-import";
+} from "../utils/egg-import.js";
 
 describe("recommendedDiskForEgg", () => {
 	it("requires 40 GB for CS2 app 730", () => {

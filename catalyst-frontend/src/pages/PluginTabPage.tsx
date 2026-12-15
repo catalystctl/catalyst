@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useParams, Navigate } from 'react-router-dom';
+import { useParams, Navigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Puzzle } from 'lucide-react';
 import { usePluginTabs } from '../plugins/hooks';

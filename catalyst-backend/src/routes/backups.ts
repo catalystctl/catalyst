@@ -1,4 +1,5 @@
 import { prisma } from '../db.js';
+import { buildPaginationMeta } from "../lib/pagination.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { createReadStream } from "fs";
 import * as fs from "fs/promises";
@@ -11,19 +12,19 @@ import {
   openStorageStream,
   deleteBackupFromStorage,
   uploadStreamToAgent,
-} from "../services/backup-storage";
-import { serialize } from '../utils/serialize';
-import { captureSystemError } from '../services/error-logger';
-import { hasGrant, hasNodeAccess } from '../lib/permissions';
+} from "../services/backup-storage.js";
+import { serialize } from '../utils/serialize.js';
+import { captureSystemError } from '../services/error-logger.js';
+import { hasGrant, hasNodeAccess } from '../lib/permissions.js';
 import { Actor, enforceKeyScope } from './servers/_helpers.js';
-import { ServerState } from '../shared-types';
-import { createServerBackup } from '../services/create-backup';
+import { ServerState } from '../shared-types.js';
+import { createServerBackup } from '../services/create-backup.js';
 import {
   getBackupSecondarySettings,
   resolveSecondaryBackupFile,
-} from '../services/backup-secondary';
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+} from '../services/backup-secondary.js';
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 export async function backupRoutes(app: FastifyInstance) {
   // Using shared prisma instance from db.ts
@@ -247,21 +248,19 @@ export async function backupRoutes(app: FastifyInstance) {
   // List backups for a server
   app.get(
     "/:serverId/backups",
-    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "List server backups", description: "List backups for a server.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, querystring: { type: "object", properties: { limit: { type: "string" }, page: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } }, schema: { summary: "List server backups", description: "List backups for a server.", tags: ["Backups"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
-      const { limit = "50", page = "1" } = request.query as {
-        limit?: string;
-        page?: string;
+      const { limit, page } = request.query as {
+        limit?: number;
+        page?: number;
       };
       const userId = request.user.userId;
       const accessServer = await ensureBackupAccess(serverId, userId, reply, "backup.read", request.user);
       if (!accessServer) return reply;
 
-      const parsedLimit = parseInt(limit);
-      const parsedPage = parseInt(page);
-      const limitNum = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 100) : 50;
-      const pageNum = Number.isFinite(parsedPage) ? Math.max(parsedPage, 1) : 1;
+      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit ?? 50)) || 50));
+      const pageNum = Math.max(1, Math.floor(Number(page ?? 1)) || 1);
       const skip = (pageNum - 1) * limitNum;
 
       if (config.suspension.enforced) {
@@ -325,10 +324,7 @@ export async function backupRoutes(app: FastifyInstance) {
 
       return reply.send(serialize({
         backups: normalizedBackups,
-        total,
-        page: pageNum,
-        pageSize: limitNum,
-        totalPages: Math.ceil(total / limitNum),
+        pagination: buildPaginationMeta(pageNum, limitNum, total),
       }));
     }
   );

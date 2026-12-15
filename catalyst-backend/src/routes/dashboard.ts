@@ -94,14 +94,14 @@ export async function dashboardRoutes(app: FastifyInstance) {
       const globalCounts =
         isGlobalAdmin || wantNodes || wantAlerts
           ? (
-              await prisma.$queryRaw<{
+              await prisma.$queryRaw<Array<{
                 servers: number;
                 servers_online: number;
                 nodes: number;
                 nodes_online: number;
                 alerts: number;
                 alerts_unack: number;
-              }>`
+              }>>`
                 SELECT
                   (SELECT COUNT(*)::int FROM "Server") AS servers,
                   (SELECT COUNT(*)::int FROM "Server" WHERE status = 'running') AS servers_online,

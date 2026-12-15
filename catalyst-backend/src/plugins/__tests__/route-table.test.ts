@@ -4,7 +4,7 @@ import {
   matchRoutePath,
   PluginRouteTable,
   registerPluginRouteDispatcher,
-} from '../route-table';
+} from '../route-table.js';
 
 describe('matchRoutePath', () => {
   it('matches static and :param segments', () => {

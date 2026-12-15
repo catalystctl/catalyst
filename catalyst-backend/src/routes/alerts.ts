@@ -1,9 +1,9 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { serialize } from '../utils/serialize';
-import { hasNodeAccess, hasGrant } from '../lib/permissions';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
+import { serialize } from '../utils/serialize.js';
+import { hasNodeAccess, hasGrant } from '../lib/permissions.js';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
 import { pushOwnerVisibleAlertEvent } from '../services/alert-service.js';
 import { parsePaginationParams, buildPaginationMeta } from '../lib/pagination.js';
 import { alertScopeIssue, isSupportedAlertScope, ownerNotifyIssue } from '../lib/alert-rule-scope.js';
@@ -450,14 +450,15 @@ export async function alertRoutes(app: FastifyInstance) {
   // Get alert deliveries for an alert
   app.get(
     '/alerts/:alertId/deliveries',
-    { schema: { summary: "List alert deliveries", description: "List alert deliveries.", tags: ["Alerts"], params: { type: "object", required: ['alertId'], properties: { alertId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
+    { schema: { summary: "List alert deliveries", description: "List alert deliveries.", tags: ["Alerts"], params: { type: "object", required: ['alertId'], properties: { alertId: { type: "string" } } }, querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
       const isAdmin = isAdminUser(request);
       const { alertId } = request.params as { alertId: string };
-      // Use standardized pagination helper (page/limit pattern with max 100)
-      const { page, limit } = request.query as { page?: number | string; limit?: number | string };
-      const { pageNumber, pageSize, skip, paginated } = parsePaginationParams(page, limit);
+      // Standard page/limit pagination (max 100); invalid values are rejected
+      // by the querystring schema before the handler runs.
+      const { page, limit } = request.query as { page?: number; limit?: number };
+      const { pageNumber, pageSize, skip } = parsePaginationParams(page, limit);
       const alert = await prisma.alert.findUnique({ where: { id: alertId }, select: { id: true, userId: true, serverId: true } });
       if (!alert) {
         return apiError(reply, 404, ErrorCodes.ALERT_NOT_FOUND, 'Alert not found');
@@ -479,14 +480,14 @@ export async function alertRoutes(app: FastifyInstance) {
       } else if (!isAdmin && alert.userId !== user.userId) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
       }
-      const deliveryQuery = {
-        where: { alertId },
-        orderBy: { createdAt: 'desc' },
-        ...(paginated ? { skip, take: pageSize } : {}),
-      } as const;
       const [deliveries, total] = await Promise.all([
-        prisma.alertDelivery.findMany(deliveryQuery),
-        paginated ? prisma.alertDelivery.count({ where: { alertId } }) : Promise.resolve(0),
+        prisma.alertDelivery.findMany({
+          where: { alertId },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: pageSize,
+        }),
+        prisma.alertDelivery.count({ where: { alertId } }),
       ]);
       // Delivery targets carry webhook secrets — owner/write-admin only.
       const revealSecrets = isAdminUser(request, 'admin.write') || alert.userId === user.userId;
@@ -496,9 +497,7 @@ export async function alertRoutes(app: FastifyInstance) {
       // Always use serialize() for consistent BigInt handling and response format
       return reply.send(serialize({
         deliveries: visible,
-        ...(paginated
-          ? { pagination: buildPaginationMeta(pageNumber, pageSize, total) }
-          : {}),
+        pagination: buildPaginationMeta(pageNumber, pageSize, total),
       }));
     }
   );
@@ -506,7 +505,7 @@ export async function alertRoutes(app: FastifyInstance) {
   // List alerts
   app.get(
     '/alerts',
-    { schema: { summary: "List alerts", description: "List alerts with filtering and pagination.", tags: ["Alerts"], response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
+    { schema: { summary: "List alerts", description: "List alerts with filtering and pagination.", tags: ["Alerts"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 }, serverId: { type: "string" }, nodeId: { type: "string" }, type: { type: "string" }, severity: { type: "string" }, resolved: { type: "string" }, scope: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
       const {
@@ -547,10 +546,10 @@ export async function alertRoutes(app: FastifyInstance) {
         serverScoped = true;
       }
 
-      // Clamp pagination: NaN/negative inputs would make Prisma throw a
-      // validation error (500) instead of returning a sane page.
+      // The querystring schema rejects invalid values with 400; clamp anyway
+      // so direct handler callers can never produce NaN bounds.
       const pageNum = Math.max(1, Math.floor(Number(page)) || 1);
-      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit)) || 25));
+      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit)) || 50));
       const skip = (pageNum - 1) * limitNum;
 
       const where: any = {};
@@ -599,10 +598,10 @@ export async function alertRoutes(app: FastifyInstance) {
           redactAlertDeliveries(alert, isAdminUser(request, 'admin.write') || alert.userId === user.userId),
         ),
         pagination: {
-          page: Number(page),
+          page: pageNum,
           limit: limitNum,
           total,
-           totalPages: Math.ceil(total / limitNum),
+          totalPages: Math.ceil(total / limitNum),
         },
       });
     }

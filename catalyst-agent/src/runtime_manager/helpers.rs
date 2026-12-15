@@ -48,11 +48,7 @@ pub async fn get_container_pids(cgroup_path: &str) -> Option<Vec<u32>> {
         .lines()
         .filter_map(|l| l.trim().parse().ok())
         .collect();
-    if pids.is_empty() {
-        None
-    } else {
-        Some(pids)
-    }
+    if pids.is_empty() { None } else { Some(pids) }
 }
 
 pub async fn read_network_io(cgroup_path: &str) -> Option<(u64, u64, String)> {
@@ -185,23 +181,23 @@ pub async fn rotate_logs(console_log_dir: &Path, container_id: &str) {
     let io_dir = console_log_dir.join(container_id);
     for log_name in &["stdout", "stderr"] {
         let log_path = io_dir.join(log_name);
-        if let Ok(metadata) = tokio::fs::metadata(&log_path).await {
-            if metadata.len() > MAX_LOG_SIZE {
-                // The containerd shim holds this file open with O_APPEND for the
-                // task's lifetime, so rename+create breaks the writer: the shim
-                // keeps appending to the renamed inode and console output goes
-                // dark. Copy-then-truncate keeps the inode (verified: the shim's
-                // next write lands at offset 0 after truncate).
-                let rotated = io_dir.join(format!("{}.1", log_name));
-                let _ = tokio::fs::copy(&log_path, &rotated).await;
-                let _ = tokio::fs::File::create(&log_path).await; // truncate in place
-                info!(
-                    "Rotated log for container {}: {} (was {} bytes)",
-                    container_id,
-                    log_name,
-                    metadata.len()
-                );
-            }
+        if let Ok(metadata) = tokio::fs::metadata(&log_path).await
+            && metadata.len() > MAX_LOG_SIZE
+        {
+            // The containerd shim holds this file open with O_APPEND for the
+            // task's lifetime, so rename+create breaks the writer: the shim
+            // keeps appending to the renamed inode and console output goes
+            // dark. Copy-then-truncate keeps the inode (verified: the shim's
+            // next write lands at offset 0 after truncate).
+            let rotated = io_dir.join(format!("{}.1", log_name));
+            let _ = tokio::fs::copy(&log_path, &rotated).await;
+            let _ = tokio::fs::File::create(&log_path).await; // truncate in place
+            info!(
+                "Rotated log for container {}: {} (was {} bytes)",
+                container_id,
+                log_name,
+                metadata.len()
+            );
         }
     }
 }
@@ -330,24 +326,24 @@ pub fn load_named_cni_plugin_config(cni_dir: &Path, network: &str) -> Option<ser
         };
 
         // Handle .conflist files by selecting the first plugin entry.
-        if let Some(plugins) = parsed.get("plugins").and_then(|v| v.as_array()) {
-            if let Some(first) = plugins.first() {
-                let mut cfg = first.clone();
-                if cfg.get("name").is_none() {
-                    cfg["name"] = parsed
-                        .get("name")
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::json!(network));
-                }
-                if cfg.get("cniVersion").is_none() {
-                    cfg["cniVersion"] = parsed
-                        .get("cniVersion")
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::json!("0.4.0"));
-                }
-                info!("Loaded CNI network '{}' from {}", network, path.display());
-                return Some(cfg);
+        if let Some(plugins) = parsed.get("plugins").and_then(|v| v.as_array())
+            && let Some(first) = plugins.first()
+        {
+            let mut cfg = first.clone();
+            if cfg.get("name").is_none() {
+                cfg["name"] = parsed
+                    .get("name")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!(network));
             }
+            if cfg.get("cniVersion").is_none() {
+                cfg["cniVersion"] = parsed
+                    .get("cniVersion")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!("0.4.0"));
+            }
+            info!("Loaded CNI network '{}' from {}", network, path.display());
+            return Some(cfg);
         }
 
         // Handle single-plugin .conf files.
@@ -886,23 +882,18 @@ pub async fn find_cgroup_recursive(dir: &str, cid: &str) -> Option<String> {
     while let Ok(Some(entry)) = entries.next_entry().await {
         let p = entry.path();
         let n = entry.file_name().to_string_lossy().to_string();
-        if n.contains(cid) {
-            if let Ok(md) = tokio::fs::metadata(&p).await {
-                if md.is_dir() {
-                    return Some(p.to_string_lossy().to_string());
-                }
-            }
+        if n.contains(cid)
+            && let Ok(md) = tokio::fs::metadata(&p).await
+            && md.is_dir()
+        {
+            return Some(p.to_string_lossy().to_string());
         }
-        if !n.starts_with('.') {
-            if let Ok(md) = tokio::fs::metadata(&p).await {
-                if md.is_dir() {
-                    if let Some(f) =
-                        Box::pin(find_cgroup_recursive(&p.to_string_lossy(), cid)).await
-                    {
-                        return Some(f);
-                    }
-                }
-            }
+        if !n.starts_with('.')
+            && let Ok(md) = tokio::fs::metadata(&p).await
+            && md.is_dir()
+            && let Some(f) = Box::pin(find_cgroup_recursive(&p.to_string_lossy(), cid)).await
+        {
+            return Some(f);
         }
     }
     None
@@ -985,10 +976,10 @@ pub async fn read_cgroup_memory_limit(path: &str) -> Option<u64> {
 /// (#439). `None` when neither file is readable.
 pub async fn read_cgroup_oom_kills(path: &str) -> Option<u64> {
     for file in ["memory.events", "memory.oom_control"] {
-        if let Ok(content) = tokio::fs::read_to_string(format!("{}/{}", path, file)).await {
-            if let Some(count) = parse_oom_kill_count(&content) {
-                return Some(count);
-            }
+        if let Ok(content) = tokio::fs::read_to_string(format!("{}/{}", path, file)).await
+            && let Some(count) = parse_oom_kill_count(&content)
+        {
+            return Some(count);
         }
     }
     None

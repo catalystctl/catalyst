@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { mergeServerPermissions } from "../lib/permissions-catalog";
+import { mergeServerPermissions } from "../lib/permissions-catalog.js";
 import {
   ALL_PERMISSIONS,
   ALL_SERVER_PERMISSIONS,
   expandPermissionAliases,
   isValidPermission,
-} from "../lib/permissions-catalog";
+} from "../lib/permissions-catalog.js";
 
 describe("mergeServerPermissions — scoped role grants", () => {
   it("unions global perms with server and node grant rows", () => {

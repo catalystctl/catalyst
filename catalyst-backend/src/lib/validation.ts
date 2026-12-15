@@ -11,6 +11,7 @@ import { describeError } from '../utils/describe-error.js';
 import { isValidPermission } from './permissions-catalog.js';
 import { MAX_CPU_AFFINITY_LENGTH } from './cpu-affinity.js';
 import { ErrorCodes } from '../shared-types.js';
+import { apiError } from './http-error.js';
 
 /**
  * Password complexity requirements
@@ -348,16 +349,12 @@ export const validateRequestBody = <T extends z.ZodSchema>(
       // the empty-environment-value regression this file's environment schema
       // documents).
       if (error instanceof z.ZodError) {
-        return reply.status(400).send({
-          error: 'Invalid request body',
-          code: ErrorCodes.VALIDATION_ERROR,
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request body', {
           details: formatZodIssues(error.issues),
         });
       }
-      return reply.status(400).send({
-        error: 'Invalid request body',
-        code: ErrorCodes.VALIDATION_ERROR,
-        details: (describeError(error)),
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request body', {
+        details: describeError(error),
       });
     }
   };
@@ -374,14 +371,12 @@ export const validateRequestQuery = <T extends z.ZodSchema>(
       request.query = schema.parse(request.query);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return reply.status(400).send({
-          error: 'Invalid request query',
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request query', {
           details: formatZodIssues(error.issues),
         });
       }
-      return reply.status(400).send({
-        error: 'Invalid request query',
-        details: (describeError(error)),
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request query', {
+        details: describeError(error),
       });
     }
   };
@@ -398,14 +393,12 @@ export const validateRequestParams = <T extends z.ZodSchema>(
       request.params = schema.parse(request.params);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return reply.status(400).send({
-          error: 'Invalid request parameters',
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request parameters', {
           details: formatZodIssues(error.issues),
         });
       }
-      return reply.status(400).send({
-        error: 'Invalid request parameters',
-        details: (describeError(error)),
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request parameters', {
+        details: describeError(error),
       });
     }
   };
@@ -424,18 +417,44 @@ export interface ValidationIssueDetail {
  * Format Zod v4 issues into a serializable array for API responses, with a
  * stable code per issue so the frontend can translate validation errors.
  */
+/**
+ * Explicit map from every Zod issue code to the stable translation key the
+ * frontend loads from the `validation` namespace. Adding a Zod issue code is
+ * a compile error until it is mapped and translated in all four locales (see
+ * the validation-catalog test).
+ */
+export const ZOD_ISSUE_TO_VALIDATION_CODE: Record<ZodIssue['code'], string> = {
+  invalid_type: 'VALIDATION_INVALID_TYPE',
+  too_big: 'VALIDATION_TOO_BIG',
+  too_small: 'VALIDATION_TOO_SMALL',
+  invalid_format: 'VALIDATION_INVALID_FORMAT',
+  not_multiple_of: 'VALIDATION_NOT_MULTIPLE_OF',
+  unrecognized_keys: 'VALIDATION_UNRECOGNIZED_KEYS',
+  invalid_union: 'VALIDATION_INVALID_UNION',
+  invalid_key: 'VALIDATION_INVALID_KEY',
+  invalid_element: 'VALIDATION_INVALID_ELEMENT',
+  invalid_value: 'VALIDATION_INVALID_VALUE',
+  custom: 'VALIDATION_CUSTOM',
+};
+
 export function formatZodIssues(issues: ZodIssue[]): ValidationIssueDetail[] {
   return issues.map(issue => {
     const raw = issue as unknown as {
       minimum?: unknown;
       maximum?: unknown;
       validation?: unknown;
+      format?: unknown;
       origin?: unknown;
+      divisor?: unknown;
+      keys?: unknown;
     };
     const params: Record<string, unknown> = {};
     if (typeof raw.minimum === 'number') params.min = raw.minimum;
     if (typeof raw.maximum === 'number') params.max = raw.maximum;
     if (typeof raw.validation === 'string') params.format = raw.validation;
+    if (typeof raw.format === 'string') params.format = raw.format;
+    if (typeof raw.divisor === 'number') params.divisor = raw.divisor;
+    if (Array.isArray(raw.keys)) params.keys = raw.keys.join(', ');
     // String length and numeric bounds share the zod code `too_small`/`too_big`
     // but read differently ("8 characters" vs "512"), so they get their own
     // catalog entries.
@@ -445,7 +464,7 @@ export function formatZodIssues(issues: ZodIssue[]): ValidationIssueDetail[] {
         ? 'VALIDATION_TOO_SHORT'
         : issue.code === 'too_big' && isLength
           ? 'VALIDATION_TOO_LONG'
-          : `VALIDATION_${issue.code.toUpperCase()}`;
+          : (ZOD_ISSUE_TO_VALIDATION_CODE[issue.code] ?? 'VALIDATION_CUSTOM');
     return {
       field: issue.path.join('.'),
       message: issue.message,

@@ -2,8 +2,8 @@ import cron from 'node-cron';
 import { CronExpressionParser } from 'cron-parser';
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
-import { getWsGateway } from '../websocket/gateway';
-import { captureSystemError } from './error-logger';
+import { getWsGateway } from '../websocket/gateway.js';
+import { captureSystemError } from './error-logger.js';
 
 interface TaskExecutor {
   executeTask(task: any): Promise<void>;

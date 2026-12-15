@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery } from '@/csync';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router';
 import { AlertTriangle, ArrowRight, Info, Loader2, ShieldAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { qk } from '@/lib/queryKeys';

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '@/i18n/format';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient, useVirtualizer } from '@/csync';
 import { qk } from '../../lib/queryKeys';
 import { buildDeployCommand } from '../../lib/deploy-command';

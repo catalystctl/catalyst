@@ -6,7 +6,7 @@ import {
   getPermissionInfo,
   isSubsetOf,
   normalizePermissionList,
-} from '../safety';
+} from '../safety.js';
 
 const okInputs = (overrides: Record<string, unknown> = {}) => ({
   hasAcceptance: true,

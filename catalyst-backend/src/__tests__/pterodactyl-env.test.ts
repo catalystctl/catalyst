@@ -2,7 +2,7 @@
  * Unit tests for Pterodactyl environment-variable injection.
  */
 import { describe, it, expect } from 'vitest';
-import { injectPterodactylCompatibilityVars } from '../utils/pterodactyl-env';
+import { injectPterodactylCompatibilityVars } from '../utils/pterodactyl-env.js';
 
 const baseServer = {
 	uuid: 'srv-uuid-1',

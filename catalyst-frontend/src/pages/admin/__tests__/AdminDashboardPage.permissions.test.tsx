@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 vi.mock('../../../hooks/useAdmin', () => ({
   useAdminStats: () => ({ data: { users: 1, nodes: 0, servers: 0 } }),

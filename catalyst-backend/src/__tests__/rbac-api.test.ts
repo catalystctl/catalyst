@@ -10,7 +10,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { nanoid } from 'nanoid';
-import { hasPermission, hasAnyPermission, getUserPermissions } from '../lib/permissions';
+import { hasPermission, hasAnyPermission, getUserPermissions } from '../lib/permissions.js';
 
 // Prisma v7: pass config directly to avoid instanceof mismatch in hoisted pnpm layouts
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
@@ -404,7 +404,7 @@ describe('RBAC - Route Protection Verification', () => {
         delete: capture('DELETE'),
         patch: capture('PATCH'),
       };
-      const { adminRoutes } = await import('../routes/admin');
+      const { adminRoutes } = await import('../routes/admin.js');
       await adminRoutes(app);
       return registered;
     }

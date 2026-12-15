@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectBackupsToPrune } from "../services/backup-retention";
+import { selectBackupsToPrune } from "../services/backup-retention.js";
 
 /** Newest-first fixture; `d` is days before `now`. */
 const now = new Date("2026-10-14T00:00:00.000Z");

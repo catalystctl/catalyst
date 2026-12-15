@@ -2,10 +2,10 @@ use std::path::PathBuf;
 use tokio::fs;
 use tracing::info;
 
+use crate::AgentError;
 use crate::atomic_write;
 use crate::config::CniNetworkConfig;
 use crate::net_utils;
-use crate::AgentError;
 use serde_json::json;
 use toml::Value as TomlValue;
 

@@ -25,10 +25,10 @@
 import crypto from "crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { prisma } from "../db.js";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
-import { verifyApiKey as verifyApiKeyService } from "../services/api-key-service";
-import { getMcpSettings } from "../services/mcp-settings";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
+import { verifyApiKey as verifyApiKeyService } from "../services/api-key-service.js";
+import { getMcpSettings } from "../services/mcp-settings.js";
 import { openSseStream } from "../utils/sse.js";
 import {
   handleMcpMessage,

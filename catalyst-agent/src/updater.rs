@@ -358,13 +358,13 @@ impl AgentUpdater {
         target_version: Option<&str>,
     ) -> AgentResult<()> {
         validate_release_repo(&self.release_repo)?;
-        if let Some(ver) = target_version {
-            if !is_valid_version(ver) {
-                return Err(AgentError::SecurityViolation(format!(
-                    "Invalid target version '{}': must be semver (e.g. 1.12.2)",
-                    ver
-                )));
-            }
+        if let Some(ver) = target_version
+            && !is_valid_version(ver)
+        {
+            return Err(AgentError::SecurityViolation(format!(
+                "Invalid target version '{}': must be semver (e.g. 1.12.2)",
+                ver
+            )));
         }
         let asset_name = Self::asset_name();
         let download_url = match target_version {
@@ -422,13 +422,13 @@ impl AgentUpdater {
                 "Refusing backend update over cleartext http:// for non-loopback host".to_string(),
             ));
         }
-        if let Some(ver) = target_version {
-            if !is_valid_version(ver) {
-                return Err(AgentError::SecurityViolation(format!(
-                    "Invalid target version '{}': must be semver (e.g. 1.12.2)",
-                    ver
-                )));
-            }
+        if let Some(ver) = target_version
+            && !is_valid_version(ver)
+        {
+            return Err(AgentError::SecurityViolation(format!(
+                "Invalid target version '{}': must be semver (e.g. 1.12.2)",
+                ver
+            )));
         }
         let mut download_url = format!(
             "{}/api/agent/download?arch={}",
@@ -535,13 +535,13 @@ impl AgentUpdater {
         &self,
         target_version: Option<&str>,
     ) -> AgentResult<String> {
-        if let Some(ver) = target_version {
-            if !is_valid_version(ver) {
-                return Err(AgentError::SecurityViolation(format!(
-                    "Invalid target version '{}': must be semver (e.g. 1.12.2)",
-                    ver
-                )));
-            }
+        if let Some(ver) = target_version
+            && !is_valid_version(ver)
+        {
+            return Err(AgentError::SecurityViolation(format!(
+                "Invalid target version '{}': must be semver (e.g. 1.12.2)",
+                ver
+            )));
         }
         let asset_name = Self::asset_name();
         let checksum_url = match target_version {

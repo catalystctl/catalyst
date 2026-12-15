@@ -8,8 +8,8 @@ import { emitServerOperationProgress } from "../../lib/server-operation-progress
 import { buildInstallCommand, InstallPayloadError } from "../../services/server-install.js";
 import { buildServerStartMessage } from "../../services/start-message.js";
 import { emitServerStatusEvent } from "../../plugins/host-events.js";
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 
 /** Default timeouts for power command acks from the agent. */
 const POWER_ACK_TIMEOUT = {

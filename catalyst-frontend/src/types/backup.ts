@@ -18,8 +18,10 @@ export interface Backup {
 
 export interface BackupListResponse {
   backups: Backup[];
-  total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }

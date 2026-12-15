@@ -180,19 +180,21 @@ pub fn heap_below_allocation_warning(
     if allocated_mb < 256 {
         return None;
     }
-    if let Some((name, mb)) = argfile_heap {
-        if mb > 0 && mb < allocated_mb {
-            return Some(format!(
-                "Heap capped at -Xmx{mb}M by {name} but server Memory is {allocated_mb}M, so usage will stay near {mb}M. Update {name} (or remove its -Xmx) and restart to use the full allocation."
-            ));
-        }
+    if let Some((name, mb)) = argfile_heap
+        && mb > 0
+        && mb < allocated_mb
+    {
+        return Some(format!(
+            "Heap capped at -Xmx{mb}M by {name} but server Memory is {allocated_mb}M, so usage will stay near {mb}M. Update {name} (or remove its -Xmx) and restart to use the full allocation."
+        ));
     }
-    if let Some(req) = requested_heap_mb {
-        if req > 0 && req < allocated_mb {
-            return Some(format!(
-                "Startup requests -Xmx{req}M but server Memory is {allocated_mb}M, so usage will stay near {req}M. Update the startup command to -Xmx{allocated_mb}M (or remove the hardcoded -Xmx) and restart to use the full allocation."
-            ));
-        }
+    if let Some(req) = requested_heap_mb
+        && req > 0
+        && req < allocated_mb
+    {
+        return Some(format!(
+            "Startup requests -Xmx{req}M but server Memory is {allocated_mb}M, so usage will stay near {req}M. Update the startup command to -Xmx{allocated_mb}M (or remove the hardcoded -Xmx) and restart to use the full allocation."
+        ));
     }
     None
 }

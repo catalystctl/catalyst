@@ -55,11 +55,29 @@ export const migrationApi = {
     jobId: string,
     params?: { phase?: string; status?: string; page?: number; limit?: number }
   ) => {
-    const data = await apiClient.get<MigrationStepsResponse>(
+    const limit = Math.min(params?.limit ?? 100, 100);
+    const page = params?.page ?? 1;
+    const first = await apiClient.get<MigrationStepsResponse>(
       `/api/admin/migration/${jobId}/steps`,
-      { params }
+      { params: { ...params, page, limit } }
     );
-    return data;
+    // Without an explicit page, the migration view wants the full step list;
+    // follow the standardized pagination until every page is loaded.
+    if (params?.page !== undefined) return first;
+    const steps = [...first.steps];
+    const totalPages = Math.min(first.pagination?.totalPages ?? 1, 100);
+    for (let next = page + 1; next <= totalPages; next++) {
+      const chunk = await apiClient.get<MigrationStepsResponse>(
+        `/api/admin/migration/${jobId}/steps`,
+        { params: { ...params, page: next, limit } }
+      );
+      steps.push(...chunk.steps);
+    }
+    return {
+      ...first,
+      steps,
+      pagination: { ...first.pagination, page: 1, limit: steps.length || limit, totalPages: 1 },
+    };
   },
 
   retryStep: async (jobId: string, stepId: string) => {

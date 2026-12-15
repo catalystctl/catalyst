@@ -11,7 +11,7 @@
 
 import type { RouteOptions } from 'fastify';
 import type { FastifyRateLimitOptions } from '@fastify/rate-limit';
-import { checkRateLimit } from './rate-limiter';
+import { checkRateLimit } from './rate-limiter.js';
 
 type IncrResult = { current: number; ttl: number };
 

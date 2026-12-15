@@ -89,6 +89,7 @@ interface Operation {
   statusCodes: string[];
   errorCodes: string[];
   mediaTypes: string[];
+  hasSuccessEnvelope: boolean;
 }
 
 type OpenApiSchema = Record<string, unknown>;
@@ -148,17 +149,39 @@ const CONTRACTS: Record<string, OpenApiSchema> = {
 // response open.  These describe the stable envelope and leave ORM/agent data
 // open rather than guessing at fields that can vary by installation.
 const RESPONSE_CONTRACTS: Record<string, OpenApiSchema> = {
-  SuccessEnvelope: { type: 'object', required: ['success'], properties: { success: { type: 'boolean', const: true }, data: { description: 'Handler-specific payload; its shape may vary by agent/plugin operation.' } }, additionalProperties: false },
-  SuccessArrayEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } } }, additionalProperties: false },
-  MessageSuccess: { type: 'object', required: ['success', 'message'], properties: { success: { type: 'boolean', const: true }, message: { type: 'string' } }, additionalProperties: false },
+  Pagination: {
+    type: 'object',
+    required: ['page', 'limit', 'total', 'totalPages'],
+    properties: {
+      page: { type: 'integer' }, limit: { type: 'integer' },
+      total: { type: 'integer' }, totalPages: { type: 'integer' },
+    },
+    additionalProperties: false,
+  },
+  SuccessEnvelope: { type: 'object', required: ['success'], properties: { success: { type: 'boolean', const: true }, data: { description: 'Handler-specific payload; its shape may vary by agent/plugin operation.' } }, additionalProperties: true },
+  SuccessArrayEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } } }, additionalProperties: true },
+  MessageSuccess: { type: 'object', required: ['success', 'message'], properties: { success: { type: 'boolean', const: true }, message: { type: 'string' } }, additionalProperties: true },
   AuthSuccess: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'object', required: ['userId', 'email', 'username', 'permissions', 'token'], properties: { userId: { type: 'string' }, email: { type: 'string', format: 'email' }, username: { type: 'string' }, name: { type: ['string', 'null'] }, firstName: { type: ['string', 'null'] }, lastName: { type: ['string', 'null'] }, image: { type: ['string', 'null'] }, role: { type: 'string' }, permissions: { type: 'array', items: { type: 'string' } }, token: { type: ['string', 'null'] } }, additionalProperties: false } }, additionalProperties: false },
   AuthTwoFactor: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: false }, data: { type: 'object', required: ['twoFactorRequired', 'token'], properties: { twoFactorRequired: { type: 'boolean', const: true }, token: { type: ['string', 'null'] } }, additionalProperties: false } }, additionalProperties: false },
   ApiKeyEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'object', additionalProperties: true } }, additionalProperties: false },
   ApiKeyArrayEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } } }, additionalProperties: false },
   TaskEnvelope: { type: 'object', required: ['task'], properties: { success: { type: 'boolean', const: true }, task: { type: 'object', additionalProperties: true } }, additionalProperties: false },
-  TaskList: { type: 'object', required: ['tasks'], properties: { tasks: { type: 'array', items: { type: 'object', additionalProperties: true } } }, additionalProperties: false },
-  BackupEnvelope: { type: 'object', properties: { success: { type: 'boolean', const: true }, data: { type: 'object', additionalProperties: true } }, additionalProperties: false },
-  PaginatedEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { type: 'object', properties: { page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, totalPages: { type: 'integer' } }, additionalProperties: true } }, additionalProperties: false },
+  TaskList: { type: 'object', required: ['tasks', 'pagination'], properties: { tasks: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  AlertList: { type: 'object', required: ['alerts', 'pagination'], properties: { alerts: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  AlertDeliveries: { type: 'object', required: ['deliveries', 'pagination'], properties: { deliveries: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  AlertEnvelope: { type: 'object', required: ['alert'], properties: { alert: { type: 'object', additionalProperties: true } }, additionalProperties: false },
+  BackupList: { type: 'object', required: ['backups', 'pagination'], properties: { backups: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  BackupCreate: { type: 'object', required: ['success'], properties: { success: { type: 'boolean', const: true }, message: { type: 'string' }, backupName: { type: 'string' }, backupId: { type: 'string' } }, additionalProperties: true },
+  BackupItem: { type: 'object', properties: { id: { type: 'string' }, serverId: { type: 'string' }, name: { type: 'string' }, path: { type: 'string' }, sizeMb: { type: 'number' }, checksum: { type: ['string', 'null'] }, compressed: { type: 'boolean' }, pinned: { type: 'boolean' }, createdAt: { type: 'string' }, metadata: { type: 'object', additionalProperties: true } }, additionalProperties: true },
+  SecondaryDriveStatus: { type: 'object', required: ['enabled', 'supported'], properties: { enabled: { type: 'boolean' }, supported: { type: 'boolean' }, label: { type: ['string', 'null'] } }, additionalProperties: false },
+  PaginatedEnvelope: { type: 'object', required: ['success', 'data', 'pagination'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  AdminUserList: { type: 'object', required: ['users', 'pagination'], properties: { users: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  AdminServerList: { type: 'object', required: ['servers', 'pagination'], properties: { servers: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  AuditLogList: { type: 'object', required: ['logs', 'pagination'], properties: { logs: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  SystemErrorList: { type: 'object', required: ['errors', 'pagination'], properties: { errors: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  LockoutList: { type: 'object', required: ['lockouts', 'pagination'], properties: { lockouts: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  MigrationSteps: { type: 'object', required: ['steps', 'pagination'], properties: { steps: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
+  NodeDetail: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'object', additionalProperties: true }, pagination: { $ref: '#/components/schemas/Pagination' } }, additionalProperties: false },
   MetricsEnvelope: { type: 'object', properties: { success: { type: 'boolean', const: true }, data: { type: ['object', 'array'], additionalProperties: true } }, additionalProperties: true },
   Settings: { type: 'object', properties: { locale: { type: 'string' }, defaultLocale: { type: 'string' }, theme: { type: 'object', additionalProperties: true } }, additionalProperties: true },
   Health: { type: 'object', required: ['status', 'redis', 'version'], properties: { status: { type: 'string', const: 'ok' }, redis: { type: 'string' }, version: { type: 'string', description: 'Running panel version; the update dialog verifies the restarted backend against the requested release.' } }, additionalProperties: false },
@@ -210,34 +233,51 @@ const RESPONSE_EXAMPLES: Record<string, unknown> = {
   PaginatedEnvelope: { success: true, data: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } },
 };
 
-const RESPONSE_RULES: { method: string; path: RegExp; status?: string; schema: string }[] = [
-  { method: 'POST', path: /\/api\/(?:auth\/register|auth\/login)$/, schema: 'AuthSuccess' },
-  { method: 'GET', path: /\/api\/admin\/api-keys\/permissions$/, schema: 'ApiKeyArrayEnvelope' },
-  { method: 'GET', path: /\/api\/admin\/api-keys$/, schema: 'ApiKeyArrayEnvelope' },
-  { method: 'POST', path: /\/api\/admin\/api-keys$/, schema: 'ApiKeyEnvelope' },
-  { method: 'PATCH', path: /\/api\/admin\/api-keys\//, schema: 'ApiKeyEnvelope' },
-  { method: 'GET', path: /\/tasks$/, schema: 'TaskList' },
-  { method: 'GET', path: /\/tasks\{?[^}]*\}?$/, schema: 'TaskEnvelope' },
-  { method: 'POST', path: /\/tasks$/, schema: 'TaskEnvelope' },
-  { method: 'PUT', path: /\/tasks\//, schema: 'TaskEnvelope' },
-  { method: 'GET', path: /\/backups$/, schema: 'PaginatedEnvelope' },
-  { method: 'GET', path: /\/backups\//, schema: 'BackupEnvelope' },
-  { method: 'POST', path: /\/backups$/, schema: 'BackupEnvelope' },
-  { method: 'POST', path: /\/backups\//, schema: 'BackupEnvelope' },
-  { method: 'GET', path: /\/metrics/, schema: 'MetricsEnvelope' },
-  { method: 'GET', path: /\/settings\/?$/, schema: 'Settings' },
-  { method: 'GET', path: /\/alerts$/, schema: 'PaginatedEnvelope' },
-  { method: 'GET', path: /\/nodes$/, schema: 'PaginatedEnvelope' },
-  { method: 'GET', path: /\/servers$/, schema: 'PaginatedEnvelope' },
-  { method: 'GET', path: /\/templates$/, schema: 'PaginatedEnvelope' },
-  { method: 'GET', path: /\/plugins\//, schema: 'SuccessEnvelope' },
-  { method: 'GET', path: /\/nodes\//, schema: 'SuccessEnvelope' },
-  { method: 'POST', path: /\/nodes\//, schema: 'SuccessEnvelope' },
-  { method: 'PUT', path: /\/nodes\//, schema: 'SuccessEnvelope' },
-  { method: 'DELETE', path: /\/nodes\//, schema: 'SuccessEnvelope' },
-  { method: 'GET', path: /\/servers\//, schema: 'SuccessEnvelope' },
-  { method: 'POST', path: /\/servers\//, schema: 'SuccessEnvelope' },
-  { method: 'PUT', path: /\/servers\//, schema: 'SuccessEnvelope' },
+const RESPONSE_RULES: { method: string; path: RegExp; schema: string }[] = [
+  { method: 'POST', path: /^\/api\/auth\/(?:register|login)$/, schema: 'AuthSuccess' },
+  { method: 'GET', path: /^\/api\/admin\/api-keys\/(?:permissions-catalog|my-permissions)$/, schema: 'SuccessEnvelope' },
+  { method: 'GET', path: /^\/api\/admin\/api-keys$/, schema: 'ApiKeyArrayEnvelope' },
+  { method: 'POST', path: /^\/api\/admin\/api-keys$/, schema: 'ApiKeyEnvelope' },
+  { method: 'GET', path: /^\/api\/admin\/api-keys\/\{apiKeyId\}$/, schema: 'ApiKeyEnvelope' },
+  { method: 'PATCH', path: /^\/api\/admin\/api-keys\/\{apiKeyId\}$/, schema: 'ApiKeyEnvelope' },
+  { method: 'DELETE', path: /^\/api\/admin\/api-keys\/\{apiKeyId\}$/, schema: 'MessageSuccess' },
+  { method: 'GET', path: /^\/api\/servers\/\{serverId\}\/tasks$/, schema: 'TaskList' },
+  { method: 'POST', path: /^\/api\/servers\/\{serverId\}\/tasks$/, schema: 'TaskEnvelope' },
+  { method: 'GET', path: /^\/api\/servers\/\{serverId\}\/tasks\/\{taskId\}$/, schema: 'TaskEnvelope' },
+  { method: 'PUT', path: /^\/api\/servers\/\{serverId\}\/tasks\/\{taskId\}$/, schema: 'TaskEnvelope' },
+  { method: 'DELETE', path: /^\/api\/servers\/\{serverId\}\/tasks\/\{taskId\}$/, schema: 'MessageSuccess' },
+  { method: 'POST', path: /^\/api\/servers\/\{serverId\}\/tasks\/\{taskId\}\/execute$/, schema: 'MessageSuccess' },
+  { method: 'GET', path: /^\/api\/servers\/\{serverId\}\/backups$/, schema: 'BackupList' },
+  { method: 'POST', path: /^\/api\/servers\/\{serverId\}\/backups$/, schema: 'BackupCreate' },
+  { method: 'GET', path: /^\/api\/servers\/\{serverId\}\/backups\/secondary-drive$/, schema: 'SecondaryDriveStatus' },
+  { method: 'GET', path: /^\/api\/servers\/\{serverId\}\/backups\/\{backupId\}$/, schema: 'BackupItem' },
+  { method: 'PATCH', path: /^\/api\/servers\/\{serverId\}\/backups\/\{backupId\}\/pin$/, schema: 'BackupItem' },
+  { method: 'POST', path: /^\/api\/servers\/\{serverId\}\/backups\/\{backupId\}\/restore$/, schema: 'MessageSuccess' },
+  { method: 'DELETE', path: /^\/api\/servers\/\{serverId\}\/backups\/\{backupId\}$/, schema: 'MessageSuccess' },
+  { method: 'GET', path: /^\/api\/alerts$/, schema: 'AlertList' },
+  { method: 'GET', path: /^\/api\/alerts\/\{alertId\}$/, schema: 'AlertEnvelope' },
+  { method: 'GET', path: /^\/api\/alerts\/\{alertId\}\/deliveries$/, schema: 'AlertDeliveries' },
+  { method: 'GET', path: /^\/api\/nodes$/, schema: 'SuccessArrayEnvelope' },
+  { method: 'GET', path: /^\/api\/nodes\/\{nodeId\}$/, schema: 'NodeDetail' },
+  { method: 'GET', path: /^\/api\/servers$/, schema: 'PaginatedEnvelope' },
+  { method: 'POST', path: /^\/api\/servers$/, schema: 'SuccessEnvelope' },
+  { method: 'GET', path: /^\/api\/servers\/\{serverId\}$/, schema: 'SuccessEnvelope' },
+  { method: 'PUT', path: /^\/api\/servers\/\{serverId\}$/, schema: 'SuccessEnvelope' },
+  { method: 'GET', path: /^\/api\/templates$/, schema: 'PaginatedEnvelope' },
+  { method: 'GET', path: /^\/api\/settings\/?$/, schema: 'Settings' },
+  { method: 'GET', path: /^\/api\/admin\/users$/, schema: 'AdminUserList' },
+  { method: 'GET', path: /^\/api\/admin\/servers$/, schema: 'AdminServerList' },
+  { method: 'GET', path: /^\/api\/admin\/audit-logs$/, schema: 'AuditLogList' },
+  { method: 'GET', path: /^\/api\/admin\/system-errors$/, schema: 'SystemErrorList' },
+  { method: 'GET', path: /^\/api\/admin\/auth-lockouts$/, schema: 'LockoutList' },
+  { method: 'GET', path: /^\/api\/admin\/migration\/\{jobId\}\/steps$/, schema: 'MigrationSteps' },
+  { method: 'GET', path: /^\/api\/plugins(?:\/|$)/, schema: 'SuccessEnvelope' },
+  { method: 'GET', path: /\/metrics$/, schema: 'MetricsEnvelope' },
+  { method: 'GET', path: /^\/api\/nodes\//, schema: 'SuccessEnvelope' },
+  { method: 'POST', path: /^\/api\/nodes(?:\/|$)/, schema: 'SuccessEnvelope' },
+  { method: 'PUT', path: /^\/api\/nodes\//, schema: 'SuccessEnvelope' },
+  { method: 'PATCH', path: /^\/api\/nodes\//, schema: 'SuccessEnvelope' },
+  { method: 'DELETE', path: /^\/api\/nodes\//, schema: 'SuccessEnvelope' },
 ];
 
 function responseContract(method: string, path: string): string | undefined {
@@ -268,12 +308,12 @@ const CONTRACT_RULES: { method: string; path: RegExp; schema: string }[] = [
   { method: 'POST', path: /\/api\/servers\/\{serverId\}\/clone$/, schema: 'ServerClone' },
   { method: 'POST', path: /\/api\/servers\/\{serverId\}\/allocations$/, schema: 'Allocation' },
   { method: 'POST', path: /\/api\/admin\/api-keys$/, schema: 'ApiKeyCreate' },
-  { method: 'PATCH', path: /\/api\/admin\/api-keys\/\{id\}$/, schema: 'ApiKeyUpdate' },
+  { method: 'PATCH', path: /\/api\/admin\/api-keys\/\{apiKeyId\}$/, schema: 'ApiKeyUpdate' },
   { method: 'POST', path: /\/plugins\/[^/]+\/enable$/, schema: 'PluginEnable' },
   { method: 'PUT', path: /\/plugins\/[^/]+\/config$/, schema: 'PluginConfig' },
   { method: 'PUT', path: /\/plugins\/[^/]+\/permissions$/, schema: 'PluginPermissions' },
   { method: 'POST', path: /\/api\/plugins\/marketplace\/sources$/, schema: 'MarketplaceSourceAdd' },
-  { method: 'PATCH', path: /\/api\/plugins\/marketplace\/sources\/\{id\}$/, schema: 'MarketplaceSourceUpdate' },
+  { method: 'PATCH', path: /\/api\/plugins\/marketplace\/sources\/\{sourceId\}$/, schema: 'MarketplaceSourceUpdate' },
   { method: 'POST', path: /\/api\/plugins\/install$/, schema: 'PluginInstall' },
   { method: 'POST', path: /\/api\/plugins\/\{name\}\/uninstall$/, schema: 'PluginUninstall' },
   { method: 'POST', path: /\/api\/setup\/complete$/, schema: 'Setup' },
@@ -421,6 +461,67 @@ function withResponseExamples(responses: Record<string, unknown>): Record<string
   return Object.fromEntries(Object.entries(responses).map(([status, entry]) => [status, attach(entry)]));
 }
 
+/** Canonical tag names and descriptions; near-duplicate declared tags are folded in. */
+const CANONICAL_TAG_MAP: Record<string, string> = {
+  'API keys': 'API Keys',
+  'API Keys': 'API Keys',
+  'Update': 'Updates',
+  'Updates': 'Updates',
+  'Admin Ops': 'Admin',
+  'Admin events': 'Events',
+  'Events': 'Events',
+  'Core': 'Servers',
+  'File tunnel': 'File Tunnel',
+  'Provider keys': 'Provider Keys',
+  'Bulk servers': 'Bulk Servers',
+};
+
+const TAG_DESCRIPTIONS: Record<string, string> = {
+  'Admin': 'Administrative endpoints for users, settings, audit logs and maintenance.',
+  'Agent': 'Node agent bootstrap, downloads and agent-authenticated internal endpoints.',
+  'Alerts': 'Alert rules, alerts and delivery history.',
+  'API Keys': 'API key management and permission catalogs.',
+  'Auth': 'Authentication, sessions and account profile.',
+  'Backups': 'Server backup creation, listing, download, restore and retention pins.',
+  'Bulk Servers': 'Bulk server operations across a fleet.',
+  'Console': 'Server console streaming and command execution.',
+  'Cs2': 'Counter-Strike 2 specific server administration endpoints.',
+  'Dashboard': 'Fleet dashboard summaries and statistics.',
+  'Databases': 'Per-server database instances.',
+  'Diagnostics': 'Troubleshooting bundle export.',
+  'Events': 'Server-sent event streams for live server and admin state.',
+  'File Tunnel': 'Agent file-tunnel request and response endpoints.',
+  'Files': 'Server file browsing, editing, upload and download.',
+  'Invites': 'Server invitation links and registration.',
+  'Locations': 'Deployment locations.',
+  'Metrics': 'Server metrics and metric streams.',
+  'Migration': 'Pterodactyl to Catalyst migration jobs and steps.',
+  'Misc': 'Endpoints that do not belong to a more specific group.',
+  'Mod Plugins': 'Mod and plugin manager integrations.',
+  'Nests': 'Server nests for template grouping.',
+  'Network': 'Allocation and network management.',
+  'Nodes': 'Node registration, configuration, allocations and agent control.',
+  'Permissions': 'Permission catalog lookups.',
+  'Plugins': 'Plugin registry, configuration, install and marketplace endpoints.',
+  'Power': 'Server power state transitions.',
+  'Provider Keys': 'Rented-server provider key management.',
+  'Roles': 'Role and permission-grant management.',
+  'Servers': 'Server lifecycle, configuration, variables and access control.',
+  'Settings': 'Panel and theme settings.',
+  'Setup': 'First-run setup flow.',
+  'SFTP': 'SFTP access tokens and validation.',
+  'Stats': 'Server activity statistics and audit trails.',
+  'Tasks': 'Scheduled server tasks.',
+  'Templates': 'Server templates and egg imports.',
+  'Theme': 'Public theme settings.',
+  'Updates': 'Panel self-update checks and progress.',
+  'Variables': 'Server startup variables.',
+};
+
+function canonicalTag(tag: string): string {
+  return CANONICAL_TAG_MAP[tag] ?? tag;
+}
+
 /** Deterministic grouping: first meaningful URL section decides the tag. */
 function tagFor(path: string): string {
   const seg = path.replace(/^\/api\//, '').split('/')[0] ?? 'misc';
@@ -503,8 +604,17 @@ function parseFile(file: string): { method: string; path: string; op: Operation 
     const summary = (descLines[0] ?? `${s.method} ${path}`).slice(0, 120);
     const description = descLines.join('\n');
 
-    // Options block: registration line through the handler start.
-    const head = lines.slice(s.idx, Math.min(s.idx + 20, end)).join('\n');
+    // Options block: registration line through the handler start. The schema
+    // can be longer than 20 lines once querystring properties are declared, so
+    // locate the callback line instead of using a fixed window.
+    let handlerStart = Math.min(s.idx + 20, end);
+    for (let j = s.idx + 1; j < Math.min(s.idx + 120, end); j++) {
+      if (/^\s*(?:async\s*)?\(/.test(lines[j]) || /^\s*async\s+function\b/.test(lines[j])) {
+        handlerStart = j;
+        break;
+      }
+    }
+    const head = lines.slice(s.idx, handlerStart).join('\n');
     const requiresAuth = /authenticate|verifyAgentApiKey|requireAuth|apiKeyAuth|withAuth|requireAdmin|require[A-Z][A-Za-z]*\(|onRequest/.test(head);
     const permissions = [...head.matchAll(/require([A-Z][A-Za-z]*)/g)].map((m) => m[1]);
 
@@ -524,22 +634,38 @@ function parseFile(file: string): { method: string; path: string; op: Operation 
     // the module can emit, which is not the contract of any single endpoint.
     // `validateRequestBody` answers 400 VALIDATION_ERROR before the handler runs,
     // so it counts even when the handler never names the code.
+    const hasSchemaValidation = Boolean(
+      schema && typeof schema === 'object' && (
+        (schema.querystring && typeof schema.querystring === 'object') ||
+        (schema.body && typeof schema.body === 'object' && Object.keys(schema.body as object).length > 0)
+      ),
+    );
     const errorCodes = [...new Set([
       ...[...block.matchAll(/ErrorCodes\.([A-Z0-9_]+)/g)].map((m) => m[1]),
-      ...(/\bvalidateRequestBody\s*\(/.test(head) ? ['VALIDATION_ERROR'] : []),
+      ...(/\bvalidateRequestBody\s*\(/.test(head) || hasSchemaValidation ? ['VALIDATION_ERROR'] : []),
+      // Routes with an id path parameter look the resource up and answer 404
+      // when it is missing (often inside a shared access helper).
+      ...(/[:{](?:[A-Za-z0-9_]*Id|id)(?:[/}]|$)/.test(path) ? ['NOT_FOUND'] : []),
     ])];
 
     found.push({
       method: s.method,
       path,
-      op: { file: `src/${file === 'server.ts' ? file : `routes/${file}`}`, line: s.idx + 1, summary: schema?.summary && typeof schema.summary === 'string' ? schema.summary : summary, description: schema?.description && typeof schema.description === 'string' ? schema.description : description, requiresAuth, permissions, schema, statusCodes, errorCodes, mediaTypes: Array.isArray(schema?.produces) ? schema.produces.filter((v): v is string => typeof v === 'string') : [] },
+      op: { file: `src/${file === 'server.ts' ? file : `routes/${file}`}`, line: s.idx + 1, summary: schema?.summary && typeof schema.summary === 'string' ? schema.summary : summary, description: schema?.description && typeof schema.description === 'string' ? schema.description : description, requiresAuth, permissions, schema, statusCodes, errorCodes, mediaTypes: Array.isArray(schema?.produces) ? schema.produces.filter((v): v is string => typeof v === 'string') : [], hasSuccessEnvelope: /\bsuccess\s*:\s*true\b/.test(block) },
     });
   });
   return found;
 }
 
 function openapiPath(raw: string): string {
-  return raw.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+  let path = raw.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+  // Standardize ambiguous `{id}` parameter names by resource so generated
+  // clients get meaningful parameter names. The URL shape is unchanged.
+  path = path.replace(/^\/api\/admin\/api-keys\/\{id\}/, '/api/admin/api-keys/{apiKeyId}');
+  path = path.replace(/^\/api\/admin\/system-errors\/\{id\}/, '/api/admin/system-errors/{errorId}');
+  path = path.replace(/^\/api\/plugins\/marketplace\/sources\/\{id\}/, '/api/plugins/marketplace/sources/{sourceId}');
+  path = path.replace(/^\/api\/servers\/\{id\}/, '/api/servers/{serverId}');
+  return path;
 }
 
 function operationId(method: string, path: string): string {
@@ -598,14 +724,14 @@ function main(): void {
   files.push('server.ts');
   files.sort();
   const catalog = errorCatalog(files);
-  const errorStatuses = [...new Set(Object.values(catalog.statusByCode))].sort();
-  const errorSchemas = Object.fromEntries(errorStatuses.map((status) => {
-    const codes = catalog.codes.filter((code) => catalog.statusByCode[code] === status);
-    return [`Error${status}`, {
-      allOf: [{ $ref: '#/components/schemas/Error' }, { properties: { code: { type: 'string', enum: codes } } }],
-      description: codes.map((code) => `${code}: ${humanizeErrorCode(code)}`).join('; '),
-    }];
-  }));
+
+  const rootPackage = JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf-8')) as { version?: string };
+  const productVersion = rootPackage.version ?? '0.0.0';
+
+  // Error statuses get one shared Problem schema; each status keeps the subset
+  // of stable error codes the handlers can emit for it.
+  const allErrorStatuses = new Set<string>(Object.values(catalog.statusByCode));
+  for (const status of ['400', '401', '403', '404', '409', '429', '500']) allErrorStatuses.add(status);
 
   const paths: Record<string, Record<string, unknown>> = {};
   let count = 0;
@@ -635,27 +761,78 @@ function main(): void {
         : [];
       const parameters = [...params, ...schemaParams.filter((p) => !params.some((existing) => existing.name === p.name)), ...queryParams, ...headerParams];
       const contract = contractFor(method, key);
-      const declaredResponses = declared.response && typeof declared.response === 'object' ? declared.response as Record<string, unknown> : undefined;
-       const responses = responseObjects(enrichResponse(declaredResponses, method, key), op.mediaTypes);
-      const errorStatuses = new Set(op.errorCodes.map((code) => catalog.statusByCode[code] ?? errorStatus(code)));
-      const documentedErrors = Object.fromEntries([...errorStatuses].map((status) => [status, { $ref: `#/components/responses/Error${status}` }]));
-      const generatedResponses = withResponseExamples({
-        ...(responses ?? {}),
-        ...Object.fromEntries(op.statusCodes.filter((code) => !responses?.[code]).map((code) => [code, { description: `HTTP ${code} response observed in source.` }])),
-        ...(Object.keys(responses ?? {}).length === 0 && op.statusCodes.length === 0 ? { 'default': { description: 'Response shape is not declared in route metadata.' } } : {}),
-        ...(op.requiresAuth ? { '401': { description: 'Unauthenticated.' } } : {}),
-      });
+      let declaredResponses = declared.response && typeof declared.response === 'object' ? declared.response as Record<string, unknown> : undefined;
+      if (declaredResponses && op.hasSuccessEnvelope) {
+        // A handler that statically returns `{ success: true, ... }` satisfies
+        // the shared success envelope; upgrade bare `{type: object}` response
+        // declarations so the contract names the envelope instead of staying
+        // opaque.
+        const upgraded = { ...declaredResponses };
+        for (const status of ['200', '201']) {
+          const candidate = upgraded[status] as Record<string, unknown> | undefined;
+          if (candidate && typeof candidate === 'object' && candidate.type === 'object' && !candidate.properties && candidate.additionalProperties === true) {
+            upgraded[status] = ref('SuccessEnvelope');
+          }
+        }
+        declaredResponses = upgraded;
+      }
+      const wrappedResponses = responseObjects(enrichResponse(declaredResponses, method, key), op.mediaTypes) ?? {};
+      const declaredErrorStatuses = Object.keys(wrappedResponses).filter((status) => /^[45]\d\d$/.test(status));
+      const successResponses = Object.fromEntries(Object.entries(wrappedResponses).filter(([status]) => !/^[45]\d\d$/.test(status)));
+
+      // Every operation publishes at least one 2xx response with a schema.
+      let success = successResponses;
+      if (!Object.keys(success).some((status) => /^2\d\d$/.test(status)) && !('default' in success)) {
+        success = {
+          ...success,
+          '200': {
+            description: 'Successful response.',
+            content: { 'application/json': { schema: op.hasSuccessEnvelope ? ref('SuccessEnvelope') : { type: 'object', additionalProperties: true } } },
+          },
+        };
+      }
+
+      const errorStatusSet = new Set<string>([
+        ...op.errorCodes.map((code) => catalog.statusByCode[code] ?? errorStatus(code)),
+        ...(op.requiresAuth ? ['401'] : []),
+        ...(op.requiresAuth || op.permissions.length > 0 ? ['403'] : []),
+        ...declaredErrorStatuses,
+      ]);
+      for (const status of errorStatusSet) if (/^[45]\d\d$/.test(status)) allErrorStatuses.add(status);
+      const errorResponses = Object.fromEntries(
+        [...errorStatusSet]
+          .filter((status) => /^[45]\d\d$/.test(status))
+          .sort()
+          .map((status) => [status, { $ref: `#/components/responses/Error${status}` }]),
+      );
+      const generatedResponses = withResponseExamples({ ...success, ...errorResponses });
+
       const declaredBody = declared.body && Object.keys(declared.body as object).length > 0 ? declared.body : undefined;
       const requestSchema = contract ? ref(contract) : declaredBody ?? { type: 'object', additionalProperties: true };
+      const declaredSecurity = Array.isArray(declared.security) ? declared.security : undefined;
+      const headerNames = headerParams.map((p) => p.name.toLowerCase());
+      const security = declaredSecurity ?? (
+        op.requiresAuth
+          ? [{ bearerAuth: [], cookieAuth: [] }]
+          : headerNames.includes('authorization')
+            ? [{ bearerAuth: [] }, { nodeLegacyKey: [] }, { nodeApiKey: [] }]
+            : headerNames.some((name) => name === 'x-node-api-key' || name === 'x-node-id')
+              ? [{ nodeApiKey: [] }, { nodeLegacyKey: [] }]
+              : headerNames.some((name) => name.startsWith('x-catalyst-node'))
+                ? [{ nodeApiKey: [] }]
+                : []
+      );
+      const rawTags = Array.isArray(declared.tags) ? declared.tags.filter((tag): tag is string => typeof tag === 'string') : [tagFor(path)];
+      const tags = [...new Set(rawTags.map(canonicalTag))];
       const operation: Record<string, unknown> = {
         operationId: operationId(method, key),
         summary: op.summary,
         ...(op.description && op.description !== op.summary ? { description: op.description } : {}),
-        tags: Array.isArray(declared.tags) ? declared.tags : [tagFor(path)],
+        tags,
         ...(parameters.length > 0 ? { parameters } : {}),
-         ...((contract || declaredBody) ? { requestBody: { required: true, content: { 'application/json': { schema: requestSchema, ...(contract && EXAMPLES[contract] ? { example: EXAMPLES[contract] } : {}) } } } } : {}),
-         responses: { ...generatedResponses, ...documentedErrors },
-         ...(op.requiresAuth ? { security: [{ bearerAuth: [], cookieAuth: [] }] } : headerParams.some((p) => p.name.toLowerCase() === 'authorization') ? { security: [{ bearerAuth: [] }] } : headerParams.some((p) => p.name.toLowerCase().startsWith('x-catalyst-') || p.name.toLowerCase() === 'x-node-api-key') ? { security: [{ nodeApiKey: [] }] } : {}),
+        ...((contract || declaredBody) ? { requestBody: { required: true, content: { 'application/json': { schema: requestSchema, ...(contract && EXAMPLES[contract] ? { example: EXAMPLES[contract] } : {}) } } } } : {}),
+        responses: generatedResponses,
+        security,
         'x-catalyst': {
           source: `${op.file}:${op.line}`,
           ...(op.permissions.length > 0 ? { permissionGuards: op.permissions } : {}),
@@ -678,10 +855,11 @@ function main(): void {
   const authWildcard = (method: string): Record<string, unknown> => ({
     operationId: operationId(method, '/api/auth/{path}'),
     summary: 'Proxy Better Auth endpoints',
-    description: 'Catch-all Better Auth endpoint handled by the installed Better Auth configuration.',
+    description: 'Catch-all Better Auth endpoint handled by the installed Better Auth configuration. Error bodies follow Better Auth response shapes.',
     tags: ['Auth'],
     parameters: [{ name: 'path', in: 'path', required: true, schema: { type: 'string' } }],
-    responses: { default: { description: 'Response generated by Better Auth.' } },
+    responses: { default: { description: 'Response generated by Better Auth.', content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } } },
+    security: [],
     // Better Auth owns this body; the panel does not declare its shape.
     'x-catalyst': { source: 'src/server.ts:799', wildcard: true, ...(['post', 'put', 'patch'].includes(method) ? { bodyUndocumented: true } : {}) },
   });
@@ -706,8 +884,11 @@ function main(): void {
     ],
     responses: {
       '404': { $ref: '#/components/responses/Error404' },
-      default: { description: 'Response produced by the plugin handler.' },
+      default: { description: 'Response produced by the plugin handler.', content: { 'application/json': { schema: { type: 'object', additionalProperties: true } } } },
     },
+    // Plugin routes declare their own auth mode; credentials are optional at
+    // the dispatcher level.
+    security: [{}, { bearerAuth: [] }, { cookieAuth: [] }],
     'x-catalyst': { source: 'src/plugins/route-table.ts:149', wildcard: true, pluginDispatched: true, ...(['post', 'put', 'patch'].includes(method) ? { bodyUndocumented: true } : {}) },
   });
   paths['/api/plugins/{pluginName}/{path}'] ??= {};
@@ -715,6 +896,62 @@ function main(): void {
     paths['/api/plugins/{pluginName}/{path}'][method] = pluginWildcard(method);
     count++;
   }
+
+  // Versioned canonical surface: /api/v1/*. The original /api/* paths stay
+  // working and are published as deprecated aliases of their v1 counterpart.
+  const versionedPaths: Record<string, Record<string, unknown>> = {};
+  for (const [path, operations] of Object.entries(paths)) {
+    if (!path.startsWith('/api/')) continue;
+    const versioned = `/api/v1${path.slice('/api'.length)}`;
+    const cloned: Record<string, unknown> = {};
+    for (const [method, rawOp] of Object.entries(operations)) {
+      const op = JSON.parse(JSON.stringify(rawOp)) as Record<string, any>;
+      op.operationId = `v1_${op.operationId}`;
+      op['x-catalyst'] = { ...(op['x-catalyst'] ?? {}), canonical: true };
+      cloned[method] = op;
+      const alias = rawOp as Record<string, any>;
+      alias.deprecated = true;
+      alias.description = `Deprecated alias of ${versioned}.${alias.description ? ` ${alias.description}` : ''}`;
+      alias['x-catalyst'] = { ...(alias['x-catalyst'] ?? {}), aliasOf: versioned };
+    }
+    versionedPaths[versioned] = cloned;
+  }
+  const allPaths: Record<string, Record<string, unknown>> = { ...paths, ...versionedPaths };
+
+  // Flag 2xx responses whose schema is still a bare object so the contract
+  // test can ratchet them down instead of letting new opaque responses slip in.
+  for (const operations of Object.values(allPaths)) {
+    for (const rawOp of Object.values(operations)) {
+      const op = rawOp as Record<string, any>;
+      const responses = (op.responses ?? {}) as Record<string, any>;
+      let opaque = false;
+      for (const [status, entry] of Object.entries(responses)) {
+        if (!/^2\d\d$/.test(status) || !entry?.content) continue;
+        for (const media of Object.values<any>(entry.content)) {
+          const schema = media?.schema;
+          if (schema && schema.type === 'object' && schema.additionalProperties === true && !schema.properties) opaque = true;
+        }
+      }
+      if (opaque) op['x-catalyst'] = { ...(op['x-catalyst'] ?? {}), responseOpaque: true };
+    }
+  }
+
+  const errorStatuses = [...allErrorStatuses].sort();
+  const errorSchemas = Object.fromEntries(errorStatuses.map((status) => {
+    const codes = catalog.codes.filter((code) => catalog.statusByCode[code] === status);
+    return [`Error${status}`, {
+      allOf: [{ $ref: '#/components/schemas/Problem' }],
+      properties: {
+        status: { type: 'integer', const: Number(status) },
+        ...(codes.length > 0 ? { code: { type: 'string', enum: codes } } : {}),
+      },
+      description: codes.length > 0
+        ? `${status} problem details: ${codes.join(', ')}`
+        : `${status} problem details.`,
+    }];
+  }));
+
+  const usedTags = [...new Set(Object.values(allPaths).flatMap((ops) => Object.values(ops).flatMap((o) => (o as { tags?: string[] }).tags ?? [])))].sort();
 
   const doc = {
     openapi: '3.1.0',
@@ -725,51 +962,58 @@ function main(): void {
         'Path, method, auth, path parameters, declared request/response schemas, examples and the ' +
         'stable error codes each handler references are read from the route source. Write operations ' +
         'that declare no request-body schema are marked x-catalyst.bodyUndocumented rather than ' +
-        'presented as taking no body. Generated by scripts/export-openapi.ts — do not edit by hand.',
-      version: '1.0.0',
+        'presented as taking no body. Errors are RFC 9457 problem details served as ' +
+        'application/problem+json with the stable `code` extension preserved. Canonical paths live ' +
+        'under /api/v1; unversioned /api paths remain supported as deprecated aliases (they answer ' +
+        'with Deprecation/Sunset policy requiring a deprecation window of at least 12 months before ' +
+        'removal). Generated by scripts/export-openapi.ts — do not edit by hand.',
+      version: productVersion,
+      'x-catalyst-api-version': 'v1',
     },
-    // No server URL. A relative "/api" makes the docs site the target of
-    // "Try it", and every call 404s. Readers set their own panel origin.
-    servers: [] as { url: string; description?: string }[],
+    servers: [{
+      url: '{origin}',
+      description: 'Panel origin. Replace with your deployment URL (the contract paths include /api/v1).',
+      variables: {
+        origin: { default: 'http://localhost:3000', description: 'Scheme, host and port of the Catalyst backend.' },
+      },
+    }],
     security: [],
-    tags: [...new Set(Object.values(paths).flatMap((ops) => Object.values(ops).flatMap((o) => (o as { tags: string[] }).tags)))].sort().map((name) => ({ name })),
-    paths: Object.fromEntries(Object.entries(paths).sort(([a], [b]) => a.localeCompare(b))),
+    tags: usedTags.map((name) => ({ name, description: TAG_DESCRIPTIONS[name] ?? 'Catalyst API endpoints.' })),
+    paths: Object.fromEntries(Object.entries(allPaths).sort(([a], [b]) => a.localeCompare(b))),
     components: {
       securitySchemes: {
-        bearerAuth: { type: 'http', scheme: 'bearer', description: 'Admin/user API key.' },
+        bearerAuth: { type: 'http', scheme: 'bearer', description: 'Admin/user API key or bearer token.' },
         cookieAuth: { type: 'apiKey', in: 'cookie', name: 'session', description: 'Panel session cookie.' },
-        nodeApiKey: { type: 'apiKey', in: 'header', name: 'x-catalyst-node-token', description: 'Node agent API key. The legacy x-node-api-key header is also accepted.' },
+        nodeApiKey: { type: 'apiKey', in: 'header', name: 'x-catalyst-node-token', description: 'Node agent API key (preferred header). The legacy x-node-api-key header is accepted as nodeLegacyKey.' },
+        nodeLegacyKey: { type: 'apiKey', in: 'header', name: 'x-node-api-key', description: 'Legacy node agent API key header.' },
       },
       responses: Object.fromEntries([
-        ['Error', {
-          description: 'Standard error envelope.',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['success', 'error', 'code'],
-                properties: {
-                  success: { type: 'boolean', const: false },
-                  error: { type: 'string' },
-                  code: { $ref: '#/components/schemas/ErrorCode' },
-                },
-              },
-            },
-          },
-        }],
         ...errorStatuses.map((status) => [`Error${status}`, {
-          description: `${status} error response.`,
-          content: { 'application/json': { schema: { $ref: `#/components/schemas/Error${status}` } } },
+          description: `${status} problem details response.`,
+          content: { 'application/problem+json': { schema: { $ref: `#/components/schemas/Error${status}` } } },
         }]),
       ]),
       schemas: {
         ...CONTRACTS,
         ...RESPONSE_CONTRACTS,
         ErrorCode: { type: 'string', enum: catalog.codes, description: 'Stable machine-readable API error code.' },
-        Error: {
-          type: 'object', required: ['success', 'error', 'code'],
-          properties: { success: { type: 'boolean', const: false }, error: { type: 'string' }, code: { $ref: '#/components/schemas/ErrorCode' } },
-          description: 'Standard API error envelope.',
+        Problem: {
+          type: 'object',
+          required: ['type', 'title', 'status', 'detail', 'code', 'error'],
+          properties: {
+            type: { type: 'string', format: 'uri', description: 'Stable problem-type URI: https://catalyst.dev/problems/<CODE>.' },
+            title: { type: 'string' },
+            status: { type: 'integer', minimum: 400, maximum: 599 },
+            detail: { type: 'string' },
+            instance: { type: 'string' },
+            code: { $ref: '#/components/schemas/ErrorCode' },
+            error: { type: 'string', description: 'Legacy alias of detail kept for existing clients.' },
+            params: { type: 'object', additionalProperties: true },
+            details: {},
+            requestId: { type: 'string' },
+          },
+          additionalProperties: true,
+          description: 'RFC 9457 problem details with Catalyst error code extensions.',
         },
         ...errorSchemas,
       },

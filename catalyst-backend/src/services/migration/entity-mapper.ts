@@ -4,7 +4,7 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { nanoid } from "nanoid";
-import { importPterodactylEgg as convertEgg } from "../../utils/egg-import";
+import { importPterodactylEgg as convertEgg } from "../../utils/egg-import.js";
 import {
   PTERODACTYL_PERMISSION_MAP,
   type PterodactylLocation,
@@ -20,8 +20,8 @@ import {
   type PterodactylScheduleTask,
   type PterodactylBackup,
   type PterodactylSubuser,
-} from "./types";
-import { getPterodactylAllocationServerId } from "./pterodactyl-client";
+} from "./types.js";
+import { getPterodactylAllocationServerId } from "./pterodactyl-client.js";
 import { countCpus, formatCpuList, parseCpuList } from "../../lib/cpu-affinity.js";
 
 /** Maps Pterodactyl location IDs → Catalyst location IDs */

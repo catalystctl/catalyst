@@ -1,20 +1,21 @@
 import { prisma } from '../db.js';
+import { buildPaginationMeta } from "../lib/pagination.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from 'zod';
 
-import { getAuth } from '../auth';
-import { captureSystemError } from "../services/error-logger";
+import { getAuth } from '../auth.js';
+import { captureSystemError } from "../services/error-logger.js";
 import { fromNodeHeaders } from "better-auth/node";
-import { logAuthAttempt } from "../middleware/audit";
-import { serialize } from '../utils/serialize';
-import { revokeSftpTokensForUser } from '../services/sftp-token-manager';
-import { publishCacheInvalidate } from '../lib/event-bus';
+import { logAuthAttempt } from "../middleware/audit.js";
+import { serialize } from '../utils/serialize.js';
+import { revokeSftpTokensForUser } from '../services/sftp-token-manager.js';
+import { publishCacheInvalidate } from '../lib/event-bus.js';
 import {
   bruteForceProtection,
   handleFailedLogin,
   handleSuccessfulLogin,
   recordIpAttempt,
-} from "../middleware/brute-force";
+} from "../middleware/brute-force.js";
 import { SimpleCache } from "../lib/cache.js";
 import { onCacheInvalidate } from "../lib/cache-bus.js";
 import { invalidateAuthSessionCache } from "../lib/auth-session-cache.js";
@@ -22,10 +23,10 @@ import {
   userRegistrationSchema,
   userLoginSchema,
   formatZodIssues,
-} from "../lib/validation";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
-import { isSupportedLocale, SUPPORTED_LOCALES } from "../i18n/locales";
+} from "../lib/validation.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
+import { isSupportedLocale, SUPPORTED_LOCALES } from "../i18n/locales.js";
 
 // Pre-serialized GET /api/auth/me responses, 5s TTL. The /me handler runs
 // one user+roles query per request and is the panel's session bootstrap call.
@@ -108,7 +109,7 @@ export async function authRoutes(app: FastifyInstance) {
 
       try {
         // Gate open self-registration (env REGISTRATION_ENABLED overrides DB security setting).
-        const security = await (await import('../services/mailer')).getSecuritySettings();
+        const security = await (await import('../services/mailer.js')).getSecuritySettings();
         if (!security.registrationEnabled) {
           return reply.status(403).send({
             error: 'Registration is disabled. Contact an administrator for an invite.',
@@ -164,10 +165,10 @@ export async function authRoutes(app: FastifyInstance) {
 
         // Send welcome email (non-blocking)
         try {
-          const { sendEmail } = await import('../services/mailer');
-          const { renderWelcomeEmail } = await import('../i18n/emails');
-          const { localeForEmail } = await import('../i18n/user-locale');
-          const rawPanelName = (await import('../db').then(m => m.prisma.themeSettings.findUnique({ where: { id: 'default' } })))?.panelName || process.env.APP_NAME || 'Catalyst';
+          const { sendEmail } = await import('../services/mailer.js');
+          const { renderWelcomeEmail } = await import('../i18n/emails.js');
+          const { localeForEmail } = await import('../i18n/user-locale.js');
+          const rawPanelName = (await import('../db.js').then(m => m.prisma.themeSettings.findUnique({ where: { id: 'default' } })))?.panelName || process.env.APP_NAME || 'Catalyst';
           await sendEmail({
             to: email,
             ...renderWelcomeEmail({
@@ -666,20 +667,26 @@ export async function authRoutes(app: FastifyInstance) {
   // ── Personal audit log ──────────────────────────────────────────────
   app.get(
     "/profile/audit-log",
-    { onRequest: [app.authenticate], config: { keyScopeExemptReason: 'self-service: caller own profile data', rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { onRequest: [app.authenticate], config: { keyScopeExemptReason: 'self-service: caller own profile data', rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { summary: "List own audit log", description: "List the caller's audit log with page/limit pagination.", tags: ["Auth"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { limit = 50, offset = 0 } = request.query as { limit?: string; offset?: string };
+      const { page, limit } = request.query as { page?: number; limit?: number };
+      const pageNum = Math.max(1, Math.floor(Number(page ?? 1)) || 1);
+      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit ?? 50)) || 50));
       const [logs, total] = await Promise.all([
         prisma.auditLog.findMany({
           where: { userId: request.user.userId },
           orderBy: { timestamp: 'desc' },
-          take: Math.min(Number(limit) || 50, 200),
-          skip: Math.max(0, Math.floor(Number(offset)) || 0),
+          take: limitNum,
+          skip: (pageNum - 1) * limitNum,
           select: { id: true, action: true, resource: true, resourceId: true, details: true, timestamp: true },
         }),
         prisma.auditLog.count({ where: { userId: request.user.userId } }),
       ]);
-      return reply.send(serialize({ success: true, data: { logs, total } }));
+      return reply.send(serialize({
+        success: true,
+        data: { logs, total },
+        pagination: buildPaginationMeta(pageNum, limitNum, total),
+      }));
     }
   );
 

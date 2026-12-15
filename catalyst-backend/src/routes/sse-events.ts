@@ -18,15 +18,15 @@
  * Agent ↔ Server traffic stays on WebSocket (bidirectional).
  */
 import type { FastifyInstance } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
+import type { WebSocketGateway } from '../websocket/gateway.js';
 import { prisma } from '../db.js';
 import { auth } from '../auth.js';
 import { fromNodeHeaders } from 'better-auth/node';
 import { hasNodeAccess, getUserAccessibleNodes } from '../lib/permissions.js';
 import { decideServerAccess, isFullAdminRole } from '../lib/server-access.js';
 import { openSseStream } from '../utils/sse.js';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
 import { requestImmediateStatsCoalesced } from '../lib/event-bus.js';
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
@@ -128,6 +128,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         summary: 'Stream server events',
         tags: ['Events'],
         produces: ['text/event-stream'],
+        security: [{ bearerAuth: [], cookieAuth: [] }],
         params: { type: 'object', required: ['serverId'], properties: { serverId: { type: 'string' } } },
         response: { 200: { type: 'string' }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 404: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } },
       },

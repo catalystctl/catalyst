@@ -83,18 +83,18 @@ pub(crate) async fn stop_registered_monitor(
     server_id: &str,
 ) -> bool {
     let mut tasks = tasks.write().await;
-    if let Some(handle) = tasks.get(server_id) {
-        if !may_abort_monitor(caller, handle.id()) {
-            // The exit monitor is running the automatic restart it just
-            // triggered. Cancelling it here would stop it after it announced
-            // "starting" and before the replacement container exists, leaving
-            // the server down with no failure reported.
-            info!(
-                "Exit monitor for {} is running the restart; not aborting it",
-                server_id
-            );
-            return false;
-        }
+    if let Some(handle) = tasks.get(server_id)
+        && !may_abort_monitor(caller, handle.id())
+    {
+        // The exit monitor is running the automatic restart it just
+        // triggered. Cancelling it here would stop it after it announced
+        // "starting" and before the replacement container exists, leaving
+        // the server down with no failure reported.
+        info!(
+            "Exit monitor for {} is running the restart; not aborting it",
+            server_id
+        );
+        return false;
     }
     match tasks.remove(server_id) {
         Some(handle) => {
@@ -261,14 +261,13 @@ impl WebSocketHandler {
                     .is_container_running(container_name)
                     .await
                     .unwrap_or(false)
+                    && let Err(e) = self.runtime.stop_container(container_name, 10).await
                 {
-                    if let Err(e) = self.runtime.stop_container(container_name, 10).await {
-                        warn!(
-                            "Failed to stop container {}: {}, attempting kill",
-                            container_name, e
-                        );
-                        let _ = self.runtime.kill_container(container_name, "SIGKILL").await;
-                    }
+                    warn!(
+                        "Failed to stop container {}: {}, attempting kill",
+                        container_name, e
+                    );
+                    let _ = self.runtime.kill_container(container_name, "SIGKILL").await;
                 }
                 if self.runtime.container_exists(container_name).await {
                     if let Err(e) = self.runtime.remove_container(container_name).await {
@@ -395,10 +394,10 @@ impl WebSocketHandler {
         tokio::spawn(async move {
             // Atomically replace the monitor task while holding the lock to prevent race conditions
             let mut tasks = handler.monitor_tasks.write().await;
-            if let Some(existing) = tasks.remove(&server_id) {
-                if may_abort_monitor(caller, existing.id()) {
-                    existing.abort();
-                }
+            if let Some(existing) = tasks.remove(&server_id)
+                && may_abort_monitor(caller, existing.id())
+            {
+                existing.abort();
             }
             // Clone for the inner task to avoid borrow checker issues
             let monitor_handler = handler.clone();
@@ -631,37 +630,34 @@ impl WebSocketHandler {
             (uuid, eula_enabled)
         };
 
-        if eula_enabled {
-            if let Some(ref uuid) = server_uuid {
-                // Jail-aware resolve: a container-planted `eula.txt` symlink must
-                // not make the agent read an arbitrary host file as root.
-                let eula_path = self.file_manager.resolve_path(uuid, "eula.txt").ok();
-                if let Some(eula_path) = eula_path.filter(|p| p.exists()) {
-                    if let Ok(content) = tokio::fs::read_to_string(&eula_path).await {
-                        if !content.to_lowercase().contains("eula=true") {
-                            info!(
-                                "EULA not accepted for server {} (exit {:?}), pausing",
-                                server_id, exit_code
-                            );
-                            let _ = self
+        if eula_enabled && let Some(ref uuid) = server_uuid {
+            // Jail-aware resolve: a container-planted `eula.txt` symlink must
+            // not make the agent read an arbitrary host file as root.
+            let eula_path = self.file_manager.resolve_path(uuid, "eula.txt").ok();
+            if let Some(eula_path) = eula_path.filter(|p| p.exists())
+                && let Ok(content) = tokio::fs::read_to_string(&eula_path).await
+                && !content.to_lowercase().contains("eula=true")
+            {
+                info!(
+                    "EULA not accepted for server {} (exit {:?}), pausing",
+                    server_id, exit_code
+                );
+                let _ = self
                                 .emit_console_output(
                                     server_id,
                                     "system",
                                     "[Catalyst] Server stopped: Minecraft EULA must be accepted before starting.\n",
                                 )
                                 .await;
-                            let _ = self
-                                .emit_eula_required(
-                                    server_id,
-                                    uuid,
-                                    &content,
-                                    &self.config.server.data_dir.join(uuid).to_string_lossy(),
-                                )
-                                .await;
-                            return;
-                        }
-                    }
-                }
+                let _ = self
+                    .emit_eula_required(
+                        server_id,
+                        uuid,
+                        &content,
+                        &self.config.server.data_dir.join(uuid).to_string_lossy(),
+                    )
+                    .await;
+                return;
             }
         }
 
@@ -841,14 +837,14 @@ impl WebSocketHandler {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
             };
-            if let Some(existing) = streams.get(&stream_key) {
-                if !existing.is_finished() {
-                    debug!(
-                        "Log stream already active for {} (container {}), skipping respawn",
-                        server_id, container_id
-                    );
-                    return;
-                }
+            if let Some(existing) = streams.get(&stream_key)
+                && !existing.is_finished()
+            {
+                debug!(
+                    "Log stream already active for {} (container {}), skipping respawn",
+                    server_id, container_id
+                );
+                return;
             }
         }
 
@@ -895,10 +891,10 @@ impl WebSocketHandler {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
             };
-            if let Some(existing) = streams.get(&stream_key_for_task) {
-                if existing.is_finished() {
-                    streams.remove(&stream_key_for_task);
-                }
+            if let Some(existing) = streams.get(&stream_key_for_task)
+                && existing.is_finished()
+            {
+                streams.remove(&stream_key_for_task);
             }
         });
 
@@ -1130,7 +1126,13 @@ impl WebSocketHandler {
                     .map(|m| m.len());
                 debug!(
                     "server {} console stream alive (loop {}): running={}, stdout_size={:?}, stderr_size={:?}, stdout_pos={}, stderr_pos={}",
-                    server_id, loop_count, running, stdout_size, stderr_size, stdout_pos, stderr_pos
+                    server_id,
+                    loop_count,
+                    running,
+                    stdout_size,
+                    stderr_size,
+                    stdout_pos,
+                    stderr_pos
                 );
             }
 
@@ -1153,76 +1155,76 @@ impl WebSocketHandler {
                     // Container stopped — flush any trailing partial lines too
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     let mut flushed = true;
-                    if let Ok(content) = tokio::fs::read_to_string(&stdout_path).await {
-                        if (stdout_pos as usize) < content.len() {
-                            let new_text = &content[stdout_pos as usize..];
-                            let (lines, trailing) = shell_utils::split_terminal_lines(new_text);
-                            let mut batch = String::new();
-                            let mut delivered = true;
-                            for line in lines {
-                                batch.push_str(&line);
-                                batch.push('\n');
-                                if batch.len() >= MAX_CONSOLE_BATCH_BYTES {
-                                    if !self
-                                        .emit_console_output(server_id, "stdout", &batch)
-                                        .await?
-                                    {
-                                        delivered = false;
-                                        break;
-                                    }
-                                    batch.clear();
-                                }
-                            }
-                            if delivered && !trailing.is_empty() {
-                                batch.push_str(trailing);
-                                batch.push('\n');
-                            }
-                            if delivered && !batch.is_empty() {
-                                delivered = self
+                    if let Ok(content) = tokio::fs::read_to_string(&stdout_path).await
+                        && (stdout_pos as usize) < content.len()
+                    {
+                        let new_text = &content[stdout_pos as usize..];
+                        let (lines, trailing) = shell_utils::split_terminal_lines(new_text);
+                        let mut batch = String::new();
+                        let mut delivered = true;
+                        for line in lines {
+                            batch.push_str(&line);
+                            batch.push('\n');
+                            if batch.len() >= MAX_CONSOLE_BATCH_BYTES {
+                                if !self
                                     .emit_console_output(server_id, "stdout", &batch)
-                                    .await?;
-                            }
-                            if delivered {
-                                stdout_pos = content.len() as u64;
-                            } else {
-                                flushed = false;
+                                    .await?
+                                {
+                                    delivered = false;
+                                    break;
+                                }
+                                batch.clear();
                             }
                         }
+                        if delivered && !trailing.is_empty() {
+                            batch.push_str(trailing);
+                            batch.push('\n');
+                        }
+                        if delivered && !batch.is_empty() {
+                            delivered = self
+                                .emit_console_output(server_id, "stdout", &batch)
+                                .await?;
+                        }
+                        if delivered {
+                            stdout_pos = content.len() as u64;
+                        } else {
+                            flushed = false;
+                        }
                     }
-                    if let Ok(content) = tokio::fs::read_to_string(&stderr_path).await {
-                        if (stderr_pos as usize) < content.len() {
-                            let new_text = &content[stderr_pos as usize..];
-                            let (lines, trailing) = shell_utils::split_terminal_lines(new_text);
-                            let mut batch = String::new();
-                            let mut delivered = true;
-                            for line in lines {
-                                batch.push_str(&line);
-                                batch.push('\n');
-                                if batch.len() >= MAX_CONSOLE_BATCH_BYTES {
-                                    if !self
-                                        .emit_console_output(server_id, "stderr", &batch)
-                                        .await?
-                                    {
-                                        delivered = false;
-                                        break;
-                                    }
-                                    batch.clear();
-                                }
-                            }
-                            if delivered && !trailing.is_empty() {
-                                batch.push_str(trailing);
-                                batch.push('\n');
-                            }
-                            if delivered && !batch.is_empty() {
-                                delivered = self
+                    if let Ok(content) = tokio::fs::read_to_string(&stderr_path).await
+                        && (stderr_pos as usize) < content.len()
+                    {
+                        let new_text = &content[stderr_pos as usize..];
+                        let (lines, trailing) = shell_utils::split_terminal_lines(new_text);
+                        let mut batch = String::new();
+                        let mut delivered = true;
+                        for line in lines {
+                            batch.push_str(&line);
+                            batch.push('\n');
+                            if batch.len() >= MAX_CONSOLE_BATCH_BYTES {
+                                if !self
                                     .emit_console_output(server_id, "stderr", &batch)
-                                    .await?;
+                                    .await?
+                                {
+                                    delivered = false;
+                                    break;
+                                }
+                                batch.clear();
                             }
-                            if delivered {
-                                stderr_pos = content.len() as u64;
-                            } else {
-                                flushed = false;
-                            }
+                        }
+                        if delivered && !trailing.is_empty() {
+                            batch.push_str(trailing);
+                            batch.push('\n');
+                        }
+                        if delivered && !batch.is_empty() {
+                            delivered = self
+                                .emit_console_output(server_id, "stderr", &batch)
+                                .await?;
+                        }
+                        if delivered {
+                            stderr_pos = content.len() as u64;
+                        } else {
+                            flushed = false;
                         }
                     }
                     if flushed {

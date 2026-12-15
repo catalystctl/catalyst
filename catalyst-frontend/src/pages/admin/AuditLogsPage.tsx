@@ -52,7 +52,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { formatDateTime } from '../../i18n/format';
 import { auditActionLabel, auditDetailLabel, auditResourceLabel } from '../../utils/logLabels';
 import { useDebounce } from '../../hooks/useDebounce';

@@ -21,7 +21,7 @@
 
 import type { FastifyRequest } from "fastify";
 import type { PrismaClient, User } from "@prisma/client";
-import { getWsGateway } from '../websocket/gateway';
+import { getWsGateway } from '../websocket/gateway.js';
 
 const LOCKOUT_THRESHOLDS = [
   { attempts: 5, lockout: 5 * 60 * 1000 },    // 5 attempts = 5 min lockout

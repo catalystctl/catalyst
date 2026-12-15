@@ -66,7 +66,9 @@ describe('runtime dependency inventory', () => {
 
 	it(`pins the workspace override to ws >= ${MIN_WS_VERSION}`, () => {
 		const workspace = readFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'utf8');
-		const override = /^\s{2}ws:\s*(\d+\.\d+\.\d+)\s*$/m.exec(workspace)?.[1];
+		// The override is a range (so Dependabot can move within 8.x); its
+		// replacement floor must be at least the patched version.
+		const override = /^\s{2}'?ws@[^:]+'?:\s*'?>=\s*(\d+\.\d+\.\d+)/m.exec(workspace)?.[1];
 		expect(override).toBeDefined();
 		expect(isAtLeast(override as string, MIN_WS_VERSION)).toBe(true);
 	});

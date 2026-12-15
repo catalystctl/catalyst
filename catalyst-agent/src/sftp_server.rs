@@ -31,12 +31,13 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::SeekFrom;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use libc::ENOSPC;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+use russh::keys::ssh_key;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Server, Session};
 use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use russh_sftp::protocol::{
@@ -77,9 +78,8 @@ const WRITE_COALESCE_WINDOW: std::time::Duration = std::time::Duration::from_sec
 
 /// Paths with a pending coalesced write, keyed by `"{server_id}\u{1}{path}"`.
 /// Value = when the first un-emitted write for that path was seen.
-static PENDING_WRITES: once_cell::sync::Lazy<
-    std::sync::Mutex<HashMap<String, std::time::Instant>>,
-> = once_cell::sync::Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
+static PENDING_WRITES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::time::Instant>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 /// Lock the pending-write map, recovering from poisoning like DIR_READ_STATE.
 fn pending_writes_lock() -> std::sync::MutexGuard<'static, HashMap<String, std::time::Instant>> {
@@ -156,7 +156,7 @@ fn files_changed_payload(
         "type": FILES_CHANGED_MESSAGE_TYPE,
         "serverId": server_id,
         "action": action,
-        "timestamp": chrono::Utc::now().timestamp_millis(),
+        "timestamp": crate::clock::now_millis(),
     });
     let obj = payload.as_object_mut()?;
     if let Some(p) = path {
@@ -328,8 +328,8 @@ static HANDLE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Tracks which directory handles have been fully read.
 /// Key = handle string, Value = true if readdir has returned entries.
-static DIR_READ_STATE: once_cell::sync::Lazy<std::sync::Mutex<HashMap<String, bool>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
+static DIR_READ_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, bool>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 /// Recover from a poisoned mutex instead of panicking the SFTP task.
 fn dir_read_state_lock() -> std::sync::MutexGuard<'static, HashMap<String, bool>> {

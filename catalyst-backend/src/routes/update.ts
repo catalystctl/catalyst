@@ -18,7 +18,7 @@ import {
 import { createAuditLog } from '../middleware/audit.js';
 import { hasGrant } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error.js';
-import { ErrorCodes } from '../shared-types';
+import { ErrorCodes } from '../shared-types.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 

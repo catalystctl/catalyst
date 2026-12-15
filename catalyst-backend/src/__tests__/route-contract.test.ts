@@ -64,6 +64,10 @@ function resolveParam(name: string): string {
     case 'serverId':
     case 'id':
       return fx.serverId;
+    case 'apiKeyId':
+    case 'errorId':
+    case 'sourceId':
+      return NON_EXISTENT;
     case 'nodeId':
       return fx.nodeId;
     case 'templateId':
@@ -125,10 +129,12 @@ function buildBody(row: ContractRow): Record<string, unknown> | undefined {
 
 // ── Table-driven execution ─────────────────────────────────────────────────
 
-const PERSONA_ORDER: readonly PersonaId[] = ['pu', 'ar', 'aw', 'star'];
+const PERSONA_ORDER: readonly ContractPersona[] = ['pu', 'ar', 'aw', 'star'];
 
-function cellFor(row: ContractRow, persona: PersonaId): ContractCell {
-  return row[persona] as ContractCell;
+type ContractPersona = Exclude<PersonaId, 'owner'>;
+
+function cellFor(row: ContractRow, persona: ContractPersona): ContractCell {
+  return row[persona];
 }
 
 function groupOf(row: ContractRow): string {
@@ -228,6 +234,9 @@ describe('openapi drift guard', () => {
 
     const specOps = new Set<string>();
     for (const [p, item] of Object.entries(spec.paths)) {
+      // /api/v1/* is the canonical mirror of the unversioned paths; the
+      // matrix tracks endpoints once (openapi-contract asserts the mirror).
+      if (p.startsWith('/api/v1/')) continue;
       for (const m of ['get', 'post', 'put', 'patch', 'delete'] as const) {
         if (m in item) specOps.add(`${m.toUpperCase()} ${p}`);
       }

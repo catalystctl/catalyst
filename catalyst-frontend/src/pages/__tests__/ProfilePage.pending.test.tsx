@@ -12,7 +12,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter } from 'react-router';
 
 const PASSKEYS = [{ id: 'pk-1', name: 'YubiKey', deviceType: 'USB', createdAt: '2026-01-02T00:00:00.000Z' }];
 

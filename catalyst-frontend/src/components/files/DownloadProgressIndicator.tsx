@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { X } from 'lucide-react';
 import { StatusLed } from '../deck/primitives';
 import { useDownloadStore, COMPLETED_DOWNLOAD_TTL_MS } from '../../stores/downloadStore';

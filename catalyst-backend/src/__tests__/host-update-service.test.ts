@@ -9,8 +9,8 @@ import {
 	hostUpdateSocketPath,
 	parseHostUpdateFrame,
 	requestHostUpdate,
-} from "../services/host-update-client";
-import { composeUpdateUnavailableReason, performUpdate, getUpdateState } from "../services/auto-updater";
+} from "../services/host-update-client.js";
+import { composeUpdateUnavailableReason, performUpdate, getUpdateState } from "../services/auto-updater.js";
 
 /**
  * Issue #437: the panel Update button must keep working without mounting

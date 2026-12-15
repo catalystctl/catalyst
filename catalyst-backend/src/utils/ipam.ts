@@ -274,7 +274,7 @@ export const shouldUseIpam = (networkMode?: string) => {
 const emitIpPoolUpdated = (nodeId: string, poolId: string): void => {
   void (async () => {
     try {
-      const { getWsGateway } = await import("../websocket/gateway");
+      const { getWsGateway } = await import("../websocket/gateway.js");
       const gateway = getWsGateway();
       if (gateway && typeof gateway.pushToAdminSubscribers === "function") {
         gateway.pushToAdminSubscribers("ip_pool_updated", {

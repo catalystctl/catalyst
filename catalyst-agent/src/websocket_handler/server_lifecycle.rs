@@ -135,15 +135,15 @@ impl InstallerRegistration {
         if let Some(attempt_id) = value.strip_prefix(INSTALLER_PENDING_PREFIX) {
             return Self::Pending(attempt_id.to_string());
         }
-        if let Some(rest) = value.strip_prefix(INSTALLER_CONTAINER_PREFIX) {
-            if let Some((attempt_id, container_id)) = rest.split_once(':') {
-                if !attempt_id.is_empty() && !container_id.is_empty() {
-                    return Self::Container {
-                        attempt_id: attempt_id.to_string(),
-                        container_id: container_id.to_string(),
-                    };
-                }
-            }
+        if let Some(rest) = value.strip_prefix(INSTALLER_CONTAINER_PREFIX)
+            && let Some((attempt_id, container_id)) = rest.split_once(':')
+            && !attempt_id.is_empty()
+            && !container_id.is_empty()
+        {
+            return Self::Container {
+                attempt_id: attempt_id.to_string(),
+                container_id: container_id.to_string(),
+            };
         }
         Self::LegacyContainer(value.to_string())
     }
@@ -538,7 +538,7 @@ impl WebSocketHandler {
                 if prev != Some(healthy) {
                     health_states.insert(server_id.clone(), healthy);
                     drop(health_states); // Release lock before sending
-                                         // Distinguish unhealthy from running so the panel can surface failures.
+                    // Distinguish unhealthy from running so the panel can surface failures.
                     let status = if healthy { "running" } else { "unhealthy" };
                     let reason = if healthy {
                         Some("Health check passed".to_string())
@@ -859,8 +859,7 @@ impl WebSocketHandler {
 
             if let Ok(new_text) =
                 super::console::read_new_tail_bytes(&installer.stdout_path, &mut stdout_pos).await
-            {
-                if !deliver_installer_text(
+                && !deliver_installer_text(
                     &new_text,
                     false,
                     InstallerStreamDelivery {
@@ -879,11 +878,9 @@ impl WebSocketHandler {
                         server_id
                     );
                 }
-            }
             if let Ok(new_text) =
                 super::console::read_new_tail_bytes(&installer.stderr_path, &mut stderr_pos).await
-            {
-                if !deliver_installer_text(
+                && !deliver_installer_text(
                     &new_text,
                     false,
                     InstallerStreamDelivery {
@@ -902,7 +899,6 @@ impl WebSocketHandler {
                         server_id
                     );
                 }
-            }
 
             match tokio::time::timeout(Duration::from_millis(200), installer.wait()).await {
                 Ok(Ok(exit_code)) => {
@@ -1076,13 +1072,13 @@ impl WebSocketHandler {
         shell_utils::validate_safe_path_segment(server_uuid, "serverUuid")?;
         let derived_server_dir = self.config.server.data_dir.join(server_uuid);
         let host_server_dir = derived_server_dir.to_string_lossy().to_string();
-        if let Some(provided) = environment.get("SERVER_DIR").and_then(|v| v.as_str()) {
-            if provided != host_server_dir {
-                warn!(
-                    "Ignoring backend-provided SERVER_DIR for {}: '{}' (using '{}')",
-                    server_uuid, provided, host_server_dir
-                );
-            }
+        if let Some(provided) = environment.get("SERVER_DIR").and_then(|v| v.as_str())
+            && provided != host_server_dir
+        {
+            warn!(
+                "Ignoring backend-provided SERVER_DIR for {}: '{}' (using '{}')",
+                server_uuid, provided, host_server_dir
+            );
         }
 
         let disk_mb = msg["allocatedDiskMb"]
@@ -1124,8 +1120,17 @@ impl WebSocketHandler {
         // Using debug! (not info!) because the substituted script body contains
         // secrets (passwords, API keys) that should never be written to disk
         // at the default info log level.
-        debug!("[DEBUG] install_server: raw install_script (first 500 chars):\n---BEGIN RAW---\n{}---END RAW---",
-            if install_script.len() > 500 { format!("{}... [truncated, total {} bytes]", &install_script[..500], install_script.len()) } else { install_script.to_string() }
+        debug!(
+            "[DEBUG] install_server: raw install_script (first 500 chars):\n---BEGIN RAW---\n{}---END RAW---",
+            if install_script.len() > 500 {
+                format!(
+                    "{}... [truncated, total {} bytes]",
+                    &install_script[..500],
+                    install_script.len()
+                )
+            } else {
+                install_script.to_string()
+            }
         );
         debug!(
             "[DEBUG] install_server: environment keys: {:?}",
@@ -1199,8 +1204,17 @@ impl WebSocketHandler {
         // Using debug! (not info!) because the substituted script body contains
         // secrets (passwords, API keys) that should never be written to disk
         // at the default info log level.
-        debug!("[DEBUG] install_server: final_script (first 500 chars after var substitution):\n---BEGIN FINAL---\n{}---END FINAL---",
-            if final_script.len() > 500 { format!("{}... [truncated, total {} bytes]", &final_script[..500], final_script.len()) } else { final_script.clone() }
+        debug!(
+            "[DEBUG] install_server: final_script (first 500 chars after var substitution):\n---BEGIN FINAL---\n{}---END FINAL---",
+            if final_script.len() > 500 {
+                format!(
+                    "{}... [truncated, total {} bytes]",
+                    &final_script[..500],
+                    final_script.len()
+                )
+            } else {
+                final_script.clone()
+            }
         );
 
         // Convert environment from Map<String, Value> to HashMap<String, String>
@@ -1721,14 +1735,13 @@ impl WebSocketHandler {
             shell_utils::validate_safe_path_segment(server_uuid, "serverUuid")?;
             let derived_server_dir = self.config.server.data_dir.join(server_uuid);
             let host_server_dir = derived_server_dir.to_string_lossy().to_string();
-            if let Some(provided) = environment.get("SERVER_DIR").and_then(|v| v.as_str()) {
-                if provided != host_server_dir {
+            if let Some(provided) = environment.get("SERVER_DIR").and_then(|v| v.as_str())
+                && provided != host_server_dir {
                     warn!(
                         "Ignoring backend-provided SERVER_DIR for {}: '{}' (using '{}')",
                         server_uuid, provided, host_server_dir
                     );
                 }
-            }
 
             let server_dir_path = PathBuf::from(&host_server_dir);
             self.storage_manager
@@ -1883,11 +1896,10 @@ impl WebSocketHandler {
                 let mut argfile_heap: Option<(String, u64)> = None;
                 for name in ["user_jvm_args.txt", "unix_args.txt"] {
                     let p = server_dir_path.join(name);
-                    if let Ok(text) = tokio::fs::read_to_string(&p).await {
-                        if let Some(mb) = crate::shell_utils::parse_xmx_mb(&text) {
+                    if let Ok(text) = tokio::fs::read_to_string(&p).await
+                        && let Some(mb) = crate::shell_utils::parse_xmx_mb(&text) {
                             argfile_heap = Some((name.to_string(), mb));
                         }
-                    }
                 }
                 let literal_xms = crate::shell_utils::parse_xms_mb(startup_command);
                 // Precedence: operator env > explicit startup -Xms >
@@ -2129,11 +2141,10 @@ impl WebSocketHandler {
                     }
                     None => "Container exited immediately after start".to_string(),
                 };
-                if let Ok(logs) = self.runtime.get_logs(server_id, Some(100)).await {
-                    if !logs.trim().is_empty() {
+                if let Ok(logs) = self.runtime.get_logs(server_id, Some(100)).await
+                    && !logs.trim().is_empty() {
                         self.emit_console_output(server_id, "stderr", &logs).await?;
                     }
-                }
                 return Err(AgentError::ContainerError(reason));
             }
 
@@ -2420,14 +2431,14 @@ impl WebSocketHandler {
 
         // Always attempt to remove the container regardless of what happened above
         // remove_container also sends SIGKILL, so this is a safety net
-        if self.runtime.container_exists(&container_id).await {
-            if let Err(e) = self.runtime.remove_container(&container_id).await {
-                warn!(
-                    "Failed to remove container {}: {}, server state still updated",
-                    container_id, e
-                );
-                errors.push(format!("removing container: {}", e));
-            }
+        if self.runtime.container_exists(&container_id).await
+            && let Err(e) = self.runtime.remove_container(&container_id).await
+        {
+            warn!(
+                "Failed to remove container {}: {}, server state still updated",
+                container_id, e
+            );
+            errors.push(format!("removing container: {}", e));
         }
 
         // Always update the server state - this must happen no matter what
@@ -2475,14 +2486,13 @@ impl WebSocketHandler {
                     .is_container_running(container_name)
                     .await
                     .unwrap_or(false)
+                    && let Err(e) = self.runtime.stop_container(container_name, 5).await
                 {
-                    if let Err(e) = self.runtime.stop_container(container_name, 5).await {
-                        warn!(
-                            "Failed to stop container {} during delete: {}",
-                            container_name, e
-                        );
-                        let _ = self.runtime.kill_container(container_name, "SIGKILL").await;
-                    }
+                    warn!(
+                        "Failed to stop container {} during delete: {}",
+                        container_name, e
+                    );
+                    let _ = self.runtime.kill_container(container_name, "SIGKILL").await;
                 }
                 if let Err(e) = self.runtime.remove_container(container_name).await {
                     warn!(
@@ -2613,8 +2623,7 @@ where
 /// Reason text for a Force Kill (#442): say what happened, with the runtime
 /// errors when there were any.
 const FORCE_KILL_NOTHING_TO_KILL: &str = "no container found for this server — nothing to kill";
-const FORCE_KILL_ALREADY_GONE: &str =
-    "the container had no running task (already exited) — leftover container removed, nothing was killed";
+const FORCE_KILL_ALREADY_GONE: &str = "the container had no running task (already exited) — leftover container removed, nothing was killed";
 const FORCE_KILL_KILLED: &str = "killed by agent (SIGKILL)";
 
 /// What the Force Kill found when it reached containerd (#442).

@@ -128,11 +128,7 @@ async fn resolve_server_data_dir(
         }
     }
     let p = root.join(container_id);
-    if p.exists() {
-        Some(p)
-    } else {
-        None
-    }
+    if p.exists() { Some(p) } else { None }
 }
 
 /// The state to report for one reconciled container, or `None` to keep the
@@ -181,7 +177,7 @@ impl WebSocketHandler {
         let health = HealthReport {
             ty: "health_report",
             nodeId: &self.config.server.node_id,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
             agentVersion: env!("CARGO_PKG_VERSION"),
             cpuPercent: stats.cpu_percent,
             memoryUsageMb: stats.memory_usage_mb,
@@ -270,7 +266,7 @@ impl WebSocketHandler {
                 containerId: &server_uuid,
                 state,
                 exitCode: exit_code,
-                timestamp: chrono::Utc::now().timestamp_millis(),
+                timestamp: crate::clock::now_millis(),
             };
             let text = serde_json::to_string(&msg).unwrap_or_default();
 
@@ -294,7 +290,7 @@ impl WebSocketHandler {
             ty: "server_state_sync_complete",
             nodeId: &self.config.server.node_id,
             foundContainers: &found_uuids,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
         };
         let complete_text = serde_json::to_string(&complete_msg).unwrap_or_default();
 
@@ -343,7 +339,7 @@ impl WebSocketHandler {
                 ty: "discovered_servers",
                 nodeId: &self.config.server.node_id,
                 containers: discovered,
-                timestamp: chrono::Utc::now().timestamp_millis(),
+                timestamp: crate::clock::now_millis(),
             };
             let discovered_text = serde_json::to_string(&discovered_msg).unwrap_or_default();
 
@@ -433,7 +429,10 @@ impl WebSocketHandler {
                                                     .sync_removed_container_state(&ce.container_id)
                                                     .await
                                                 {
-                                                    warn!("ctr events: sync-removed for {} failed: {}", ce.container_id, e);
+                                                    warn!(
+                                                        "ctr events: sync-removed for {} failed: {}",
+                                                        ce.container_id, e
+                                                    );
                                                 }
                                             }
                                             _ => {}
@@ -561,7 +560,9 @@ impl WebSocketHandler {
                             }
                         };
                         if report.contains("UNRESPONSIVE") {
-                            info!("gRPC events unresponsive — switching to ctr events subprocess fallback");
+                            info!(
+                                "gRPC events unresponsive — switching to ctr events subprocess fallback"
+                            );
                             ctr_fallback_active = true;
                             consecutive_failures = 0; // reset so we don't trip the >= MAX guard
                             continue; // short-circuit: next iteration jumps into ctr path
@@ -683,7 +684,7 @@ impl WebSocketHandler {
             containerId: container_name,
             state,
             exitCode: exit_code,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
         };
         let text = serde_json::to_string(&msg).unwrap_or_default();
 
@@ -707,7 +708,7 @@ impl WebSocketHandler {
             containerId: container_name,
             state: "stopped",
             exitCode: None,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
         };
         let text = serde_json::to_string(&msg).unwrap_or_default();
 
@@ -805,7 +806,7 @@ impl WebSocketHandler {
                     diskTotalMb: disk_total_mb,
                     cpuThrottledUsec: cpu_throttled_usec,
                     cpuThrottledRatio: cpu_throttled_ratio,
-                    timestamp: chrono::Utc::now().timestamp_millis(),
+                    timestamp: crate::clock::now_millis(),
                 };
                 let payload_text = serde_json::to_string(&payload).unwrap_or_default();
 
@@ -950,7 +951,7 @@ impl WebSocketHandler {
                     diskTotalMb: disk_total_mb,
                     cpuThrottledUsec: cpu_throttled_usec,
                     cpuThrottledRatio: cpu_throttled_ratio,
-                    timestamp: chrono::Utc::now().timestamp_millis(),
+                    timestamp: crate::clock::now_millis(),
                 })
             });
             handles.push(handle);
@@ -977,7 +978,7 @@ impl WebSocketHandler {
         let batch = ResourceStatsBatch {
             ty: "resource_stats_batch",
             metrics,
-            timestamp: chrono::Utc::now().timestamp_millis(),
+            timestamp: crate::clock::now_millis(),
         };
         let payload_text = serde_json::to_string(&batch).unwrap_or_default();
 

@@ -2,23 +2,22 @@ import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
 import { spawn, spawnSync } from "child_process";
-import fetch from "node-fetch";
-import { captureSystemError } from "./error-logger";
-import { getCurrentVersion } from "../lib/panel-version";
-import { getAutoUpdateSettings, DEFAULT_AUTO_UPDATE_INTERVAL_MS } from "./auto-update-settings";
+import { captureSystemError } from "./error-logger.js";
+import { getCurrentVersion } from "../lib/panel-version.js";
+import { getAutoUpdateSettings, DEFAULT_AUTO_UPDATE_INTERVAL_MS } from "./auto-update-settings.js";
 import {
 	buildPinPersistScript,
 	detectPinnedInstallation,
 	imagePinEnv,
 	isDigestImageRef,
 	resolveReleaseImagePins,
-} from "./release-images";
+} from "./release-images.js";
 import {
 	hostUpdateServiceAvailable,
 	hostUpdateSocketPath,
 	requestHostUpdate,
-} from "./host-update-client";
-import { getWsGateway } from "../websocket/gateway";
+} from "./host-update-client.js";
+import { getWsGateway } from "../websocket/gateway.js";
 
 export { getCurrentVersion };
 

@@ -6,7 +6,7 @@ import {
 	ENV_VAR_BY_KEY,
 	PUBLIC_ENV_VAR_REGISTRY,
 	SETUP_ENV_VARS,
-} from "../lib/env-registry";
+} from "../lib/env-registry.js";
 import {
 	EnvValidationError,
 	ensureInitialized,
@@ -16,9 +16,9 @@ import {
 	resetEnvSettingsState,
 	updateEnvSettings,
 	validateEnvValue,
-} from "../services/env-settings";
-import { prisma } from "../db";
-import { resolveBackupStorageMode } from "../services/backup-storage";
+} from "../services/env-settings.js";
+import { prisma } from "../db.js";
+import { resolveBackupStorageMode } from "../services/backup-storage.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = path.resolve(HERE, "..");

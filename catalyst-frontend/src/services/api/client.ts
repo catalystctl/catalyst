@@ -40,6 +40,10 @@ export class ApiError extends Error {
     status?: number;
     data?: {
       code?: string;
+      type?: string;
+      title?: string;
+      detail?: string;
+      status?: number;
       message?: string;
       error?: string;
       /** Values for the localized message (thresholds, names, …). */
@@ -239,7 +243,17 @@ class ApiClient {
 
     // Handle errors — read body once, then throw with full error info
     if (!response.ok) {
-      let errorData: { code?: string; message?: string; error?: string };
+      let errorData: {
+        code?: string;
+        type?: string;
+        title?: string;
+        detail?: string;
+        status?: number;
+        message?: string;
+        error?: string;
+        params?: Record<string, unknown>;
+        details?: Array<{ field?: string; message?: string; code?: string; params?: Record<string, unknown> }>;
+      };
       try {
         errorData = await response.json();
       } catch {
@@ -259,7 +273,11 @@ class ApiClient {
         path.startsWith('/api/setup/status') ||
         path.startsWith('/api/theme-settings/public');
       if (!isPublicEndpoint && response.status === 401 && !loginGuard.active) {
-        const code = errorData.code;
+        const code =
+          errorData.code ??
+          (typeof errorData.type === 'string' && errorData.type.includes('/problems/')
+            ? errorData.type.slice(errorData.type.lastIndexOf('/problems/') + '/problems/'.length)
+            : undefined);
         if (code !== 'TWO_FACTOR_REQUIRED' && code !== 'PASSKEY_REQUIRED') {
           useAuthStore.setState({
             user: null,
@@ -296,7 +314,8 @@ class ApiClient {
         reportSystemError({
           level: 'error',
           component: 'ApiClient',
-          message: errorData.message || errorData.error || `HTTP ${response.status}`,
+          message:
+            errorData.detail || errorData.title || errorData.error || errorData.message || `HTTP ${response.status}`,
           metadata: { path, status: response.status, method },
         });
       }
@@ -306,7 +325,8 @@ class ApiClient {
       const raw = response.headers.get('Retry-After');
       if (raw) hdr['retry-after'] = raw;
       const error = new ApiError({
-        message: errorData.message || errorData.error || `HTTP ${response.status}`,
+        message:
+          errorData.detail || errorData.title || errorData.error || errorData.message || `HTTP ${response.status}`,
         status: response.status,
         method,
         path,

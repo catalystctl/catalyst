@@ -19,13 +19,13 @@
  * mirror in the 2026-11-24 realtime audit (C8); the FE branch went with it.
  */
 import type { FastifyInstance } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
+import type { WebSocketGateway } from '../websocket/gateway.js';
 import { auth } from '../auth.js';
 import { fromNodeHeaders } from 'better-auth/node';
 import { prisma } from '../db.js';
 import { hasPermission } from '../lib/permissions.js';
-import { apiError } from '../lib/http-error';
-import { ErrorCodes } from '../shared-types';
+import { apiError } from '../lib/http-error.js';
+import { ErrorCodes } from '../shared-types.js';
 import { openSseStream } from '../utils/sse.js';
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
@@ -109,7 +109,7 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
 
   app.get(
     '/',
-    { schema: { summary: 'Subscribe to admin events', tags: ['Admin events'], produces: ['text/event-stream'], response: { 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } } }, config: { rateLimit: false } },
+    { schema: { summary: 'Subscribe to admin events', tags: ['Admin events'], produces: ['text/event-stream'], security: [{ bearerAuth: [], cookieAuth: [] }], response: { 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } } }, config: { rateLimit: false } },
     async (request, reply) => {
       // Authenticate
       let userId: string | null = null;

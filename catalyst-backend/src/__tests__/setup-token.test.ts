@@ -90,17 +90,17 @@ async function loadSetup(options: HarnessOptions = {}) {
     $queryRaw: vi.fn(async () => []),
   };
 
-  vi.doMock("../db", () => ({ prisma }));
-  vi.doMock("../auth", () => ({ auth: { api: { signUpEmail, signInEmail } } }));
-  vi.doMock("../services/env-settings", () => ({
+  vi.doMock("../db.js", () => ({ prisma }));
+  vi.doMock("../auth.js", () => ({ auth: { api: { signUpEmail, signInEmail } } }));
+  vi.doMock("../services/env-settings.js", () => ({
     applySetupEnvVars,
     getEnvRestartStatus: async () => ({ restartRequired: false }),
     getSetupEnvVars: () => [],
   }));
-  vi.doMock("../services/error-logger", () => ({
+  vi.doMock("../services/error-logger.js", () => ({
     captureSystemError: async () => {},
   }));
-  vi.doMock("../lib/config-cache", () => ({
+  vi.doMock("../lib/config-cache.js", () => ({
     invalidateConfig: async () => {},
   }));
 

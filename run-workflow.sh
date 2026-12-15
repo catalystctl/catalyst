@@ -702,7 +702,7 @@ step_build_verify() {
     fi
 
     echo -e "  ${C_BOLD}[pnpm] Building plugin SDKs...${C_RESET}"
-    if ! run_step "${step_name}_sdk" bash -c "pnpm --filter @catalyst/plugin-sdk run build && pnpm --filter @catalyst/plugin-sdk-cli run build"; then
+    if ! run_step "${step_name}_sdk" bash -c "pnpm --filter @catalyst/plugin-sdk run build && pnpm --filter @catalyst/plugin-sdk-cli exec pwd | grep -q plugin-sdk/cli && pnpm --filter @catalyst/plugin-sdk-cli run build"; then
       overall_exit=1
     fi
   fi
@@ -1013,10 +1013,10 @@ FROM node:22-alpine
 # Enable pnpm
 RUN corepack enable && corepack prepare pnpm@latest --activate
 
-# Install build essentials and Rust (approximates ubuntu-latest + rust toolchain)
-# Maps to: dtolnay/rust-toolchain@stable action
+# Install build essentials and Rust 1.95.0 (approximates ubuntu-latest + rust toolchain)
+# Maps to: dtolnay/rust-toolchain@1.95.0 action
 RUN apk add --no-cache build-base pkg-config openssl-dev curl git ca-certificates \
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.95.0 \
     && rm -rf /var/cache/apk/*
 
 ENV PATH="/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"

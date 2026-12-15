@@ -4,9 +4,9 @@ import { createAuditLog } from '../../middleware/audit.js';
 import { checkIsAdmin, ensureNotSuspended, enforceKeyScope, validateVariableRule } from './_helpers.js';
 import { canManageViaNode } from "../../lib/server-access.js";
 import { hasGrant } from "../../lib/permissions.js";
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
-import { checkboxTokens, normalizeCheckboxValue } from "../../utils/variable-values";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
+import { checkboxTokens, normalizeCheckboxValue } from "../../utils/variable-values.js";
 
 export async function serverVariablesRoutes(app: FastifyInstance) {
   app.get(

@@ -9,7 +9,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type pino from "pino";
 import crypto from "crypto";
-import { captureSystemError } from "./error-logger";
+import { captureSystemError } from "./error-logger.js";
 import { config } from "../config.js";
 
 export interface WebhookEvent {

@@ -1,20 +1,20 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { createHash, timingSafeEqual } from "crypto";
-import { prisma } from "../db";
-import { auth } from "../auth";
+import { prisma } from "../db.js";
+import { auth } from "../auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
-import { captureSystemError } from "../services/error-logger";
+import { captureSystemError } from "../services/error-logger.js";
 import { withRegistrationBypass } from "../lib/registration-gate.js";
 import { invalidateConfig } from "../lib/config-cache.js";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
-import { formatZodIssues } from "../lib/validation";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
+import { formatZodIssues } from "../lib/validation.js";
 import {
 	applySetupEnvVars,
 	getEnvRestartStatus,
 	getSetupEnvVars,
-} from "../services/env-settings";
+} from "../services/env-settings.js";
 
 const setupSchema = z.object({
 	email: z.string().email("Invalid email format"),

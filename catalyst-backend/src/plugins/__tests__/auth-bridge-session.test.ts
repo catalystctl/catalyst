@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Logger } from 'pino';
-import { createPluginContext } from '../context';
-import { initAuth, getAuth } from '../../auth';
-import { prisma } from '../../db';
+import { createPluginContext } from '../context.js';
+import { initAuth, getAuth } from '../../auth.js';
+import { prisma } from '../../db.js';
 
 /**
  * Integration test (real dev DB + real better-auth instance): the plugin auth

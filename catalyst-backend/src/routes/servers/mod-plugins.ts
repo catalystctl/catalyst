@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog } from '../../middleware/audit.js';
 import { ModManagerTarget, buildProviderHeaders, ensureModManagerEnabled, ensurePluginManagerEnabled, ensureServerAccess, extractGameVersion, fileRateLimitMax, fileRateLimitWindowMs, getModManagerSettings, getProviderTargets, loadPluginProviderConfig, loadProviderConfig, normalizeTargetValue, path, resolveCurseforgeClassId, validateAndNormalizePath, resolveCurseforgeGameId, resolveCurseforgeLoaderType, resolveModManagerProvider, resolveModrinthGameVersion, resolvePaperDownload, resolveSpigotDownload, resolveTemplatePath, sanitizeFilename } from './_helpers.js';
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 import { buildModrinthSearchParams, CURSEFORGE_SORT_FIELDS, normalizeModSort, parseCategoryList } from "../../lib/mod-manager-search.js";
 import { fetchModrinthCategories } from "../../services/modrinth-categories.js";
 
@@ -37,7 +37,7 @@ const HANGAR_SORT_PARAM: Record<string, string> = {
 };
 
 export async function serverModpluginsRoutes(app: FastifyInstance) {
-  const fileTunnel = (app as any).fileTunnel as import("../../services/file-tunnel").FileTunnelService;
+  const fileTunnel = (app as any).fileTunnel as import("../../services/file-tunnel.js").FileTunnelService;
   const tunnelFileOp = async (
     nodeId: string,
     operation: string,

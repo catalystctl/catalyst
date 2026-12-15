@@ -5,8 +5,8 @@ use super::*;
 /// Temp dirs for active streaming restores: requestId -> staging dir.
 /// prepare creates a CSPRNG dir; finish looks it up (never recomputes a
 /// predictable name). Stays in this module so no cross-file changes needed.
-static RESTORE_TMP_DIRS: once_cell::sync::Lazy<std::sync::Mutex<HashMap<String, PathBuf>>> =
-    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
+static RESTORE_TMP_DIRS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, PathBuf>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
 fn restore_tmp_dirs_lock() -> std::sync::MutexGuard<'static, HashMap<String, PathBuf>> {
     RESTORE_TMP_DIRS.lock().unwrap_or_else(|poisoned| {
@@ -66,7 +66,7 @@ async fn create_decrypt_temp(target: &Path) -> AgentResult<(tokio::fs::File, Pat
                 return Err(AgentError::FileSystemError(format!(
                     "Failed to create decrypt temp: {}",
                     e
-                )))
+                )));
             }
         }
     }
@@ -438,20 +438,12 @@ async fn validate_restore_tree(dir: &Path, canonical_base: &Path) -> AgentResult
 /// File extension for a backup archive: gzip when compressing, plain tar when
 /// the panel asks for an uncompressed archive.
 fn backup_archive_extension(compressed: bool) -> &'static str {
-    if compressed {
-        "tar.gz"
-    } else {
-        "tar"
-    }
+    if compressed { "tar.gz" } else { "tar" }
 }
 
 /// `tar` create flags matching [`backup_archive_extension`].
 fn backup_tar_create_flag(compressed: bool) -> &'static str {
-    if compressed {
-        "-czf"
-    } else {
-        "-cf"
-    }
+    if compressed { "-czf" } else { "-cf" }
 }
 
 impl WebSocketHandler {
@@ -717,7 +709,7 @@ impl WebSocketHandler {
             "checksum": checksum,
             "backupId": backup_id,
             "encrypted": encrypted,
-            "timestamp": chrono::Utc::now().timestamp_millis(),
+            "timestamp": crate::clock::now_millis(),
         });
 
         // P1-27: completion must survive a disconnect — send now or replay.
@@ -874,7 +866,7 @@ impl WebSocketHandler {
                         return Err(AgentError::IoError(format!(
                             "Failed to create temp restore dir: {}",
                             e
-                        )))
+                        )));
                     }
                 }
             }
@@ -1370,7 +1362,7 @@ impl WebSocketHandler {
                             return Err(AgentError::IoError(format!(
                                 "Failed to clone upload handle: {}",
                                 e
-                            )))
+                            )));
                         }
                     }
                 }
@@ -1471,7 +1463,7 @@ impl WebSocketHandler {
                             return Err(AgentError::IoError(format!(
                                 "Failed to clone upload handle: {}",
                                 e
-                            )))
+                            )));
                         }
                     }
                 }
@@ -1668,12 +1660,12 @@ impl WebSocketHandler {
                         ));
                     }
                     Ok(_) => {
-                        if let Ok(c) = cur.canonicalize() {
-                            if !c.starts_with(&base_canon) {
-                                return Err(AgentError::PermissionDenied(
-                                    "Access denied: path outside backup directory".to_string(),
-                                ));
-                            }
+                        if let Ok(c) = cur.canonicalize()
+                            && !c.starts_with(&base_canon)
+                        {
+                            return Err(AgentError::PermissionDenied(
+                                "Access denied: path outside backup directory".to_string(),
+                            ));
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1963,7 +1955,7 @@ impl WebSocketHandler {
                         return Err(AgentError::IoError(format!(
                             "Failed to create temp restore directory: {}",
                             e
-                        )))
+                        )));
                     }
                 }
             }
@@ -2132,7 +2124,7 @@ impl WebSocketHandler {
             None => {
                 return Err(AgentError::InvalidRequest(
                     "No active restore stream".to_string(),
-                ))
+                ));
             }
         };
         let mut tmp_guard = TempGuard::new(tmp_dir.clone());
@@ -2199,7 +2191,7 @@ impl WebSocketHandler {
 #[cfg(test)]
 mod restore_security_tests {
     use super::{
-        create_decrypt_temp, prevalidate_backup_tarball, validate_restore_tree, TempGuard,
+        TempGuard, create_decrypt_temp, prevalidate_backup_tarball, validate_restore_tree,
     };
     use std::path::PathBuf;
 
@@ -2395,10 +2387,10 @@ pub(crate) fn parse_backup_binary_frame(data: &[u8]) -> Option<(String, &[u8])> 
         // (empty payloads are no-ops upstream anyway).
         if id_len > 0 && data.len() >= 2 + id_len {
             let id_bytes = &data[2..2 + id_len];
-            if looks_like_request_id(id_bytes) {
-                if let Ok(id) = std::str::from_utf8(id_bytes) {
-                    return Some((id.to_string(), &data[2 + id_len..]));
-                }
+            if looks_like_request_id(id_bytes)
+                && let Ok(id) = std::str::from_utf8(id_bytes)
+            {
+                return Some((id.to_string(), &data[2 + id_len..]));
             }
         }
     }
@@ -2860,10 +2852,12 @@ mod backup_encryption_failure_tests {
         assert_eq!(event["serverId"], json!("srv-1"));
         assert_eq!(event["backupId"], json!("bkp-9"));
         assert_eq!(event["backupName"], json!("nightly"));
-        assert!(event["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("encryption failed"));
+        assert!(
+            event["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("encryption failed")
+        );
         // A failure claims nothing about the archive itself.
         assert!(event.get("sizeMb").is_none());
         assert!(event.get("checksum").is_none());

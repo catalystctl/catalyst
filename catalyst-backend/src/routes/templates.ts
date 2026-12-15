@@ -1,29 +1,30 @@
 import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { hasGrant } from "../lib/permissions";
-import { serialize } from "../utils/serialize";
+import { hasGrant } from "../lib/permissions.js";
+import { serialize } from "../utils/serialize.js";
 import {
 	fetchRepositoryText,
 	listRepositoryFiles,
 	parseGithubOwnerRepo,
-} from "../lib/github-repo";
-import { normalizeOverview } from "../lib/template-overview";
-import { withExplicitRuntimePolicy } from "../lib/runtime-policy-defaults";
-import { importEggEntries, summarizeImport } from "../lib/template-import";
+} from "../lib/github-repo.js";
+import { normalizeOverview } from "../lib/template-overview.js";
+import { withExplicitRuntimePolicy } from "../lib/runtime-policy-defaults.js";
+import { importEggEntries, summarizeImport } from "../lib/template-import.js";
 import {
 	CATALYST_TEMPLATES_REPO,
 	DEFAULTS_MANIFEST_PATH,
 	isEggPath,
 	reposFor,
 	resolveDefaultEntries,
-} from "../lib/template-defaults";
-import { importPterodactylEggSafe } from "../utils/egg-import";
-import type { ImportError } from "../utils/egg-import";
+} from "../lib/template-defaults.js";
+import { importPterodactylEggSafe } from "../utils/egg-import.js";
+import type { ImportError } from "../utils/egg-import.js";
 import { SimpleCache } from "../lib/cache.js";
 import { registerCacheStats } from "../lib/cache.js";
 import { publishCacheInvalidate, subscribeCacheInvalidations } from "../lib/event-bus.js";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { buildPaginationMeta } from "../lib/pagination.js";
+import { ErrorCodes } from "../shared-types.js";
 
 // Hot-path cache for GET /api/templates — 261 templates with large JSON blobs.
 // 10s TTL gives ~90% hit rate under benchmark hammering; coalesces burst.
@@ -126,22 +127,21 @@ export async function templateRoutes(app: FastifyInstance) {
 	// Using shared prisma instance from db.ts
 
 	// List all templates — optimized for max throughput (benchmark hot-path)
-	// Supports ?limit &offset &nestId &full=1 (full includes installScript).
-	// When no limit is provided, returns all templates (backwards-compatible with frontend list view).
+	// Supports ?page &limit &nestId &full=1 (full includes installScript).
+	// Standard page/limit pagination (page 1, limit 50 max 100); always returns
+	// pagination metadata.
 	app.get(
 		"/",
-		{ schema: { summary: "List server templates", description: "List available server templates with optional pagination and nest filtering.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "List server templates", description: "List available server templates with page/limit pagination and nest filtering.", tags: ["Templates"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 }, nestId: { type: "string" }, full: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			const query = request.query as { limit?: string; offset?: string; nestId?: string; full?: string };
-			const hasLimitParam = query.limit !== undefined && query.limit !== '';
-			const limitRaw = hasLimitParam ? Math.floor(Number(query.limit)) : NaN;
-			const limit = hasLimitParam ? (Number.isFinite(limitRaw) ? Math.max(1, Math.min(100, limitRaw)) : 50) : undefined;
-			const offsetRaw = Math.floor(Number(query.offset ?? 0));
-			const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
+			const query = request.query as { page?: number; limit?: number; nestId?: string; full?: string };
+			const page = Math.max(1, Math.floor(Number(query.page ?? 1)) || 1);
+			const limit = Math.min(100, Math.max(1, Math.floor(Number(query.limit ?? 50)) || 50));
+			const offset = (page - 1) * limit;
 			const nestId = typeof query.nestId === "string" && query.nestId ? query.nestId : null;
 			const wantFull = query.full === "1" || query.full === "true";
 
-			const cacheKey = `${request.user.userId}:${limit ?? 'all'}:${offset}:${nestId ?? ""}:${wantFull?1:0}`;
+			const cacheKey = `${request.user.userId}:${page}:${limit}:${nestId ?? ""}:${wantFull?1:0}`;
 			const hit = templateListCache.get(cacheKey);
 			if (hit) {
 				reply.header("X-Cache", "HIT");
@@ -161,13 +161,17 @@ export async function templateRoutes(app: FastifyInstance) {
 
 			const p = (async () => {
 				const where = nestId ? { nestId } : {};
-				const templates = await prisma.serverTemplate.findMany({
-					where,
-					orderBy: { createdAt: "desc" },
-					...(limit !== undefined ? { take: limit, skip: offset } : {}),
-					select: wantFull ? undefined : (templateListSelect as any),
-					include: wantFull ? { nest: { select: { id: true, name: true, icon: true } } } : undefined,
-				} as any);
+				const [templates, total] = await Promise.all([
+					prisma.serverTemplate.findMany({
+						where,
+						orderBy: { createdAt: "desc" },
+						take: limit,
+						skip: offset,
+						select: wantFull ? undefined : (templateListSelect as any),
+						include: wantFull ? { nest: { select: { id: true, name: true, icon: true } } } : undefined,
+					} as any),
+					prisma.serverTemplate.count({ where }),
+				]);
 				// Shape the count like the field the row reads; the full variant
 				// keeps its definitions and omits the count.
 				const data = wantFull
@@ -181,7 +185,7 @@ export async function templateRoutes(app: FastifyInstance) {
 								variablesCount: Array.isArray(variables) ? variables.length : 0,
 							};
 						});
-				const payload = { success: true, data };
+				const payload = { success: true, data, pagination: buildPaginationMeta(page, limit, total) };
 				// Pre-serialized: warm hits skip Fastify's stringify entirely.
 				const responseStr = JSON.stringify(payload);
 				// 10s TTL for lean list, 5s for full (heavier)
@@ -234,7 +238,7 @@ export async function templateRoutes(app: FastifyInstance) {
 	// Create template (admin only)
 	app.post(
 		"/",
-		{ schema: { summary: "Create a server template", description: "Create a server template from its configuration and installation settings.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Create a server template", description: "Create a server template from its configuration and installation settings.", tags: ["Templates"], response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const has = ensurePermission(
 				request,
@@ -562,7 +566,7 @@ export async function templateRoutes(app: FastifyInstance) {
 	// Import Pterodactyl egg (single) — uses structured error-returning API
 	app.post(
 		"/import-pterodactyl",
-		{ schema: { summary: "Import a Pterodactyl template", description: "Import a Pterodactyl template.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Import a Pterodactyl template", description: "Import a Pterodactyl template.", tags: ["Templates"], response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const has = ensurePermission(
 				request,

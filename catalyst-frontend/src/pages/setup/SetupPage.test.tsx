@@ -8,7 +8,7 @@ const previewColors = vi.fn();
 const navigate = vi.fn();
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
+vi.mock('react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('../../stores/authStore', () => ({ useAuthStore: (select: (state: any) => unknown) => select({ init: vi.fn() }) }));
 vi.mock('../../stores/themeStore', () => ({ useThemeStore: (select: (state: any) => unknown) => select({ previewColors, cancelPreview: vi.fn(), applyTheme: vi.fn(), setTheme: vi.fn() }) }));
 vi.mock('../../hooks/useSetupStatus', () => ({ useSetupStatus: () => ({ recheck: vi.fn() }) }));

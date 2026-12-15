@@ -5,12 +5,13 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { randomUUID } from "crypto";
 import { prisma } from "../db.js";
+import { buildPaginationMeta } from "../lib/pagination.js";
 import { MigrationService } from "../services/migration/index.js";
 
 import { serialize } from "../utils/serialize.js";
-import { apiError } from "../lib/http-error";
-import { hasGrant } from "../lib/permissions";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { hasGrant } from "../lib/permissions.js";
+import { ErrorCodes } from "../shared-types.js";
 import { captureSystemError } from "../services/error-logger.js";
 import { describeError } from "../utils/describe-error.js";
 import { SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../utils/java-memory.js";
@@ -104,7 +105,7 @@ export async function migrationRoutes(app: FastifyInstance) {
 
       return reply.send(serialize(nodesWithUsage));
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -136,7 +137,7 @@ export async function migrationRoutes(app: FastifyInstance) {
         metadata: { context: 'migration_test' },
       }).catch(() => {});
       logger.error({ err }, "Migration test failed");
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message || "Connection test failed");
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -375,7 +376,7 @@ export async function migrationRoutes(app: FastifyInstance) {
       const jobs = await service.listMigrations();
       return reply.send(serialize(jobs));
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -397,7 +398,7 @@ export async function migrationRoutes(app: FastifyInstance) {
       }
       return reply.send(serialize(job));
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -414,7 +415,7 @@ export async function migrationRoutes(app: FastifyInstance) {
       await service.pauseMigration(jobId);
       return reply.send({ success: true });
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -448,7 +449,7 @@ export async function migrationRoutes(app: FastifyInstance) {
       await service.cancelMigration(jobId);
       return reply.send({ success: true });
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -456,38 +457,56 @@ export async function migrationRoutes(app: FastifyInstance) {
    * GET /api/admin/migration/:jobId/steps
    * Get steps for a migration job
    */
-  app.get("/api/admin/migration/:jobId/steps", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
+  app.get("/api/admin/migration/:jobId/steps", {
+    ...withAuth,
+    schema: {
+      summary: "List migration steps",
+      description: "List steps for a migration job with page/limit pagination.",
+      tags: ["Migration"],
+      querystring: {
+        type: "object",
+        properties: {
+          phase: { type: "string" },
+          status: { type: "string" },
+          page: { type: "integer", minimum: 1, maximum: 100000, default: 1 },
+          limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+        },
+      },
+      response: { 200: { type: "object", additionalProperties: true } },
+    },
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
     if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
 
     const { jobId } = request.params as any;
-    const query = request.query as any;
+    const query = request.query as { phase?: string; status?: string; page?: number; limit?: number };
 
     try {
       const where: any = { jobId };
       if (query.phase) where.phase = query.phase;
       if (query.status) where.status = query.status;
 
-      const page = parseInt(query.page || "1", 10);
-      const limit = parseInt(query.limit || "50", 10);
+      // The querystring schema coerces and validates page/limit (400 on bad
+      // input), so Prisma can never receive NaN skip/take values.
+      const pageNum = Math.max(1, Math.floor(Number(query.page ?? 1)) || 1);
+      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(query.limit ?? 50)) || 50));
 
       const [steps, total] = await Promise.all([
         prisma.migrationStep.findMany({
           where,
           orderBy: [{ phase: "asc" }, { startedAt: "asc" }],
-          skip: (page - 1) * limit,
-          take: limit,
+          skip: (pageNum - 1) * limitNum,
+          take: limitNum,
         }),
         prisma.migrationStep.count({ where }),
       ]);
 
       return reply.send(serialize({
         steps,
-        total,
-        page,
-        totalPages: Math.ceil(total / limit),
+        pagination: buildPaginationMeta(pageNum, limitNum, total),
       }));
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      request.log.error({ err }, "Failed to list migration steps");
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 
@@ -519,7 +538,7 @@ export async function migrationRoutes(app: FastifyInstance) {
       await service.retryStep(jobId, stepId);
       return reply.send({ success: true });
     } catch (err: any) {
-      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, err.message);
+      return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");
     }
   });
 }

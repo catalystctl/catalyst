@@ -3,8 +3,8 @@
  * Tests the pure decideServerAccess helper extracted from ensureServerAccess.
  */
 import { describe, it, expect } from "vitest";
-import { decideServerAccess, isFullAdminRole, canManageViaNode } from "../lib/server-access";
-import { hasGrant, isReadPermission, permissionMatches } from "../lib/permissions";
+import { decideServerAccess, isFullAdminRole, canManageViaNode } from "../lib/server-access.js";
+import { hasGrant, isReadPermission, permissionMatches } from "../lib/permissions.js";
 
 describe("decideServerAccess — node-access no longer bypasses", () => {
   it("allows the server owner without extra grants", () => {

@@ -11,7 +11,7 @@ describe("cache-bus multi-worker invalidation", () => {
 
   it("applies local handlers immediately in single-process mode", async () => {
     const { onCacheInvalidate, broadcastCacheInvalidate } = await import(
-      "../lib/cache-bus"
+      "../lib/cache-bus.js"
     );
 
     const seen: Array<{ channel: string; payload: any }> = [];
@@ -34,20 +34,20 @@ describe("cache-bus multi-worker invalidation", () => {
 
   it("agent-auth invalidate clears process cache entries", async () => {
     // Import agent-auth which registers the IPC handler as a side effect.
-    const agentAuth = await import("../lib/agent-auth");
+    const agentAuth = await import("../lib/agent-auth.js");
     // Just ensure the export exists and is callable without throwing.
     expect(() => agentAuth.invalidateAgentApiKeyCache("n1")).not.toThrow();
     expect(() => agentAuth.invalidateAgentApiKeyCache()).not.toThrow();
   });
 
   it("permissions flush/invalidate exports are callable", async () => {
-    const catalog = await import("../lib/permissions-catalog");
+    const catalog = await import("../lib/permissions-catalog.js");
     expect(() => catalog.flushPermissionsCache()).not.toThrow();
     expect(() => catalog.invalidateUserPermissions("u1")).not.toThrow();
   });
 
   it("rbac cache flush exports are callable", async () => {
-    const perms = await import("../lib/permissions");
+    const perms = await import("../lib/permissions.js");
     expect(() => perms.invalidateAdminUserCache("u1")).not.toThrow();
     expect(() => perms.invalidateNodeAccessCache("u1")).not.toThrow();
     expect(() => perms.flushRbacCaches()).not.toThrow();

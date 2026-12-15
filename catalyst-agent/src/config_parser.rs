@@ -702,10 +702,10 @@ fn coerce_json_value(raw: &str) -> Value {
     if let Ok(n) = raw.parse::<i64>() {
         return Value::Number(n.into());
     }
-    if let Ok(n) = raw.parse::<f64>() {
-        if let Some(num) = serde_json::Number::from_f64(n) {
-            return Value::Number(num);
-        }
+    if let Ok(n) = raw.parse::<f64>()
+        && let Some(num) = serde_json::Number::from_f64(n)
+    {
+        return Value::Number(num);
     }
     Value::String(raw.to_string())
 }
@@ -743,10 +743,10 @@ fn set_json_path(root: &mut Value, path: &str, value: &str, if_value: Option<&st
     }
 
     // Ensure path exists then set
-    if let Some(target) = navigate_mut(root, path, true) {
-        if if_value_allows(target, if_value) {
-            *target = coerce_json_value(value);
-        }
+    if let Some(target) = navigate_mut(root, path, true)
+        && if_value_allows(target, if_value)
+    {
+        *target = coerce_json_value(value);
     }
 }
 
@@ -821,21 +821,21 @@ fn navigate_mut<'a>(root: &'a mut Value, path: &str, create: bool) -> Option<&'a
 }
 
 fn parse_array_part(part: &str) -> (&str, Option<usize>) {
-    if let Some(open) = part.find('[') {
-        if let Some(close) = part.find(']') {
-            if close > open {
-                let key = &part[..open];
-                if let Ok(idx) = part[open + 1..close].parse::<usize>() {
-                    return (key, Some(idx));
-                }
-            }
+    if let Some(open) = part.find('[')
+        && let Some(close) = part.find(']')
+        && close > open
+    {
+        let key = &part[..open];
+        if let Ok(idx) = part[open + 1..close].parse::<usize>() {
+            return (key, Some(idx));
         }
     }
     (part, None)
 }
 
 async fn apply_yaml(jail: &Path, path: &Path, reps: &[ConfigReplacement]) -> AgentResult<()> {
-    // Convert YAML → JSON via serde_yaml, reuse JSON path setter, write YAML back.
+    // Parse YAML with the maintained serde-saphyr parser, reuse the JSON path
+    // setter, then serialize back to YAML.
     let raw = read_or_empty(path).await?;
     // SEC-H-13: reject anchors/aliases outright (billion-laughs + alias bombs);
     // legitimate game configs (server.properties-style YAML) never need them.
@@ -844,11 +844,9 @@ async fn apply_yaml(jail: &Path, path: &Path, reps: &[ConfigReplacement]) -> Age
     let mut json_value: Value = if raw.trim().is_empty() {
         Value::Object(Map::new())
     } else {
-        let yaml_val: serde_yaml::Value = serde_yaml::from_str(&raw).map_err(|e| {
+        serde_saphyr::from_str(&raw).map_err(|e| {
             AgentError::FileSystemError(format!("Invalid YAML in {}: {}", path.display(), e))
-        })?;
-        serde_json::to_value(yaml_val)
-            .map_err(|e| AgentError::FileSystemError(format!("YAML→JSON convert failed: {}", e)))?
+        })?
     };
 
     for rep in reps {
@@ -860,9 +858,7 @@ async fn apply_yaml(jail: &Path, path: &Path, reps: &[ConfigReplacement]) -> Age
         );
     }
 
-    let yaml_val: serde_yaml::Value = serde_json::from_value(json_value)
-        .map_err(|e| AgentError::FileSystemError(format!("JSON→YAML convert failed: {}", e)))?;
-    let out = serde_yaml::to_string(&yaml_val)
+    let out = serde_saphyr::to_string(&json_value)
         .map_err(|e| AgentError::FileSystemError(format!("Failed to serialize YAML: {}", e)))?;
     atomic_write(jail, path, &out).await
 }
@@ -982,15 +978,15 @@ async fn apply_ini(jail: &Path, path: &Path, reps: &[ConfigReplacement]) -> Agen
 
 fn split_ini_match(match_key: &str) -> (String, String) {
     // [Section.Name].key  OR  section.key  OR  key
-    if match_key.starts_with('[') {
-        if let Some(end) = match_key.find(']') {
-            let section = match_key[1..end].to_string();
-            let rest = match_key[end + 1..].trim_start_matches('.').to_string();
-            if rest.is_empty() {
-                return (section, String::new());
-            }
-            return (section, rest);
+    if match_key.starts_with('[')
+        && let Some(end) = match_key.find(']')
+    {
+        let section = match_key[1..end].to_string();
+        let rest = match_key[end + 1..].trim_start_matches('.').to_string();
+        if rest.is_empty() {
+            return (section, String::new());
         }
+        return (section, rest);
     }
     if let Some((section, key)) = match_key.split_once('.') {
         // Only treat as section.key when there is exactly one conceptual split at first dot
@@ -1026,25 +1022,25 @@ fn set_xml_path_text(xml: &str, path: &str, value: &str) -> String {
     let tag = parts.last().copied().unwrap_or("");
     let esc = regex::escape(tag);
     let paired = Regex::new(&format!(r"(?s)(<{esc}(?:\s[^>]*)?>)(.*?)(</{esc}>)")).ok();
-    if let Some(re) = paired {
-        if re.is_match(xml) {
-            let escaped = xml_escape(value);
-            return re
-                .replace(xml, |caps: &regex::Captures<'_>| {
-                    format!("{}{}{}", &caps[1], escaped, &caps[3])
-                })
-                .into_owned();
-        }
+    if let Some(re) = paired
+        && re.is_match(xml)
+    {
+        let escaped = xml_escape(value);
+        return re
+            .replace(xml, |caps: &regex::Captures<'_>| {
+                format!("{}{}{}", &caps[1], escaped, &caps[3])
+            })
+            .into_owned();
     }
 
     // Self-closing → expand
-    if let Ok(re) = Regex::new(&format!(r"<{}(\s[^>]*)?/>", esc)) {
-        if re.is_match(xml) {
-            let escaped = xml_escape(value);
-            return re
-                .replace(xml, format!("<{tag}>{}</{tag}>", escaped))
-                .into_owned();
-        }
+    if let Ok(re) = Regex::new(&format!(r"<{}(\s[^>]*)?/>", esc))
+        && re.is_match(xml)
+    {
+        let escaped = xml_escape(value);
+        return re
+            .replace(xml, format!("<{tag}>{}</{tag}>", escaped))
+            .into_owned();
     }
 
     // Append before closing root-ish tag if nothing matched
@@ -1086,10 +1082,10 @@ fn xml_escape(value: &str) -> String {
 pub fn specs_from_template(template: &Map<String, Value>) -> Vec<ConfigFileSpec> {
     let features = template.get("features");
     let mut specs = Vec::new();
-    if let Some(features) = features {
-        if let Some(cfg) = features.get("pterodactylConfigFiles") {
-            specs.extend(parse_config_file_specs(cfg));
-        }
+    if let Some(features) = features
+        && let Some(cfg) = features.get("pterodactylConfigFiles")
+    {
+        specs.extend(parse_config_file_specs(cfg));
     }
     specs
 }

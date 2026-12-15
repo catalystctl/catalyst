@@ -10,15 +10,15 @@
 
 import type { PrismaClient } from "@prisma/client";
 import type pino from "pino";
-import { getWsGateway, type WebSocketGateway } from "../websocket/gateway";
-import { ServerState } from "../shared-types";
-import { deleteBackupFromStorage } from "./backup-storage";
-import { captureSystemError } from "./error-logger";
+import { getWsGateway, type WebSocketGateway } from "../websocket/gateway.js";
+import { ServerState } from "../shared-types.js";
+import { deleteBackupFromStorage } from "./backup-storage.js";
+import { captureSystemError } from "./error-logger.js";
 import {
   backupExpiryDeadline,
   isFailedBackupMetadata,
   markBackupFailedMetadata,
-} from "../lib/backup-progress";
+} from "../lib/backup-progress.js";
 
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const STUCK_BACKUP_STATE_INTERVAL_MS = parseInt(process.env.STUCK_BACKUP_STATE_INTERVAL_MS ?? "", 10) || 120_000;

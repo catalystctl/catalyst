@@ -196,7 +196,7 @@ function BackupSection({
   };
 
  const backups = data?.backups ?? [];
- const totalPages = data?.totalPages ?? 1;
+ const totalPages = data?.pagination?.totalPages ?? 1;
 
  return (
  <div className="space-y-4">
@@ -593,7 +593,7 @@ function BackupSection({
  ) : backups.length ? (
  <div className="space-y-3">
  <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground">
- <span className="font-mono tabular-nums">{t('backups.pagination.count', { count: data?.total ?? backups.length })}</span>
+ <span className="font-mono tabular-nums">{t('backups.pagination.count', { count: data?.pagination?.total ?? backups.length })}</span>
  <div className="flex items-center gap-1">
  <button
  className="inline-flex h-8 min-h-8 items-center rounded-sm border border-border/60 px-2 text-mini text-muted-foreground transition-colors hover:bg-surface-1/40 hover:text-foreground disabled:opacity-60"

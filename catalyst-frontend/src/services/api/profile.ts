@@ -273,9 +273,9 @@ export const profileApi = {
   },
 
   // ── Audit Log ──
-  async getAuditLog(limit = 50, offset = 0): Promise<{ logs: AuditLogEntry[]; total: number }> {
+  async getAuditLog(limit = 50, page = 1): Promise<{ logs: AuditLogEntry[]; total: number }> {
     const data = await apiClient.get<{ success: boolean; data: { logs: AuditLogEntry[]; total: number } }>(
-      `/api/auth/profile/audit-log?limit=${limit}&offset=${offset}`,
+      `/api/auth/profile/audit-log?limit=${limit}&page=${page}`,
     );
     if (!data?.success) {
       reportSystemError({

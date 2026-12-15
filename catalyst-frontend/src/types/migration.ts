@@ -141,9 +141,12 @@ export interface CatalystNodeOption {
 
 export interface MigrationStepsResponse {
   steps: MigrationStep[];
-  total: number;
-  page: number;
-  totalPages: number;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }
 
 export const MIGRATION_PHASES = [

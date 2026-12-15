@@ -18,10 +18,10 @@ impl ContainerdRuntime {
                 continue;
             }
             running += 1;
-            if let Ok(ip) = self.get_container_ip(&c.id).await {
-                if !ip.is_empty() {
-                    active_ips.insert(ip);
-                }
+            if let Ok(ip) = self.get_container_ip(&c.id).await
+                && !ip.is_empty()
+            {
+                active_ips.insert(ip);
             }
         }
         if running > 0 && active_ips.is_empty() {
@@ -41,14 +41,12 @@ impl ContainerdRuntime {
                 continue;
             }
             if !active_ips.contains(&name) {
-                if let Ok(md) = tokio::fs::metadata(&path).await {
-                    if let Ok(m) = md.modified() {
-                        if let Ok(age) = SystemTime::now().duration_since(m) {
-                            if age < Duration::from_secs(60) {
-                                continue;
-                            }
-                        }
-                    }
+                if let Ok(md) = tokio::fs::metadata(&path).await
+                    && let Ok(m) = md.modified()
+                    && let Ok(age) = SystemTime::now().duration_since(m)
+                    && age < Duration::from_secs(60)
+                {
+                    continue;
                 }
                 if tokio::fs::remove_file(&path).await.is_ok() {
                     removed += 1;
@@ -70,7 +68,7 @@ impl ContainerdRuntime {
                     "10.42.0.10".into(),
                     "10.42.255.250".into(),
                     "10.42.0.1".into(),
-                )
+                );
             }
         };
         let prefix: u32 = match prefix_str.parse() {
@@ -80,7 +78,7 @@ impl ContainerdRuntime {
                     "10.42.0.10".into(),
                     "10.42.255.250".into(),
                     "10.42.0.1".into(),
-                )
+                );
             }
         };
         let addr: std::net::Ipv4Addr = match addr_str.parse() {
@@ -90,7 +88,7 @@ impl ContainerdRuntime {
                     "10.42.0.10".into(),
                     "10.42.255.250".into(),
                     "10.42.0.1".into(),
-                )
+                );
             }
         };
         let addr_u32 = u32::from(addr);
@@ -130,13 +128,13 @@ impl ContainerdRuntime {
             crate::net_utils::validate_cni_network_name(network)?;
         }
         // A static IP is interpolated into CNI JSON; it must be a real IP.
-        if let Some(ip) = network_ip {
-            if ip.parse::<std::net::IpAddr>().is_err() {
-                return Err(AgentError::InvalidRequest(format!(
-                    "Invalid static container IP '{}'",
-                    ip
-                )));
-            }
+        if let Some(ip) = network_ip
+            && ip.parse::<std::net::IpAddr>().is_err()
+        {
+            return Err(AgentError::InvalidRequest(format!(
+                "Invalid static container IP '{}'",
+                ip
+            )));
         }
         let netns = self.resolve_task_netns(container_id, pid).await?;
 
@@ -267,13 +265,11 @@ impl ContainerdRuntime {
             // `write` can create/truncate before returning an error. No ADD has
             // run, so a newly-created partial file has no recovery value; a
             // pre-existing path is retained rather than risking foreign state.
-            if !config_preexisting {
-                if let Err(cleanup) = remove_state_file(&cfg_path).await {
-                    return Err(AgentError::ContainerError(format!(
-                        "{}; partial CNI config cleanup also failed: {}",
-                        error, cleanup
-                    )));
-                }
+            if !config_preexisting && let Err(cleanup) = remove_state_file(&cfg_path).await {
+                return Err(AgentError::ContainerError(format!(
+                    "{}; partial CNI config cleanup also failed: {}",
+                    error, cleanup
+                )));
             }
             return Err(error);
         }
@@ -334,12 +330,12 @@ impl ContainerdRuntime {
         }
 
         // For bridge network, ensure FORWARD rules allow traffic to external
-        if network == "bridge" || network == "default" {
-            if let Err(error) = self.ensure_bridge_forward_rules().await {
-                return Err(self
-                    .rollback_failed_cni_setup(container_id, &netns, error)
-                    .await);
-            }
+        if (network == "bridge" || network == "default")
+            && let Err(error) = self.ensure_bridge_forward_rules().await
+        {
+            return Err(self
+                .rollback_failed_cni_setup(container_id, &netns, error)
+                .await);
         }
 
         Ok(())
@@ -484,7 +480,7 @@ impl ContainerdRuntime {
                     return Err(AgentError::NetworkError(format!(
                         "Default route lookup timed out after {}s",
                         CLEANUP_COMMAND_TIMEOUT.as_secs()
-                    )))
+                    )));
                 }
             };
         let iface = external_iface.as_str();
@@ -503,7 +499,7 @@ impl ContainerdRuntime {
                         input,
                         output,
                         String::from_utf8_lossy(&check_result.stderr).trim()
-                    )))
+                    )));
                 }
                 Err(error) => return Err(error),
             }
@@ -811,7 +807,7 @@ impl ContainerdRuntime {
                     "Failed to read port-forward state {}; retaining it for retry: {}",
                     state_path.display(),
                     error
-                )))
+                )));
             }
         };
         let state: PortForwardState = serde_json::from_str(&raw).map_err(|error| {
@@ -1006,16 +1002,16 @@ impl ContainerdRuntime {
                 })
             })
             .transpose()?;
-        if let Some(state) = &previous_ports {
-            if !state.forwards.is_empty() {
-                let valid_ip = !state.container_ip.is_empty()
-                    && state.container_ip.parse::<std::net::IpAddr>().is_ok();
-                if !valid_ip {
-                    return Err(AgentError::NetworkError(format!(
-                        "Port-forward state for {} has an invalid container IP; retaining all state",
-                        container_id
-                    )));
-                }
+        if let Some(state) = &previous_ports
+            && !state.forwards.is_empty()
+        {
+            let valid_ip = !state.container_ip.is_empty()
+                && state.container_ip.parse::<std::net::IpAddr>().is_ok();
+            if !valid_ip {
+                return Err(AgentError::NetworkError(format!(
+                    "Port-forward state for {} has an invalid container IP; retaining all state",
+                    container_id
+                )));
             }
         }
 
@@ -1046,7 +1042,7 @@ impl ContainerdRuntime {
             Err(error) => {
                 return Err(rollback
                     .rollback(self, reattach_primary(container_id, error))
-                    .await)
+                    .await);
             }
         };
         let cip = match cni_result_ip(&result) {
@@ -1054,19 +1050,17 @@ impl ContainerdRuntime {
             Err(error) => {
                 return Err(rollback
                     .rollback(self, reattach_primary(container_id, error))
-                    .await)
+                    .await);
             }
         };
         rollback.current_ip = Some(cip.clone());
 
         let is_catalyst_bridge = cfg.get("type").and_then(|v| v.as_str()) == Some("bridge")
             && cfg.get("bridge").and_then(|v| v.as_str()) == Some(self.cni_bridge_name.as_str());
-        if is_catalyst_bridge {
-            if let Err(error) = self.ensure_bridge_forward_rules().await {
-                return Err(rollback
-                    .rollback(self, reattach_primary(container_id, error))
-                    .await);
-            }
+        if is_catalyst_bridge && let Err(error) = self.ensure_bridge_forward_rules().await {
+            return Err(rollback
+                .rollback(self, reattach_primary(container_id, error))
+                .await);
         }
 
         // Remove old exact rules without deleting their state file. The full
@@ -1143,7 +1137,7 @@ impl ContainerdRuntime {
                             )),
                         ),
                     )
-                    .await)
+                    .await);
             }
         };
         let next_ports_json = match previous_ports.as_ref() {
@@ -1164,7 +1158,7 @@ impl ContainerdRuntime {
                                 )),
                             ),
                         )
-                        .await)
+                        .await);
                 }
             },
             None => None,
@@ -1269,10 +1263,10 @@ impl ContainerdRuntime {
                     "Ports-only state for {} has no exact CNI config; its custom IPAM directory cannot be inferred safely, so the record and owned lease are retained",
                     container_id
                 ));
-            } else if errors.is_empty() {
-                if let Err(error) = remove_state_file(&ports_path).await {
-                    errors.push(error.to_string());
-                }
+            } else if errors.is_empty()
+                && let Err(error) = remove_state_file(&ports_path).await
+            {
+                errors.push(error.to_string());
             }
             return cni_cleanup_result(container_id, errors);
         }
@@ -1410,12 +1404,12 @@ impl ContainerdRuntime {
                             cni_complete = false;
                         }
                         let dead = dead_ips_for_teardown(stale_ips, Some(&live));
-                        if !dead.is_empty() {
-                            if let Err(error) = self.sweep_container_nat_rules(&dead).await {
-                                errors.push(error.to_string());
-                                may_release_leases = false;
-                                cni_complete = false;
-                            }
+                        if !dead.is_empty()
+                            && let Err(error) = self.sweep_container_nat_rules(&dead).await
+                        {
+                            errors.push(error.to_string());
+                            may_release_leases = false;
+                            cni_complete = false;
                         }
                     }
                     None if stale_ips.is_empty() => {}
@@ -1513,19 +1507,19 @@ impl ContainerdRuntime {
     }
 
     fn write_state_file(&self, path: &Path, contents: &str) -> AgentResult<()> {
-        if let Some(dir) = path.parent() {
-            if let Err(error) = fs::create_dir_all(dir) {
-                error!(
-                    "Failed to create CNI state dir {}: {}",
-                    dir.display(),
-                    error
-                );
-                return Err(AgentError::FileSystemError(format!(
-                    "Failed to create CNI state dir {}: {}",
-                    dir.display(),
-                    error
-                )));
-            }
+        if let Some(dir) = path.parent()
+            && let Err(error) = fs::create_dir_all(dir)
+        {
+            error!(
+                "Failed to create CNI state dir {}: {}",
+                dir.display(),
+                error
+            );
+            return Err(AgentError::FileSystemError(format!(
+                "Failed to create CNI state dir {}: {}",
+                dir.display(),
+                error
+            )));
         }
         fs::write(path, contents).map_err(|error| {
             error!("Failed to write CNI state {}: {}", path.display(), error);
@@ -1562,16 +1556,14 @@ impl ContainerdRuntime {
                 .join(format!("catalyst-{}", container_id)),
         )
         .await
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&content)
+            && let Some(ips) = v.get("ips").and_then(|v| v.as_array())
         {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
-                if let Some(ips) = v.get("ips").and_then(|v| v.as_array()) {
-                    for entry in ips {
-                        if let Some(addr) = entry.get("address").and_then(|v| v.as_str()) {
-                            let bare = addr.split('/').next().unwrap_or("");
-                            if bare.parse::<std::net::IpAddr>().is_ok() {
-                                out.insert(bare.to_string());
-                            }
-                        }
+            for entry in ips {
+                if let Some(addr) = entry.get("address").and_then(|v| v.as_str()) {
+                    let bare = addr.split('/').next().unwrap_or("");
+                    if bare.parse::<std::net::IpAddr>().is_ok() {
+                        out.insert(bare.to_string());
                     }
                 }
             }
@@ -1581,12 +1573,10 @@ impl ContainerdRuntime {
             PORT_FWD_STATE_PREFIX, container_id
         )))
         .await
+            && let Ok(state) = serde_json::from_str::<PortForwardState>(&content)
+            && !state.container_ip.is_empty()
         {
-            if let Ok(state) = serde_json::from_str::<PortForwardState>(&content) {
-                if !state.container_ip.is_empty() {
-                    out.insert(state.container_ip);
-                }
-            }
+            out.insert(state.container_ip);
         }
         out
     }
@@ -1745,10 +1735,10 @@ impl ContainerdRuntime {
             chains.len()
         );
         for idx in del_idx {
-            if let Some(rule) = rules.get(idx) {
-                if let Err(error) = self.delete_nat_rule(cmd, rule).await {
-                    errors.push(error.to_string());
-                }
+            if let Some(rule) = rules.get(idx)
+                && let Err(error) = self.delete_nat_rule(cmd, rule).await
+            {
+                errors.push(error.to_string());
             }
         }
         for chain in chains {
@@ -1797,13 +1787,12 @@ impl ContainerdRuntime {
         {
             errors.push(error.to_string());
         }
-        if dead_ips.iter().any(|ip| ip.contains(':')) {
-            if let Err(error) = self
+        if dead_ips.iter().any(|ip| ip.contains(':'))
+            && let Err(error) = self
                 .sweep_nat_table("ip6tables", "ip6tables-save", dead_ips, global_gc)
                 .await
-            {
-                errors.push(error.to_string());
-            }
+        {
+            errors.push(error.to_string());
         }
         if errors.is_empty() {
             Ok(())
@@ -1825,10 +1814,10 @@ impl ContainerdRuntime {
     /// cleanup is scoped to it so one agent can never remove rules that
     /// belong to another agent's (or the host's) networks.
     fn bridge_subnet_contains(&self, ip: &str) -> bool {
-        if let Some((net, prefix)) = self.cni_bridge_subnet.split_once('/') {
-            if let Ok(prefix_len) = prefix.parse::<u8>() {
-                return crate::net_utils::ip_in_subnet(ip, net, prefix_len);
-            }
+        if let Some((net, prefix)) = self.cni_bridge_subnet.split_once('/')
+            && let Ok(prefix_len) = prefix.parse::<u8>()
+        {
+            return crate::net_utils::ip_in_subnet(ip, net, prefix_len);
         }
         false
     }
@@ -1939,10 +1928,10 @@ impl ContainerdRuntime {
             dead_cids
         );
         for idx in doomed {
-            if let Some(rule) = rules.get(idx) {
-                if let Err(error) = self.delete_nat_rule("iptables", rule).await {
-                    warn!("Failed to remove dead CNI jump rule: {}", error);
-                }
+            if let Some(rule) = rules.get(idx)
+                && let Err(error) = self.delete_nat_rule("iptables", rule).await
+            {
+                warn!("Failed to remove dead CNI jump rule: {}", error);
             }
         }
         // Do not run a host-wide empty-chain/duplicate GC here. Unrelated CNI
@@ -2229,24 +2218,22 @@ impl NetworkReattachRollback {
             Err(error) => errors.push(format!("new CNI DEL on {}: {}", self.network, error)),
         }
 
-        if self.result_committed {
-            if let Err(error) =
+        if self.result_committed
+            && let Err(error) =
                 restore_state_file(runtime, &self.result_path, self.previous_result.as_deref())
                     .await
-            {
-                errors.push(format!("restore previous CNI result: {}", error));
-            }
+        {
+            errors.push(format!("restore previous CNI result: {}", error));
         }
-        if self.ports_committed {
-            if let Err(error) = restore_state_file(
+        if self.ports_committed
+            && let Err(error) = restore_state_file(
                 runtime,
                 &self.ports_path,
                 self.previous_ports_raw.as_deref(),
             )
             .await
-            {
-                errors.push(format!("restore previous port-forward state: {}", error));
-            }
+        {
+            errors.push(format!("restore previous port-forward state: {}", error));
         }
 
         if errors.is_empty() {
@@ -2733,11 +2720,7 @@ fn cni_state_owner_id(file_name: &str) -> Option<&str> {
         .strip_suffix("-ports.json")
         .or_else(|| rest.strip_suffix("-config"))
         .unwrap_or(rest);
-    if owner.is_empty() {
-        None
-    } else {
-        Some(owner)
-    }
+    if owner.is_empty() { None } else { Some(owner) }
 }
 
 /// Lease files are named by the leased address; host-local keeps bookkeeping
@@ -2913,10 +2896,10 @@ fn select_dead_jump_rules(
         if !is_cni_jump || src.is_none() {
             continue;
         }
-        if let Some(cid) = comment_container_id(&rule.spec) {
-            if dead_cids.contains(&cid) {
-                out.push(idx);
-            }
+        if let Some(cid) = comment_container_id(&rule.spec)
+            && dead_cids.contains(&cid)
+        {
+            out.push(idx);
         }
     }
     out
@@ -3357,14 +3340,18 @@ esac
             fs::read_to_string(&other_lease).unwrap(),
             "another-server\r\neth0"
         );
-        assert!(!runtime
-            .cni_results_dir
-            .join(format!("catalyst-{}-config", container_id))
-            .exists());
-        assert!(!runtime
-            .cni_results_dir
-            .join(format!("catalyst-{}", container_id))
-            .exists());
+        assert!(
+            !runtime
+                .cni_results_dir
+                .join(format!("catalyst-{}-config", container_id))
+                .exists()
+        );
+        assert!(
+            !runtime
+                .cni_results_dir
+                .join(format!("catalyst-{}", container_id))
+                .exists()
+        );
 
         // Retrying after successful rollback is a no-op, not another DEL or a
         // request to delete the other server's lease.
@@ -3568,14 +3555,18 @@ esac
             assert!(commands.contains(&format!("ADD {container_id}")));
             assert!(commands.contains(&format!("DEL {container_id}")));
             assert!(!ipam_dir.join("10.44.0.20").exists());
-            assert!(!runtime
-                .cni_results_dir
-                .join(format!("catalyst-{container_id}"))
-                .exists());
-            assert!(!runtime
-                .cni_results_dir
-                .join(format!("catalyst-{container_id}-config"))
-                .exists());
+            assert!(
+                !runtime
+                    .cni_results_dir
+                    .join(format!("catalyst-{container_id}"))
+                    .exists()
+            );
+            assert!(
+                !runtime
+                    .cni_results_dir
+                    .join(format!("catalyst-{container_id}-config"))
+                    .exists()
+            );
         }
     }
 
@@ -3591,18 +3582,24 @@ esac
             .teardown_cni_network_with_netns(container_id, Some(&netns))
             .await
             .expect("fake DEL exits zero with empty output");
-        assert!(fs::read_to_string(command_log)
-            .unwrap()
-            .contains(&format!("DEL {container_id}")));
+        assert!(
+            fs::read_to_string(command_log)
+                .unwrap()
+                .contains(&format!("DEL {container_id}"))
+        );
         assert!(!ipam_dir.join("10.44.0.20").exists());
-        assert!(!runtime
-            .cni_results_dir
-            .join(format!("catalyst-{container_id}"))
-            .exists());
-        assert!(!runtime
-            .cni_results_dir
-            .join(format!("catalyst-{container_id}-config"))
-            .exists());
+        assert!(
+            !runtime
+                .cni_results_dir
+                .join(format!("catalyst-{container_id}"))
+                .exists()
+        );
+        assert!(
+            !runtime
+                .cni_results_dir
+                .join(format!("catalyst-{container_id}-config"))
+                .exists()
+        );
     }
 
     #[tokio::test]

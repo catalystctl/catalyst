@@ -1,4 +1,4 @@
-import type { WebSocketGateway } from "./websocket/gateway";
+import type { WebSocketGateway } from "./websocket/gateway.js";
 
 declare module "fastify" {
   interface FastifyRequest {

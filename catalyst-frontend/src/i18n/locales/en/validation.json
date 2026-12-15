@@ -6,10 +6,16 @@
     "uppercase": "Password must contain at least one uppercase letter"
   },
   "VALIDATION_CUSTOM": "Invalid value",
+  "VALIDATION_INVALID_ELEMENT": "Invalid element",
   "VALIDATION_INVALID_FORMAT": "Invalid {{format}}",
+  "VALIDATION_INVALID_KEY": "Invalid key",
   "VALIDATION_INVALID_TYPE": "Invalid value",
+  "VALIDATION_INVALID_UNION": "Value does not match any allowed option",
+  "VALIDATION_INVALID_VALUE": "Invalid value",
+  "VALIDATION_NOT_MULTIPLE_OF": "Must be a multiple of {{divisor}}",
   "VALIDATION_TOO_BIG": "Must be at most {{max}}",
   "VALIDATION_TOO_LONG": "Must be at most {{max}} characters",
   "VALIDATION_TOO_SHORT": "Must be at least {{min}} characters",
-  "VALIDATION_TOO_SMALL": "Must be at least {{min}}"
+  "VALIDATION_TOO_SMALL": "Must be at least {{min}}",
+  "VALIDATION_UNRECOGNIZED_KEYS": "Unrecognized field(s): {{keys}}"
 }
