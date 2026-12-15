@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createTypedContext, defineTypedContext } from '../context.js';
-import { createMockContext, createTestPlugin } from '../testing.js';
+import { createMockContext } from '../testing.js';
 import type { PluginBackendContext, PluginManifest } from '../types.js';
 
 const manifest: PluginManifest = {
@@ -52,7 +52,7 @@ describe('createTypedContext', () => {
       greeting: z.string().default('Hello!'),
       workers: z.coerce.number().default(2),
     };
-    const ctx = createTypedContext<{ greeting: string; workers: number }, {}>(raw, schema);
+    const ctx = createTypedContext<{ greeting: string; workers: number }, Record<string, unknown>>(raw, schema);
     expect(ctx.getConfig('greeting')).toBe('Hello!');
     expect(ctx.getConfig('workers')).toBe(2);
 
@@ -69,14 +69,14 @@ describe('createTypedContext', () => {
       setConfig: vi.fn(async () => {}),
     });
     expect(() =>
-      createTypedContext<{ port: number }, {}>(raw, { port: z.number() }),
+      createTypedContext<{ port: number }, Record<string, unknown>>(raw, { port: z.number() }),
     ).toThrow(/Config "port" validation failed/);
 
     const okRaw = rawContext({
       getConfig: ((key: string) => (key === 'port' ? 8080 : undefined)) as any,
       setConfig: vi.fn(async () => {}),
     });
-    const ctx = createTypedContext<{ port: number }, {}>(okRaw, { port: z.number() });
+    const ctx = createTypedContext<{ port: number }, Record<string, unknown>>(okRaw, { port: z.number() });
     expect(ctx.getConfig('port')).toBe(8080);
     await expect(ctx.setConfig('port', 9090 as any)).resolves.toBeUndefined();
     expect((okRaw.setConfig as any)).toHaveBeenCalledWith('port', 9090);
@@ -85,7 +85,7 @@ describe('createTypedContext', () => {
 
   it('delegates config keys outside the schema and storage/events', async () => {
     const raw = rawContext();
-    const ctx = createTypedContext<{}, { ping: { count: number } }>(raw, {}, { ping: z.object({ count: z.number() }) });
+    const ctx = createTypedContext<Record<string, unknown>, { ping: { count: number } }>(raw, {}, { ping: z.object({ count: z.number() }) });
     expect(ctx.getConfig('greeting' as never)).toBe('hola');
     await ctx.setStorage('k', { v: 1 });
     expect(await ctx.getStorage('k')).toEqual({ v: 1 });
@@ -98,7 +98,7 @@ describe('createTypedContext', () => {
 
   it('rejects invalid event payloads before emitting', () => {
     const raw = rawContext();
-    const ctx = createTypedContext<{}, { ping: { count: number } }>(raw, {}, { ping: z.object({ count: z.number() }) });
+    const ctx = createTypedContext<Record<string, unknown>, { ping: { count: number } }>(raw, {}, { ping: z.object({ count: z.number() }) });
     expect(() => ctx.emit('ping', { count: 'nope' as any })).toThrow(/payload validation failed/);
   });
 });
