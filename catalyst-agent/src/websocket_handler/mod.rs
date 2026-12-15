@@ -62,15 +62,15 @@ pub fn install_outbound_event_channel(
     tokio::spawn(async move {
         while let Some(payload_text) = receiver.recv().await {
             let writer = loop {
-                // Keep the connection-state read guard while snapshotting the
-                // writer, so reconnect cannot publish a new pre-auth sink under
-                // an old authenticated state. Do not hold guards across sends.
-                let connected = backend_connected.read().await;
-                let writer = write.read().await.clone();
-                if writer.is_none() || *connected {
+                // Lock ordering: `write` (#1) before `backend_connected` (#15).
+                // Snapshot the writer first, then the connection state, so
+                // reconnect cannot publish a new pre-auth sink under an old
+                // authenticated state. Do not hold guards across sends.
+                let writer = { write.read().await.clone() };
+                let connected = *backend_connected.read().await;
+                if writer.is_none() || connected {
                     break writer;
                 }
-                drop(connected);
                 // A socket exists but its nonce handshake is not accepted yet.
                 // Keep this advisory event in the bounded queue until verified,
                 // or buffer it once teardown clears the failed socket.
@@ -152,7 +152,7 @@ pub(crate) fn generate_handshake_nonce() -> String {
     format!("{:032x}", v)
 }
 
-pub(crate) fn compute_handshake_tag(api_key: &str, nonce: &str, node_id: &str) -> String {
+pub fn compute_handshake_tag(api_key: &str, nonce: &str, node_id: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(api_key.as_bytes());
     hasher.update(nonce.as_bytes());
@@ -1186,9 +1186,10 @@ pub struct WebSocketHandler {
 //  13. server_health_state
 //  14. retry_after_seconds
 //  15. backend_connected (rarely contended, almost always read)
-//  16. shutdown_tx (read-only in restart_agent, never held with other locks)
-//  17. active_installs
-//  18. cancelled_installs (always acquired after active_installs)
+//  16. handshake_verified (read-only gate, after write/backend_connected)
+//  17. shutdown_tx (read-only in restart_agent, never held with other locks)
+//  18. active_installs
+//  19. cancelled_installs (always acquired after active_installs)
 //
 // Rule: never hold lock N while attempting to acquire lock M where M < N.
 
@@ -1402,11 +1403,27 @@ impl WebSocketHandler {
         }
     }
 
+    /// Snapshot the WebSocket write half only when the connection is both
+    /// handshake-verified and marked connected. Everything that streams state,
+    /// console output or buffered events to the peer goes through this gate,
+    /// so a peer that has not proven possession of the node API key never
+    /// receives agent data.
+    pub(crate) async fn verified_writer(&self) -> Option<Arc<tokio::sync::Mutex<WsWrite>>> {
+        let writer = { self.write.read().await.clone() }?;
+        let verified = *self.handshake_verified.read().await;
+        let connected = *self.backend_connected.read().await;
+        if verified && connected {
+            Some(writer)
+        } else {
+            None
+        }
+    }
+
     /// Send a control-plane message on the current socket, or — when the socket
     /// is down or the send fails — persist it to disk for replay after the next
     /// reconnect. Used for error reports and critical state updates.
     pub(crate) async fn send_or_buffer_event(&self, payload_text: &str) -> AgentResult<()> {
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         if let Some(ws) = writer {
             match send_ws_with_timeout(&ws, Message::Text(payload_text.to_string().into())).await {
                 Ok(()) => return Ok(()),
@@ -1786,6 +1803,13 @@ impl WebSocketHandler {
         }
     }
 
+    /// Test-only entry point to one connection attempt (no reconnect loop).
+    #[doc(hidden)]
+    pub async fn establish_connection_for_test(&self) -> AgentResult<()> {
+        let established = std::sync::atomic::AtomicBool::new(false);
+        self.establish_connection(&established).await
+    }
+
     /// Best-effort clean WebSocket close before process exit / task abort.
     pub async fn graceful_ws_close(&self) {
         self.set_backend_connected(false).await;
@@ -1932,9 +1956,43 @@ impl WebSocketHandler {
             &nonce,
         );
 
-        send_ws_with_timeout(&write, Message::Text(handshake.to_string().into())).await?;
+        if let Err(e) = send_ws_with_timeout(&write, Message::Text(handshake.to_string().into()))
+            .await
+        {
+            let mut guard = self.write.write().await;
+            *guard = None;
+            return Err(e);
+        }
 
         info!("Handshake sent");
+
+        // SEC-C-01: wait for the panel to prove possession of the node API key
+        // (nonce echo + tag) before doing anything connection-scoped. A failure
+        // is fatal to this socket: close it and let the reconnect loop back
+        // off. Previously the error was swallowed by the read loop and the
+        // agent streamed console/state/buffered events to the unverified peer.
+        if let Err(e) = self.await_handshake(&mut read, &write).await {
+            warn!(
+                "Handshake failed ({}); closing connection and reconnecting",
+                e
+            );
+            *self.handshake_verified.write().await = false;
+            self.set_backend_connected(false).await;
+            let _ = tokio::time::timeout(WS_SEND_TIMEOUT, {
+                let ws = write.clone();
+                async move {
+                    let mut w = ws.lock().await;
+                    let _ = w.send(Message::Close(None)).await;
+                    let _ = w.close().await;
+                }
+            })
+            .await;
+            {
+                let mut guard = self.write.write().await;
+                *guard = None;
+            }
+            return Err(e);
+        }
 
         // Restore console writers for any running containers
         // This is critical after reconnection to prevent console soft-lock
@@ -2071,6 +2129,8 @@ impl WebSocketHandler {
         // bounds the dial/handshake/restore phase above.
         session_established.store(true, std::sync::atomic::Ordering::SeqCst);
 
+        let mut fatal_error: Option<AgentError> = None;
+
         // Listen for messages. A half-open TCP never yields here, so bound the
         // wait: no inbound frame (text/binary/pong/ping/close) → reconnect.
         loop {
@@ -2091,16 +2151,29 @@ impl WebSocketHandler {
             };
             match msg {
                 Ok(Message::Text(text)) => {
-                    if let Err(e) = self.handle_message(&text, &write).await {
-                        error!("Error handling message: {}", e);
-                        self.report_error(
-                            ErrorLevel::Error,
-                            "agent:message_handler",
-                            &format!("{}", e),
-                            None,
-                            None,
-                        )
-                        .await;
+                    match self.handle_message(&text, &write).await {
+                        Ok(()) => {}
+                        Err(e @ AgentError::SecurityViolation(_)) => {
+                            // A security violation (e.g. a failed/duplicate
+                            // handshake or pre-auth frame) closes the socket so
+                            // connect_and_listen reconnects instead of holding
+                            // the unverified connection open.
+                            warn!("Security violation ({}); closing connection", e);
+                            let _ = send_ws_with_timeout(&write, Message::Close(None)).await;
+                            fatal_error = Some(e);
+                            break;
+                        }
+                        Err(e) => {
+                            error!("Error handling message: {}", e);
+                            self.report_error(
+                                ErrorLevel::Error,
+                                "agent:message_handler",
+                                &format!("{}", e),
+                                None,
+                                None,
+                            )
+                            .await;
+                        }
                     }
                 }
                 Ok(Message::Binary(data)) => {
@@ -2219,10 +2292,15 @@ impl WebSocketHandler {
         const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(20);
         let teardown = async {
             // Kill ctr events subprocess explicitly — task abort may not drop
-            // the CtrChildGuard before the process exits.
+            // the CtrChildGuard before the process exits. Also reap the zombie:
+            // the guard's Drop only sends SIGKILL.
             if let Some(ctr_pid) = *self.ctr_event_pid.lock().await {
                 let _ = kill(Pid::from_raw(ctr_pid as i32), Signal::SIGKILL);
                 *self.ctr_event_pid.lock().await = None;
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = nix::sys::wait::waitpid(Pid::from_raw(ctr_pid as i32), None);
+                })
+                .await;
             }
 
             // Drop any in-progress uploads on disconnect to avoid stale sessions accumulating across
@@ -2267,7 +2345,157 @@ impl WebSocketHandler {
             *guard = None;
         }
 
+        if let Some(e) = fatal_error {
+            return Err(e);
+        }
         Ok(())
+    }
+
+    /// Pre-auth handshake phase: read frames until the panel answers the
+    /// handshake with a valid nonce echo + tag. Any failure returns an error
+    /// that the caller treats as fatal to the connection.
+    async fn await_handshake(
+        &self,
+        read: &mut futures::stream::SplitStream<WsStream>,
+        write: &Arc<tokio::sync::Mutex<WsWrite>>,
+    ) -> AgentResult<()> {
+        loop {
+            let msg = match tokio::time::timeout(WS_READ_IDLE_TIMEOUT, read.next()).await {
+                Ok(Some(msg)) => msg,
+                Ok(None) => {
+                    return Err(AgentError::NetworkError(
+                        "connection closed before handshake".to_string(),
+                    ))
+                }
+                Err(_) => {
+                    return Err(AgentError::NetworkError(format!(
+                        "handshake timed out after {}s",
+                        WS_READ_IDLE_TIMEOUT.as_secs()
+                    )))
+                }
+            };
+            match msg {
+                Ok(Message::Text(text)) => {
+                    let Ok(msg) = serde_json::from_str::<Value>(&text) else {
+                        return Err(AgentError::SecurityViolation(
+                            "invalid JSON before handshake".to_string(),
+                        ));
+                    };
+                    match msg["type"].as_str().unwrap_or("") {
+                        "node_handshake_response" => {
+                            let api_key = self.config.server.api_key.trim().to_string();
+                            let nonce = self.handshake_nonce.read().await.clone();
+                            let node_id = self.config.server.node_id.clone();
+                            let echoed = msg.get("nonce").and_then(|v| v.as_str());
+                            let tag = msg
+                                .get("authTag")
+                                .or_else(|| msg.get("auth_tag"))
+                                .or_else(|| msg.get("hmac"))
+                                .and_then(|v| v.as_str());
+                            if !verify_handshake_response(
+                                &api_key, &nonce, &node_id, echoed, tag,
+                            ) {
+                                warn!(
+                                    "Handshake response failed nonce/tag verification; closing connection"
+                                );
+                                *self.handshake_verified.write().await = false;
+                                return Err(AgentError::SecurityViolation(
+                                    "handshake verification failed".to_string(),
+                                ));
+                            }
+                            info!("Handshake accepted by backend (nonce verified)");
+                            *self.handshake_verified.write().await = true;
+                            *self.consec_lockouts.write().await = 0;
+                            self.apply_panel_upload_limit(&msg);
+                            self.set_backend_connected(true).await;
+                            return Ok(());
+                        }
+                        "error" => {
+                            self.handle_panel_error(&msg).await;
+                            return Err(AgentError::NetworkError(
+                                "backend rejected handshake".to_string(),
+                            ));
+                        }
+                        other => {
+                            warn!(
+                                "Dropping pre-handshake frame of type '{}' and closing connection",
+                                other
+                            );
+                            return Err(AgentError::SecurityViolation(format!(
+                                "pre-handshake frame of type '{}'",
+                                other
+                            )));
+                        }
+                    }
+                }
+                Ok(Message::Ping(payload)) => {
+                    let _ = send_ws_with_timeout(write, Message::Pong(payload)).await;
+                }
+                Ok(Message::Pong(_)) => {}
+                Ok(Message::Close(_)) => {
+                    return Err(AgentError::NetworkError(
+                        "backend closed connection before handshake".to_string(),
+                    ))
+                }
+                Ok(Message::Binary(_)) => {
+                    return Err(AgentError::SecurityViolation(
+                        "binary frame before handshake".to_string(),
+                    ))
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    return Err(AgentError::NetworkError(format!(
+                        "WebSocket error before handshake: {}",
+                        e
+                    )))
+                }
+            }
+        }
+    }
+
+    /// Handle an `error` frame from the panel (auth lockout accounting).
+    async fn handle_panel_error(&self, msg: &Value) {
+        let error_type = msg["error"].as_str().unwrap_or("unknown");
+        let retry_after = msg["retryAfterSeconds"].as_u64();
+        // SEC-H-03: clamp to 300s ceiling + jitter; cap consecutive
+        // lockouts so a malicious panel cannot park the agent forever.
+        let mut lockouts = self.consec_lockouts.write().await;
+        let apply_lockout = |secs: &mut Option<u64>, raw: u64, lockouts: &mut u32| {
+            let (clamped, was_clamped) = clamp_retry_after(raw);
+            if was_clamped {
+                warn!("Clamped panel retryAfter {}s to {}s ceiling", raw, clamped);
+            }
+            *lockouts = (*lockouts + 1).min(MAX_CONSEC_LOCKOUTS + 1);
+            let mut final_secs = clamped;
+            if *lockouts > MAX_CONSEC_LOCKOUTS {
+                final_secs = MAX_RETRY_AFTER_SECS;
+                warn!(
+                    "Consecutive lockouts ({}) exceed cap; forcing {}s cool-down",
+                    *lockouts, final_secs
+                );
+            }
+            *secs = Some(final_secs);
+        };
+        match error_type {
+            "auth_lockout" => {
+                let raw = retry_after.unwrap_or(60);
+                warn!(
+                    "Backend auth lockout active — must wait {}s before reconnecting",
+                    raw
+                );
+                let mut slot = self.retry_after_seconds.write().await;
+                apply_lockout(&mut slot, raw, &mut lockouts);
+            }
+            "auth_failed" => {
+                let raw = retry_after.unwrap_or(5);
+                warn!("Backend rejected auth credentials — retrying in {}s", raw);
+                let mut slot = self.retry_after_seconds.write().await;
+                apply_lockout(&mut slot, raw, &mut lockouts);
+            }
+            _ => {
+                warn!("Backend error: {}", error_type);
+            }
+        }
     }
 
     async fn handle_message(
@@ -3594,9 +3822,10 @@ impl WebSocketHandler {
             Some("accept_eula") => self.handle_eula_response(&msg, true).await?,
             Some("decline_eula") => self.handle_eula_response(&msg, false).await?,
             Some("node_handshake_response") => {
-                // SEC-C-01: the panel must echo our nonce with a tag over
-                // (nonce, nodeId) keyed by the node api_key. Anything else
-                // keeps the gate closed and forces a reconnect.
+                // SEC-C-01: the regular handshake happens in `await_handshake`
+                // before this loop starts. A duplicate response is verified
+                // again; a failed one is a SecurityViolation that closes the
+                // socket.
                 let api_key = self.config.server.api_key.trim().to_string();
                 let nonce = self.handshake_nonce.read().await.clone();
                 let node_id = self.config.server.node_id.clone();
@@ -3607,7 +3836,7 @@ impl WebSocketHandler {
                     .or_else(|| msg.get("hmac"))
                     .and_then(|v| v.as_str());
                 if !verify_handshake_response(&api_key, &nonce, &node_id, echoed, tag) {
-                    warn!("Handshake response failed nonce/tag verification; reconnecting");
+                    warn!("Handshake response failed nonce/tag verification; closing connection");
                     *self.handshake_verified.write().await = false;
                     return Err(AgentError::SecurityViolation(
                         "handshake verification failed".to_string(),
@@ -3623,47 +3852,7 @@ impl WebSocketHandler {
                 self.apply_panel_upload_limit(&msg);
             }
             Some("error") => {
-                let error_type = msg["error"].as_str().unwrap_or("unknown");
-                let retry_after = msg["retryAfterSeconds"].as_u64();
-                // SEC-H-03: clamp to 300s ceiling + jitter; cap consecutive
-                // lockouts so a malicious panel cannot park the agent forever.
-                let mut lockouts = self.consec_lockouts.write().await;
-                let apply_lockout = |secs: &mut Option<u64>, raw: u64, lockouts: &mut u32| {
-                    let (clamped, was_clamped) = clamp_retry_after(raw);
-                    if was_clamped {
-                        warn!("Clamped panel retryAfter {}s to {}s ceiling", raw, clamped);
-                    }
-                    *lockouts = (*lockouts + 1).min(MAX_CONSEC_LOCKOUTS + 1);
-                    let mut final_secs = clamped;
-                    if *lockouts > MAX_CONSEC_LOCKOUTS {
-                        final_secs = MAX_RETRY_AFTER_SECS;
-                        warn!(
-                            "Consecutive lockouts ({}) exceed cap; forcing {}s cool-down",
-                            *lockouts, final_secs
-                        );
-                    }
-                    *secs = Some(final_secs);
-                };
-                match error_type {
-                    "auth_lockout" => {
-                        let raw = retry_after.unwrap_or(60);
-                        warn!(
-                            "Backend auth lockout active — must wait {}s before reconnecting",
-                            raw
-                        );
-                        let mut slot = self.retry_after_seconds.write().await;
-                        apply_lockout(&mut slot, raw, &mut lockouts);
-                    }
-                    "auth_failed" => {
-                        let raw = retry_after.unwrap_or(5);
-                        warn!("Backend rejected auth credentials — retrying in {}s", raw);
-                        let mut slot = self.retry_after_seconds.write().await;
-                        apply_lockout(&mut slot, raw, &mut lockouts);
-                    }
-                    _ => {
-                        warn!("Backend error: {}", error_type);
-                    }
-                }
+                self.handle_panel_error(&msg).await;
             }
             _ => {
                 warn!("Unknown message type: {}", msg["type"]);
@@ -4535,7 +4724,7 @@ impl WebSocketHandler {
             Err(_) => return,
         };
 
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         if let Some(ws) = writer {
             // SEC-H-05: every send goes through the timeout helper.
             if let Err(err) = send_ws_with_timeout(&ws, Message::Text(text.into())).await {
@@ -4547,18 +4736,18 @@ impl WebSocketHandler {
         }
     }
 
-    /// True while a live WebSocket write half is installed. Console tails use
-    /// this to hold their read offsets across a disconnect (P1-25): the log
-    /// files themselves buffer the gap until the socket returns.
-    pub(crate) async fn has_live_writer(&self) -> bool {
-        self.write.read().await.is_some()
+    /// True while a live, handshake-verified WebSocket write half is installed.
+    /// Console tails use this to hold their read offsets across a disconnect
+    /// (P1-25): the log files themselves buffer the gap until the socket returns.
+    pub async fn has_live_writer(&self) -> bool {
+        self.verified_writer().await.is_some()
     }
 
     /// Best-effort console delivery. Returns `true` only when the data reached
     /// a live connection (or was empty). Callers that track read offsets must
     /// not advance past undelivered bytes (P1-25) so a reconnect re-reads and
     /// re-emits the gap instead of losing it.
-    pub(crate) async fn emit_console_output(
+    pub async fn emit_console_output(
         &self,
         server_id: &str,
         stream: &str,
@@ -4582,7 +4771,7 @@ impl WebSocketHandler {
         };
         let text = serde_json::to_string(&msg).unwrap_or_default();
 
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         if let Some(ws) = writer {
             if let Err(err) = send_ws_with_timeout(&ws, Message::Text(text.into())).await {
                 debug!(
@@ -4600,7 +4789,7 @@ impl WebSocketHandler {
         }
 
         debug!(
-            "console_output not delivered for server {} — no active WebSocket",
+            "console_output not delivered for server {} — no active verified WebSocket",
             server_id
         );
         Ok(false)
@@ -4625,7 +4814,7 @@ impl WebSocketHandler {
 
         info!("Emitting eula_required for server {}", server_id);
 
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         if let Some(ws) = writer {
             // SEC-H-05: timeout-bounded send; eula stays best-effort.
             if let Err(err) = send_ws_with_timeout(&ws, Message::Text(text.into())).await {
@@ -4953,8 +5142,10 @@ async fn read_tail(path: &str, max_lines: usize) -> Result<String, std::io::Erro
     }
 
     // For large files, seek backwards in chunks to find enough newlines.
+    // Chunks are read back-to-front, so reverse the chunk order (not the bytes
+    // inside each chunk) before joining.
     const CHUNK: u64 = 4096;
-    let mut buf = Vec::new();
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
     let mut pos = file_size;
     let mut newline_count: usize = 0;
 
@@ -4976,12 +5167,12 @@ async fn read_tail(path: &str, max_lines: usize) -> Result<String, std::io::Erro
             }
         }
 
-        buf.extend_from_slice(&chunk);
+        chunks.push(chunk);
         pos = read_start;
     }
 
-    // Reverse the collected bytes and split into lines
-    buf.reverse();
+    chunks.reverse();
+    let buf: Vec<u8> = chunks.into_iter().flatten().collect();
     let content = String::from_utf8_lossy(&buf);
     let lines: Vec<&str> = content.lines().collect();
     let start = lines.len().saturating_sub(max_lines);
@@ -5950,5 +6141,43 @@ mod memory_parse_tests {
         let value: serde_json::Value =
             serde_json::from_str(&serde_json::to_string(&unknown).unwrap()).unwrap();
         assert!(value.get("hostCpuSet").is_none(), "got {value}");
+    }
+}
+
+#[cfg(test)]
+mod read_tail_tests {
+    use super::read_tail;
+
+    #[tokio::test]
+    async fn read_tail_large_file_preserves_line_and_byte_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.log");
+        // > 64 KiB so the backwards-seek branch is exercised.
+        let mut content = String::new();
+        for i in 0..6000u32 {
+            content.push_str(&format!("line-{:05}-αβγδ-{}\n", i, "x".repeat(10)));
+        }
+        assert!(content.len() > 65_536, "fixture must exceed 64 KiB");
+        tokio::fs::write(&path, &content).await.unwrap();
+
+        let tail = read_tail(path.to_str().unwrap(), 10).await.unwrap();
+        let lines: Vec<&str> = tail.lines().collect();
+        assert_eq!(lines.len(), 10);
+        for (offset, line) in lines.iter().enumerate() {
+            let i = 5990 + offset as u32;
+            let expected = format!("line-{:05}-αβγδ-{}", i, "x".repeat(10));
+            assert_eq!(*line, expected);
+        }
+        // Old code reversed every byte inside each chunk, mangling UTF-8.
+        assert!(!tail.contains('\u{FFFD}'), "tail was not valid UTF-8: {tail}");
+    }
+
+    #[tokio::test]
+    async fn read_tail_small_file_still_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("small.log");
+        tokio::fs::write(&path, "a\nb\nc\nd\n").await.unwrap();
+        let tail = read_tail(path.to_str().unwrap(), 2).await.unwrap();
+        assert_eq!(tail, "c\nd");
     }
 }
