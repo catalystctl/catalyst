@@ -343,8 +343,10 @@ export function problemDetailsOnSend(
 	if (status < 400 || typeof payload !== "string") return payload;
 	const contentType = String(reply.getHeader("content-type") ?? "");
 	if (!contentType.includes("application/json")) return payload;
-	const rawUrl = (request.raw as { originalUrl?: string }).originalUrl ?? request.raw.url ?? "";
-	if (rawUrl.startsWith("/api/auth/")) return payload;
+	// Only Better Auth's own catch-all keeps its native error shape; the
+	// panel's custom /api/auth/* routes use the problem envelope too.
+	const routeUrl = (request as FastifyRequest & { routeOptions?: { url?: string } }).routeOptions?.url;
+	if (routeUrl === "/api/auth/*") return payload;
 	try {
 		const parsed = JSON.parse(payload) as unknown;
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return payload;

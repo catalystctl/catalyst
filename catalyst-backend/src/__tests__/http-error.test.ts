@@ -106,9 +106,14 @@ describe('problem-details normalization hook', () => {
         suspensionReason: 'billing',
       }),
     );
-    app.get('/api/auth/legacy-auth', async (_request, reply) =>
-      reply.code(401).send({ error: 'Better Auth shape' }),
+    app.get('/api/auth/custom-route', async (_request, reply) =>
+      reply.code(401).send({ error: 'Custom auth error' }),
     );
+    app.route({
+      method: ['GET', 'POST'],
+      url: '/api/auth/*',
+      handler: async (_request, reply) => reply.code(401).send({ error: 'Better Auth shape', code: 'INVALID_EMAIL' }),
+    });
     await app.ready();
 
     const res = await app.inject({ method: 'GET', url: '/api/legacy-error' });
@@ -125,9 +130,18 @@ describe('problem-details normalization hook', () => {
       suspensionReason: 'billing',
     });
 
-    const auth = await app.inject({ method: 'GET', url: '/api/auth/legacy-auth' });
-    expect(auth.statusCode).toBe(401);
-    expect(JSON.parse(auth.body)).toEqual({ error: 'Better Auth shape' });
+    const customAuth = await app.inject({ method: 'GET', url: '/api/auth/custom-route' });
+    expect(customAuth.statusCode).toBe(401);
+    expect(JSON.parse(customAuth.body)).toMatchObject({
+      type: 'https://catalyst.dev/problems/UNAUTHORIZED',
+      code: 'UNAUTHORIZED',
+      error: 'Custom auth error',
+    });
+
+    // Better Auth's own catch-all keeps its native response shape.
+    const betterAuth = await app.inject({ method: 'POST', url: '/api/auth/sign-in/email' });
+    expect(betterAuth.statusCode).toBe(401);
+    expect(JSON.parse(betterAuth.body)).toEqual({ error: 'Better Auth shape', code: 'INVALID_EMAIL' });
     await app.close();
   });
 
