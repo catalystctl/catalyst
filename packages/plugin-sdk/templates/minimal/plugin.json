@@ -4,7 +4,10 @@
   "displayName": "{{PluginName}}",
   "description": "A minimal Catalyst plugin",
   "author": "{{author}}",
-  "catalystVersion": ">=1.0.0",
+  "catalystVersion": "{{catalystVersion}}",
   "permissions": [],
+  "backend": {
+    "entry": "backend/index.js"
+  },
   "dependencies": {}
 }

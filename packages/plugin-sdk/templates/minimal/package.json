@@ -1,0 +1,7 @@
+{
+	"name": "{{pluginName}}",
+	"version": "1.0.0",
+	"description": "{{description}}",
+	"type": "module",
+	"dependencies": {}
+}

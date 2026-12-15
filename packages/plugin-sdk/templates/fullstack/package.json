@@ -1,21 +1,14 @@
 {
-	"name": "{{name}}",
-	"version": "1.95.4",
+	"name": "{{pluginName}}",
+	"version": "1.0.0",
 	"description": "{{description}}",
 	"type": "module",
-	"main": "dist/index.js",
 	"scripts": {
 		"build": "tsc",
 		"dev": "tsc --watch",
 		"test": "vitest run"
 	},
-	"dependencies": {
-		"@catalyst/plugin-sdk": "workspace:*",
-		"react": "^19.0.0"
-	},
 	"devDependencies": {
-		"typescript": "^6.0.0",
-		"@types/react": "^19.0.0",
-		"vitest": "^4.0.0"
+		"typescript": "npm:@typescript/typescript6@^6.0.2"
 	}
 }

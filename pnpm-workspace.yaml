@@ -2,6 +2,7 @@ packages:
   - catalyst-backend
   - catalyst-frontend
   - packages/*
+  - packages/plugin-sdk/cli
 allowBuilds:
   '@prisma/engines': true
   # i18next-cli's native parser. Its postinstall only verifies that the platform

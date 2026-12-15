@@ -4,10 +4,10 @@
   "displayName": "{{PluginName}}",
   "description": "{{description}}",
   "author": "{{author}}",
-  "catalystVersion": ">=1.0.0",
+  "catalystVersion": "{{catalystVersion}}",
   "permissions": ["server.read"],
   "backend": {
-    "entry": "dist/src/index.js"
+    "entry": "backend/index.js"
   },
   "dependencies": {}
 }

@@ -1,15 +1,12 @@
 {
 	"name": "{{pluginName}}",
-	"version": "1.95.4",
+	"version": "1.0.0",
 	"type": "module",
 	"scripts": {
 		"build": "tsc",
 		"dev": "tsc --watch"
 	},
-	"dependencies": {
-		"@catalyst/plugin-sdk": "workspace:*"
-	},
 	"devDependencies": {
-		"typescript": "^6.0.0"
+		"typescript": "npm:@typescript/typescript6@^6.0.2"
 	}
 }
