@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from 'pino';
 import { getSecuritySettings } from './mailer.js';
 import { captureSystemError } from './error-logger.js';

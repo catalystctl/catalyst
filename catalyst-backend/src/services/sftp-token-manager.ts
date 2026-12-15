@@ -158,6 +158,7 @@ export async function getPermanentSftpToken(
 ): Promise<PermanentSftpTokenInfo | null> {
   const row = await prisma.sftpPermanentToken.findUnique({
     where: { userId_serverId: { userId, serverId } },
+    omit: { tokenCiphertext: false },
   });
   if (!row) return null;
   return {
@@ -173,6 +174,7 @@ export async function listPermanentSftpTokensForServer(
 ): Promise<PermanentSftpTokenRow[]> {
   return prisma.sftpPermanentToken.findMany({
     where: { serverId },
+    omit: { tokenCiphertext: false },
     orderBy: { createdAt: "asc" },
   });
 }

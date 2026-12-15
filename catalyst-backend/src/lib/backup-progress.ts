@@ -8,7 +8,7 @@
  * panel can explain why no archive was produced and a late completion can
  * still clear the marker and continue the configured upload.
  */
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from '../generated/prisma/client.js';
 
 export const BACKUP_STATUS_KEY = "backupStatus";
 export const BACKUP_ERROR_KEY = "backupError";

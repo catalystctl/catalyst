@@ -4,7 +4,7 @@ import { serialize } from "../../utils/serialize.js";
 import { canAccessServer } from './_helpers.js';
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
-import { Prisma } from "@prisma/client";
+import { Prisma } from '../../generated/prisma/client.js';
 
 export async function serverStatsRoutes(app: FastifyInstance) {
   app.get(

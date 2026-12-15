@@ -1,4 +1,4 @@
-import type { DatabaseHost } from "@prisma/client";
+import type { DatabaseHost } from '../generated/prisma/client.js';
 import { DatabaseProvisioningError, getDatabaseHostConnectTimeoutMs } from "./database-errors.js";
 import { decryptAtRest } from "../lib/secrets-at-rest.js";
 

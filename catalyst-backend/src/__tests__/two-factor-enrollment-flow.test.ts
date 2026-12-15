@@ -17,7 +17,7 @@
 import 'dotenv/config';
 import { createHmac } from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../generated/prisma/client.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { auth, initAuth } from '../auth.js';
 import { hashPassword } from 'better-auth/crypto';

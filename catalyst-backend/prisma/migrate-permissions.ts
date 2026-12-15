@@ -9,7 +9,7 @@
 // Run: pnpm run db:migrate-permissions [-- --dry-run]
 
 import 'dotenv/config';
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from '../src/generated/prisma/client.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { LEGACY_ALIASES } from '../src/lib/permission-vocabulary.js';
 

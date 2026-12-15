@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 
 /**
  * Postgres advisory lock for correctness-critical singletons (alert

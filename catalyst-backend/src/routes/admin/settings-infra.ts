@@ -515,6 +515,7 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
 
       const existing = await prisma.databaseHost.findUnique({
         where: { id: hostId },
+        omit: { password: false },
       });
 
       if (!existing) {
@@ -657,7 +658,10 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
       }
 
       const { hostId } = request.params as { hostId: string };
-      const host = await prisma.databaseHost.findUnique({ where: { id: hostId } });
+      const host = await prisma.databaseHost.findUnique({
+        where: { id: hostId },
+        omit: { password: false },
+      });
       if (!host) {
         return apiError(reply, 404, ErrorCodes.ADMIN_DATABASE_HOST_NOT_FOUND, 'Database host not found');
       }

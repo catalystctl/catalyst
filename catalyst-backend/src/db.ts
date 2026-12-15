@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from './generated/prisma/client.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { logger } from './lib/logger.js';
@@ -22,8 +22,36 @@ export const pool = new pg.Pool({
 
 const adapter = new PrismaPg(pool);
 
+// Global field omission for at-rest secrets that no query should ever need by
+// default. Queries that genuinely read one of these opt back in with
+// `omit: { field: false }` (or an explicit `select`).
+// Better Auth's models (account.password, session.token, twoFactor.secret,
+// jwks.privateKey, apikey.key) are intentionally NOT omitted: its Prisma
+// adapter loads whole rows and would lose the credential material.
+export const SENSITIVE_FIELD_OMIT = {
+  systemSetting: {
+    smtpPassword: true,
+    curseforgeApiKey: true,
+    modrinthApiKey: true,
+    webhookSecret: true,
+  },
+  databaseHost: { password: true },
+  serverDatabase: { password: true },
+  server: { backupS3Config: true, backupSftpConfig: true },
+  sftpPermanentToken: { tokenHash: true, tokenCiphertext: true },
+  deploymentToken: { token: true, secret: true },
+  node: { secret: true },
+  serverAccessInvite: { token: true },
+  migrationJob: { sourceKey: true, bypassToken: true },
+};
+
+// The client below is typed as the generated default `PrismaClient` so every
+// existing service/route signature stays assignable; the runtime `omit` still
+// strips the secret columns from every non-selected result. Queries that need
+// one of them opt back in with `omit: { field: false }`.
 export const prisma = new PrismaClient({
   adapter,
   log: PRISMA_LOG_OPTIONS,
-});
-attachPrismaLogging(prisma, logger);
+  omit: SENSITIVE_FIELD_OMIT,
+}) as unknown as PrismaClient;
+attachPrismaLogging(prisma as unknown as Parameters<typeof attachPrismaLogging>[0], logger);

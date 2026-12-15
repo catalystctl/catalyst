@@ -353,6 +353,7 @@ export async function crudRoutes(app: FastifyInstance) {
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         include: {
           template: true,
           node: true,
@@ -454,6 +455,7 @@ export async function crudRoutes(app: FastifyInstance) {
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         include: { node: true, template: true },
       });
 
@@ -1313,7 +1315,7 @@ export async function crudRoutes(app: FastifyInstance) {
       // otherwise host-side DB/user rows are orphaned permanently.
       const serverDatabases = await prisma.serverDatabase.findMany({
         where: { serverId },
-        include: { host: true },
+        include: { host: { omit: { password: false } } },
       });
       const dbDropFailures: Array<{ id: string; name: string; error: string }> = [];
       for (const database of serverDatabases) {

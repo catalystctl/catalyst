@@ -6,7 +6,7 @@
  * Ensures both paths apply the same STOPPED → CREATING_BACKUP lock,
  * allocation/quota checks, Backup DB row, and agent payload.
  */
-import type { PrismaClient, Server, Node } from "@prisma/client";
+import type { PrismaClient, Server, Node } from '../generated/prisma/client.js';
 import type { Logger } from "pino";
 import {
   resolveBackupStorageMode,

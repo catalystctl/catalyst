@@ -15,7 +15,7 @@
  */
 import 'dotenv/config';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from 'pino';
 
 import { prisma } from '../db.js';

@@ -1,6 +1,6 @@
 import fsp from 'fs/promises';
 import path from 'path';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import {
   downloadPackage,
   extractPackage,

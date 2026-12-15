@@ -9,7 +9,7 @@
  * retry or delete it.
  */
 
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from 'pino';
 import { ServerState } from '../shared-types.js';
 

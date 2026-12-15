@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type { Logger } from 'pino';
 import type { FastifyRequest, FastifyReply, RouteOptions } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';

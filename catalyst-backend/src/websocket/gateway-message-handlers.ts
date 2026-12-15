@@ -45,6 +45,7 @@ export class GatewayMessageHandlers extends GatewayApi {
   async handleBackupCompleteMessage(nodeId: string, message: AgentMessage): Promise<void> {
     const server = await this.prisma.server.findUnique({
       where: { id: message.serverId },
+      omit: { backupS3Config: false, backupSftpConfig: false },
       include: { node: true },
     });
 

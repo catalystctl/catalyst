@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from '../generated/prisma/client.js';
 
 /** Whitelisted pruning targets: table name → timestamp column. */
 export type RetentionTable =

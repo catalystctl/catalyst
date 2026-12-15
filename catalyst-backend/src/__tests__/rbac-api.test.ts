@@ -7,7 +7,7 @@
 
 import 'dotenv/config';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from '../generated/prisma/client.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { nanoid } from 'nanoid';
 import { hasPermission, hasAnyPermission, getUserPermissions } from '../lib/permissions.js';

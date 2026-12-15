@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import type { Readable } from "stream";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type { Logger } from "pino";
 import type { FileTunnelService, FileTunnelResponse } from "../services/file-tunnel.js";
 import { getSecuritySettings } from "../services/mailer.js";

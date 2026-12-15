@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type { PluginLoader } from '../plugins/loader.js';
 import fs from 'fs';
 import fsp from 'fs/promises';

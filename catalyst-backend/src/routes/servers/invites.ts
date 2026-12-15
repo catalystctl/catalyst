@@ -183,6 +183,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       }
 
       const invite = await prisma.serverAccessInvite.create({
+        omit: { token: false },
         data: {
           serverId,
           email: normalizedEmail,
@@ -283,6 +284,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       const expiresAt = new Date(Date.now() + INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
       const updated = await prisma.serverAccessInvite.update({
         where: { id: invite.id },
+        omit: { token: false },
         data: { token, expiresAt },
       });
 

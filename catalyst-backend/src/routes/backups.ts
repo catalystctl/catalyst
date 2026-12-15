@@ -198,6 +198,7 @@ export async function backupRoutes(app: FastifyInstance) {
       // Get server
       const server = await prisma.server.findUnique({
         where: { id: serverId },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         include: { node: true, template: true },
       });
 
@@ -407,6 +408,7 @@ export async function backupRoutes(app: FastifyInstance) {
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         include: { node: true },
       });
 
@@ -685,6 +687,7 @@ export async function backupRoutes(app: FastifyInstance) {
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         include: { node: true },
       });
 
@@ -806,6 +809,7 @@ export async function backupRoutes(app: FastifyInstance) {
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         include: { node: true },
       });
 

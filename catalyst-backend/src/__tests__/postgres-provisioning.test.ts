@@ -6,7 +6,7 @@
  * services/mysql.ts, so no live database is needed.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import type { DatabaseHost } from "@prisma/client";
+import type { DatabaseHost } from '../generated/prisma/client.js';
 
 vi.mock("pg", () => {
   const queries: string[] = [];

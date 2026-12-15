@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import type { PluginCollectionAPI, PluginCollectionOptions } from '../types.js';
 import { randomBytes } from 'crypto';
 import { matchFilter, applyUpdateOperators } from '../path-utils.js';

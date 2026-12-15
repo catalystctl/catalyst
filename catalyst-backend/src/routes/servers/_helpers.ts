@@ -758,7 +758,7 @@ export const toDatabaseIdentifier = (value: string) => {
 // defining module, so nothing is imported twice under two names.
 export { prisma } from '../../db.js';
 export type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-export type { PrismaClient } from "@prisma/client";
+export type { PrismaClient } from '../../generated/prisma/client.js';
 export { decryptBackupConfig, encryptBackupConfig, redactBackupConfig } from "../../services/backup-credentials.js";
 export { revokeSftpTokensForUser } from "../../services/sftp-token-manager.js";
 export { ServerStateMachine } from "../../services/state-machine.js";

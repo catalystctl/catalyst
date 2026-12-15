@@ -206,7 +206,7 @@ describe('PATCH /api/servers/:id/backup-settings', () => {
 
     expect(res.statusCode).toBe(200);
 
-    const stored = await prisma.server.findUnique({ where: { id: serverId } });
+    const stored = await prisma.server.findUnique({ where: { id: serverId }, omit: { backupS3Config: false, backupSftpConfig: false } });
     const config = decryptBackupConfig(stored?.backupS3Config as any);
     expect(config?.secretAccessKey).toBe('real-secret');
     expect(stored?.backupRetentionCount).toBe(7);
@@ -233,7 +233,7 @@ describe('PATCH /api/servers/:id/backup-settings', () => {
 
     expect(res.statusCode).toBe(403);
 
-    const stored = await prisma.server.findUnique({ where: { id: serverId } });
+    const stored = await prisma.server.findUnique({ where: { id: serverId }, omit: { backupS3Config: false, backupSftpConfig: false } });
     const config = decryptBackupConfig(stored?.backupS3Config as any);
     expect(config?.secretAccessKey).toBe('real-secret');
 
@@ -304,7 +304,7 @@ describe('PATCH /api/servers/:id/backup-settings', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    const stored = await prisma.server.findUnique({ where: { id: serverId } });
+    const stored = await prisma.server.findUnique({ where: { id: serverId }, omit: { backupS3Config: false, backupSftpConfig: false } });
     const config = decryptBackupConfig(stored?.backupSftpConfig as any) as any;
     expect(config?.hostKeyFingerprint).toBe(`SHA256:${digest}=`);
     await app.close();

@@ -474,6 +474,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 					secret,
 					expiresAt,
 				},
+				omit: { token: false, secret: false },
 			});
 
 			const deployUrl = `${config.backend.url || config.backend.externalAddress}/api/deploy/${token}`;

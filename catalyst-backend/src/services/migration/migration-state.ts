@@ -2,7 +2,7 @@
  * Migration State Manager — Checkpoint/resume state persistence
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../../generated/prisma/client.js';
 
 function emitAdminMigrationEvent(
   eventType: string,
@@ -60,6 +60,7 @@ export class MigrationStateManager {
   async getJob(jobId: string) {
     return this.prisma.migrationJob.findUnique({
       where: { id: jobId },
+      omit: { sourceKey: false, bypassToken: false },
       include: {
         steps: {
           orderBy: [{ phase: "asc" }, { startedAt: "asc" }],
@@ -72,6 +73,7 @@ export class MigrationStateManager {
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 50) || 50));
     const page = Math.max(1, Math.floor(options.page ?? 1) || 1);
     return this.prisma.migrationJob.findMany({
+      omit: { sourceKey: false, bypassToken: false },
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * limit,
       take: limit,

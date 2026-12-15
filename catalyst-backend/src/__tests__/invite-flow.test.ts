@@ -56,6 +56,7 @@ function buildApp() {
 
 async function createInvite(email: string): Promise<string> {
   const invite = await prisma.serverAccessInvite.create({
+    omit: { token: false },
     data: {
       serverId,
       email: email.toLowerCase(),

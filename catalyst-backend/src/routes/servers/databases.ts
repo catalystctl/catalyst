@@ -77,6 +77,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
 
       const databases = await prisma.serverDatabase.findMany({
         where: { serverId },
+        omit: { password: false },
         include: {
           host: {
             select: {
@@ -164,6 +165,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
 
       const host = await prisma.databaseHost.findUnique({
         where: { id: hostId },
+        omit: { password: false },
       });
 
       if (!host) {
@@ -379,7 +381,7 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
       const database = await prisma.serverDatabase.findFirst({
         where: { id: databaseId, serverId },
         include: {
-          host: true,
+          host: { omit: { password: false } },
         },
       });
 

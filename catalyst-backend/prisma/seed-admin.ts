@@ -5,7 +5,7 @@
 // ═════════════════════════════════════════════════════════════════════════════
 
 import 'dotenv/config';
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from '../src/generated/prisma/client.js';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { auth, initAuth } from "../src/auth.js";
 import { withRegistrationBypass } from '../src/lib/registration-gate.js';

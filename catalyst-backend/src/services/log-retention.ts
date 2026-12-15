@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from 'pino';
 import { captureSystemError } from './error-logger.js';
 import { pruneTableBatches } from '../lib/retention.js';

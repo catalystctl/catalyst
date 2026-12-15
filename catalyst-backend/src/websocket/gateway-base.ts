@@ -1,5 +1,5 @@
 import type pino from "pino";
-import type {PrismaClient} from "@prisma/client";
+import type {PrismaClient} from '../generated/prisma/client.js';
 
 import {ServerState} from "../shared-types.js";
 import {ServerStateMachine} from "../services/state-machine.js";

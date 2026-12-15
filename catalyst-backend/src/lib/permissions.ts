@@ -14,7 +14,7 @@
  * 3. Check for "node.delete" (all resources)
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 import { SimpleCache } from "./cache.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "./cache-bus.js";
 import { registerCacheStats } from "./cache.js";

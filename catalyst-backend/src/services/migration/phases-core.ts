@@ -3,7 +3,7 @@ import { type EntityMapper, indexPterodactylAllocations } from "./entity-mapper.
 import { type MigrationStateManager } from "./migration-state.js";
 import crypto from "node:crypto";
 import { captureSystemError } from "../../services/error-logger.js";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import { EventEmitter } from "node:events";
 import type { MigrationEvents } from "./events.js";
 

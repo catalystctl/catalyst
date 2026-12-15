@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import {Prisma} from "@prisma/client";
+import {Prisma} from '../generated/prisma/client.js';
 
 import {computeAgentHandshakeTag} from "../lib/agent-auth.js";
 import {ServerState} from "../shared-types.js";

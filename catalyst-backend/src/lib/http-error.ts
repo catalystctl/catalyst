@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from '../generated/prisma/client.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { CatalystError } from "../shared-types.js";
 import { ErrorCodes, type ErrorCode } from "./error-codes/index.js";

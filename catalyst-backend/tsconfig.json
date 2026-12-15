@@ -15,9 +15,6 @@
     "sourceMap": true,
     "allowSyntheticDefaultImports": true,
     "moduleResolution": "NodeNext",
-    "paths": {
-      "@prisma/client": ["./node_modules/@prisma/client"]
-    },
     "noImplicitAny": true
   },
   "include": ["src/**/*"],

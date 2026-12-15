@@ -313,8 +313,14 @@ export const getSecuritySettings = async (): Promise<SecuritySettings> => {
 
 export const getModManagerSettings = async (): Promise<ModManagerSettings> => {
   return cachedConfig('mod_manager', async () => {
-  const settings = await prisma.systemSetting.findUnique({ where: { id: MOD_MANAGER_SETTING_ID } });
-  const fallback = await prisma.systemSetting.findUnique({ where: { id: SMTP_SETTING_ID } });
+  const settings = await prisma.systemSetting.findUnique({
+    where: { id: MOD_MANAGER_SETTING_ID },
+    omit: { curseforgeApiKey: false, modrinthApiKey: false },
+  });
+  const fallback = await prisma.systemSetting.findUnique({
+    where: { id: SMTP_SETTING_ID },
+    omit: { curseforgeApiKey: false, modrinthApiKey: false },
+  });
   const source = settings ?? fallback;
   if (!source) {
     return { curseforgeApiKey: null, modrinthApiKey: null };

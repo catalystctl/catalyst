@@ -2,7 +2,7 @@
  * Migration Service — Orchestrates Pterodactyl → Catalyst migration
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import { PterodactylClient, PterodactylClientError} from "./pterodactyl-client.js";
 import { EntityMapper} from "./entity-mapper.js";
 import { MigrationStateManager } from "./migration-state.js";

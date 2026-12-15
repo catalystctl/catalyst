@@ -8,7 +8,7 @@
  * Runs as a periodic job (every 6 hours) to clean up stale backups.
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from "pino";
 import { getWsGateway, type WebSocketGateway } from "../websocket/gateway.js";
 import { ServerState } from "../shared-types.js";

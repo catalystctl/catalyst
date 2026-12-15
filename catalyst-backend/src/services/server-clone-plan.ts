@@ -40,6 +40,7 @@ export function resolveCloneMode(raw: { mode?: CloneMode; copyFiles?: boolean })
 export async function loadCloneSource(serverId: string) {
   const server = await prisma.server.findUnique({
     where: { id: serverId },
+    omit: { backupS3Config: false, backupSftpConfig: false },
     include: {
       template: true,
       node: true,

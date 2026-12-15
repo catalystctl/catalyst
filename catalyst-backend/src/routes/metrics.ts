@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { Prisma } from "@prisma/client";
+import { Prisma } from '../generated/prisma/client.js';
 import { prisma } from "../db.js";
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";

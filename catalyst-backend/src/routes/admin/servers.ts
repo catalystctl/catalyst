@@ -662,13 +662,13 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
               const { dropDatabase } = await import('../../services/mysql.js');
               const serverDatabases = await prisma.serverDatabase.findMany({
                 where: { serverId: server.id },
-                include: { host: true },
+                include: { host: { omit: { password: false } } },
               });
               const dbDropFailures: Array<{ id: string; name: string; error: string }> = [];
               for (const database of serverDatabases) {
                 try {
                   await dropDatabase(database.host, database.name, database.username);
-                } catch (error: any) {
+                } catch (error) {
                   const msg = describeError(error);
                   dbDropFailures.push({ id: database.id, name: database.name, error: msg });
                   app.log?.warn?.({
@@ -771,11 +771,11 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
             }
 
             return { serverId: server.id, status: 'skipped', error: 'Unsupported action' };
-          } catch (error: any) {
+          } catch (error) {
             return {
               serverId: server.id,
               status: 'failed',
-              error: error?.message || 'Action failed',
+              error: describeError(error) || 'Action failed',
             };
           }
         });

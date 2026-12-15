@@ -2,7 +2,7 @@
  * Entity Mapper — Converts Pterodactyl entities to Catalyst Prisma-compatible formats
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import { nanoid } from "nanoid";
 import { importPterodactylEgg as convertEgg } from "../../utils/egg-import.js";
 import {

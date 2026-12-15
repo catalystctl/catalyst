@@ -505,7 +505,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
               id: true,
               name: true,
               username: true,
-              host: true,
+              host: { omit: { password: false } },
             },
           });
           for (const database of serverDatabases) {

@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 import { decideServerAccess } from "./server-access.js";
 import { mergeServerPermissions } from "./permissions-catalog.js";
 

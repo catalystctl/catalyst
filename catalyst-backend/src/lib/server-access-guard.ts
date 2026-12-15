@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 import { prisma as defaultPrisma } from "../db.js";
 import { apiError } from "./http-error.js";
 import { ErrorCodes } from "../shared-types.js";

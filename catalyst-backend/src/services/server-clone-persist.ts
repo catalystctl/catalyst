@@ -1,4 +1,5 @@
 import { prisma } from '../db.js';
+import { describeError } from '../utils/describe-error.js';
 import { generateSafeIdentifier, isValidDatabaseIdentifier, OWNER_SERVER_PERMISSIONS } from '../lib/server-lifecycle.js';
 import { allocateIpForServer, shouldUseIpam } from '../utils/ipam.js';
 import {
@@ -43,6 +44,7 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
   try {
     server = await prisma.$transaction(async (tx) => {
       const created = await tx.server.create({
+        omit: { backupS3Config: false, backupSftpConfig: false },
         data: {
           uuid: randomUUID(),
           name: plan.resolved.name,
@@ -135,21 +137,22 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
 
       return tx.server.findUniqueOrThrow({ where: { id: created.id } });
     }, { maxWait: 10_000, timeout: 60_000 });
-  } catch (error: any) {
-    if (error?.message === 'ALLOCATION_TAKEN') {
+  } catch (error) {
+    const message = describeError(error);
+    if (message === 'ALLOCATION_TAKEN') {
       throw new ClonePlanError(
         ErrorCodes.ALLOCATION_ALREADY_ASSIGNED,
         'Allocation is no longer available',
         409,
       );
     }
-    if (error?.message === 'NO_IP_POOL') {
+    if (message === 'NO_IP_POOL') {
       throw new ClonePlanError(
         ErrorCodes.CLONE_NETWORK_MODE_UNSUPPORTED,
         'No IP pool configured for this network on the target node',
       );
     }
-    throw new ClonePlanError(ErrorCodes.SERVER_CLONE_FAILED, error?.message || 'Clone failed', 400);
+    throw new ClonePlanError(ErrorCodes.SERVER_CLONE_FAILED, message || 'Clone failed', 400);
   }
 
   // Owner permissions + optional configuration surfaces.
@@ -248,7 +251,7 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
       }
       const shortServer = server.id.replace(/[^a-z0-9]/gi, '').slice(0, 6).toLowerCase() || 'srv';
       for (const sourceDb of sourceDatabases) {
-        const host = await prisma.databaseHost.findUnique({ where: { id: sourceDb.hostId } });
+        const host = await prisma.databaseHost.findUnique({ where: { id: sourceDb.hostId }, omit: { password: false } });
         if (!host) continue;
         const databaseName = generateSafeIdentifier('srv_', 12);
         const databaseUsername = generateSafeIdentifier(`srv_${shortServer}_`, 8);
@@ -271,11 +274,12 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
           },
         });
       }
-    } catch (error: any) {
+    } catch (error) {
+      const message = describeError(error);
       // Roll back: drop what we provisioned and remove the half-created clone.
       for (const db of provisionedDatabases) {
         try {
-          const host = await prisma.databaseHost.findUnique({ where: { id: db.hostId } });
+          const host = await prisma.databaseHost.findUnique({ where: { id: db.hostId }, omit: { password: false } });
           if (host) await dropDatabase(host, db.name, db.username);
         } catch {
           /* best effort */
@@ -283,15 +287,15 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
       }
       await prisma.server.delete({ where: { id: server.id } }).catch(() => {});
       if (error instanceof ClonePlanError) throw error;
-      if (error instanceof DatabaseProvisioningError || error?.name === 'DatabaseProvisioningError') {
+      if (error instanceof DatabaseProvisioningError || message === 'DatabaseProvisioningError' || (error as { name?: string } | null)?.name === 'DatabaseProvisioningError') {
         throw new ClonePlanError(
           ErrorCodes.CLONE_DATABASE_PROVISION_FAILED,
-          `Database provisioning failed: ${error.message}`,
+          `Database provisioning failed: ${message}`,
         );
       }
       throw new ClonePlanError(
         ErrorCodes.CLONE_DATABASE_PROVISION_FAILED,
-        error?.message || 'Database provisioning failed',
+        message || 'Database provisioning failed',
       );
     }
   }

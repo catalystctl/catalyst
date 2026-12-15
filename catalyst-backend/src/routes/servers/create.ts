@@ -553,6 +553,7 @@ export async function createRoutes(app: FastifyInstance) {
             }
           }
           const created = await tx.server.create({
+            omit: { backupS3Config: false, backupSftpConfig: false },
             data: {
               uuid: randomUUID(),
               name,

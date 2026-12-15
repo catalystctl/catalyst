@@ -1,5 +1,5 @@
 import { CronExpressionParser } from 'cron-parser';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from 'pino';
 import { getWsGateway } from '../websocket/gateway.js';
 import { captureSystemError } from './error-logger.js';

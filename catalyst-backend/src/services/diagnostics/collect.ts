@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import type { FileTunnelResponse } from "../file-tunnel.js";
 import { getCurrentVersion } from "../../lib/panel-version.js";
 import {

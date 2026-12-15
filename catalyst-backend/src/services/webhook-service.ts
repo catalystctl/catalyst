@@ -6,7 +6,7 @@
  * Each event payload is POSTed as JSON with HMAC-SHA256 signature verification.
  */
 
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type pino from "pino";
 import crypto from "crypto";
 import { captureSystemError } from "./error-logger.js";
@@ -54,7 +54,10 @@ export class WebhookService {
     if (this.secret) return this.secret;
 
     try {
-      const existing = await this.prisma.systemSetting.findUnique({ where: { id: "webhooks" } });
+      const existing = await this.prisma.systemSetting.findUnique({
+        where: { id: "webhooks" },
+        omit: { smtpPassword: false, webhookSecret: false },
+      });
       const legacySecret = existing?.smtpPassword ?? null;
       const storedSecret = existing?.webhookSecret ?? legacySecret;
       if (storedSecret && storedSecret.length > 0) {

@@ -4,7 +4,7 @@ import { describeError } from '../utils/describe-error.js';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { watch } from 'chokidar';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import type { Logger } from 'pino';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';

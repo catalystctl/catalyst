@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import { prisma } from '../db.js';
 import { readUserLocale, type SupportedLocale } from './locales.js';
 import { getDefaultLocale } from '../services/localization.js';

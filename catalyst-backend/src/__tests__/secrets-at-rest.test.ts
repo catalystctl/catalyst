@@ -225,7 +225,7 @@ describe('database host password at rest', () => {
     expect(createRes.statusCode).toBe(201);
     const hostId = createRes.json().data.id;
     createdHostIds.push(hostId);
-    const row = await prisma.databaseHost.findUnique({ where: { id: hostId } });
+    const row = await prisma.databaseHost.findUnique({ where: { id: hostId }, omit: { password: false } });
     expect(isEncryptedSecret(row?.password)).toBe(true);
     expect(row?.password).not.toContain('db-super-secret');
     expect(decryptAtRest(row?.password)).toBe('db-super-secret');
@@ -236,7 +236,7 @@ describe('database host password at rest', () => {
       payload: { password: SECRET_MASK },
     });
     expect(updateRes.statusCode).toBe(200);
-    const after = await prisma.databaseHost.findUnique({ where: { id: hostId } });
+    const after = await prisma.databaseHost.findUnique({ where: { id: hostId }, omit: { password: false } });
     expect(isEncryptedSecret(after?.password)).toBe(true);
     expect(decryptAtRest(after?.password)).toBe('db-super-secret');
     await app.close();
@@ -284,10 +284,10 @@ describe('legacy plaintext backfill migration', () => {
     expect(first.databaseHosts).toBeGreaterThanOrEqual(1);
     expect(first.oidc).toBeGreaterThanOrEqual(1);
 
-    const smtpRow = await prisma.systemSetting.findUnique({ where: { id: 'smtp' } });
+    const smtpRow = await prisma.systemSetting.findUnique({ where: { id: 'smtp' }, omit: { smtpPassword: false } });
     expect(isEncryptedSecret(smtpRow?.smtpPassword)).toBe(true);
     expect(decryptAtRest(smtpRow?.smtpPassword)).toBe('legacy-smtp-plain');
-    const hostRow = await prisma.databaseHost.findUnique({ where: { id: host.id } });
+    const hostRow = await prisma.databaseHost.findUnique({ where: { id: host.id }, omit: { password: false } });
     expect(isEncryptedSecret(hostRow?.password)).toBe(true);
     expect(decryptAtRest(hostRow?.password)).toBe('legacy-db-plain');
     const theme = await prisma.themeSettings.findUnique({ where: { id: 'default' } });

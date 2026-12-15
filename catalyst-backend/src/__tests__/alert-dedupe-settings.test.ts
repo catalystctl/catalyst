@@ -147,7 +147,10 @@ describe('SystemSetting row constraints and webhook secret column', () => {
       const service = new WebhookService(prisma, loggerStub);
       const secret = await (service as any).ensureSecret();
       expect(secret).toBe(legacySecret);
-      const row = await prisma.systemSetting.findUniqueOrThrow({ where: { id: 'webhooks' } });
+      const row = await prisma.systemSetting.findUniqueOrThrow({
+        where: { id: 'webhooks' },
+        omit: { smtpPassword: false, webhookSecret: false },
+      });
       expect(row.webhookSecret).toBe(legacySecret);
       expect(row.smtpPassword).toBeNull();
     } finally {

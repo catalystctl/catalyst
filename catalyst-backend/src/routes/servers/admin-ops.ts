@@ -217,6 +217,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
 
       const server = await prisma.server.findUnique({
         where: { id },
+        omit: { backupS3Config: false, backupSftpConfig: false },
       });
 
       if (!server) {
@@ -404,6 +405,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         : undefined;
       const updated = await prisma.server.update({
         where: { id },
+        omit: { backupS3Config: false, backupSftpConfig: false },
         data: {
           backupStorageMode: storageMode || server.backupStorageMode,
           backupRetentionCount:
