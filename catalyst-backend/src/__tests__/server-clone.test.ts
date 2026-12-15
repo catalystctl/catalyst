@@ -199,6 +199,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // The clone idempotency claim now lands in Postgres when Redis is absent.
+  await prisma.idempotencyKey
+    .deleteMany({ where: { key: { contains: userId } } })
+    .catch(() => {});
   await prisma.server.deleteMany({ where: { id: { in: createdServerIds } } }).catch(() => {});
   await prisma.ipPool.deleteMany({ where: { nodeId: { in: [nodeAId, nodeBId] } } }).catch(() => {});
   await prisma.nodeAllocation
