@@ -18,6 +18,15 @@ import {
   invalidateNodeAccessCache,
 } from '../lib/permissions.js';
 import { invalidateUserPermissions, resolveUserPermissionsLive, isValidPermission } from '../lib/permissions-catalog.js';
+import { formatZodIssues, passwordSchema } from '../lib/validation.js';
+import {
+  SECRET_MASK,
+  decryptAtRest,
+  encryptAtRest,
+  isMaskedSecretInput,
+  maskThemeMetadata,
+  mergeThemeMetadataOidcSecrets,
+} from '../lib/secrets-at-rest.js';
 import { publishCacheInvalidate } from '../lib/event-bus.js';
 import { invalidateConfig } from '../lib/config-cache.js';
 import {
@@ -110,6 +119,105 @@ async function freshActingPerms(
   } catch {
     return fallback;
   }
+}
+
+const DEFAULT_SUBUSER_SERVER_PERMISSIONS = [
+  'server.read',
+  'server.start',
+  'server.stop',
+  'alert.read',
+];
+
+type ServerGrantResult =
+  | { ok: true; permissions: string[] }
+  | {
+      ok: false;
+      status: number;
+      code: typeof ErrorCodes[keyof typeof ErrorCodes];
+      message: string;
+      params?: Record<string, unknown>;
+    };
+
+/**
+ * Authorize a serverIds ServerAccess rewrite on POST/PUT /api/admin/users.
+ *
+ * - Every target server must be one the actor can manage: owner, admin
+ *   (`*` / admin.write), or node assignment PAIRED with node.server_manage
+ *   (or legacy node.update). A bare NodeAssignment is not enough.
+ * - The effective permission set (explicit or the default subuser set) must
+ *   be catalog-valid and covered by the actor's own fresh permissions.
+ */
+async function authorizeServerAccessGrant(params: {
+  actorId: string;
+  actingPerms: string[];
+  serverIds: string[];
+  serverPermissions?: string[];
+}): Promise<ServerGrantResult> {
+  const uniqueServerIds = Array.from(new Set(params.serverIds));
+  if (uniqueServerIds.length === 0) {
+    return { ok: true, permissions: [] };
+  }
+  const existingServers = await prisma.server.findMany({
+    where: { id: { in: uniqueServerIds } },
+    select: { id: true, ownerId: true, nodeId: true },
+  });
+  if (existingServers.length !== uniqueServerIds.length) {
+    return {
+      ok: false,
+      status: 400,
+      code: ErrorCodes.VALIDATION_ERROR,
+      message: 'One or more servers are invalid',
+    };
+  }
+  const { decideServerAccess } = await import('../lib/server-access.js');
+  const nodeAccess = new Map<string, Promise<boolean>>();
+  for (const server of existingServers) {
+    let nodeAccessResult = nodeAccess.get(server.nodeId);
+    if (!nodeAccessResult) {
+      nodeAccessResult = hasNodeAccess(prisma, params.actorId, server.nodeId);
+      nodeAccess.set(server.nodeId, nodeAccessResult);
+    }
+    const decision = decideServerAccess({
+      isOwner: server.ownerId === params.actorId,
+      hasExplicitServerAccess: false,
+      rolePermissions: params.actingPerms,
+      hasNodeAccess: await nodeAccessResult,
+    });
+    if (!decision.allowed) {
+      return {
+        ok: false,
+        status: 403,
+        code: ErrorCodes.PERMISSION_DENIED,
+        message: `Cannot grant access to server ${server.id}`,
+        params: { serverId: server.id },
+      };
+    }
+  }
+  const effective =
+    params.serverPermissions && params.serverPermissions.length > 0
+      ? params.serverPermissions
+      : [...DEFAULT_SUBUSER_SERVER_PERMISSIONS];
+  const invalidPerms = effective.filter((p) => !isValidPermission(p));
+  if (invalidPerms.length > 0) {
+    return {
+      ok: false,
+      status: 400,
+      code: ErrorCodes.VALIDATION_ERROR,
+      message: `Invalid server permissions: ${invalidPerms.join(', ')}`,
+      params: { permissions: invalidPerms.join(', ') },
+    };
+  }
+  const cantGrant = effective.filter((p) => !hasGrant(params.actingPerms, p));
+  if (cantGrant.length > 0) {
+    return {
+      ok: false,
+      status: 403,
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: `Cannot grant server permissions you don't have: ${cantGrant.join(', ')}`,
+      params: { permissions: cantGrant.join(', ') },
+    };
+  }
+  return { ok: true, permissions: effective };
 }
 
 export async function adminRoutes(app: FastifyInstance) {
@@ -337,10 +445,15 @@ export async function adminRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'email, username, and password are required');
       }
 
-      if (password.length < 8) {
-        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Password must be at least 8 characters', {
-          params: { min: 8 },
-        });
+      const passwordCheck = passwordSchema.safeParse(password);
+      if (!passwordCheck.success) {
+        return apiError(
+          reply,
+          400,
+          ErrorCodes.VALIDATION_ERROR,
+          passwordCheck.error.issues[0]?.message || 'Password does not meet the security policy',
+          { details: formatZodIssues(passwordCheck.error.issues) },
+        );
       }
 
       const existing = await prisma.user.findFirst({
@@ -406,64 +519,18 @@ export async function adminRoutes(app: FastifyInstance) {
       let serverAccessIds: string[] = [];
       let defaultPermissions: string[] | undefined;
       if (serverIds?.length) {
-        const uniqueServerIds = Array.from(new Set(serverIds));
-        const existingServers = await prisma.server.findMany({
-          where: { id: { in: uniqueServerIds } },
-          select: { id: true, ownerId: true, nodeId: true },
+        const actingPerms = await freshActingPerms(user.userId, request.user?.permissions ?? []);
+        const grant = await authorizeServerAccessGrant({
+          actorId: user.userId,
+          actingPerms,
+          serverIds,
+          serverPermissions,
         });
-
-        if (existingServers.length !== uniqueServerIds.length) {
-          return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'One or more servers are invalid');
+        if (!grant.ok) {
+          return apiError(reply, grant.status, grant.code, grant.message, grant.params ? { params: grant.params } : undefined);
         }
-
-        // Validate requesting user can grant access to these servers
-        const isAdmin = checkPerm(request, 'admin.write');
-        if (!isAdmin) {
-          for (const server of existingServers) {
-            const canGrant = server.ownerId === user.userId ||
-              await hasNodeAccess(prisma, user.userId, server.nodeId);
-            if (!canGrant) {
-              return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant access to server ${server.id}`, {
-                params: { serverId: server.id },
-              });
-            }
-          }
-        }
-
-        // Validate server permissions don't exceed what the requester has
-        // (hasGrant, fresh-resolved) and are catalog-valid — unknown values
-        // never enter the grant store.
-        if (serverPermissions && serverPermissions.length > 0) {
-          const actingPerms = await freshActingPerms(user.userId, request.user?.permissions ?? []);
-          const invalidPerms = serverPermissions.filter((p) => !isValidPermission(p));
-          if (invalidPerms.length > 0) {
-            return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, `Invalid server permissions: ${invalidPerms.join(', ')}`, {
-              params: { permissions: invalidPerms.join(', ') },
-            });
-          }
-          const cantGrant = serverPermissions.filter(
-            (p) => !hasGrant(actingPerms, p),
-          );
-          if (cantGrant.length > 0) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant server permissions you don't have: ${cantGrant.join(', ')}`, {
-              params: { permissions: cantGrant.join(', ') },
-            });
-          }
-        }
-
-        serverAccessIds = uniqueServerIds;
-        // Default subuser grant set (TARGET §2.9): trimmed to read + power
-        // basics. No default server.delete / file.write / console.write —
-        // those require explicit grants.
-        defaultPermissions =
-          serverPermissions && serverPermissions.length > 0
-            ? serverPermissions
-            : [
-                'server.read',
-                'server.start',
-                'server.stop',
-                'alert.read',
-              ];
+        serverAccessIds = Array.from(new Set(serverIds));
+        defaultPermissions = grant.permissions;
       }
 
       const signUpResponse = await withRegistrationBypass(() =>
@@ -600,9 +667,13 @@ export async function adminRoutes(app: FastifyInstance) {
         }
       }
 
-      // Prevent self-modification: users cannot change their own roles
+      // Prevent self-modification: users cannot change their own roles or
+      // grant themselves ServerAccess.
       if (roleIds && userId === user.userId) {
         return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot modify your own roles');
+      }
+      if (serverIds && userId === user.userId) {
+        return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot modify your own server access');
       }
 
       const existingUser = await prisma.user.findUnique({
@@ -646,10 +717,17 @@ export async function adminRoutes(app: FastifyInstance) {
         }
       }
 
-      if (password && password.length < 8) {
-        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Password must be at least 8 characters', {
-          params: { min: 8 },
-        });
+      if (password) {
+        const passwordCheck = passwordSchema.safeParse(password);
+        if (!passwordCheck.success) {
+          return apiError(
+            reply,
+            400,
+            ErrorCodes.VALIDATION_ERROR,
+            passwordCheck.error.issues[0]?.message || 'Password does not meet the security policy',
+            { details: formatZodIssues(passwordCheck.error.issues) },
+          );
+        }
       }
 
       const rolesToAssign = roleIds?.length
@@ -775,61 +853,17 @@ export async function adminRoutes(app: FastifyInstance) {
       }
 
       if (serverIds) {
-        const uniqueServerIds = Array.from(new Set(serverIds));
-        const existingServers = await prisma.server.findMany({
-          where: { id: { in: uniqueServerIds } },
-          select: { id: true, ownerId: true, nodeId: true },
+        const grant = await authorizeServerAccessGrant({
+          actorId: user.userId,
+          actingPerms: await freshActingPerms(user.userId, request.user?.permissions ?? []),
+          serverIds,
+          serverPermissions,
         });
-
-        if (existingServers.length !== uniqueServerIds.length) {
-          return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'One or more servers are invalid');
+        if (!grant.ok) {
+          return apiError(reply, grant.status, grant.code, grant.message, grant.params ? { params: grant.params } : undefined);
         }
-
-        // Validate requesting user can grant access to these servers
-        const isAdmin = checkPerm(request, 'admin.write');
-        if (!isAdmin) {
-          for (const server of existingServers) {
-            const canGrant = server.ownerId === user.userId ||
-              await hasNodeAccess(prisma, user.userId, server.nodeId);
-            if (!canGrant) {
-              return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant access to server ${server.id}`, {
-                params: { serverId: server.id },
-              });
-            }
-          }
-        }
-
-        // Validate server permissions don't exceed what the requester has
-        // (hasGrant, fresh-resolved) and are catalog-valid — unknown values
-        // never enter the grant store.
-        if (serverPermissions && serverPermissions.length > 0) {
-          const actingPerms = await freshActingPerms(user.userId, request.user?.permissions ?? []);
-          const invalidPerms = serverPermissions.filter((p) => !isValidPermission(p));
-          if (invalidPerms.length > 0) {
-            return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, `Invalid server permissions: ${invalidPerms.join(', ')}`, {
-              params: { permissions: invalidPerms.join(', ') },
-            });
-          }
-          const cantGrant = serverPermissions.filter(
-            (p) => !hasGrant(actingPerms, p),
-          );
-          if (cantGrant.length > 0) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant server permissions you don't have: ${cantGrant.join(', ')}`, {
-              params: { permissions: cantGrant.join(', ') },
-            });
-          }
-        }
-
-        // Default subuser grant set (TARGET §2.9): read + power basics only.
-        const defaultPermissions =
-          serverPermissions && serverPermissions.length > 0
-            ? serverPermissions
-            : [
-                'server.read',
-                'server.start',
-                'server.stop',
-                'alert.read',
-              ];
+        const uniqueServerIds = Array.from(new Set(serverIds));
+        const defaultPermissions = grant.permissions;
 
         const removedAccess = await prisma.serverAccess.findMany({
           where: { userId, serverId: { notIn: uniqueServerIds } },
@@ -3747,7 +3781,7 @@ export async function adminRoutes(app: FastifyInstance) {
             host: trimmedHost,
             port: port ?? (resolvedEngine === 'postgresql' || resolvedEngine === 'postgres' ? 5432 : 3306),
             username: username.trim(),
-            password,
+            password: encryptAtRest(password) as string,
             engine: resolvedEngine === 'postgres' ? 'postgresql' : (resolvedEngine || 'mysql'),
             database: database?.trim() || (resolvedEngine === 'postgresql' || resolvedEngine === 'postgres' ? 'postgres' : undefined),
           },
@@ -3841,10 +3875,12 @@ export async function adminRoutes(app: FastifyInstance) {
       try {
         // Password preservation: the list endpoints never return the plaintext
         // password, so a masked or empty value must keep the stored password.
-        const passwordToStore =
-          password === undefined || password === '' || password === '********'
-            ? existing.password
+        // Secrets are stored encrypted at rest; re-encrypt when unchanged.
+        const existingPlainPassword =
+          password === undefined || password === '' || password === SECRET_MASK
+            ? (decryptAtRest(existing.password) as string | null)
             : password;
+        const passwordToStore = encryptAtRest(existingPlainPassword ?? '') as string;
         const updated = await prisma.databaseHost.update({
           where: { id: hostId },
           data: {
@@ -4111,12 +4147,17 @@ export async function adminRoutes(app: FastifyInstance) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
       const settings = await getSmtpSettings();
-      // Never return the plaintext SMTP password — send a mask sentinel instead.
+      // Never return the plaintext SMTP password — send a constant mask when
+      // a password is stored (the value is encrypted at rest).
+      const smtpRow = await prisma.systemSetting.findUnique({
+        where: { id: 'smtp' },
+        select: { smtpPassword: true },
+      });
       return reply.send(serialize({
         success: true,
         data: {
           ...settings,
-          password: settings.password ? '********' : null,
+          password: smtpRow?.smtpPassword ? SECRET_MASK : null,
         },
       }));
     }
@@ -4165,13 +4206,17 @@ export async function adminRoutes(app: FastifyInstance) {
       }
 
       // Password preservation: the client never sees the plaintext password
-      // (GET returns a '********' mask), so an omitted, empty, or masked
+      // (GET returns a constant mask), so an omitted, empty, or masked
       // password must keep the stored value instead of wiping it. Explicit
       // null still clears the stored password.
-      const existingSmtp = await getSmtpSettings();
+      const existingRow = await prisma.systemSetting.findUnique({
+        where: { id: 'smtp' },
+        select: { smtpPassword: true },
+      });
+      const existingPlain = decryptAtRest(existingRow?.smtpPassword ?? null) ?? null;
       const passwordToStore =
-        password === undefined || password === '' || password === '********'
-          ? existingSmtp.password
+        password === undefined || password === '' || password === SECRET_MASK
+          ? existingPlain
           : password;
 
       await upsertSmtpSettings({
@@ -4379,22 +4424,11 @@ export async function adminRoutes(app: FastifyInstance) {
       }
 
       let data: typeof settings = settings;
-      if (!checkPerm(request, 'admin.write') && settings.metadata) {
-        const meta = settings.metadata as Record<string, any>;
-        const providers = meta.oidcProviders;
-        if (providers && typeof providers === 'object') {
-          const redactedProviders: Record<string, any> = {};
-          for (const [name, cfg] of Object.entries(providers as Record<string, any>)) {
-            const c = (cfg ?? {}) as { clientSecret?: string };
-            redactedProviders[name] = {
-              ...c,
-              clientSecret: c.clientSecret
-                ? c.clientSecret.slice(0, 4) + '•'.repeat(Math.max(0, c.clientSecret.length - 4))
-                : '',
-            };
-          }
-          data = { ...settings, metadata: { ...meta, oidcProviders: redactedProviders } };
-        }
+      if (settings.metadata) {
+        data = {
+          ...settings,
+          metadata: maskThemeMetadata(settings.metadata) as any,
+        };
       }
 
       return reply.send(serialize({ success: true, data }));
@@ -4496,7 +4530,16 @@ export async function adminRoutes(app: FastifyInstance) {
       if (primaryColor !== undefined) updateData.primaryColor = primaryColor;
       if (secondaryColor !== undefined) updateData.secondaryColor = secondaryColor;
       if (accentColor !== undefined) updateData.accentColor = accentColor;
-      if (metadata !== undefined) updateData.metadata = metadata;
+      if (metadata !== undefined) {
+        const existingTheme = await prisma.themeSettings.findUnique({
+          where: { id: 'default' },
+          select: { metadata: true },
+        });
+        updateData.metadata = mergeThemeMetadataOidcSecrets(
+          metadata,
+          existingTheme?.metadata ?? null,
+        );
+      }
 
       const settings = await prisma.themeSettings.upsert({
         where: { id: 'default' },
@@ -4511,7 +4554,9 @@ export async function adminRoutes(app: FastifyInstance) {
         request,
         action: 'theme_settings.update',
         resource: 'system',
-        details: updateData,
+        details: updateData.metadata
+          ? { ...updateData, metadata: maskThemeMetadata(updateData.metadata) }
+          : updateData,
       });
 
       try {
@@ -4519,7 +4564,12 @@ export async function adminRoutes(app: FastifyInstance) {
         wsGateway?.pushToAdminSubscribers('theme_settings_updated', { updatedBy: user.userId });
       } catch { /* ignore — WS push is best-effort */ }
 
-      return reply.send(serialize({ success: true, data: settings }));
+      return reply.send(serialize({
+        success: true,
+        data: settings.metadata
+          ? { ...settings, metadata: maskThemeMetadata(settings.metadata) }
+          : settings,
+      }));
     }
   );
 
@@ -4643,9 +4693,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
         result[provider] = {
           clientId,
-          clientSecret: clientSecret
-            ? clientSecret.slice(0, 4) + '•'.repeat(Math.max(0, clientSecret.length - 4))
-            : '',
+          clientSecret: clientSecret ? SECRET_MASK : '',
           discoveryUrl,
           source: db.clientId ? 'database' : (envClientId ? 'env' : 'none'),
         };
@@ -4689,11 +4737,11 @@ export async function adminRoutes(app: FastifyInstance) {
         if (config.clientSecret !== undefined) {
           if (config.clientSecret.trim().length === 0) {
             delete existing.clientSecret;
-          } else if (!config.clientSecret.includes('•')) {
-            // Only update if not masked
-            existing.clientSecret = config.clientSecret.trim();
+          } else if (!isMaskedSecretInput(config.clientSecret)) {
+            // Only update if not masked; store encrypted at rest.
+            existing.clientSecret = encryptAtRest(config.clientSecret.trim()) as string;
           }
-          // If it contains •, user didn't change it — keep existing
+          // If it is masked, user didn't change it — keep existing
         }
 
         if (config.discoveryUrl !== undefined) {
@@ -4721,11 +4769,12 @@ export async function adminRoutes(app: FastifyInstance) {
       // Provider configuration feeds the public authProviders flags — evict.
       await invalidateConfig('theme_default').catch(() => {});
 
-      // Bootstrap env vars for current process
+      // Bootstrap env vars for current process (decrypt DB secrets first).
       for (const [key, cfg] of Object.entries(meta.oidcProviders as Record<string, Record<string, string>>)) {
         const prefix = key.toUpperCase();
         if (cfg.clientId) process.env[`${prefix}_OIDC_CLIENT_ID`] = cfg.clientId;
-        if (cfg.clientSecret) process.env[`${prefix}_OIDC_CLIENT_SECRET`] = cfg.clientSecret;
+        const plainSecret = decryptAtRest(cfg.clientSecret) as string | null | undefined;
+        if (plainSecret) process.env[`${prefix}_OIDC_CLIENT_SECRET`] = plainSecret;
         if (cfg.discoveryUrl) process.env[`${prefix}_OIDC_DISCOVERY_URL`] = cfg.discoveryUrl;
       }
 

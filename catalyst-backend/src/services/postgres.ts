@@ -1,5 +1,6 @@
 import type { DatabaseHost } from "@prisma/client";
 import { DatabaseProvisioningError, getDatabaseHostConnectTimeoutMs } from "./database-errors.js";
+import { decryptAtRest } from "../lib/secrets-at-rest.js";
 
 interface PgClientLike {
   connect(): Promise<unknown>;
@@ -80,7 +81,7 @@ const withPostgresConnection = async <T>(
     host: host.host,
     port: host.port,
     user: host.username,
-    password: host.password,
+    password: decryptAtRest(host.password) as string,
     database: maintenanceDatabase(host),
     connectionTimeoutMillis: getDatabaseHostConnectTimeoutMs(),
   });

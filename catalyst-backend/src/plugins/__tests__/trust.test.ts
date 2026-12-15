@@ -27,6 +27,7 @@ describe('summarizeExecutionTrust', () => {
       limitedTrustEnforceable: true,
       declaredRuntime: null,
       isolationRequested: false,
+      hostSecretsReadable: true,
     });
   });
 

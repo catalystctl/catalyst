@@ -25,6 +25,10 @@ import EventEmitter from 'events';
 import { captureSystemError } from '../services/error-logger';
 import { createCollectionStorage } from './storage/collection-storage';
 import { resolveConfigValue } from './config-utils';
+import {
+  encryptPluginConfigSecrets,
+  isPluginPasswordField,
+} from '../lib/secrets-at-rest.js';
 import { matchFilter, applyUpdateOperators } from './path-utils';
 import { normalizePermissionList } from './safety';
 import { createPluginCapabilities } from './capabilities.js';
@@ -1019,7 +1023,8 @@ export function createPluginContext(
       await prisma.plugin.update({
         where: { name: manifest.name },
         data: {
-          config: currentRuntime as any,
+          // Password-typed fields are encrypted at rest; runtime keeps plaintext.
+          config: encryptPluginConfigSecrets(originalConfig, currentRuntime) as any,
         },
       });
 
@@ -1031,10 +1036,17 @@ export function createPluginContext(
 
       pluginLogger.info({ key }, 'Updated config');
 
-      recordAudit(prisma, manifest.name, 'config.updated', { key, value }, {
-        duration: Date.now() - start,
-        success: true,
-      });
+      const isSecret = isPluginPasswordField(originalConfig, key);
+      recordAudit(
+        prisma,
+        manifest.name,
+        'config.updated',
+        { key, value: isSecret ? '********' : value },
+        {
+          duration: Date.now() - start,
+          success: true,
+        },
+      );
     },
 
     async getStorage<T = any>(key: string): Promise<T | null> {

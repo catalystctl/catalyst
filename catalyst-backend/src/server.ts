@@ -6,11 +6,12 @@ import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from "fastify";
 import fastifyCompress from "@fastify/compress";
 import fs from "fs";
 import path from "path";
-import crypto from "crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import fastifyCors from "@fastify/cors";
 import fastifyRateLimit from "@fastify/rate-limit";
 import { RedisRateLimitStore } from "./lib/rate-limit-store";
+import { buildRateLimitKey } from "./lib/rate-limit-key";
+import { copyAuthProxyHeaders } from "./lib/auth-forward-headers";
 import fastifyHelmet from "@fastify/helmet";
 import fastifyMultipart from "@fastify/multipart";
 import fastifySwagger from "@fastify/swagger";
@@ -65,7 +66,7 @@ import {
 	backgroundJobOwnerLabel,
 } from "./cluster";
 import { createServerBackup } from "./services/create-backup";
-import { validateSftpTokenAsync } from "./services/sftp-token-manager";
+import { revalidateSftpSession, validateSftpTokenAsync } from "./services/sftp-token-manager";
 import { startAuditRetention } from "./services/audit-retention";
 import { startStatRetention } from "./services/stat-retention";
 import { startBackupRetention, startStuckBackupStateWatchdog } from "./services/backup-retention";
@@ -592,49 +593,7 @@ async function bootstrap() {
 				(err as any).statusCode = context.statusCode;
 				return err;
 			},
-			keyGenerator: (request) => {
-				// Key by socket+auth identity, not just IP: NAT/CGNAT clients
-				// share IPs, so IP-only buckets let one abuser exhaust the
-				// budget for everyone behind the same egress.
-				const ip = request.ip || "unknown";
-				const socketKey = (() => {
-					try {
-						const addr = (request.socket as { remoteAddress?: string; remotePort?: number } | undefined);
-						return addr?.remotePort ? `${addr.remoteAddress ?? ip}:${addr.remotePort}` : null;
-					} catch {
-						return null;
-					}
-				})();
-				const authHeader = typeof request.headers.authorization === "string"
-					? request.headers.authorization
-					: "";
-				const xApiKey = typeof request.headers["x-api-key"] === "string"
-					? request.headers["x-api-key"]
-					: "";
-				let apiKeyMaterial = "";
-				if (authHeader.toLowerCase().startsWith("bearer ")) {
-					const token = authHeader.slice(7).trim();
-					if (token.startsWith("catalyst")) {
-						apiKeyMaterial = token;
-					}
-				} else if (xApiKey.startsWith("catalyst")) {
-					apiKeyMaterial = xApiKey.trim();
-				}
-				if (apiKeyMaterial) {
-					const keyHash = crypto.createHash("sha256")
-						.update(apiKeyMaterial)
-						.digest("hex")
-						.slice(0, 16);
-					// Socket distinguishes connections behind shared IPs; the
-					// key hash distinguishes credentials on the same socket pool.
-					return socketKey ? `sock:${socketKey}|ip:${ip}|key:${keyHash}` : `ip:${ip}|key:${keyHash}`;
-				}
-				// Prefer authenticated user id when available (route-level rate limits after auth).
-				if (request.user?.userId) {
-					return socketKey ? `sock:${socketKey}|user:${request.user.userId}` : `user:${request.user.userId}`;
-				}
-				return socketKey ? `sock:${socketKey}|ip:${ip}` : `ip:${ip}`;
-			},
+			keyGenerator: (request) => buildRateLimitKey(request),
 			allowList: async (request) => {
 				// Benchmark fair mode: bypass ALL rate limiting for max throughput
 				if (fairMode) return true;
@@ -926,13 +885,7 @@ await app.register(settingsRoutes, { prefix: "/api/settings" });
 					`http://${request.headers.host ?? "localhost:3000"}`,
 				);
 				const headers = new Headers();
-				Object.entries(request.headers).forEach(([key, value]) => {
-					if (typeof value === "string") {
-						headers.append(key, value);
-					} else if (Array.isArray(value)) {
-						value.forEach((item) => headers.append(key, item));
-					}
-				});
+				copyAuthProxyHeaders(headers, request);
 				const body =
 					request.method === "GET" ||
 					request.method === "HEAD" ||
@@ -1368,6 +1321,15 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 					return reply.send({ success: true, data: { valid: false } });
 				}
 
+				// Live revalidation parity: a short-lived token that still
+				// exists in cache must also pass the same account/suspension/
+				// effective-permission checks as a heartbeat revalidation, so
+				// permission reductions and role-grant revocation take effect
+				// on the next connection or heartbeat.
+				if (!(await revalidateSftpSession(result.userId, result.serverId))) {
+					return reply.send({ success: true, data: { valid: false } });
+				}
+
 				// SEC-M-01: bind the token's server to the calling node. A token
 				// minted for server S on node A must not validate when presented
 				// by node B (cross-node replay). Look up the server's nodeId and
@@ -1707,6 +1669,18 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 		);
 
 		// Initialize plugin system BEFORE starting server
+		try {
+			const { migratePlaintextSecretsAtRest } = await import("./lib/secrets-at-rest");
+			const migrated = await migratePlaintextSecretsAtRest(prisma);
+			if (migrated.smtp || migrated.oidc || migrated.databaseHosts) {
+				logger.info({ migrated }, "Encrypted legacy plaintext secrets at rest");
+			}
+		} catch (err: any) {
+			logger.warn(
+				{ error: err?.message },
+				"Legacy secret encryption backfill skipped — check BACKUP_CREDENTIALS_ENCRYPTION_KEY",
+			);
+		}
 		await pluginLoader.initialize();
 		logger.info("Plugin system initialized");
 
@@ -1760,6 +1734,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			});
 			const meta = dbSettings?.metadata as Record<string, unknown> | null;
 			if (meta?.oidcProviders && typeof meta.oidcProviders === "object") {
+				const { decryptAtRest } = await import("./lib/secrets-at-rest");
 				const providers = meta.oidcProviders as Record<
 					string,
 					Record<string, string>
@@ -1768,8 +1743,9 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 					const prefix = key.toUpperCase();
 					if (cfg.clientId && !process.env[`${prefix}_OIDC_CLIENT_ID`])
 						process.env[`${prefix}_OIDC_CLIENT_ID`] = cfg.clientId;
-					if (cfg.clientSecret && !process.env[`${prefix}_OIDC_CLIENT_SECRET`])
-						process.env[`${prefix}_OIDC_CLIENT_SECRET`] = cfg.clientSecret;
+					const plainSecret = decryptAtRest(cfg.clientSecret) as string | null | undefined;
+					if (plainSecret && !process.env[`${prefix}_OIDC_CLIENT_SECRET`])
+						process.env[`${prefix}_OIDC_CLIENT_SECRET`] = plainSecret;
 					if (cfg.discoveryUrl && !process.env[`${prefix}_OIDC_DISCOVERY_URL`])
 						process.env[`${prefix}_OIDC_DISCOVERY_URL`] = cfg.discoveryUrl;
 				}

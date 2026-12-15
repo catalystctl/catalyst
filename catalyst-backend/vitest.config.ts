@@ -13,6 +13,12 @@ if (!process.env.API_KEY_SECRET?.trim()) {
 if (!process.env.BETTER_AUTH_SECRET?.trim()) {
   process.env.BETTER_AUTH_SECRET = 'vitest-better-auth-secret-do-not-use-in-production';
 }
+// Set a deterministic test encryption key so suites that exercise the
+// at-rest secret encryption helpers (SMTP, OIDC, database hosts, plugin
+// config) work both in CI and for local `pnpm test` without a filled .env.
+if (!process.env.BACKUP_CREDENTIALS_ENCRYPTION_KEY?.trim()) {
+  process.env.BACKUP_CREDENTIALS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+}
 
 export default defineConfig({
   test: {

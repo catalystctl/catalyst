@@ -65,8 +65,9 @@ export class PluginWorkerHost {
 	async start(timeoutMs = 30_000): Promise<void> {
 		const worker = new Worker(this.workerPath, {
 			workerData: { manifest: this.manifest, entryPath: this.entryPath },
-			// No inherited environment: the plugin cannot read DATABASE_URL or
-			// the panel's auth secrets from process.env (#448).
+			// Runtime hygiene only: an empty JS `process.env` inside the worker.
+			// A worker_threads thread shares the panel's OS process and UID, so
+			// /proc/self/environ still exposes the panel's secrets (#448 follow-up).
 			env: {},
 			resourceLimits: {
 				maxOldGenerationSizeMb: this.options.memoryLimitMb ?? 256,

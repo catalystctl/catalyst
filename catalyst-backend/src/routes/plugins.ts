@@ -574,7 +574,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
           message: result.execution.executionModel === 'in-process'
             ? `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'}. It ships backend code that runs inside the panel process with full trust; accept the safety disclaimer to enable it.`
             : result.execution.executionModel === 'worker'
-              ? `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'}. It ships backend code that runs in a worker on the panel host, without the panel's environment but with native file, network and process access; accept the safety disclaimer to enable it.`
+              ? `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'}. It ships backend code that runs in a worker thread on the panel host without the panel's JavaScript environment, but with native file, network and process access — host secrets remain readable via /proc; accept the safety disclaimer to enable it.`
               : `Plugin ${result.name}@${result.version} ${result.upgraded ? 'upgraded' : 'installed'} (frontend only — no server-side code). Accept the safety disclaimer to enable it.`,
           data: result,
         };

@@ -1,6 +1,7 @@
 import mysql from "mysql2/promise";
 import type { DatabaseHost } from "@prisma/client";
 import { DatabaseProvisioningError, getDatabaseHostConnectTimeoutMs } from "./database-errors.js";
+import { decryptAtRest } from "../lib/secrets-at-rest.js";
 import {
   dropPostgresDatabase,
   isPostgresHost,
@@ -75,7 +76,7 @@ const withDatabaseConnection = async <T>(
     host: host.host,
     port: host.port,
     user: host.username,
-    password: host.password,
+    password: decryptAtRest(host.password) as string,
     connectTimeout: getConnectTimeoutMs(),
     multipleStatements: false,
   });
