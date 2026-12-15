@@ -1053,3 +1053,26 @@ mod state_dir_tests {
         let _ = fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+mod ctr_child_guard_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn kill_and_wait_kills_and_reaps_the_child() {
+        let child = tokio::process::Command::new("sh")
+            .args(["-c", "exec sleep 30"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id().expect("pid");
+        let mut guard = CtrChildGuard { child };
+        guard.kill_and_wait().await;
+        assert!(
+            !std::path::Path::new(&format!("/proc/{}", pid)).exists(),
+            "child {} must be killed and reaped (no zombie)",
+            pid
+        );
+    }
+}

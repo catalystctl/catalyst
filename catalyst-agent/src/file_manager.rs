@@ -4247,3 +4247,32 @@ mod tests {
         assert_eq!(extracted_entry_mode(true, 0o4777), 0o777);
     }
 }
+
+#[cfg(test)]
+mod async_path_resolution_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn async_resolution_matches_sync_and_offloads_blocking_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("srv1");
+        std::fs::create_dir_all(server.join("dir")).unwrap();
+        std::fs::write(server.join("dir/file.txt"), b"ok").unwrap();
+        let fm = FileManager::new(dir.path().to_path_buf());
+
+        let sync_path = fm.resolve_path("srv1", "dir/file.txt").unwrap();
+        let async_path = fm.resolve_path_async("srv1", "dir/file.txt").await.unwrap();
+        assert_eq!(sync_path, async_path);
+
+        let created = fm
+            .resolve_and_ensure_parent("srv1", "nested/deeper/out.txt")
+            .await
+            .unwrap();
+        assert!(created.ends_with("nested/deeper/out.txt"));
+        assert!(server.join("nested/deeper").is_dir());
+        assert!(fm
+            .resolve_path_async("srv1", "../../../etc/passwd")
+            .await
+            .is_err());
+    }
+}
