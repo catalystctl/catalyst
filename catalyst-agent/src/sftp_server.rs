@@ -30,9 +30,11 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::SeekFrom;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use libc::ENOSPC;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -244,10 +246,7 @@ impl SftpConfig {
                 .ok()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| config.sftp.host_key_path.clone()),
-            enabled: std::env::var("SFTP_ENABLED")
-                .ok()
-                .map(|v| v != "false" && v != "0")
-                .unwrap_or(true),
+            enabled: sftp_enabled_effective(config),
             backend_url: backend_http,
             api_key: config.server.api_key.clone(),
             node_id: config.server.node_id.clone(),
@@ -255,19 +254,56 @@ impl SftpConfig {
     }
 }
 
+/// Whether SFTP should run: the `SFTP_ENABLED` env override wins, otherwise
+/// the configured `[sftp] enabled` value (default true).
+pub(crate) fn sftp_enabled_effective(config: &AgentConfig) -> bool {
+    std::env::var("SFTP_ENABLED")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| {
+            let v = v.trim().to_ascii_lowercase();
+            !(v == "false" || v == "0" || v == "no")
+        })
+        .unwrap_or(config.sftp.enabled)
+}
+
 // ---------------------------------------------------------------------------
 // Token validation via backend
 // ---------------------------------------------------------------------------
 
-async fn validate_sftp_token(
+/// Shared HTTP client: one connection pool/TLS context for every token
+/// validation instead of a fresh `reqwest::Client` per password attempt.
+static SFTP_HTTP_CLIENT: once_cell::sync::Lazy<reqwest::Client> =
+    once_cell::sync::Lazy::new(|| {
+        reqwest::Client::builder()
+            .pool_max_idle_per_host(4)
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    });
+
+const SFTP_SESSION_REVALIDATE_INTERVAL: Duration = Duration::from_secs(30);
+const SFTP_AUTH_CACHE_TTL: Duration = Duration::from_secs(5);
+const AUTH_BUCKET_CAPACITY: f64 = 10.0;
+/// Refill 10 attempts per minute.
+const AUTH_REFILL_PER_SEC: f64 = 1.0 / 6.0;
+const AUTH_FAILURE_BASE_DELAY: Duration = Duration::from_millis(500);
+const AUTH_FAILURE_MAX_DELAY: Duration = Duration::from_secs(30);
+const AUTH_BUCKET_IDLE_EXPIRY: Duration = Duration::from_secs(600);
+
+pub(crate) type AuthEntry = (String, String, Vec<String>);
+pub(crate) type SftpValidation = Result<Option<AuthEntry>, String>;
+type CachedAuth = (Instant, AuthEntry);
+
+async fn fetch_sftp_token_validation(
     config: &SftpConfig,
     token: &str,
     server_id: &str,
-) -> Result<Option<(String, String, Vec<String>)>, String> {
-    let client = reqwest::Client::new();
+) -> SftpValidation {
     let url = format!("{}/api/agent/sftp/validate-token", config.backend_url);
 
-    let resp = client
+    let resp = SFTP_HTTP_CLIENT
         .post(&url)
         .header("x-catalyst-node-id", &config.node_id)
         .header("x-catalyst-node-token", &config.api_key)
@@ -276,7 +312,7 @@ async fn validate_sftp_token(
             "token": token,
             "serverId": server_id,
         }))
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("HTTP request failed: {}", e))?;
@@ -320,6 +356,310 @@ async fn validate_sftp_token(
     Ok(Some((user_id, server_uuid, permissions)))
 }
 
+/// Cache key for a positive validation: fingerprint instead of the raw token.
+pub(crate) fn auth_cache_key(token: &str, server_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(token.as_bytes());
+    h.update(b"\0");
+    h.update(server_id.as_bytes());
+    h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Small TTL cache of positive validation results, so repeated auth attempts
+/// with the same token do not hammer the backend. Pure over `Instant` so TTL
+/// behaviour is unit-testable.
+pub(crate) struct AuthResultCache {
+    entries: HashMap<String, CachedAuth>,
+    ttl: Duration,
+    max_entries: usize,
+}
+
+impl AuthResultCache {
+    pub(crate) fn new(ttl: Duration) -> Self {
+        Self {
+            entries: HashMap::new(),
+            ttl,
+            max_entries: 256,
+        }
+    }
+
+    pub(crate) fn get(&mut self, key: &str, now: Instant) -> Option<AuthEntry> {
+        match self.entries.get(key) {
+            Some((expires, value)) if now < *expires => Some(value.clone()),
+            Some(_) => {
+                self.entries.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: String, value: AuthEntry, now: Instant) {
+        if self.entries.len() >= self.max_entries {
+            self.entries.retain(|_, (expires, _)| now < *expires);
+            if self.entries.len() >= self.max_entries {
+                self.entries.clear();
+            }
+        }
+        self.entries.insert(key, (now + self.ttl, value));
+    }
+
+    pub(crate) fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+    }
+}
+
+static AUTH_RESULT_CACHE: once_cell::sync::Lazy<std::sync::Mutex<AuthResultCache>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(AuthResultCache::new(SFTP_AUTH_CACHE_TTL)));
+
+fn auth_cache() -> std::sync::MutexGuard<'static, AuthResultCache> {
+    AUTH_RESULT_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+async fn validate_sftp_token_cached(
+    config: &SftpConfig,
+    token: &str,
+    server_id: &str,
+) -> SftpValidation {
+    let key = auth_cache_key(token, server_id);
+    if let Some(hit) = auth_cache().get(&key, Instant::now()) {
+        return Ok(Some(hit));
+    }
+    let result = fetch_sftp_token_validation(config, token, server_id).await;
+    match &result {
+        Ok(Some(v)) => auth_cache().insert(key, v.clone(), Instant::now()),
+        Ok(None) => auth_cache().remove(&key),
+        Err(_) => {}
+    }
+    result
+}
+
+/// Per-peer authentication throttle: token bucket (10 attempts/min) plus
+/// exponential failure cooldown (0.5s → 30s). Bounded map with idle pruning.
+pub(crate) struct AuthRateLimiter {
+    buckets: HashMap<IpAddr, AuthBucket>,
+}
+
+#[derive(Clone)]
+struct AuthBucket {
+    tokens: f64,
+    last_refill: Instant,
+    last_seen: Instant,
+    failures: u32,
+    blocked_until: Option<Instant>,
+}
+
+impl AuthRateLimiter {
+    pub(crate) fn new() -> Self {
+        Self {
+            buckets: HashMap::new(),
+        }
+    }
+
+    fn prune(&mut self, now: Instant) {
+        if self.buckets.len() > 1024 {
+            self.buckets.retain(|_, b| {
+                now.saturating_duration_since(b.last_seen) < AUTH_BUCKET_IDLE_EXPIRY
+            });
+        }
+    }
+
+    fn bucket_mut(&mut self, peer: IpAddr, now: Instant) -> &mut AuthBucket {
+        self.prune(now);
+        self.buckets.entry(peer).or_insert_with(|| AuthBucket {
+            tokens: AUTH_BUCKET_CAPACITY,
+            last_refill: now,
+            last_seen: now,
+            failures: 0,
+            blocked_until: None,
+        })
+    }
+
+    /// Consume one attempt token, or return how long the peer must wait.
+    pub(crate) fn check(&mut self, peer: IpAddr, now: Instant) -> Result<(), Duration> {
+        let bucket = self.bucket_mut(peer, now);
+        let elapsed = now
+            .saturating_duration_since(bucket.last_refill)
+            .as_secs_f64();
+        bucket.tokens = (bucket.tokens + elapsed * AUTH_REFILL_PER_SEC).min(AUTH_BUCKET_CAPACITY);
+        bucket.last_refill = now;
+        bucket.last_seen = now;
+        if let Some(until) = bucket.blocked_until {
+            if now < until {
+                return Err(until.saturating_duration_since(now));
+            }
+            bucket.blocked_until = None;
+        }
+        if bucket.tokens < 1.0 {
+            let wait_secs = ((1.0 - bucket.tokens) / AUTH_REFILL_PER_SEC).max(0.0);
+            return Err(Duration::from_secs_f64(wait_secs));
+        }
+        bucket.tokens -= 1.0;
+        Ok(())
+    }
+
+    /// Record a failed authentication and apply exponential cooldown.
+    pub(crate) fn record_failure(&mut self, peer: IpAddr, now: Instant) -> Duration {
+        let bucket = self.bucket_mut(peer, now);
+        bucket.failures = bucket.failures.saturating_add(1);
+        let exp = bucket.failures.saturating_sub(1).min(6);
+        let delay = (AUTH_FAILURE_BASE_DELAY * (1u32 << exp)).min(AUTH_FAILURE_MAX_DELAY);
+        bucket.blocked_until = Some(now + delay);
+        bucket.last_seen = now;
+        delay
+    }
+
+    pub(crate) fn record_success(&mut self, peer: IpAddr) {
+        if let Some(bucket) = self.buckets.get_mut(&peer) {
+            bucket.failures = 0;
+            bucket.blocked_until = None;
+        }
+    }
+}
+
+static AUTH_RATE_LIMITER: once_cell::sync::Lazy<std::sync::Mutex<AuthRateLimiter>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(AuthRateLimiter::new()));
+
+fn auth_rate_limiter() -> std::sync::MutexGuard<'static, AuthRateLimiter> {
+    AUTH_RATE_LIMITER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Shared, per-session authorization state. The SFTP handler checks it on every
+/// operation and the revalidation task updates or revokes it, so a permission
+/// change or suspension ends an already-open session.
+pub(crate) struct SessionAuthState {
+    permissions: std::sync::RwLock<Vec<String>>,
+    revoked: AtomicBool,
+}
+
+impl SessionAuthState {
+    pub(crate) fn new(permissions: Vec<String>) -> Self {
+        Self {
+            permissions: std::sync::RwLock::new(permissions),
+            revoked: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<String> {
+        self.permissions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn set_permissions(&self, permissions: Vec<String>) {
+        *self
+            .permissions
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = permissions;
+    }
+
+    pub(crate) fn revoke(&self) {
+        self.revoked.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_revoked(&self) -> bool {
+        self.revoked.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn has_permission(&self, perm: &str) -> bool {
+        if self.is_revoked() {
+            return false;
+        }
+        let perms = self
+            .permissions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        perms.iter().any(|p| p == "*" || p == perm)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RevalidationOutcome {
+    Unchanged,
+    Update(Vec<String>),
+    Revoke(&'static str),
+    Transient,
+}
+
+/// Decide what a revalidation response means for an open session. A token
+/// that is no longer valid or now binds a different user/server revokes the
+/// session; a transient backend error keeps the current permissions and retries.
+pub(crate) fn classify_revalidation(
+    response: &SftpValidation,
+    expected_user: &str,
+    expected_server_uuid: &str,
+    current_permissions: &[String],
+) -> RevalidationOutcome {
+    match response {
+        Ok(None) => RevalidationOutcome::Revoke("token no longer valid"),
+        Ok(Some((user_id, server_uuid, permissions))) => {
+            if user_id != expected_user {
+                return RevalidationOutcome::Revoke("session user mismatch");
+            }
+            if server_uuid != expected_server_uuid {
+                return RevalidationOutcome::Revoke("session server mismatch");
+            }
+            if permissions == current_permissions {
+                RevalidationOutcome::Unchanged
+            } else {
+                RevalidationOutcome::Update(permissions.clone())
+            }
+        }
+        Err(_) => RevalidationOutcome::Transient,
+    }
+}
+
+/// Periodic session revalidation loop. Returns `Some(reason)` after revoking
+/// the shared auth state, or `None` when the session shuts down normally.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn revalidate_session_loop<F, Fut>(
+    interval: Duration,
+    shutdown: Arc<tokio::sync::Notify>,
+    auth: Arc<SessionAuthState>,
+    expected_user: String,
+    expected_server_uuid: String,
+    mut validate: F,
+) -> Option<&'static str>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = SftpValidation>,
+{
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(interval) => {}
+            _ = shutdown.notified() => return None,
+        }
+        if auth.is_revoked() {
+            return None;
+        }
+        let response = validate().await;
+        let current = auth.snapshot();
+        match classify_revalidation(&response, &expected_user, &expected_server_uuid, &current) {
+            RevalidationOutcome::Unchanged => {}
+            RevalidationOutcome::Update(permissions) => {
+                tracing::info!("SFTP session permissions updated by revalidation");
+                auth.set_permissions(permissions);
+            }
+            RevalidationOutcome::Revoke(reason) => {
+                tracing::warn!("SFTP session revoked: {}", reason);
+                auth.revoke();
+                return Some(reason);
+            }
+            RevalidationOutcome::Transient => {
+                if let Err(e) = &response {
+                    tracing::warn!("SFTP session revalidation failed transiently: {}", e);
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // SFTP Handler implementation (russh-sftp server::Handler trait)
 // ---------------------------------------------------------------------------
@@ -343,7 +683,7 @@ fn dir_read_state_lock() -> std::sync::MutexGuard<'static, HashMap<String, bool>
 struct CatalystSftpHandler {
     file_manager: Arc<FileManager>,
     server_id: String,
-    permissions: Vec<String>,
+    auth: Arc<SessionAuthState>,
     /// Directory handles opened by this session; cleared on Drop so
     /// DIR_READ_STATE does not leak if the client disconnects without close.
     open_dir_handles: Arc<std::sync::Mutex<HashSet<String>>>,
@@ -390,17 +730,26 @@ fn reject_password() -> Auth {
 }
 
 impl CatalystSftpHandler {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn new(file_manager: Arc<FileManager>, server_id: String, permissions: Vec<String>) -> Self {
+        Self::new_with_auth(
+            file_manager,
+            server_id,
+            Arc::new(SessionAuthState::new(permissions)),
+        )
+    }
+
+    fn new_with_auth(
+        file_manager: Arc<FileManager>,
+        server_id: String,
+        auth: Arc<SessionAuthState>,
+    ) -> Self {
         Self {
             file_manager,
             server_id,
-            permissions,
+            auth,
             open_dir_handles: Arc::new(std::sync::Mutex::new(HashSet::new())),
         }
-    }
-
-    fn has_permission(permissions: &[String], perm: &str) -> bool {
-        permissions.contains(&"*".to_string()) || permissions.contains(&perm.to_string())
     }
 
     /// Create a file handle encoding the path.
@@ -432,6 +781,116 @@ impl CatalystSftpHandler {
             error_message: String::new(),
             language_tag: String::new(),
         }
+    }
+}
+
+/// Apply the attributes a client sent via SETSTAT/FSETSTAT: permissions,
+/// size truncation and mtime/atime. Ownership attributes (uid/gid/user/group)
+/// are ignored rather than silently pretending they were applied.
+async fn apply_file_attributes(
+    fm: &FileManager,
+    server_id: &str,
+    path: &str,
+    attrs: &FileAttributes,
+) -> Result<(), SftpError> {
+    if let Some(mode) = attrs.permissions {
+        fm.set_permissions(server_id, path, mode)
+            .await
+            .map_err(|e| SftpError(format!("chmod failed: {}", e)))?;
+        notify_files_changed(server_id, "permissions", Some(path), None, None);
+    }
+
+    if let Some(size) = attrs.size {
+        let full_path = fm
+            .resolve_path_async(server_id, path)
+            .await
+            .map_err(|e| SftpError(format!("setstat failed: {}", e)))?;
+        let open_path = full_path.clone();
+        let std_file = tokio::task::spawn_blocking(move || {
+            crate::file_manager::open_no_follow(&open_path, true)
+        })
+        .await
+        .map_err(|e| SftpError(format!("setstat failed: {}", e)))?
+        .map_err(|e| {
+            if e.raw_os_error() == Some(libc::ELOOP) {
+                SftpError("Permission denied: refusing symlink".into())
+            } else {
+                SftpError(format!("truncate failed: {}", e))
+            }
+        })?;
+        let file = tokio::fs::File::from_std(std_file);
+        file.set_len(size)
+            .await
+            .map_err(|e| SftpError(format!("truncate failed: {}", e)))?;
+        notify_files_changed(server_id, "write", Some(path), None, None);
+    }
+
+    if attrs.mtime.is_some() || attrs.atime.is_some() {
+        let full_path = fm
+            .resolve_path_async(server_id, path)
+            .await
+            .map_err(|e| SftpError(format!("setstat failed: {}", e)))?;
+        let atime = attrs.atime;
+        let mtime = attrs.mtime;
+        tokio::task::spawn_blocking(move || set_times_no_follow(&full_path, atime, mtime))
+            .await
+            .map_err(|e| SftpError(format!("setstat failed: {}", e)))?
+            .map_err(|e| SftpError(format!("set times failed: {}", e)))?;
+        notify_files_changed(server_id, "write", Some(path), None, None);
+    }
+
+    if attrs.uid.is_some() || attrs.gid.is_some() || attrs.user.is_some() || attrs.group.is_some() {
+        tracing::debug!("SFTP setstat: ignoring ownership attributes (uid/gid/user/group)");
+    }
+
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_times_no_follow(
+    path: &std::path::Path,
+    atime: Option<u32>,
+    mtime: Option<u32>,
+) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let cpath = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    let mut times = [
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+        libc::timespec {
+            tv_sec: 0,
+            tv_nsec: libc::UTIME_OMIT,
+        },
+    ];
+    if let Some(a) = atime {
+        times[0] = libc::timespec {
+            tv_sec: a as libc::time_t,
+            tv_nsec: 0,
+        };
+    }
+    if let Some(m) = mtime {
+        times[1] = libc::timespec {
+            tv_sec: m as libc::time_t,
+            tv_nsec: 0,
+        };
+    }
+    // SAFETY: cpath is NUL-terminated; times is a valid 2-element array.
+    let rc = unsafe {
+        libc::utimensat(
+            libc::AT_FDCWD,
+            cpath.as_ptr(),
+            times.as_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
     }
 }
 
@@ -477,7 +936,7 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Handle, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
             let is_write = pflags.contains(OpenFlags::WRITE)
@@ -486,10 +945,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
 
             tracing::info!("SFTP open: {} (write={})", filename, is_write);
 
-            if is_write && !Self::has_permission(&permissions, "file.write") {
+            if is_write && !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
-            if !is_write && !Self::has_permission(&permissions, "file.read") {
+            if !is_write && !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -505,7 +964,13 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
                     .map_err(|e| SftpError(format!("Failed to resolve path: {}", e)))?;
                 // O_NOFOLLOW probe: a planted symlink at the target is rejected
                 // (ELOOP) instead of followed by root.
-                match crate::file_manager::open_no_follow(&full_path, false) {
+                let probe_path = full_path.clone();
+                let probe = tokio::task::spawn_blocking(move || {
+                    crate::file_manager::open_no_follow(&probe_path, false)
+                })
+                .await
+                .map_err(|e| SftpError(format!("Failed to resolve path: {}", e)))?;
+                match probe {
                     Ok(_) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(_) => {
@@ -573,23 +1038,30 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
             // SECURITY: reads were previously unguarded — a write-only sub-user
             // could fabricate a handle string and read in-jail files without
             // the file.read scope.
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             // Stream: resolve path (permission check), then seek+read exactly
             // len bytes instead of loading the entire file into memory.
             // O_NOFOLLOW: a planted symlink at the target is rejected (ELOOP).
             let full_path = fm
-                .resolve_path(&server_id, &path)
+                .resolve_path_async(&server_id, &path)
+                .await
                 .map_err(|e| SftpError(format!("Read failed: {}", e)))?;
 
-            let std_file = crate::file_manager::open_no_follow(&full_path, false).map_err(|e| {
+            let open_path = full_path.clone();
+            let std_file = tokio::task::spawn_blocking(move || {
+                crate::file_manager::open_no_follow(&open_path, false)
+            })
+            .await
+            .map_err(|e| SftpError(format!("Read failed: {}", e)))?
+            .map_err(|e| {
                 if e.raw_os_error() == Some(libc::ELOOP) {
                     SftpError("Permission denied: refusing symlink".into())
                 } else {
@@ -640,11 +1112,11 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
 
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -670,23 +1142,26 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
             // O_NOFOLLOW: never open through a planted symlink. Try a
             // no-follow open first; only when the file is missing fall back
             // to an O_EXCL create (which also refuses symlinks).
-            let std_file = match crate::file_manager::open_no_follow(&full_path, true) {
+            let open_path = full_path.clone();
+            let open_result =
+                tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
+                    match crate::file_manager::open_no_follow(&open_path, true) {
+                        Ok(f) => Ok(f),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            std::fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .custom_flags(libc::O_NOFOLLOW)
+                                .open(&open_path)
+                        }
+                        Err(e) => Err(e),
+                    }
+                })
+                .await
+                .map_err(|e| SftpError(format!("Write failed: {}", e)))?;
+            let std_file = match open_result {
                 Ok(f) => f,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .custom_flags(libc::O_NOFOLLOW)
-                        .open(&full_path)
-                        .map_err(|e| {
-                            if e.raw_os_error() == Some(libc::ELOOP) {
-                                SftpError("Permission denied: refusing symlink".into())
-                            } else {
-                                SftpError(format!("Write failed: {}", e))
-                            }
-                        })?
-                }
                 Err(e) => {
                     return Err(if e.raw_os_error() == Some(libc::ELOOP) {
                         SftpError("Permission denied: refusing symlink".into())
@@ -730,14 +1205,15 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<russh_sftp::protocol::Attrs, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             let full_path = fm
-                .resolve_path(&server_id, &path)
+                .resolve_path_async(&server_id, &path)
+                .await
                 .map_err(|e| SftpError(format!("{}", e)))?;
 
             let metadata = tokio::fs::symlink_metadata(&full_path)
@@ -759,14 +1235,15 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             let full_path = fm
-                .resolve_path(&server_id, &path)
+                .resolve_path_async(&server_id, &path)
+                .await
                 .map_err(|e| SftpError(format!("{}", e)))?;
 
             let metadata = tokio::fs::metadata(&full_path)
@@ -788,20 +1265,13 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
-
-            if let Some(mode) = attrs.permissions {
-                fm.set_permissions(&server_id, &path, mode)
-                    .await
-                    .map_err(|e| SftpError(format!("chmod failed: {}", e)))?;
-                notify_files_changed(&server_id, "permissions", Some(&path), None, None);
-            }
-
+            apply_file_attributes(&fm, &server_id, &path, &attrs).await?;
             Ok(Self::status_ok(id))
         }
     }
@@ -809,14 +1279,21 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     fn fsetstat(
         &mut self,
         id: u32,
-        _handle: String,
-        _attrs: FileAttributes,
+        handle: String,
+        attrs: FileAttributes,
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
-        let permissions = self.permissions.clone();
+        let fm = self.file_manager.clone();
+        let server_id = self.server_id.clone();
+        let auth = self.auth.clone();
+        let path = Self::path_from_handle(&handle).unwrap_or_default();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
+            if path.is_empty() {
+                return Err(SftpError("Invalid handle".into()));
+            }
+            apply_file_attributes(&fm, &server_id, &path, &attrs).await?;
             Ok(Self::status_ok(id))
         }
     }
@@ -828,13 +1305,13 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Handle, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
         let open_dirs = self.open_dir_handles.clone();
 
         async move {
             tracing::info!("SFTP opendir: path='{}', server_id='{}'", path, server_id);
 
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -875,12 +1352,12 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
             // SECURITY: dir handles are forgeable strings — without this gate
             // a write-only subuser could enumerate directory metadata.
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             tracing::info!("SFTP readdir: {}", path);
@@ -956,9 +1433,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             fm.delete_file(&server_id, &filename)
@@ -977,9 +1454,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             fm.mkdir(&server_id, &path)
@@ -997,9 +1474,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !auth.has_permission("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             fm.delete_file(&server_id, &path)
@@ -1017,15 +1494,15 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Name, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             tracing::info!("SFTP realpath: path='{}', server_id='{}'", path, server_id);
 
-            let full_path = match fm.resolve_path(&server_id, &path) {
+            let full_path = match fm.resolve_path_async(&server_id, &path).await {
                 Ok(p) => p,
                 Err(e) => {
                     tracing::error!("SFTP realpath: resolve_path failed for '{}': {}", path, e);
@@ -1033,7 +1510,7 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
                 }
             };
 
-            let base = match fm.resolve_path(&server_id, "/") {
+            let base = match fm.resolve_path_async(&server_id, "/").await {
                 Ok(p) => p,
                 Err(e) => {
                     tracing::error!("SFTP realpath: resolve_path '/' failed: {}", e);
@@ -1060,15 +1537,15 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<russh_sftp::protocol::Attrs, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !auth.has_permission("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             tracing::info!("SFTP stat: path='{}', server_id='{}'", path, server_id);
 
-            let full_path = match fm.resolve_path(&server_id, &path) {
+            let full_path = match fm.resolve_path_async(&server_id, &path).await {
                 Ok(p) => p,
                 Err(e) => {
                     tracing::error!("SFTP stat: resolve_path failed for '{}': {}", path, e);
@@ -1094,7 +1571,7 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         oldpath: String,
         newpath: String,
     ) -> Result<Status, Self::Error> {
-        if !Self::has_permission(&self.permissions, "file.write") {
+        if !self.auth.has_permission("file.write") {
             return Err(SftpError("Permission denied".into()));
         }
         self.file_manager
@@ -1159,12 +1636,16 @@ impl Server for CatalystSshServer {
         SshSession {
             config: self.config.clone(),
             file_manager: self.file_manager.clone(),
+            peer: peer_addr,
             authenticated: false,
             user_id: None,
             server_id: None,
-            permissions: Vec::new(),
+            auth: Arc::new(SessionAuthState::new(Vec::new())),
+            token: None,
+            auth_server_id: None,
             clients: self.clients.clone(),
             channels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            shutdown: Arc::new(tokio::sync::Notify::new()),
         }
     }
 }
@@ -1172,20 +1653,29 @@ impl Server for CatalystSshServer {
 struct SshSession {
     config: Arc<SftpConfig>,
     file_manager: Arc<FileManager>,
+    peer: Option<SocketAddr>,
     authenticated: bool,
     user_id: Option<String>,
     server_id: Option<String>,
-    permissions: Vec<String>,
+    /// Shared live authorization state checked by the SFTP handler.
+    auth: Arc<SessionAuthState>,
+    /// Original token and username used for auth, kept for periodic
+    /// revalidation of the open session.
+    token: Option<String>,
+    auth_server_id: Option<String>,
     clients: Arc<AtomicUsize>,
     /// Channels stored when `channel_open_session` fires, retrieved in
     /// `subsystem_request` so we can convert them to an async stream
     /// for the SFTP subsystem.
     channels: Arc<tokio::sync::Mutex<HashMap<ChannelId, Channel<Msg>>>>,
+    /// Signals the session revalidation task to stop when this handler drops.
+    shutdown: Arc<tokio::sync::Notify>,
 }
 
 impl Drop for SshSession {
     fn drop(&mut self) {
         self.clients.fetch_sub(1, Ordering::Relaxed);
+        self.shutdown.notify_one();
     }
 }
 
@@ -1214,17 +1704,28 @@ impl russh::server::Handler for SshSession {
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         let server_id = user;
+        let peer_ip = self
+            .peer
+            .map(|a| a.ip())
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let now = Instant::now();
+        if let Err(wait) = auth_rate_limiter().check(peer_ip, now) {
+            tracing::warn!("SFTP auth throttled for {}: retry in {:?}", peer_ip, wait);
+            return Ok(reject_password());
+        }
 
         if !password.starts_with("sftp_") {
             tracing::warn!(
                 "SFTP auth rejected: non-sftp token for server {}",
                 server_id
             );
+            let _ = auth_rate_limiter().record_failure(peer_ip, Instant::now());
             return Ok(reject_password());
         }
 
-        match validate_sftp_token(&self.config, password, server_id).await {
+        match validate_sftp_token_cached(&self.config, password, server_id).await {
             Ok(Some((user_id, server_uuid, permissions))) => {
+                auth_rate_limiter().record_success(peer_ip);
                 tracing::info!(
                     "SFTP auth succeeded: user {} for server {} (uuid={})",
                     user_id,
@@ -1232,16 +1733,24 @@ impl russh::server::Handler for SshSession {
                     server_uuid
                 );
                 self.authenticated = true;
+                self.auth.set_permissions(permissions);
                 self.user_id = Some(user_id);
                 self.server_id = Some(server_uuid);
-                self.permissions = permissions;
+                self.token = Some(password.to_string());
+                self.auth_server_id = Some(server_id.to_string());
                 Ok(Auth::Accept)
             }
             Ok(None) => {
-                tracing::warn!("SFTP auth failed: invalid token for server {}", server_id);
+                let delay = auth_rate_limiter().record_failure(peer_ip, Instant::now());
+                tracing::warn!(
+                    "SFTP auth failed: invalid token for server {} (cooldown {:?})",
+                    server_id,
+                    delay
+                );
                 Ok(reject_password())
             }
             Err(e) => {
+                let _ = auth_rate_limiter().record_failure(peer_ip, Instant::now());
                 tracing::error!("SFTP token validation error: {}", e);
                 Ok(reject_password())
             }
@@ -1302,11 +1811,61 @@ impl russh::server::Handler for SshSession {
 
         let server_id = self.server_id.clone().unwrap_or_default();
         let file_manager = self.file_manager.clone();
-        let permissions = self.permissions.clone();
+        let auth = self.auth.clone();
         tracing::info!("SFTP subsystem started for server {}", server_id);
 
+        // Periodically revalidate the open session against the backend so
+        // permission changes, suspension, bans and token expiry end it.
+        if let (Some(token), Some(auth_server_id)) =
+            (self.token.clone(), self.auth_server_id.clone())
+        {
+            if !token.is_empty() && !auth_server_id.is_empty() {
+                let reval_config = self.config.clone();
+                let expected_user = self.user_id.clone().unwrap_or_default();
+                let expected_server_uuid = server_id.clone();
+                let reval_auth = auth.clone();
+                let shutdown = self.shutdown.clone();
+                let handle = session.handle();
+                let reval_channel = channel_id;
+                tokio::spawn(async move {
+                    let validate = {
+                        let config = reval_config;
+                        let token = token;
+                        let auth_server_id = auth_server_id;
+                        move || {
+                            let config = config.clone();
+                            let token = token.clone();
+                            let auth_server_id = auth_server_id.clone();
+                            async move {
+                                fetch_sftp_token_validation(&config, &token, &auth_server_id).await
+                            }
+                        }
+                    };
+                    if let Some(reason) = revalidate_session_loop(
+                        SFTP_SESSION_REVALIDATE_INTERVAL,
+                        shutdown,
+                        reval_auth,
+                        expected_user,
+                        expected_server_uuid,
+                        validate,
+                    )
+                    .await
+                    {
+                        let _ = handle.close(reval_channel).await;
+                        let _ = handle
+                            .disconnect(
+                                russh::Disconnect::ByApplication,
+                                format!("SFTP session revoked: {}", reason),
+                                "en".to_string(),
+                            )
+                            .await;
+                    }
+                });
+            }
+        }
+
         let stream = channel.into_stream();
-        let handler = CatalystSftpHandler::new(file_manager, server_id.clone(), permissions);
+        let handler = CatalystSftpHandler::new_with_auth(file_manager, server_id.clone(), auth);
 
         tracing::info!(
             "SFTP: calling russh_sftp::server::run for server {}",
@@ -1336,10 +1895,11 @@ impl russh::server::Handler for SshSession {
 // ---------------------------------------------------------------------------
 
 /// Load or generate an SSH host key.
-fn load_or_generate_host_key(path: &PathBuf) -> Result<ssh_key::PrivateKey, String> {
-    if path.exists() {
-        let key_data =
-            std::fs::read(path).map_err(|e| format!("Failed to read host key: {}", e))?;
+async fn load_or_generate_host_key(path: &PathBuf) -> Result<ssh_key::PrivateKey, String> {
+    if tokio::fs::try_exists(path).await.unwrap_or(false) {
+        let key_data = tokio::fs::read(path)
+            .await
+            .map_err(|e| format!("Failed to read host key: {}", e))?;
         let key_str = String::from_utf8_lossy(&key_data);
         let key = ssh_key::PrivateKey::from_openssh(key_str.as_ref())
             .map_err(|e| format!("Failed to decode host key: {}", e))?;
@@ -1356,22 +1916,22 @@ fn load_or_generate_host_key(path: &PathBuf) -> Result<ssh_key::PrivateKey, Stri
         .map_err(|e| format!("Failed to generate host key: {}", e))?;
 
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create host key directory: {}", e))?;
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("Failed to create host key directory: {}", e))?;
+        }
     }
 
     let pem = key
         .to_openssh(ssh_key::LineEnding::LF)
         .map_err(|e| format!("Failed to encode host key: {}", e))?;
-    std::fs::write(path, &pem).map_err(|e| format!("Failed to write host key: {}", e))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(path, perms)
-            .map_err(|e| format!("Failed to set host key permissions: {}", e))?;
-    }
+    // Atomic write: temp file created 0600 with an unpredictable name, then
+    // renamed into place; there is no window where the private key is 0640
+    // under the agent umask, and a failed write leaves no loose key behind.
+    crate::atomic_write::atomic_write(path, &pem)
+        .await
+        .map_err(|e| format!("Failed to write host key: {}", e))?;
 
     Ok(key)
 }
@@ -1386,7 +1946,7 @@ pub async fn start_sftp_server(
         return Ok(());
     }
 
-    let host_key = load_or_generate_host_key(&config.host_key_path)?;
+    let host_key = load_or_generate_host_key(&config.host_key_path).await?;
     let port = config.port;
 
     // Allow the SFTP port through the host firewall.
@@ -1673,5 +2233,272 @@ mod file_change_notification_tests {
             .await
             .unwrap_err();
         assert_eq!(eof.status_code(), StatusCode::Eof);
+    }
+}
+
+#[cfg(test)]
+mod security_regression_tests {
+    use super::*;
+    use russh_sftp::server::Handler;
+
+    #[test]
+    fn auth_rate_limiter_bucket_and_failure_cooldown() {
+        let ip: IpAddr = "10.0.0.1".parse().unwrap();
+        let t0 = Instant::now();
+        let mut limiter = AuthRateLimiter::new();
+        for i in 0..(AUTH_BUCKET_CAPACITY as usize) {
+            assert!(limiter.check(ip, t0).is_ok(), "attempt {} allowed", i);
+        }
+        assert!(limiter.check(ip, t0).is_err(), "bucket exhausted");
+        // One token refills after ~6s.
+        assert!(limiter.check(ip, t0 + Duration::from_secs(7)).is_ok());
+
+        let mut limiter = AuthRateLimiter::new();
+        let d1 = limiter.record_failure(ip, t0);
+        assert_eq!(d1, AUTH_FAILURE_BASE_DELAY);
+        assert!(
+            limiter.check(ip, t0 + Duration::from_millis(100)).is_err(),
+            "failure cooldown must block"
+        );
+        assert!(limiter.check(ip, t0 + Duration::from_millis(600)).is_ok());
+        let t1 = t0 + Duration::from_secs(2);
+        let d2 = limiter.record_failure(ip, t1);
+        assert_eq!(d2, AUTH_FAILURE_BASE_DELAY * 2, "exponential backoff");
+        limiter.record_success(ip);
+        assert!(limiter.check(ip, t1 + Duration::from_millis(1)).is_ok());
+    }
+
+    #[test]
+    fn auth_positive_cache_respects_ttl_and_eviction() {
+        let t0 = Instant::now();
+        let mut cache = AuthResultCache::new(Duration::from_secs(5));
+        let value = (
+            "user1".to_string(),
+            "server-uuid".to_string(),
+            vec!["file.read".to_string()],
+        );
+        cache.insert("key".to_string(), value.clone(), t0);
+        assert_eq!(cache.get("key", t0 + Duration::from_secs(4)), Some(value));
+        assert_eq!(
+            cache.get("key", t0 + Duration::from_secs(5)),
+            None,
+            "expired entry"
+        );
+        cache.insert("k2".to_string(), ("u".into(), "s".into(), vec![]), t0);
+        cache.remove("k2");
+        assert_eq!(cache.get("k2", t0), None);
+        // Cache key never contains the raw token.
+        let key = auth_cache_key("sftp_supersecret", "srv");
+        assert!(!key.contains("sftp_supersecret"));
+        assert_eq!(key.len(), 64);
+    }
+
+    #[test]
+    fn revalidation_classification() {
+        let current = vec!["file.read".to_string()];
+        assert_eq!(
+            classify_revalidation(&Ok(None), "u", "s", &current),
+            RevalidationOutcome::Revoke("token no longer valid")
+        );
+        assert_eq!(
+            classify_revalidation(&Err("timeout".into()), "u", "s", &current),
+            RevalidationOutcome::Transient
+        );
+        assert_eq!(
+            classify_revalidation(
+                &Ok(Some(("u".into(), "s".into(), current.clone()))),
+                "u",
+                "s",
+                &current
+            ),
+            RevalidationOutcome::Unchanged
+        );
+        assert_eq!(
+            classify_revalidation(
+                &Ok(Some((
+                    "u".into(),
+                    "s".into(),
+                    vec!["file.read".into(), "file.write".into()]
+                ))),
+                "u",
+                "s",
+                &current
+            ),
+            RevalidationOutcome::Update(vec!["file.read".into(), "file.write".into()])
+        );
+        assert_eq!(
+            classify_revalidation(
+                &Ok(Some(("other".into(), "s".into(), current.clone()))),
+                "u",
+                "s",
+                &current
+            ),
+            RevalidationOutcome::Revoke("session user mismatch")
+        );
+        assert_eq!(
+            classify_revalidation(
+                &Ok(Some(("u".into(), "other".into(), current.clone()))),
+                "u",
+                "s",
+                &current
+            ),
+            RevalidationOutcome::Revoke("session server mismatch")
+        );
+    }
+
+    #[tokio::test]
+    async fn revalidation_loop_updates_permissions_then_revokes_session() {
+        let auth = Arc::new(SessionAuthState::new(vec!["file.read".to_string()]));
+        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let saw_write_before_revoke = Arc::new(AtomicBool::new(false));
+        let validate = {
+            let auth = auth.clone();
+            let calls = calls.clone();
+            let saw = saw_write_before_revoke.clone();
+            move || {
+                let auth = auth.clone();
+                let calls = calls.clone();
+                let saw = saw.clone();
+                async move {
+                    let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    if n == 1 {
+                        Ok(Some((
+                            "u".to_string(),
+                            "s".to_string(),
+                            vec!["file.read".to_string(), "file.write".to_string()],
+                        )))
+                    } else {
+                        if auth.has_permission("file.write") {
+                            saw.store(true, Ordering::SeqCst);
+                        }
+                        Ok(None)
+                    }
+                }
+            }
+        };
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            revalidate_session_loop(
+                Duration::from_millis(10),
+                shutdown,
+                auth.clone(),
+                "u".to_string(),
+                "s".to_string(),
+                validate,
+            ),
+        )
+        .await
+        .expect("revalidation loop must terminate");
+        assert_eq!(outcome, Some("token no longer valid"));
+        assert!(
+            saw_write_before_revoke.load(Ordering::SeqCst),
+            "permissions must update before revocation"
+        );
+        assert!(auth.is_revoked());
+        assert!(!auth.has_permission("file.read"));
+    }
+
+    #[tokio::test]
+    async fn revalidation_loop_stops_on_session_shutdown() {
+        let auth = Arc::new(SessionAuthState::new(vec!["*".to_string()]));
+        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown_trigger = shutdown.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            shutdown_trigger.notify_one();
+        });
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            revalidate_session_loop(
+                Duration::from_millis(20),
+                shutdown,
+                auth.clone(),
+                "u".to_string(),
+                "s".to_string(),
+                || async { Ok(Some(("u".into(), "s".into(), vec!["*".into()]))) },
+            ),
+        )
+        .await
+        .expect("shutdown must end the loop");
+        assert_eq!(outcome, None);
+        assert!(!auth.is_revoked());
+    }
+
+    #[tokio::test]
+    async fn host_key_is_generated_atomically_with_0600_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("keys").join("sftp_host_key");
+        let key1 = load_or_generate_host_key(&key_path).await.unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "host key must be owner-only");
+        }
+        // No leftover temp files beside the key.
+        let entries: Vec<_> = std::fs::read_dir(key_path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), 1, "leftover temp files: {:?}", entries);
+
+        let key2 = load_or_generate_host_key(&key_path).await.unwrap();
+        assert_eq!(
+            key1.to_openssh(ssh_key::LineEnding::LF).unwrap(),
+            key2.to_openssh(ssh_key::LineEnding::LF).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn setstat_and_fsetstat_apply_size_mtime_and_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let server_dir = dir.path().join("srv1");
+        tokio::fs::create_dir_all(&server_dir).await.unwrap();
+        let file_path = server_dir.join("data.bin");
+        tokio::fs::write(&file_path, b"0123456789").await.unwrap();
+        let fm = Arc::new(FileManager::new(dir.path().to_path_buf()));
+        let mut handler = CatalystSftpHandler::new(
+            fm,
+            "srv1".to_string(),
+            vec!["file.read".into(), "file.write".into()],
+        );
+
+        let attrs = FileAttributes {
+            size: Some(4),
+            mtime: Some(1_234_567),
+            permissions: None,
+            ..Default::default()
+        };
+        handler
+            .setstat(1, "data.bin".to_string(), attrs)
+            .await
+            .unwrap();
+        let meta = std::fs::metadata(&file_path).unwrap();
+        assert_eq!(meta.len(), 4);
+        assert_eq!(std::fs::read(&file_path).unwrap(), b"0123");
+        let mtime = meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(mtime, 1_234_567);
+
+        let attrs = FileAttributes {
+            size: Some(2),
+            permissions: Some(0o640),
+            ..Default::default()
+        };
+        let handle = CatalystSftpHandler::make_file_handle("data.bin");
+        handler.fsetstat(2, handle, attrs).await.unwrap();
+        let meta = std::fs::metadata(&file_path).unwrap();
+        assert_eq!(meta.len(), 2);
+        assert_eq!(std::fs::read(&file_path).unwrap(), b"01");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(meta.permissions().mode() & 0o777, 0o640);
+        }
     }
 }
