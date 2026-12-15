@@ -23,11 +23,8 @@ pub const HEALTHY_RUN_RESET: Duration = Duration::from_secs(60);
 ///
 /// Each attempt is spawned as its own task so a panic inside the subsystem is
 /// observed as a `JoinError` and restarted rather than killing the supervisor.
-pub async fn supervise<F, Fut>(
-    name: &'static str,
-    shutdown: broadcast::Receiver<()>,
-    make: F,
-) where
+pub async fn supervise<F, Fut>(name: &'static str, shutdown: broadcast::Receiver<()>, make: F)
+where
     F: FnMut() -> Fut,
     Fut: Future<Output = ()> + Send + 'static,
 {
@@ -58,7 +55,7 @@ pub async fn supervise_with_backoff<F, Fut>(
     loop {
         // `make()` may panic; run it inside catch_unwind? A closure panic here
         // would end the supervisor. Wrap the construction too.
-        let fut = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make())) {
+        let fut = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut make)) {
             Ok(fut) => fut,
             Err(_) => {
                 error!("Subsystem '{}' failed while starting; restarting", name);

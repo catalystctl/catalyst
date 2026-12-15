@@ -232,7 +232,7 @@ impl ContainerdRuntime {
             // the heredoc body as literal text — no variable expansion, command
             // substitution, or escape processing.
             let resolv_dest = "/etc/resolv.conf";
-            let mut nsenter_command = Command::new("nsenter");
+            let mut nsenter_command = crate::command_utils::hardened_tokio_command("nsenter");
             nsenter_command.kill_on_drop(true);
             // This shell inherits the agent's environment rather than the OCI
             // process.env filtered above. Remove only shell startup controls;

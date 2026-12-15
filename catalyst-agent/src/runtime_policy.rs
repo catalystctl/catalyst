@@ -704,6 +704,26 @@ mod tests {
         assert!(line.contains("steam-compat-defaults=off"), "{line}");
     }
 
+    #[test]
+    fn invalid_srcds_appid_falls_back_to_generic_proton_default() {
+        let mut env = HashMap::new();
+        env.insert("SRCDS_APPID".to_string(), "../../etc".to_string());
+        let paths = SteamCompatPaths::for_image(&env, "ghcr.io/ptero-eggs/proton:latest", true)
+            .expect("proton image");
+        assert_eq!(
+            paths.data_path.as_deref(),
+            Some("/data/.proton"),
+            "non-digit appid must not be interpolated into a path"
+        );
+        env.insert("SRCDS_APPID".to_string(), "730".to_string());
+        let paths = SteamCompatPaths::for_image(&env, "ghcr.io/ptero-eggs/proton:latest", true)
+            .expect("proton image");
+        assert_eq!(
+            paths.data_path.as_deref(),
+            Some("/data/.steam/steam/steamapps/compatdata/730")
+        );
+    }
+
     /// The profile the panel records on a template created without a runtime
     /// policy (issue #433). It is stored explicitly, so it must select exactly
     /// the behavior `RuntimePolicy::legacy()` applies for older templates —

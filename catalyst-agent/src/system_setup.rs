@@ -132,6 +132,55 @@ fn get_sudo_password() -> Result<Option<zeroize::Zeroizing<String>>, AgentError>
 
 pub struct SystemSetup;
 
+/// Private (0700) unpredictable temporary directory under the agent data dir,
+/// used for downloads that are extracted as root. Removed on drop so every
+/// error path cleans up. Avoids predictable `/tmp/<fixed>` paths that a local
+/// user could pre-plant as a symlink for curl to follow.
+struct PrivateTempDir {
+    path: PathBuf,
+}
+
+impl PrivateTempDir {
+    fn create(base: &Path, prefix: &str) -> Result<Self, AgentError> {
+        std::fs::create_dir_all(base).map_err(|e| {
+            AgentError::IoError(format!(
+                "Failed to create temp base {}: {}",
+                base.display(),
+                e
+            ))
+        })?;
+        for _ in 0..8 {
+            let v: u128 = rand::random();
+            let path = base.join(format!(".{}-{:032x}", prefix, v));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(AgentError::IoError(format!(
+                        "Failed to create private temp dir: {}",
+                        e
+                    )))
+                }
+            }
+        }
+        Err(AgentError::IoError(
+            "Failed to create unique private temp dir".to_string(),
+        ))
+    }
+}
+
+impl Drop for PrivateTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
 impl SystemSetup {
     /// Initialize the system with all required dependencies
     pub async fn initialize(config: &AgentConfig) -> Result<(), AgentError> {
@@ -702,16 +751,6 @@ impl SystemSetup {
         Ok(hex)
     }
 
-    fn extract_sha256_hex(text: &str) -> Option<String> {
-        for raw in text.split_whitespace() {
-            let token = raw.trim_matches(|c: char| c == '=' || c == '(' || c == ')');
-            if token.len() == 64 && token.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Some(token.to_ascii_lowercase());
-            }
-        }
-        None
-    }
-
     fn expected_cni_plugins_sha256(version: &str, arch: &str) -> Option<&'static str> {
         // Pinned checksums for the CNI plugins tarball. Keep in sync with the version in
         // ensure_cni_plugins().
@@ -795,40 +834,38 @@ impl SystemSetup {
         tokio::fs::create_dir_all(&*cni_bin_dir)
             .await
             .map_err(|e| AgentError::IoError(format!("Failed to create {}: {}", cni_bin_dir, e)))?;
-        let archive_path = format!("/tmp/cni-plugins-{}-{}.tgz", version, arch);
-        Self::run_command("curl", &["-fsSL", "-o", &archive_path, &url], None).await?;
+        // Only a pinned checksum is a trust anchor; a checksum fetched from the
+        // same origin as the payload proves nothing. Refuse to install an
+        // unverified archive.
+        let expected_sha256 = Self::expected_cni_plugins_sha256(version, arch)
+            .ok_or_else(|| {
+                AgentError::InstallationError(format!(
+                    "No pinned CNI plugins checksum for {}/{}; refusing unpinned download",
+                    version, arch
+                ))
+            })?
+            .to_string();
+        let temp_dir = PrivateTempDir::create(&config.server.data_dir, "cni-download")?;
+        let archive_path = temp_dir.path.join("cni-plugins.tgz");
+        let archive_path = archive_path.to_string_lossy().to_string();
+        Self::run_command(
+            "curl",
+            &[
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--output",
+                &archive_path,
+                &url,
+            ],
+            None,
+        )
+        .await?;
 
         // Verify download integrity before extracting as root.
-        let expected_sha256 = match Self::expected_cni_plugins_sha256(version, arch) {
-            Some(v) => v.to_string(),
-            None => {
-                // Fallback: download the release-provided checksum file. This is weaker than
-                // a pinned checksum, but still prevents silent corruption.
-                let checksum_url = format!("{}.sha256", url);
-                let checksum_path = format!("/tmp/cni-plugins-{}-{}.tgz.sha256", version, arch);
-                Self::run_command(
-                    "curl",
-                    &["-fsSL", "-o", &checksum_path, &checksum_url],
-                    None,
-                )
-                .await?;
-                let raw = tokio::fs::read_to_string(&checksum_path)
-                    .await
-                    .map_err(|e| {
-                        AgentError::IoError(format!("Failed to read checksum file: {}", e))
-                    })?;
-                let _ = tokio::fs::remove_file(&checksum_path).await;
-                Self::extract_sha256_hex(&raw).ok_or_else(|| {
-                    AgentError::InstallationError(
-                        "Failed to parse downloaded checksum file".to_string(),
-                    )
-                })?
-            }
-        };
-
         let actual_sha256 = Self::sha256_file(&archive_path).await?;
         if actual_sha256 != expected_sha256.to_ascii_lowercase() {
-            let _ = tokio::fs::remove_file(&archive_path).await;
             return Err(AgentError::InstallationError(format!(
                 "CNI plugins checksum mismatch: expected {}, got {}",
                 expected_sha256, actual_sha256
@@ -841,7 +878,7 @@ impl SystemSetup {
             None,
         )
         .await?;
-        let _ = tokio::fs::remove_file(&archive_path).await;
+        drop(temp_dir);
 
         if !Self::has_required_cni_plugins_with(config) {
             return Err(AgentError::InternalError(
@@ -1021,13 +1058,13 @@ impl SystemSetup {
         let sudo_pw = get_sudo_password()?;
 
         let mut command = if sudo_pw.is_some() {
-            let mut c = tokio::process::Command::new("sudo");
+            let mut c = crate::command_utils::hardened_tokio_command("sudo");
             c.args(["-S", "-p", ""]);
             c.arg(cmd);
             c.args(args);
             c
         } else {
-            let mut c = tokio::process::Command::new(cmd);
+            let mut c = crate::command_utils::hardened_tokio_command(cmd);
             c.args(args);
             c
         };
@@ -1068,13 +1105,13 @@ impl SystemSetup {
         let sudo_pw = get_sudo_password().ok().flatten();
 
         let mut command = if sudo_pw.is_some() {
-            let mut c = tokio::process::Command::new("sudo");
+            let mut c = crate::command_utils::hardened_tokio_command("sudo");
             c.args(["-S", "-p", ""]);
             c.arg(cmd);
             c.args(args);
             c
         } else {
-            let mut c = tokio::process::Command::new(cmd);
+            let mut c = crate::command_utils::hardened_tokio_command(cmd);
             c.args(args);
             c
         };
@@ -1103,5 +1140,26 @@ impl SystemSetup {
             Ok(Ok(output)) => output.status.success(),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod private_temp_dir_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn private_temp_dir_is_0700_unique_and_removed_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let path = {
+            let dir = PrivateTempDir::create(base.path(), "cni-download").unwrap();
+            let path = dir.path.clone();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "temp dir must be private");
+            assert!(path.starts_with(base.path()));
+            path
+        };
+        assert!(!path.exists(), "temp dir must be removed on drop");
     }
 }

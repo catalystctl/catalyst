@@ -563,12 +563,9 @@ mod security_hardening_tests {
         );
         // Cut the stream mid-frame.
         let mut dec = Vec::new();
-        assert!(decrypt_backup_streaming(
-            Cursor::new(&enc[..enc.len() - 5]),
-            &mut dec,
-            &key
-        )
-        .is_err());
+        assert!(
+            decrypt_backup_streaming(Cursor::new(&enc[..enc.len() - 5]), &mut dec, &key).is_err()
+        );
     }
 
     #[test]

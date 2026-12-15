@@ -47,9 +47,7 @@ pub fn hardened_tokio_command(command: &str) -> tokio::process::Command {
 /// child can never block on a full pipe buffer, but retention is bounded.
 const MAX_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
 
-fn spawn_pipe_reader<R: Read + Send + 'static>(
-    mut pipe: R,
-) -> std::thread::JoinHandle<Vec<u8>> {
+fn spawn_pipe_reader<R: Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut out = Vec::new();
         let mut buf = [0u8; 8192];
@@ -320,11 +318,8 @@ mod tests {
     fn run_command_capture_drains_output_larger_than_pipe_buffer() {
         // 128 KiB >> the 64 KiB Linux pipe buffer; before the concurrent
         // drain this deadlocked until the 600s timeout.
-        let out = run_command_capture(
-            "sh",
-            &["-c", "head -c 131072 /dev/zero | tr '\\000' 'a'"],
-        )
-        .expect("large output command");
+        let out = run_command_capture("sh", &["-c", "head -c 131072 /dev/zero | tr '\\000' 'a'"])
+            .expect("large output command");
         assert_eq!(out.len(), 131_072);
         assert!(out.bytes().all(|b| b == b'a'));
     }
@@ -333,7 +328,10 @@ mod tests {
     fn run_command_capture_drains_large_stderr_on_failure() {
         let err = run_command_capture(
             "sh",
-            &["-c", "head -c 131072 /dev/zero | tr '\\000' 'b' >&2; exit 3"],
+            &[
+                "-c",
+                "head -c 131072 /dev/zero | tr '\\000' 'b' >&2; exit 3",
+            ],
         )
         .unwrap_err()
         .to_string();
@@ -341,7 +339,11 @@ mod tests {
         assert!(err.contains('3'), "{err}");
         // Stderr is drained (no deadlock) and then truncated to the 2 KiB cap.
         assert!(err.contains("bbbbbbbbbbbbbbbbbbbb"), "{err}");
-        assert!(err.len() < 10_000, "stderr must be truncated, len={}", err.len());
+        assert!(
+            err.len() < 10_000,
+            "stderr must be truncated, len={}",
+            err.len()
+        );
     }
 
     #[test]
@@ -387,5 +389,37 @@ mod tests {
             keys.len() <= 2,
             "only PATH and LANG should be present: {out}"
         );
+    }
+}
+
+#[cfg(test)]
+mod kill_on_drop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn hardened_tokio_command_kills_child_when_dropped_by_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("child.pid");
+        let pid_arg = pid_file.to_string_lossy().to_string();
+        let mut cmd = hardened_tokio_command("sh");
+        cmd.args(["-c", "echo $$ > \"$1\"; exec sleep 30", "sh", &pid_arg]);
+        let result =
+            tokio::time::timeout(std::time::Duration::from_millis(300), cmd.output()).await;
+        assert!(result.is_err(), "command must hit the timeout");
+        // The future (and Child) was dropped with kill_on_drop(true).
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+                let pid = pid.trim().to_string();
+                if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{}", pid)).exists() {
+                    break;
+                }
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed-out child was not killed/reaped"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 }

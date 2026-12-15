@@ -980,7 +980,11 @@ impl ContainerdRuntime {
             !c.is_empty()
                 && c.len() <= 128
                 && c.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_' || b == b'-'
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || b == b'.'
+                        || b == b'_'
+                        || b == b'-'
                 })
                 && c.as_bytes()[0].is_ascii_alphanumeric()
                 && c.as_bytes()[c.len() - 1].is_ascii_alphanumeric()
@@ -1000,7 +1004,9 @@ impl ContainerdRuntime {
                 }
                 return match tail.strip_prefix(':') {
                     Some(port) => {
-                        !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit())
+                        !port.is_empty()
+                            && port.len() <= 5
+                            && port.bytes().all(|b| b.is_ascii_digit())
                     }
                     None => tail.is_empty(),
                 };
@@ -1058,10 +1064,15 @@ impl ContainerdRuntime {
                 && algo.len() <= 32
                 && algo.as_bytes()[0].is_ascii_lowercase()
                 && algo.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'+' || b == b'.' || b == b'_' || b == b'-'
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || b == b'+'
+                        || b == b'.'
+                        || b == b'_'
+                        || b == b'-'
                 });
-            let hex_ok = (32..=128).contains(&hex.len())
-                && hex.bytes().all(|b| b.is_ascii_hexdigit());
+            let hex_ok =
+                (32..=128).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit());
             if !algo_ok || !hex_ok {
                 return Err(AgentError::ContainerError(
                     "Invalid image reference: malformed digest".to_string(),
@@ -1096,7 +1107,10 @@ impl ContainerdRuntime {
             ));
         }
         let components: Vec<&str> = name.split('/').collect();
-        if components.iter().any(|c| c.is_empty() || *c == "." || *c == "..") {
+        if components
+            .iter()
+            .any(|c| c.is_empty() || *c == "." || *c == "..")
+        {
             return Err(AgentError::ContainerError(
                 "Invalid image reference: invalid path component".to_string(),
             ));
@@ -1104,7 +1118,9 @@ impl ContainerdRuntime {
         for (i, component) in components.iter().enumerate() {
             let is_registry = i == 0
                 && components.len() > 1
-                && (component.contains('.') || component.contains(':') || *component == "localhost");
+                && (component.contains('.')
+                    || component.contains(':')
+                    || *component == "localhost");
             if is_registry {
                 if !valid_registry(component) {
                     return Err(AgentError::ContainerError(
@@ -1182,7 +1198,7 @@ impl ContainerdRuntime {
         const IMAGE_PULL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
         let output = tokio::time::timeout(
             IMAGE_PULL_TIMEOUT,
-            Command::new("ctr")
+            crate::command_utils::hardened_tokio_command("ctr")
                 .kill_on_drop(true)
                 .arg("-n")
                 .arg(&self.namespace)

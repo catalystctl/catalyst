@@ -399,7 +399,7 @@ impl WebSocketHandler {
             if ctr_fallback_active {
                 debug!("monitor_global_events: using ctr events subprocess");
                 match self.runtime.start_ctr_events().await {
-                    Ok((ctr_guard, ctr_lines)) => {
+                    Ok((mut ctr_guard, ctr_lines)) => {
                         ctr_fallback_failures = 0;
                         // Store PID for explicit cleanup on agent shutdown.
                         *self.ctr_event_pid.lock().await = ctr_guard.pid();
@@ -447,9 +447,11 @@ impl WebSocketHandler {
                                 }
                             }
                         }
-                        // ctr exited — drop the guard (fires SIGKILL if still alive),
-                        // then restart immediately.
-                        drop(ctr_guard);
+                        // ctr exited — kill and reap the child explicitly (the
+                        // guard's Drop only signals, which left a zombie per
+                        // restart), then restart after a short delay.
+                        ctr_guard.kill_and_wait().await;
+                        *self.ctr_event_pid.lock().await = None;
                         warn!("ctr events subprocess exited, restarting in 5s...");
                         tokio::time::sleep(Duration::from_secs(5)).await;
                         continue;

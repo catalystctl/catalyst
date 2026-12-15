@@ -101,6 +101,12 @@ pub struct CpuTracker {
     samples: Mutex<HashMap<String, (u64, Instant)>>,
 }
 
+impl Default for CpuTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CpuTracker {
     pub fn new() -> Self {
         Self {

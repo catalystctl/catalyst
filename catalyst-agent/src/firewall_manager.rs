@@ -4,13 +4,17 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tokio::process::Command;
 use tracing::{info, warn};
 
 async fn run_firewall_command(cmd: &str, args: &[&str]) -> AgentResult<std::process::Output> {
+    // hardened_tokio_command clears the inherited environment (never leak
+    // NODE_API_KEY to a firewall helper) and sets kill_on_drop(true), so a
+    // timed-out command is killed and reaped instead of leaked.
     let output = tokio::time::timeout(
         Duration::from_secs(30),
-        Command::new(cmd).args(args).output(),
+        crate::command_utils::hardened_tokio_command(cmd)
+            .args(args)
+            .output(),
     )
     .await
     .map_err(|_| AgentError::FirewallError(format!("{} command timed out", cmd)))?
@@ -63,17 +67,18 @@ fn lock_rules() -> std::sync::MutexGuard<'static, Vec<FirewallRule>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Return the rule state file path, panicking if init() was never called.
-fn rule_state_file() -> &'static std::path::PathBuf {
-    RULE_STATE_FILE
-        .get()
-        .expect("FirewallManager::init() was not called before using rule state")
+/// Return the rule state file path, or `None` when init() has not run.
+fn rule_state_file() -> Option<&'static std::path::PathBuf> {
+    RULE_STATE_FILE.get()
 }
 
 /// Load tracked rules from the persistent state file, merging with any
 /// already loaded in memory (used on agent startup).
 fn load_tracked_rules() {
-    let state_file = rule_state_file();
+    let Some(state_file) = rule_state_file() else {
+        warn!("Firewall rule state path not initialized; skipping rule load");
+        return;
+    };
     let mut rules = lock_rules();
     if !rules.is_empty() {
         return; // already loaded
@@ -105,9 +110,11 @@ fn load_tracked_rules() {
 
 /// Persist tracked rules to disk.
 fn save_tracked_rules() {
-    let state_file = rule_state_file();
+    let Some(state_file) = rule_state_file() else {
+        warn!("Firewall rule state path not initialized; cannot persist rules");
+        return;
+    };
     let rules = lock_rules();
-    let temp = state_file.with_extension("jsonl.tmp");
     let data = rules
         .iter()
         .map(|r| serde_json::to_string(r).unwrap_or_default())
@@ -115,23 +122,26 @@ fn save_tracked_rules() {
         .join("\n")
         + "\n";
     drop(rules);
-    if let Err(e) = std::fs::write(&temp, data) {
+    if let Err(e) = crate::atomic_write::atomic_write_sync(state_file, data.as_bytes()) {
         warn!("Could not save firewall rule state: {}", e);
-        return;
-    }
-    if let Err(e) = std::fs::rename(&temp, state_file) {
-        warn!("Could not atomically replace firewall rule state: {}", e);
-        let _ = std::fs::remove_file(state_file.with_extension("jsonl.tmp"));
     }
 }
 
 /// Append a single rule to the state file without rewriting the whole file.
 fn append_tracked_rule(rule: &FirewallRule) {
-    let state_file = rule_state_file();
+    let Some(state_file) = rule_state_file() else {
+        warn!("Firewall rule state path not initialized; cannot append rule");
+        return;
+    };
     let line = format!("{}\n", serde_json::to_string(rule).unwrap_or_default());
-    if let Err(e) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    if let Err(e) = opts
         .open(state_file)
         .and_then(|mut f| f.write_all(line.as_bytes()))
     {
@@ -310,7 +320,9 @@ impl FirewallManager {
     pub fn init(data_dir: &std::path::Path) {
         let state_file = data_dir.join("firewall-rules.jsonl");
         let _ = RULE_STATE_FILE.set(state_file);
-        info!("Firewall rule state file: {}", rule_state_file().display());
+        if let Some(path) = rule_state_file() {
+            info!("Firewall rule state file: {}", path.display());
+        }
         load_tracked_rules();
     }
 

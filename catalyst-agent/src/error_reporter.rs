@@ -202,7 +202,10 @@ fn shrink_metadata_once(value: &mut serde_json::Value) -> bool {
         }
     }
 
-    fn navigate_mut<'a>(v: &'a mut serde_json::Value, path: &[Step]) -> Option<&'a mut serde_json::Value> {
+    fn navigate_mut<'a>(
+        v: &'a mut serde_json::Value,
+        path: &[Step],
+    ) -> Option<&'a mut serde_json::Value> {
         let mut cur = v;
         for step in path {
             cur = match step {
