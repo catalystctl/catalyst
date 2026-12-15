@@ -44,7 +44,7 @@ describe("key-scope — mandatory actor on the access helpers (Guard A)", () => 
   });
 
   it("power's gate enforces its own key ceiling from request.user", () => {
-    const power = readSrc("routes/servers/power.ts");
+    const power = readSrc("routes/servers/power-shared.ts");
     expect(power).toContain("request: FastifyRequest");
     expect(power).toContain("enforceKeyScope(request.user");
   });
@@ -55,8 +55,8 @@ describe("key-scope — mandatory actor on the access helpers (Guard A)", () => 
     const invites = readSrc("routes/servers/invites.ts");
     expect(invites).toContain("canManageSubusers(userId, server, request.user)");
     expect(invites).toContain("canAccessServer(userId, server, request.user, \"server.read\")");
-    const core = readSrc("routes/servers/core.ts");
-    expect(core).toContain("canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, \"server.clone\")");
+    const clone = readSrc("routes/servers/clone.ts");
+    expect(clone).toContain("canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, \"server.clone\")");
   });
 });
 

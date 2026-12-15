@@ -272,7 +272,7 @@ describe("node agent-key minting requires node-manage path (static contract)", (
   it("deployment-token and api-key routes check hasNodeAccess + node.server_manage", async () => {
     const fs = await import("fs");
     const src = await fs.promises.readFile(
-      new URL("../routes/nodes.ts", import.meta.url),
+      new URL("../routes/nodes/core.ts", import.meta.url),
       "utf8",
     );
     const deployIdx = src.indexOf("deployment flow provisions an agent API key");

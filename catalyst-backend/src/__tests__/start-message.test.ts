@@ -339,12 +339,14 @@ function backendSources(dir: string, acc: string[] = []): string[] {
 
 describe('every start/restart producer goes through the composer', () => {
   // Nine producers, not the seven the first unification assumed: the two bulk
-  // image-variant paths in routes/admin.ts were written with single quotes and
+  // image-variant paths in routes/admin were written with single quotes and
   // so escaped both the grep and the guard below.
   const producers = [
-    'routes/servers/power.ts',
-    'routes/admin.ts',
-    'websocket/gateway.ts',
+    'routes/servers/power-control.ts',
+    'routes/admin/servers.ts',
+    'websocket/gateway-agent.ts',
+    'websocket/gateway-message-handlers.ts',
+    'websocket/gateway-routing.ts',
     'server.ts',
   ];
   const composerFile = 'services/start-message.ts';

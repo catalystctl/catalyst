@@ -37,10 +37,15 @@ describe("F27 dead code removal", () => {
 
 describe("F26 shared installed-items helper", () => {
   it("both mod and plugin installed routes share one listing implementation", () => {
-    const src = readSrc("routes/servers/mod-plugins.ts");
-    expect(src).toContain("const listInstalledItems = async");
-    expect((src.match(/listInstalledItems\(server, normalizedBase,/g) ?? []).length).toBe(2);
-    expect((src.match(/latestVersionName: meta\?\.latestVersionName/g) ?? []).length).toBe(1);
+    const shared = readSrc("routes/servers/mod-plugins-shared.ts");
+    const mod = readSrc("routes/servers/mod-plugins-mod.ts");
+    const plugin = readSrc("routes/servers/mod-plugins-plugin.ts");
+    expect(shared).toContain("const listInstalledItems = async");
+    const calls =
+      (mod.match(/listInstalledItems\(server, normalizedBase,/g) ?? []).length +
+      (plugin.match(/listInstalledItems\(server, normalizedBase,/g) ?? []).length;
+    expect(calls).toBe(2);
+    expect((shared.match(/latestVersionName: meta\?\.latestVersionName/g) ?? []).length).toBe(1);
   });
 });
 
@@ -75,7 +80,17 @@ describe("F29 process.env reads routed through config", () => {
 
   it("hot paths no longer read the bypassed env vars directly", () => {
     const server = readSrc("server.ts");
-    const gateway = readSrc("websocket/gateway.ts");
+    const gateway = [
+      "websocket/gateway.ts",
+      "websocket/gateway-shared.ts",
+      "websocket/gateway-base.ts",
+      "websocket/gateway-connection.ts",
+      "websocket/gateway-agent.ts",
+      "websocket/gateway-client.ts",
+      "websocket/gateway-routing.ts",
+      "websocket/gateway-api.ts",
+      "websocket/gateway-message-handlers.ts",
+    ].map((file) => readSrc(file)).join("\n");
     const helpers = readSrc("routes/servers/_helpers.ts");
     const apiKeys = readSrc("services/api-key-service.ts");
     const scheduler = readSrc("services/task-scheduler.ts");
@@ -128,8 +143,8 @@ describe("F30 patterns: prisma pino logging, lint rule, deploy-script extraction
   });
 
   it("deployment script generator lives outside server.ts and builds a key-file bootstrap", () => {
-    const server = readSrc("server.ts");
-    expect(server).toContain('from "./lib/deploy-script.js"');
+    const server = readSrc("routes/server-inline.ts");
+    expect(server).toMatch(/from ['"]\.\.?\/lib\/deploy-script\.js['"]/);
     expect(server).not.toContain("DEPLOYMENT SCRIPT GENERATOR");
     const script = generateDeploymentScript(
       "https://panel.example.com",

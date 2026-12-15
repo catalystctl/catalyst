@@ -124,7 +124,8 @@ describe('SSE auth account policy', () => {
 
   it('does not call auth.api.getSession directly in gateway or SSE routes', () => {
     for (const rel of [
-      '../websocket/gateway.ts',
+      '../websocket/gateway-connection.ts',
+      '../websocket/gateway-client.ts',
       '../routes/sse-events.ts',
       '../routes/admin-events.ts',
     ]) {

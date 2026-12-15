@@ -228,7 +228,7 @@ Contributor and operator references stay in this repo:
 |----------|--------|
 | Core Features (Servers, Nodes, Backups, SFTP) | ✅ Stable |
 | Security (RBAC, Audit, TLS, API Keys) | ✅ Stable |
-| REST API | ✅ 699 operations across 42 route files |
+| REST API | ✅ 699 operations across 69 route files |
 | Real-Time (WebSocket Console, Metrics) | ✅ Stable |
 | Frontend UI | ✅ 86 page components, full admin panel |
 | Plugin System | ✅ Stable (10 official plugins in the marketplace) |

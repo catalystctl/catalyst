@@ -258,7 +258,9 @@ describe('service dependency direction', () => {
 
   it('points the install and clone services at the domain modules', () => {
     const install = readFileSync(join(srcRoot, 'services/server-install.ts'), 'utf8');
-    const clone = readFileSync(join(srcRoot, 'services/server-clone.ts'), 'utf8');
+    const clone = ['server-clone-types.ts', 'server-clone-preflight.ts', 'server-clone-plan.ts', 'server-clone-persist.ts', 'server-clone.ts']
+      .map((file) => readFileSync(join(srcRoot, 'services', file), 'utf8'))
+      .join('\n');
 
     for (const source of [install, clone]) {
       expect(source).not.toMatch(/routes\/servers\/_helpers/);

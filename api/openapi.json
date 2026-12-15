@@ -758,7 +758,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2296",
+          "source": "src/routes/admin/logs.ts:23",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -805,7 +805,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2481",
+          "source": "src/routes/admin/logs.ts:208",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -884,7 +884,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4646",
+          "source": "src/routes/admin/settings-misc.ts:465",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -940,7 +940,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4698",
+          "source": "src/routes/admin/settings-misc.ts:517",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_LOCKOUT_NOT_FOUND",
@@ -984,7 +984,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4387",
+          "source": "src/routes/admin/settings-misc.ts:206",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1027,7 +1027,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4400",
+          "source": "src/routes/admin/settings-misc.ts:219",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -1071,7 +1071,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3776",
+          "source": "src/routes/admin/settings-infra.ts:384",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1118,7 +1118,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3796",
+          "source": "src/routes/admin/settings-infra.ts:404",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -1182,7 +1182,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3887",
+          "source": "src/routes/admin/settings-infra.ts:495",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_DATABASE_HOST_NOT_FOUND",
@@ -1244,7 +1244,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3993",
+          "source": "src/routes/admin/settings-infra.ts:601",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_DATABASE_HOST_IN_USE",
@@ -1302,7 +1302,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4041",
+          "source": "src/routes/admin/settings-infra.ts:649",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_DATABASE_HOST_NOT_FOUND",
@@ -1346,7 +1346,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4150",
+          "source": "src/routes/admin/settings-infra.ts:758",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1396,7 +1396,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2763",
+          "source": "src/routes/admin/logs.ts:490",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -1492,7 +1492,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3306",
+          "source": "src/routes/admin/settings-core.ts:294",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1535,7 +1535,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3408",
+          "source": "src/routes/admin/settings-infra.ts:16",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1582,7 +1582,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3478",
+          "source": "src/routes/admin/settings-infra.ts:86",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -1643,7 +1643,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3591",
+          "source": "src/routes/admin/settings-infra.ts:199",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_IP_POOL_NOT_FOUND",
@@ -1704,7 +1704,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3700",
+          "source": "src/routes/admin/settings-infra.ts:308",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_IP_POOL_IN_USE",
@@ -1749,7 +1749,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3250",
+          "source": "src/routes/admin/settings-core.ts:238",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1791,7 +1791,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3262",
+          "source": "src/routes/admin/settings-core.ts:250",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -1836,7 +1836,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3195",
+          "source": "src/routes/admin/settings-core.ts:183",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -1878,7 +1878,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3207",
+          "source": "src/routes/admin/settings-core.ts:195",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -2577,7 +2577,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4331",
+          "source": "src/routes/admin/settings-misc.ts:150",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -2620,7 +2620,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4345",
+          "source": "src/routes/admin/settings-misc.ts:164",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -2665,7 +2665,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1519",
+          "source": "src/routes/admin/servers.ts:19",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -2708,7 +2708,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4739",
+          "source": "src/routes/admin/settings-misc.ts:558",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -2751,7 +2751,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4774",
+          "source": "src/routes/admin/settings-misc.ts:593",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -2796,7 +2796,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:988",
+          "source": "src/routes/admin/users.ts:741",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -2839,7 +2839,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3029",
+          "source": "src/routes/admin/settings-core.ts:17",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -2882,7 +2882,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3043",
+          "source": "src/routes/admin/settings-core.ts:31",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -2978,7 +2978,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1568",
+          "source": "src/routes/admin/servers.ts:68",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3026,7 +3026,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1678",
+          "source": "src/routes/admin/servers.ts:178",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -3071,7 +3071,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4866",
+          "source": "src/routes/admin/settings-misc.ts:685",
           "aliasOf": "/api/v1/admin/settings/file-tunnel-upload-limit"
         },
         "deprecated": true,
@@ -3110,7 +3110,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4210",
+          "source": "src/routes/admin/settings-misc.ts:29",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3153,7 +3153,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4234",
+          "source": "src/routes/admin/settings-misc.ts:53",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3198,7 +3198,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:269",
+          "source": "src/routes/admin/users.ts:22",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3317,7 +3317,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2573",
+          "source": "src/routes/admin/logs.ts:300",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3373,7 +3373,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2921",
+          "source": "src/routes/admin/logs.ts:648",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SYSTEM_ERROR_NOT_FOUND",
@@ -3422,7 +3422,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2650",
+          "source": "src/routes/admin/logs.ts:377",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3469,7 +3469,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2956",
+          "source": "src/routes/admin/logs.ts:683",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3513,7 +3513,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4474",
+          "source": "src/routes/admin/settings-misc.ts:293",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3556,7 +3556,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4507",
+          "source": "src/routes/admin/settings-misc.ts:326",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3907,7 +3907,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:301",
+          "source": "src/routes/admin/users.ts:54",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3955,7 +3955,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:426",
+          "source": "src/routes/admin/users.ts:179",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -4022,7 +4022,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:632",
+          "source": "src/routes/admin/users.ts:385",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SELF_MODIFICATION",
@@ -4099,7 +4099,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1426",
+          "source": "src/routes/admin/users.ts:1179",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4163,7 +4163,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1181",
+          "source": "src/routes/admin/users.ts:934",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SELF_MODIFICATION",
@@ -4229,7 +4229,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1012",
+          "source": "src/routes/admin/users.ts:765",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SELF_MODIFICATION",
@@ -4295,7 +4295,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1382",
+          "source": "src/routes/admin/users.ts:1135",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4356,7 +4356,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1323",
+          "source": "src/routes/admin/users.ts:1076",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4414,7 +4414,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:963",
+          "source": "src/routes/admin/users.ts:716",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4473,7 +4473,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1352",
+          "source": "src/routes/admin/users.ts:1105",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4535,7 +4535,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1262",
+          "source": "src/routes/admin/users.ts:1015",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4598,7 +4598,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1472",
+          "source": "src/routes/admin/users.ts:1225",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -4636,7 +4636,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1147",
+          "source": "src/routes/server-inline.ts:187",
           "aliasOf": "/api/v1/agent/deploy-script"
         },
         "deprecated": true
@@ -4696,7 +4696,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1019",
+          "source": "src/routes/server-inline.ts:59",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -4758,7 +4758,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1101",
+          "source": "src/routes/server-inline.ts:141",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -4877,7 +4877,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1269",
+          "source": "src/routes/server-inline.ts:309",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -4941,7 +4941,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:999",
+          "source": "src/routes/server-inline.ts:40",
           "aliasOf": "/api/v1/agent/version"
         },
         "deprecated": true
@@ -5879,7 +5879,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:777",
+          "source": "src/routes/auth.ts:778",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -5948,7 +5948,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:223",
+          "source": "src/routes/auth.ts:224",
           "errorCodes": [
             "VALIDATION_ERROR",
             "RATE_LIMITED",
@@ -5995,7 +5995,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:380",
+          "source": "src/routes/auth.ts:381",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -6043,7 +6043,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1526",
+          "source": "src/routes/server-inline.ts:566",
           "aliasOf": "/api/v1/auth/oauth-providers"
         },
         "deprecated": true
@@ -6084,7 +6084,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:424",
+          "source": "src/routes/auth.ts:425",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -6130,7 +6130,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:502",
+          "source": "src/routes/auth.ts:503",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_USERNAME",
@@ -6175,7 +6175,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:759",
+          "source": "src/routes/auth.ts:760",
           "aliasOf": "/api/v1/auth/profile/api-keys"
         },
         "deprecated": true,
@@ -6242,7 +6242,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:680",
+          "source": "src/routes/auth.ts:681",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6286,7 +6286,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:616",
+          "source": "src/routes/auth.ts:617",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6327,7 +6327,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:664",
+          "source": "src/routes/auth.ts:665",
           "aliasOf": "/api/v1/auth/profile/avatar"
         },
         "deprecated": true,
@@ -6373,7 +6373,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:832",
+          "source": "src/routes/auth.ts:833",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_CREDENTIALS",
@@ -6420,7 +6420,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:707",
+          "source": "src/routes/auth.ts:708",
           "aliasOf": "/api/v1/auth/profile/export",
           "responseOpaque": true
         },
@@ -6462,7 +6462,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:587",
+          "source": "src/routes/auth.ts:588",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6514,7 +6514,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:460",
+          "source": "src/routes/auth.ts:461",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_ONLY_SIGN_IN_METHOD",
@@ -6586,7 +6586,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:100",
+          "source": "src/routes/auth.ts:101",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_REGISTRATION_FAILED"
@@ -6621,7 +6621,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:804",
+          "source": "src/routes/auth.ts:805",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_RESET_TOKEN"
@@ -6704,7 +6704,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1614",
+          "source": "src/routes/server-inline.ts:654",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6939,7 +6939,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1176",
+          "source": "src/routes/server-inline.ts:216",
           "aliasOf": "/api/v1/deploy/{token}"
         },
         "deprecated": true
@@ -6967,7 +6967,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:797",
+          "source": "src/server.ts:787",
           "aliasOf": "/api/v1/health",
           "responseOpaque": true
         },
@@ -7273,7 +7273,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:793",
+          "source": "src/server.ts:783",
           "aliasOf": "/api/v1/livez"
         },
         "deprecated": true,
@@ -7977,7 +7977,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:409",
+          "source": "src/routes/nodes/core.ts:109",
           "errorCodes": [
             "VALIDATION_ERROR",
             "NODE_NAME_TAKEN",
@@ -8020,7 +8020,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:623",
+          "source": "src/routes/nodes/core.ts:323",
           "aliasOf": "/api/v1/nodes"
         },
         "deprecated": true
@@ -8096,7 +8096,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:685",
+          "source": "src/routes/nodes/core.ts:385",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8156,7 +8156,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1040",
+          "source": "src/routes/nodes/core.ts:740",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8218,7 +8218,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1478",
+          "source": "src/routes/nodes/core.ts:1178",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8280,7 +8280,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3518",
+          "source": "src/routes/nodes/agent.ts:530",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8345,7 +8345,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3562",
+          "source": "src/routes/nodes/agent.ts:574",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -8412,7 +8412,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3100",
+          "source": "src/routes/nodes/agent.ts:112",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8475,7 +8475,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3145",
+          "source": "src/routes/nodes/agent.ts:157",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8538,7 +8538,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3473",
+          "source": "src/routes/nodes/agent.ts:485",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8603,7 +8603,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3277",
+          "source": "src/routes/nodes/agent.ts:289",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8665,7 +8665,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3004",
+          "source": "src/routes/nodes/agent.ts:16",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8729,7 +8729,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3329",
+          "source": "src/routes/nodes/agent.ts:341",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8792,7 +8792,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3414",
+          "source": "src/routes/nodes/agent.ts:426",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8891,7 +8891,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1669",
+          "source": "src/routes/nodes/allocations.ts:99",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -8951,7 +8951,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1755",
+          "source": "src/routes/nodes/allocations.ts:185",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -9020,7 +9020,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1821",
+          "source": "src/routes/nodes/allocations.ts:251",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ALLOCATION_NOT_FOUND",
@@ -9089,7 +9089,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1863",
+          "source": "src/routes/nodes/allocations.ts:293",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ALLOCATION_NOT_FOUND",
@@ -9151,7 +9151,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1895",
+          "source": "src/routes/nodes/allocations.ts:325",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -9211,7 +9211,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:833",
+          "source": "src/routes/nodes/core.ts:533",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -9273,7 +9273,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:894",
+          "source": "src/routes/nodes/core.ts:594",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -9337,7 +9337,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1984",
+          "source": "src/routes/nodes/assignments.ts:46",
           "errorCodes": [
             "NODE_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -9400,7 +9400,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1955",
+          "source": "src/routes/nodes/assignments.ts:17",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -9467,7 +9467,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2114",
+          "source": "src/routes/nodes/assignments.ts:176",
           "errorCodes": [
             "NODE_ASSIGNMENT_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -9553,7 +9553,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2198",
+          "source": "src/routes/nodes/assignments.ts:260",
           "errorCodes": [
             "NODE_ASSIGNMENT_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -9615,7 +9615,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:732",
+          "source": "src/routes/nodes/core.ts:432",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -9680,7 +9680,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1338",
+          "source": "src/routes/nodes/core.ts:1038",
           "errorCodes": [
             "UNAUTHORIZED",
             "VALIDATION_ERROR",
@@ -9745,7 +9745,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3646",
+          "source": "src/routes/nodes/agent.ts:658",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -9814,7 +9814,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2554",
+          "source": "src/routes/nodes/import.ts:209",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -9882,7 +9882,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1627",
+          "source": "src/routes/nodes/allocations.ts:57",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -9942,7 +9942,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1583",
+          "source": "src/routes/nodes/allocations.ts:13",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -10078,7 +10078,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1208",
+          "source": "src/routes/nodes/core.ts:908",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -10136,7 +10136,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2365",
+          "source": "src/routes/nodes/import.ts:20",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -10203,7 +10203,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2418",
+          "source": "src/routes/nodes/import.ts:73",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -10248,7 +10248,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2312",
+          "source": "src/routes/nodes/assignments.ts:374",
           "aliasOf": "/api/v1/nodes/accessible"
         },
         "deprecated": true
@@ -10293,7 +10293,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2790",
+          "source": "src/routes/nodes/assignments.ts:427",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -10365,7 +10365,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2921",
+          "source": "src/routes/nodes/assignments.ts:558",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -10416,7 +10416,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:328",
+          "source": "src/routes/nodes/core.ts:28",
           "errorCodes": [
             "VALIDATION_ERROR",
             "NODE_NOT_FOUND"
@@ -10475,7 +10475,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1428",
+          "source": "src/routes/server-inline.ts:468",
           "aliasOf": "/api/v1/permissions/server"
         },
         "deprecated": true
@@ -11790,7 +11790,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:795",
+          "source": "src/server.ts:785",
           "aliasOf": "/api/v1/readyz"
         },
         "deprecated": true,
@@ -11829,7 +11829,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:347",
+          "source": "src/routes/roles.ts:48",
           "aliasOf": "/api/v1/roles"
         },
         "deprecated": true,
@@ -11873,7 +11873,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:496",
+          "source": "src/routes/roles.ts:197",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -11955,7 +11955,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:380",
+          "source": "src/routes/roles.ts:81",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "VALIDATION_ERROR",
@@ -12016,7 +12016,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:605",
+          "source": "src/routes/roles.ts:306",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -12079,7 +12079,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:748",
+          "source": "src/routes/roles.ts:449",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "ROLE_IN_USE",
@@ -12137,7 +12137,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1328",
+          "source": "src/routes/roles.ts:1029",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "NOT_FOUND"
@@ -12200,7 +12200,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:819",
+          "source": "src/routes/roles.ts:520",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -12269,7 +12269,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:913",
+          "source": "src/routes/roles.ts:614",
           "errorCodes": [
             "VALIDATION_ERROR",
             "ROLE_NOT_FOUND",
@@ -12342,7 +12342,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1018",
+          "source": "src/routes/roles.ts:719",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "ADMIN_USER_NOT_FOUND",
@@ -12414,7 +12414,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1148",
+          "source": "src/routes/roles.ts:849",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "ROLE_NOT_ASSIGNED",
@@ -12462,7 +12462,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1287",
+          "source": "src/routes/roles.ts:988",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -12503,7 +12503,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1311",
+          "source": "src/routes/roles.ts:1012",
           "aliasOf": "/api/v1/roles/presets"
         },
         "deprecated": true,
@@ -12556,7 +12556,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1433",
+          "source": "src/routes/roles.ts:1134",
           "errorCodes": [
             "ADMIN_USER_NOT_FOUND",
             "NOT_FOUND"
@@ -12613,7 +12613,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1237",
+          "source": "src/routes/roles.ts:938",
           "errorCodes": [
             "ADMIN_USER_NOT_FOUND",
             "NOT_FOUND"
@@ -12691,7 +12691,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:307",
+          "source": "src/routes/servers/create.ts:17",
           "errorCodes": [
             "PERMISSION_DENIED",
             "USER_NOT_FOUND",
@@ -12791,7 +12791,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1651",
+          "source": "src/routes/servers/crud.ts:23",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -12847,7 +12847,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1975",
+          "source": "src/routes/servers/crud.ts:347",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -12929,7 +12929,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2072",
+          "source": "src/routes/servers/crud.ts:444",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -12998,7 +12998,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2887",
+          "source": "src/routes/servers/crud.ts:1259",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_SUSPENDED",
@@ -14402,7 +14402,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:492",
+          "source": "src/routes/servers/install.ts:318",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_NOT_INSTALLING",
@@ -14487,7 +14487,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1146",
+          "source": "src/routes/servers/clone.ts:310",
           "errorCodes": [
             "CLONE_PREFLIGHT_REQUIRED",
             "PERMISSION_DENIED",
@@ -14568,7 +14568,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1504",
+          "source": "src/routes/servers/clone.ts:668",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -14636,7 +14636,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1078",
+          "source": "src/routes/servers/clone.ts:242",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -16304,7 +16304,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:275",
+          "source": "src/routes/servers/install.ts:101",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -16653,7 +16653,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1067",
+          "source": "src/routes/servers/power-control.ts:319",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -16921,7 +16921,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:294",
+          "source": "src/routes/servers/mod-plugins-mod.ts:226",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -16985,7 +16985,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1199",
+          "source": "src/routes/servers/mod-plugins-mod.ts:599",
           "errorCodes": [
             "MOD_PROVIDER_API_KEY_MISSING",
             "NOT_FOUND"
@@ -17049,7 +17049,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:83",
+          "source": "src/routes/servers/mod-plugins-mod.ts:15",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -17115,7 +17115,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:411",
+          "source": "src/routes/servers/mod-plugins-mod.ts:343",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -17180,7 +17180,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1017",
+          "source": "src/routes/servers/mod-plugins-mod.ts:505",
           "errorCodes": [
             "NOT_FOUND"
           ],
@@ -17242,7 +17242,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:145",
+          "source": "src/routes/servers/mod-plugins-mod.ts:77",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -17309,7 +17309,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1070",
+          "source": "src/routes/servers/mod-plugins-mod.ts:533",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_UNINSTALL_FAILED",
@@ -17374,7 +17374,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1423",
+          "source": "src/routes/servers/mod-plugins-mod.ts:716",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_API_KEY_MISSING",
@@ -17439,7 +17439,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:349",
+          "source": "src/routes/servers/mod-plugins-mod.ts:281",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -17694,7 +17694,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1316",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:547",
           "errorCodes": [
             "MOD_PROVIDER_API_KEY_MISSING",
             "NOT_FOUND"
@@ -17755,7 +17755,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:573",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:15",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_FOUND",
@@ -17819,7 +17819,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:817",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:259",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -17884,7 +17884,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1044",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:458",
           "errorCodes": [
             "NOT_FOUND"
           ],
@@ -17946,7 +17946,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:630",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:72",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -18011,7 +18011,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1136",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:484",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_UNINSTALL_FAILED",
@@ -18076,7 +18076,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1566",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:654",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_API_KEY_MISSING",
@@ -18141,7 +18141,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:755",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:197",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -18230,7 +18230,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:660",
+          "source": "src/routes/servers/install.ts:486",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -18321,7 +18321,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:383",
+          "source": "src/routes/servers/install.ts:209",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -18462,7 +18462,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1200",
+          "source": "src/routes/servers/power-control.ts:452",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -18671,7 +18671,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:762",
+          "source": "src/routes/servers/power-control.ts:14",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -18867,7 +18867,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:931",
+          "source": "src/routes/servers/power-control.ts:183",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -18941,7 +18941,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2734",
+          "source": "src/routes/servers/crud.ts:1106",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -19013,7 +19013,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1355",
+          "source": "src/routes/servers/power-control.ts:607",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_ALREADY_SUSPENDED",
@@ -19776,7 +19776,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1531",
+          "source": "src/routes/servers/power-control.ts:783",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_NOT_SUSPENDED",
@@ -20205,7 +20205,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:595",
+          "source": "src/routes/servers/install.ts:421",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND",
@@ -20965,7 +20965,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1539",
+          "source": "src/routes/server-inline.ts:579",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21488,7 +21488,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1468",
+          "source": "src/routes/server-inline.ts:508",
           "aliasOf": "/api/v1/theme-settings/public"
         },
         "deprecated": true
@@ -21550,7 +21550,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1441",
+          "source": "src/routes/server-inline.ts:481",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -22128,7 +22128,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2296",
+          "source": "src/routes/admin/logs.ts:23",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -22174,7 +22174,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2481",
+          "source": "src/routes/admin/logs.ts:208",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -22252,7 +22252,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4646",
+          "source": "src/routes/admin/settings-misc.ts:465",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -22307,7 +22307,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4698",
+          "source": "src/routes/admin/settings-misc.ts:517",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_LOCKOUT_NOT_FOUND",
@@ -22349,7 +22349,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4387",
+          "source": "src/routes/admin/settings-misc.ts:206",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -22390,7 +22390,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4400",
+          "source": "src/routes/admin/settings-misc.ts:219",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -22432,7 +22432,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3776",
+          "source": "src/routes/admin/settings-infra.ts:384",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -22477,7 +22477,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3796",
+          "source": "src/routes/admin/settings-infra.ts:404",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -22540,7 +22540,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3887",
+          "source": "src/routes/admin/settings-infra.ts:495",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_DATABASE_HOST_NOT_FOUND",
@@ -22600,7 +22600,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3993",
+          "source": "src/routes/admin/settings-infra.ts:601",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_DATABASE_HOST_IN_USE",
@@ -22656,7 +22656,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4041",
+          "source": "src/routes/admin/settings-infra.ts:649",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_DATABASE_HOST_NOT_FOUND",
@@ -22698,7 +22698,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4150",
+          "source": "src/routes/admin/settings-infra.ts:758",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -22746,7 +22746,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2763",
+          "source": "src/routes/admin/logs.ts:490",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -22840,7 +22840,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3306",
+          "source": "src/routes/admin/settings-core.ts:294",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -22881,7 +22881,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3408",
+          "source": "src/routes/admin/settings-infra.ts:16",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -22926,7 +22926,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3478",
+          "source": "src/routes/admin/settings-infra.ts:86",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -22986,7 +22986,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3591",
+          "source": "src/routes/admin/settings-infra.ts:199",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_IP_POOL_NOT_FOUND",
@@ -23045,7 +23045,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3700",
+          "source": "src/routes/admin/settings-infra.ts:308",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_IP_POOL_IN_USE",
@@ -23088,7 +23088,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3250",
+          "source": "src/routes/admin/settings-core.ts:238",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -23129,7 +23129,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3262",
+          "source": "src/routes/admin/settings-core.ts:250",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -23172,7 +23172,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3195",
+          "source": "src/routes/admin/settings-core.ts:183",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -23213,7 +23213,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3207",
+          "source": "src/routes/admin/settings-core.ts:195",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -23891,7 +23891,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4331",
+          "source": "src/routes/admin/settings-misc.ts:150",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -23932,7 +23932,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4345",
+          "source": "src/routes/admin/settings-misc.ts:164",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -23975,7 +23975,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1519",
+          "source": "src/routes/admin/servers.ts:19",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24016,7 +24016,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4739",
+          "source": "src/routes/admin/settings-misc.ts:558",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24057,7 +24057,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4774",
+          "source": "src/routes/admin/settings-misc.ts:593",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24100,7 +24100,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:988",
+          "source": "src/routes/admin/users.ts:741",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24141,7 +24141,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3029",
+          "source": "src/routes/admin/settings-core.ts:17",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24182,7 +24182,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:3043",
+          "source": "src/routes/admin/settings-core.ts:31",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24276,7 +24276,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1568",
+          "source": "src/routes/admin/servers.ts:68",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24323,7 +24323,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1678",
+          "source": "src/routes/admin/servers.ts:178",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -24366,7 +24366,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4866",
+          "source": "src/routes/admin/settings-misc.ts:685",
           "canonical": true
         }
       }
@@ -24403,7 +24403,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4210",
+          "source": "src/routes/admin/settings-misc.ts:29",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24444,7 +24444,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4234",
+          "source": "src/routes/admin/settings-misc.ts:53",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24487,7 +24487,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:269",
+          "source": "src/routes/admin/users.ts:22",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24604,7 +24604,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2573",
+          "source": "src/routes/admin/logs.ts:300",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24659,7 +24659,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2921",
+          "source": "src/routes/admin/logs.ts:648",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SYSTEM_ERROR_NOT_FOUND",
@@ -24706,7 +24706,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2650",
+          "source": "src/routes/admin/logs.ts:377",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24751,7 +24751,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:2956",
+          "source": "src/routes/admin/logs.ts:683",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -24793,7 +24793,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4474",
+          "source": "src/routes/admin/settings-misc.ts:293",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24834,7 +24834,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4507",
+          "source": "src/routes/admin/settings-misc.ts:326",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -25177,7 +25177,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:301",
+          "source": "src/routes/admin/users.ts:54",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -25224,7 +25224,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:426",
+          "source": "src/routes/admin/users.ts:179",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -25290,7 +25290,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:632",
+          "source": "src/routes/admin/users.ts:385",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SELF_MODIFICATION",
@@ -25365,7 +25365,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1426",
+          "source": "src/routes/admin/users.ts:1179",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25427,7 +25427,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1181",
+          "source": "src/routes/admin/users.ts:934",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SELF_MODIFICATION",
@@ -25492,7 +25492,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1012",
+          "source": "src/routes/admin/users.ts:765",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_SELF_MODIFICATION",
@@ -25556,7 +25556,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1382",
+          "source": "src/routes/admin/users.ts:1135",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25615,7 +25615,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1323",
+          "source": "src/routes/admin/users.ts:1076",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25672,7 +25672,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:963",
+          "source": "src/routes/admin/users.ts:716",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25729,7 +25729,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1352",
+          "source": "src/routes/admin/users.ts:1105",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25789,7 +25789,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1262",
+          "source": "src/routes/admin/users.ts:1015",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25851,7 +25851,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:1472",
+          "source": "src/routes/admin/users.ts:1225",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_USER_NOT_FOUND",
@@ -25888,7 +25888,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1147",
+          "source": "src/routes/server-inline.ts:187",
           "canonical": true
         }
       }
@@ -25947,7 +25947,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1019",
+          "source": "src/routes/server-inline.ts:59",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -26008,7 +26008,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1101",
+          "source": "src/routes/server-inline.ts:141",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -26126,7 +26126,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1269",
+          "source": "src/routes/server-inline.ts:309",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -26189,7 +26189,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:999",
+          "source": "src/routes/server-inline.ts:40",
           "canonical": true
         }
       }
@@ -27109,7 +27109,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:777",
+          "source": "src/routes/auth.ts:778",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27176,7 +27176,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:223",
+          "source": "src/routes/auth.ts:224",
           "errorCodes": [
             "VALIDATION_ERROR",
             "RATE_LIMITED",
@@ -27222,7 +27222,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:380",
+          "source": "src/routes/auth.ts:381",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -27268,7 +27268,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1526",
+          "source": "src/routes/server-inline.ts:566",
           "canonical": true
         }
       }
@@ -27308,7 +27308,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:424",
+          "source": "src/routes/auth.ts:425",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -27352,7 +27352,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:502",
+          "source": "src/routes/auth.ts:503",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_USERNAME",
@@ -27395,7 +27395,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:759",
+          "source": "src/routes/auth.ts:760",
           "canonical": true
         }
       }
@@ -27460,7 +27460,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:680",
+          "source": "src/routes/auth.ts:681",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27503,7 +27503,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:616",
+          "source": "src/routes/auth.ts:617",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27542,7 +27542,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:664",
+          "source": "src/routes/auth.ts:665",
           "canonical": true
         }
       }
@@ -27586,7 +27586,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:832",
+          "source": "src/routes/auth.ts:833",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_CREDENTIALS",
@@ -27632,7 +27632,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:707",
+          "source": "src/routes/auth.ts:708",
           "canonical": true,
           "responseOpaque": true
         }
@@ -27673,7 +27673,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:587",
+          "source": "src/routes/auth.ts:588",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27723,7 +27723,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:460",
+          "source": "src/routes/auth.ts:461",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_ONLY_SIGN_IN_METHOD",
@@ -27793,7 +27793,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:100",
+          "source": "src/routes/auth.ts:101",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_REGISTRATION_FAILED"
@@ -27827,7 +27827,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:804",
+          "source": "src/routes/auth.ts:805",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_RESET_TOKEN"
@@ -27908,7 +27908,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1614",
+          "source": "src/routes/server-inline.ts:654",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -28139,7 +28139,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1176",
+          "source": "src/routes/server-inline.ts:216",
           "canonical": true
         }
       }
@@ -28166,7 +28166,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:797",
+          "source": "src/server.ts:787",
           "canonical": true,
           "responseOpaque": true
         }
@@ -28462,7 +28462,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:793",
+          "source": "src/server.ts:783",
           "canonical": true
         }
       }
@@ -29154,7 +29154,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:409",
+          "source": "src/routes/nodes/core.ts:109",
           "errorCodes": [
             "VALIDATION_ERROR",
             "NODE_NAME_TAKEN",
@@ -29196,7 +29196,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:623",
+          "source": "src/routes/nodes/core.ts:323",
           "canonical": true
         }
       }
@@ -29271,7 +29271,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:685",
+          "source": "src/routes/nodes/core.ts:385",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29330,7 +29330,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1040",
+          "source": "src/routes/nodes/core.ts:740",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29391,7 +29391,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1478",
+          "source": "src/routes/nodes/core.ts:1178",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29452,7 +29452,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3518",
+          "source": "src/routes/nodes/agent.ts:530",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29516,7 +29516,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3562",
+          "source": "src/routes/nodes/agent.ts:574",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -29582,7 +29582,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3100",
+          "source": "src/routes/nodes/agent.ts:112",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29644,7 +29644,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3145",
+          "source": "src/routes/nodes/agent.ts:157",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29706,7 +29706,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3473",
+          "source": "src/routes/nodes/agent.ts:485",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29770,7 +29770,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3277",
+          "source": "src/routes/nodes/agent.ts:289",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29831,7 +29831,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3004",
+          "source": "src/routes/nodes/agent.ts:16",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29894,7 +29894,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3329",
+          "source": "src/routes/nodes/agent.ts:341",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -29956,7 +29956,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3414",
+          "source": "src/routes/nodes/agent.ts:426",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30054,7 +30054,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1669",
+          "source": "src/routes/nodes/allocations.ts:99",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30113,7 +30113,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1755",
+          "source": "src/routes/nodes/allocations.ts:185",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -30181,7 +30181,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1821",
+          "source": "src/routes/nodes/allocations.ts:251",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ALLOCATION_NOT_FOUND",
@@ -30249,7 +30249,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1863",
+          "source": "src/routes/nodes/allocations.ts:293",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ALLOCATION_NOT_FOUND",
@@ -30310,7 +30310,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1895",
+          "source": "src/routes/nodes/allocations.ts:325",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30369,7 +30369,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:833",
+          "source": "src/routes/nodes/core.ts:533",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30430,7 +30430,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:894",
+          "source": "src/routes/nodes/core.ts:594",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30493,7 +30493,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1984",
+          "source": "src/routes/nodes/assignments.ts:46",
           "errorCodes": [
             "NODE_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -30555,7 +30555,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1955",
+          "source": "src/routes/nodes/assignments.ts:17",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30621,7 +30621,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2114",
+          "source": "src/routes/nodes/assignments.ts:176",
           "errorCodes": [
             "NODE_ASSIGNMENT_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -30706,7 +30706,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2198",
+          "source": "src/routes/nodes/assignments.ts:260",
           "errorCodes": [
             "NODE_ASSIGNMENT_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -30767,7 +30767,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:732",
+          "source": "src/routes/nodes/core.ts:432",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -30831,7 +30831,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1338",
+          "source": "src/routes/nodes/core.ts:1038",
           "errorCodes": [
             "UNAUTHORIZED",
             "VALIDATION_ERROR",
@@ -30895,7 +30895,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:3646",
+          "source": "src/routes/nodes/agent.ts:658",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -30963,7 +30963,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2554",
+          "source": "src/routes/nodes/import.ts:209",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -31030,7 +31030,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1627",
+          "source": "src/routes/nodes/allocations.ts:57",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -31089,7 +31089,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1583",
+          "source": "src/routes/nodes/allocations.ts:13",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -31223,7 +31223,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:1208",
+          "source": "src/routes/nodes/core.ts:908",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -31280,7 +31280,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2365",
+          "source": "src/routes/nodes/import.ts:20",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -31346,7 +31346,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2418",
+          "source": "src/routes/nodes/import.ts:73",
           "errorCodes": [
             "PERMISSION_DENIED",
             "NODE_NOT_FOUND",
@@ -31390,7 +31390,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2312",
+          "source": "src/routes/nodes/assignments.ts:374",
           "canonical": true
         }
       }
@@ -31434,7 +31434,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2790",
+          "source": "src/routes/nodes/assignments.ts:427",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR",
@@ -31505,7 +31505,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:2921",
+          "source": "src/routes/nodes/assignments.ts:558",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -31555,7 +31555,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/nodes.ts:328",
+          "source": "src/routes/nodes/core.ts:28",
           "errorCodes": [
             "VALIDATION_ERROR",
             "NODE_NOT_FOUND"
@@ -31613,7 +31613,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1428",
+          "source": "src/routes/server-inline.ts:468",
           "canonical": true
         }
       }
@@ -32891,7 +32891,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:795",
+          "source": "src/server.ts:785",
           "canonical": true
         }
       }
@@ -32928,7 +32928,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:347",
+          "source": "src/routes/roles.ts:48",
           "canonical": true
         }
       },
@@ -32970,7 +32970,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:496",
+          "source": "src/routes/roles.ts:197",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -33051,7 +33051,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:380",
+          "source": "src/routes/roles.ts:81",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "VALIDATION_ERROR",
@@ -33111,7 +33111,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:605",
+          "source": "src/routes/roles.ts:306",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -33172,7 +33172,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:748",
+          "source": "src/routes/roles.ts:449",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "ROLE_IN_USE",
@@ -33228,7 +33228,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1328",
+          "source": "src/routes/roles.ts:1029",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "NOT_FOUND"
@@ -33289,7 +33289,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:819",
+          "source": "src/routes/roles.ts:520",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PERMISSION_DENIED",
@@ -33356,7 +33356,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:913",
+          "source": "src/routes/roles.ts:614",
           "errorCodes": [
             "VALIDATION_ERROR",
             "ROLE_NOT_FOUND",
@@ -33428,7 +33428,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1018",
+          "source": "src/routes/roles.ts:719",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "ADMIN_USER_NOT_FOUND",
@@ -33498,7 +33498,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1148",
+          "source": "src/routes/roles.ts:849",
           "errorCodes": [
             "ROLE_NOT_FOUND",
             "ROLE_NOT_ASSIGNED",
@@ -33544,7 +33544,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1287",
+          "source": "src/routes/roles.ts:988",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -33584,7 +33584,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1311",
+          "source": "src/routes/roles.ts:1012",
           "canonical": true
         }
       }
@@ -33635,7 +33635,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1433",
+          "source": "src/routes/roles.ts:1134",
           "errorCodes": [
             "ADMIN_USER_NOT_FOUND",
             "NOT_FOUND"
@@ -33690,7 +33690,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/roles.ts:1237",
+          "source": "src/routes/roles.ts:938",
           "errorCodes": [
             "ADMIN_USER_NOT_FOUND",
             "NOT_FOUND"
@@ -33766,7 +33766,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:307",
+          "source": "src/routes/servers/create.ts:17",
           "errorCodes": [
             "PERMISSION_DENIED",
             "USER_NOT_FOUND",
@@ -33865,7 +33865,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1651",
+          "source": "src/routes/servers/crud.ts:23",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -33920,7 +33920,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1975",
+          "source": "src/routes/servers/crud.ts:347",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -34001,7 +34001,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2072",
+          "source": "src/routes/servers/crud.ts:444",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -34069,7 +34069,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2887",
+          "source": "src/routes/servers/crud.ts:1259",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_SUSPENDED",
@@ -35454,7 +35454,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:492",
+          "source": "src/routes/servers/install.ts:318",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_NOT_INSTALLING",
@@ -35538,7 +35538,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1146",
+          "source": "src/routes/servers/clone.ts:310",
           "errorCodes": [
             "CLONE_PREFLIGHT_REQUIRED",
             "PERMISSION_DENIED",
@@ -35618,7 +35618,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1504",
+          "source": "src/routes/servers/clone.ts:668",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -35685,7 +35685,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:1078",
+          "source": "src/routes/servers/clone.ts:242",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -37328,7 +37328,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:275",
+          "source": "src/routes/servers/install.ts:101",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -37672,7 +37672,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1067",
+          "source": "src/routes/servers/power-control.ts:319",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -37936,7 +37936,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:294",
+          "source": "src/routes/servers/mod-plugins-mod.ts:226",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -37999,7 +37999,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1199",
+          "source": "src/routes/servers/mod-plugins-mod.ts:599",
           "errorCodes": [
             "MOD_PROVIDER_API_KEY_MISSING",
             "NOT_FOUND"
@@ -38062,7 +38062,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:83",
+          "source": "src/routes/servers/mod-plugins-mod.ts:15",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -38127,7 +38127,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:411",
+          "source": "src/routes/servers/mod-plugins-mod.ts:343",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -38191,7 +38191,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1017",
+          "source": "src/routes/servers/mod-plugins-mod.ts:505",
           "errorCodes": [
             "NOT_FOUND"
           ],
@@ -38252,7 +38252,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:145",
+          "source": "src/routes/servers/mod-plugins-mod.ts:77",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -38318,7 +38318,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1070",
+          "source": "src/routes/servers/mod-plugins-mod.ts:533",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_UNINSTALL_FAILED",
@@ -38382,7 +38382,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1423",
+          "source": "src/routes/servers/mod-plugins-mod.ts:716",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_API_KEY_MISSING",
@@ -38446,7 +38446,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:349",
+          "source": "src/routes/servers/mod-plugins-mod.ts:281",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -38697,7 +38697,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1316",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:547",
           "errorCodes": [
             "MOD_PROVIDER_API_KEY_MISSING",
             "NOT_FOUND"
@@ -38757,7 +38757,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:573",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:15",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_FOUND",
@@ -38820,7 +38820,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:817",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:259",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -38884,7 +38884,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1044",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:458",
           "errorCodes": [
             "NOT_FOUND"
           ],
@@ -38945,7 +38945,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:630",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:72",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -39009,7 +39009,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1136",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:484",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_UNINSTALL_FAILED",
@@ -39073,7 +39073,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:1566",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:654",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_API_KEY_MISSING",
@@ -39137,7 +39137,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/mod-plugins.ts:755",
+          "source": "src/routes/servers/mod-plugins-plugin.ts:197",
           "errorCodes": [
             "VALIDATION_ERROR",
             "MOD_PROVIDER_NOT_ENABLED",
@@ -39225,7 +39225,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:660",
+          "source": "src/routes/servers/install.ts:486",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -39315,7 +39315,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:383",
+          "source": "src/routes/servers/install.ts:209",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -39454,7 +39454,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1200",
+          "source": "src/routes/servers/power-control.ts:452",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -39660,7 +39660,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:762",
+          "source": "src/routes/servers/power-control.ts:14",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -39853,7 +39853,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:931",
+          "source": "src/routes/servers/power-control.ts:183",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_STATE_TRANSITION_INVALID",
@@ -39926,7 +39926,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/core.ts:2734",
+          "source": "src/routes/servers/crud.ts:1106",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -39997,7 +39997,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1355",
+          "source": "src/routes/servers/power-control.ts:607",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_ALREADY_SUSPENDED",
@@ -40750,7 +40750,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:1531",
+          "source": "src/routes/servers/power-control.ts:783",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "SERVER_NOT_SUSPENDED",
@@ -41167,7 +41167,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/power.ts:595",
+          "source": "src/routes/servers/install.ts:421",
           "errorCodes": [
             "VALIDATION_ERROR",
             "SERVER_NOT_FOUND",
@@ -41908,7 +41908,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1539",
+          "source": "src/routes/server-inline.ts:579",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42422,7 +42422,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:1468",
+          "source": "src/routes/server-inline.ts:508",
           "canonical": true
         }
       }
@@ -42483,7 +42483,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1441",
+          "source": "src/routes/server-inline.ts:481",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -42520,7 +42520,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:796"
+          "source": "src/server.ts:786"
         }
       }
     },
@@ -42551,7 +42551,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:792"
+          "source": "src/server.ts:782"
         }
       }
     },
@@ -42587,7 +42587,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/server.ts:794"
+          "source": "src/server.ts:784"
         }
       }
     }

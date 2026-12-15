@@ -183,14 +183,31 @@ describe("SEC-M contracts (static)", () => {
     );
   }
 
+  const GATEWAY_MODULES = [
+    "websocket/gateway.ts",
+    "websocket/gateway-shared.ts",
+    "websocket/gateway-base.ts",
+    "websocket/gateway-connection.ts",
+    "websocket/gateway-agent.ts",
+    "websocket/gateway-client.ts",
+    "websocket/gateway-routing.ts",
+    "websocket/gateway-api.ts",
+    "websocket/gateway-message-handlers.ts",
+  ];
+
+  async function readGatewaySources(): Promise<string> {
+    const parts = await Promise.all(GATEWAY_MODULES.map((file) => readSrc(file)));
+    return parts.join("\n");
+  }
+
   it("SEC-M-01 SFTP validate-token binds server.nodeId to the header node", async () => {
-    const src = await readSrc("server.ts");
+    const src = await readSrc("routes/server-inline.ts");
     expect(src).toContain("sftpvServer.nodeId !== headerNodeId");
     expect(src).toContain("SFTP validate-token node mismatch");
   });
 
   it("SEC-M-02 admin bulk uses decideServerAccess (no bare hasNodeAccess grant)", async () => {
-    const src = await readSrc("routes/admin.ts");
+    const src = await readSrc("routes/admin/servers.ts");
     const bulkIdx = src.indexOf("/servers/actions");
     expect(bulkIdx).toBeGreaterThan(-1);
     const bulkBlock = src.slice(bulkIdx, bulkIdx + 4000);
@@ -199,7 +216,7 @@ describe("SEC-M contracts (static)", () => {
   });
 
   it("SEC-M-03 deploy takes the key from Authorization, refuses ?apiKey=", async () => {
-    const src = await readSrc("server.ts");
+    const src = await readSrc("routes/server-inline.ts");
     const deployIdx = src.indexOf("/api/deploy/:token");
     expect(deployIdx).toBeGreaterThan(-1);
     const block = src.slice(deployIdx, deployIdx + 4000);
@@ -235,7 +252,7 @@ describe("SEC-M contracts (static)", () => {
     expect(indexSrc).toContain("buildRateLimitKey");
     const rateLimitKeySrc = await readSrc("lib/rate-limit-key.ts");
     expect(rateLimitKeySrc).not.toContain("remotePort");
-    const gwSrc = await readSrc("websocket/gateway.ts");
+    const gwSrc = await readGatewaySources();
     expect(gwSrc).toContain("?token= is deprecated");
   });
 
@@ -248,7 +265,7 @@ describe("SEC-M contracts (static)", () => {
   });
 
   it("SEC-M-05 SSE stores userId and checks the allowlist on emit", async () => {
-    const gwSrc = await readSrc("websocket/gateway.ts");
+    const gwSrc = await readGatewaySources();
     expect(gwSrc).toContain("userId?: string");
     expect(gwSrc).toContain("Per-emit allowlist");
     expect(gwSrc).toContain("pruneServerSubscriptions");
@@ -264,7 +281,7 @@ describe("SEC-M contracts (static)", () => {
   });
 
   it("SEC-M-09 revoke closes sockets + fails pending; outbox stamps grants", async () => {
-    const gwSrc = await readSrc("websocket/gateway.ts");
+    const gwSrc = await readGatewaySources();
     expect(gwSrc).toContain("closeAgentConnections");
     expect(gwSrc).toContain("failPendingRequestsForNodePublic");
     expect(gwSrc).toContain("grantVersion");

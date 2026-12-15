@@ -593,7 +593,11 @@ function parseFile(file: string): { method: string; path: string; op: Operation 
     }
   });
 
-  const prefix = PREFIXES[basename(file)] ?? (file.startsWith('servers/') ? '/api/servers' : '');
+  const prefix = file.startsWith('admin/')
+    ? '/api/admin'
+    : file.startsWith('nodes/')
+      ? '/api/nodes'
+      : PREFIXES[basename(file)] ?? (file.startsWith('servers/') ? '/api/servers' : '');
 
   starts.forEach((s, n) => {
     const end = n + 1 < starts.length ? starts[n + 1].idx : lines.length;
