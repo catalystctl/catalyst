@@ -1,40 +1,47 @@
-import type { PluginRouteHandler } from './types.js';
+import type {
+  PluginHttpRequest,
+  PluginHttpReply,
+  PluginRouteHandler,
+  PluginRouteOptions,
+} from './types.js';
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
-export interface RouteDefinition {
+/** Extra route options a builder method can attach (auth mode, hooks, schema). */
+export type RouteExtras = Omit<PluginRouteOptions, 'method' | 'url' | 'handler'>;
+
+export interface RouteDefinition extends RouteExtras {
   method: HttpMethod;
   url: string;
   handler: PluginRouteHandler;
-  schema?: any;
 }
 
 export class PluginRouteBuilder {
   private routes: RouteDefinition[] = [];
 
-  get(url: string, handler: PluginRouteHandler): this {
-    this.routes.push({ method: 'GET', url, handler });
+  private add(method: HttpMethod, url: string, handler: PluginRouteHandler, extras?: RouteExtras): this {
+    this.routes.push({ method, url, handler, ...(extras ?? {}) });
     return this;
   }
 
-  post(url: string, handler: PluginRouteHandler): this {
-    this.routes.push({ method: 'POST', url, handler });
-    return this;
+  get(url: string, handler: PluginRouteHandler, extras?: RouteExtras): this {
+    return this.add('GET', url, handler, extras);
   }
 
-  put(url: string, handler: PluginRouteHandler): this {
-    this.routes.push({ method: 'PUT', url, handler });
-    return this;
+  post(url: string, handler: PluginRouteHandler, extras?: RouteExtras): this {
+    return this.add('POST', url, handler, extras);
   }
 
-  del(url: string, handler: PluginRouteHandler): this {
-    this.routes.push({ method: 'DELETE', url, handler });
-    return this;
+  put(url: string, handler: PluginRouteHandler, extras?: RouteExtras): this {
+    return this.add('PUT', url, handler, extras);
   }
 
-  patch(url: string, handler: PluginRouteHandler): this {
-    this.routes.push({ method: 'PATCH', url, handler });
-    return this;
+  del(url: string, handler: PluginRouteHandler, extras?: RouteExtras): this {
+    return this.add('DELETE', url, handler, extras);
+  }
+
+  patch(url: string, handler: PluginRouteHandler, extras?: RouteExtras): this {
+    return this.add('PATCH', url, handler, extras);
   }
 
   build(): RouteDefinition[] {
@@ -47,3 +54,5 @@ export function defineRoutes(builder: (router: PluginRouteBuilder) => void): Rou
   builder(router);
   return router.build();
 }
+
+export type { PluginHttpRequest, PluginHttpReply };

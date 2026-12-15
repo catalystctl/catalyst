@@ -5,43 +5,60 @@
 	"type": "module",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
+	"private": true,
+	"license": "MIT",
+	"files": [
+		"dist",
+		"templates"
+	],
 	"exports": {
 		".": {
+			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js",
-			"types": "./dist/index.d.ts"
+			"default": "./dist/index.js"
 		},
 		"./testing": {
+			"types": "./dist/testing.d.ts",
 			"import": "./dist/testing.js",
-			"types": "./dist/testing.d.ts"
+			"default": "./dist/testing.js"
 		},
 		"./frontend": {
+			"types": "./dist/frontend/index.d.ts",
 			"import": "./dist/frontend/index.js",
-			"types": "./dist/frontend/index.d.ts"
+			"default": "./dist/frontend/index.js"
 		},
 		"./config": {
+			"types": "./dist/config.d.ts",
 			"import": "./dist/config.js",
-			"types": "./dist/config.d.ts"
+			"default": "./dist/config.js"
 		},
 		"./licensing": {
+			"types": "./dist/licensing.d.ts",
 			"import": "./dist/licensing.js",
-			"types": "./dist/licensing.d.ts"
+			"default": "./dist/licensing.js"
 		},
 		"./routes": {
+			"types": "./dist/routes.d.ts",
 			"import": "./dist/routes.js",
-			"types": "./dist/routes.d.ts"
+			"default": "./dist/routes.js"
 		},
 		"./storage": {
+			"types": "./dist/storage.d.ts",
 			"import": "./dist/storage.js",
-			"types": "./dist/storage.d.ts"
+			"default": "./dist/storage.js"
 		},
 		"./context": {
+			"types": "./dist/context.d.ts",
 			"import": "./dist/context.js",
-			"types": "./dist/context.d.ts"
+			"default": "./dist/context.js"
 		}
 	},
 	"scripts": {
-		"build": "tsc",
-		"dev": "tsc --watch"
+		"build": "tsc -p tsconfig.build.json",
+		"dev": "tsc -p tsconfig.build.json --watch",
+		"typecheck": "tsc -p tsconfig.test.json",
+		"test": "vitest run",
+		"lint": "eslint src"
 	},
 	"dependencies": {
 		"zod": "^4.6.7"
@@ -59,10 +76,17 @@
 		}
 	},
 	"devDependencies": {
+		"@eslint/js": "~10.0.1",
 		"@types/node": "^26.6.12",
 		"@types/react": "^19.3.4",
+		"@typescript-eslint/eslint-plugin": "~8.76.0",
+		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "npm:typescript@^7.0.2",
-		"archiver": "^8.0.0",
-		"typescript": "npm:@typescript/typescript6@^6.0.2"
+		"eslint": "~10.17.0",
+		"globals": "~17.15.0",
+		"react": "^19.0.0",
+		"react-dom": "^19.0.0",
+		"typescript": "npm:@typescript/typescript6@^6.0.2",
+		"vitest": "~5.1.2"
 	}
 }

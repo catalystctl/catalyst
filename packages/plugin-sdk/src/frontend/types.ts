@@ -83,3 +83,10 @@ export interface PluginErrorFallbackProps {
   error: Error;
   resetError: () => void;
 }
+
+/** Copy rendered by the built-in error fallback (override via `messages`). */
+export interface PluginErrorMessages {
+  title?: string;
+  genericMessage?: string;
+  retry?: string;
+}

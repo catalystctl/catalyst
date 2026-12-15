@@ -19,50 +19,54 @@ export function configField(def: ConfigFieldDef): ConfigFieldDef {
   return def;
 }
 
+/** Build the unbounded base schema for one field definition. */
+function baseSchema(def: ConfigFieldDef): z.ZodTypeAny {
+  switch (def.type) {
+    case 'string':
+    case 'text':
+    case 'password': {
+      let schema = z.string();
+      if (def.min !== undefined) schema = schema.min(def.min);
+      if (def.max !== undefined) schema = schema.max(def.max);
+      return schema;
+    }
+    case 'number': {
+      let schema = z.number();
+      if (def.min !== undefined) schema = schema.min(def.min);
+      if (def.max !== undefined) schema = schema.max(def.max);
+      return schema;
+    }
+    case 'boolean':
+      return z.boolean();
+    case 'select': {
+      const rawValues = def.enum ?? def.options?.map((option) => option.value);
+      const values = rawValues ? [...new Set(rawValues)] : [];
+      if (values.length === 0) return z.string();
+      if (values.every((value) => typeof value === 'string')) {
+        return z.enum(values as [string, ...string[]]);
+      }
+      const literals = values.map((value) => z.literal(value as string | number));
+      return literals.length === 1 ? literals[0] : z.union(literals as [z.ZodLiteral<any>, z.ZodLiteral<any>, ...z.ZodLiteral<any>[]]);
+    }
+    case 'object':
+      return z.record(z.string(), z.any());
+    case 'array':
+      return z.array(z.any());
+    default:
+      return z.any();
+  }
+}
+
 export function createConfigSchema(definitions: Record<string, ConfigFieldDef>): z.ZodObject<any> {
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const [key, def] of Object.entries(definitions)) {
-    let schema: z.ZodTypeAny;
-    switch (def.type) {
-      case 'string':
-      case 'text':
-      case 'password':
-        schema = z.string();
-        break;
-      case 'number':
-        schema = z.number();
-        break;
-      case 'boolean':
-        schema = z.boolean();
-        break;
-      case 'select':
-        if (def.enum) {
-          schema = z.enum(def.enum as [string, ...string[]]);
-        } else if (def.options) {
-          schema = z.string();
-        } else {
-          schema = z.string();
-        }
-        break;
-      case 'object':
-        schema = z.record(z.string(), z.any());
-        break;
-      case 'array':
-        schema = z.array(z.any());
-        break;
-      default:
-        schema = z.any();
-    }
+    // Bounds must be applied to the base schema — ZodDefault/ZodOptional have
+    // no .min()/.max(), so wrapping first threw TypeError.
+    let schema = baseSchema(def);
     if (def.default !== undefined) {
-      schema = (schema as any).default(def.default);
+      schema = schema.default(def.default);
     } else if (!def.required) {
       schema = schema.optional();
-    }
-    if (def.type === 'string' && def.min !== undefined) {
-      schema = (schema as z.ZodString).min(def.min);
-    }
-    if (def.type === 'string' && def.max !== undefined) {
-      schema = (schema as z.ZodString).max(def.max);
     }
     shape[key] = schema;
   }

@@ -5,7 +5,16 @@
  */
 
 import React from 'react';
-import type { PluginErrorFallbackProps } from './types.js';
+import type { PluginErrorFallbackProps, PluginErrorMessages } from './types.js';
+
+const REPORT_URL = '/api/system-errors/report';
+
+/** Default English copy; hosts/localizers can override with `messages`. */
+const DEFAULT_MESSAGES: Required<PluginErrorMessages> = {
+  title: 'Plugin Error',
+  genericMessage: 'An unexpected error occurred',
+  retry: 'Try Again',
+};
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -23,6 +32,12 @@ interface ErrorBoundaryProps {
   fallback?: React.ComponentType<PluginErrorFallbackProps> | React.ReactNode;
   /** Optional callback invoked when an error is caught. */
   onError?: (error: Error) => void;
+  /** Override the error-report endpoint (default `/api/system-errors/report`). */
+  reportUrl?: string;
+  /** Set false to skip POSTing the error to the panel. */
+  reportErrors?: boolean;
+  /** Localizable fallback copy. */
+  messages?: PluginErrorMessages;
 }
 
 export class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -37,18 +52,36 @@ export class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, Err
 
   componentDidCatch(error: Error) {
     console.error(`[Plugin:${this.props.pluginName}] Render error:`, error);
-    try {
-      fetch('/api/system-errors', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          level: 'error',
-          component: this.props.pluginName,
-          message: error.message,
-          stack: error.stack,
-        }),
-      }).catch(() => {});
-    } catch { /* silently ignore reporting failures */ }
+    if (this.props.reportErrors !== false) {
+      const reportUrl = this.props.reportUrl ?? REPORT_URL;
+      try {
+        fetch(reportUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            level: 'error',
+            component: this.props.pluginName,
+            message: error.message,
+            stack: error.stack,
+          }),
+        })
+          .then((res) => {
+            if (!res.ok) {
+              console.error(
+                `[Plugin:${this.props.pluginName}] Error report failed: HTTP ${res.status} from ${reportUrl}`,
+              );
+            }
+          })
+          .catch((reportError: unknown) => {
+            console.error(
+              `[Plugin:${this.props.pluginName}] Error report failed:`,
+              reportError,
+            );
+          });
+      } catch (reportError) {
+        console.error(`[Plugin:${this.props.pluginName}] Error report failed:`, reportError);
+      }
+    }
     this.props.onError?.(error);
   }
 
@@ -70,6 +103,8 @@ export class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, Err
         return this.props.fallback;
       }
 
+      const messages = { ...DEFAULT_MESSAGES, ...(this.props.messages ?? {}) };
+
       return React.createElement('div', {
         style: {
           padding: '1.5rem',
@@ -82,10 +117,10 @@ export class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, Err
       },
         React.createElement('h3', {
           style: { margin: '0 0 0.5rem 0', fontWeight: 600 },
-        }, `⚠️ Plugin Error: ${this.props.pluginName}`),
+        }, `⚠️ ${messages.title}: ${this.props.pluginName}`),
         React.createElement('p', {
           style: { margin: 0, fontSize: '0.875rem' },
-        }, this.state.error?.message || 'An unexpected error occurred'),
+        }, this.state.error?.message || messages.genericMessage),
         React.createElement('button', {
           onClick: this.handleReset,
           style: {
@@ -97,7 +132,7 @@ export class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, Err
             color: '#fca5a5',
             cursor: 'pointer',
           },
-        }, 'Try Again'),
+        }, messages.retry),
       );
     }
 

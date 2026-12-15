@@ -1,39 +1,35 @@
 import type {
+  PluginAuthBridge,
+  PluginAuthRole,
+  PluginAuthSession,
+  PluginAuthUser,
+  PluginBackendContext,
   PluginManifest,
   PluginCollectionAPI,
-  PluginWebSocketHandler,
-  PluginTaskHandler,
+  PluginFileTunnel,
+  PluginRouteOptions,
+  ScopedPluginDB,
   PluginEventHandler,
   LoggerLike,
 } from './types.js';
 
-export interface MockContext {
-  manifest: PluginManifest;
-  db: {
-    servers: any;
-    users: any;
-    pluginStorage: any;
-    plugin: any;
-    collection: (name: string) => PluginCollectionAPI;
-  };
-  logger: LoggerLike;
-  wsGateway: any;
-  registerRoute: (options: any) => void;
-  registerMiddleware: (handler: any, options?: any) => void;
-  onWebSocketMessage: (type: string, handler: PluginWebSocketHandler) => void;
-  sendWebSocketMessage: (target: string, message: any) => void;
-  scheduleTask: (cron: string, handler: PluginTaskHandler) => void;
-  on: (event: string, handler: PluginEventHandler) => void;
-  emit: (event: string, data: any) => void;
-  getConfig: <T = any>(key: string) => T | undefined;
-  setConfig: <T = any>(key: string, value: T) => Promise<void>;
-  getStorage: <T = any>(key: string) => Promise<T | null>;
-  setStorage: <T = any>(key: string, value: T) => Promise<void>;
-  deleteStorage: (key: string) => Promise<void>;
-  collection: (name: string) => PluginCollectionAPI;
-  getUserId: (request: any) => string | null;
-  hasPermission: (request: any, ...required: string[]) => boolean;
-  requirePermission: (...required: string[]) => (request: any, reply: any) => Promise<any>;
+export interface MockContext extends PluginBackendContext {
+  db: ScopedPluginDB;
+  /** Registered routes (for assertions in plugin tests). */
+  routes: PluginRouteOptions[];
+  /** Calls queued on the mock file tunnel. */
+  fileTunnelCalls: { nodeId: string; operation: string; serverUuid: string; filePath: string; data?: unknown }[];
+  /** Await in-flight async event handlers; rethrows the first rejection. */
+  flushEvents(): Promise<void>;
+}
+
+export interface MockContextOptions {
+  /** Stable install id exposed via `ctx.installId`. Default `"inst_test"`. */
+  installId?: string;
+  fileTunnel?: PluginFileTunnel;
+  auth?: PluginAuthBridge;
+  /** Seed storage entries before the plugin runs. */
+  storage?: Record<string, unknown>;
 }
 
 function isUnsafePathSegment(part: string): boolean {
@@ -273,12 +269,21 @@ export function createMockCollection(): PluginCollectionAPI {
   };
 }
 
-export function createMockContext(manifest: PluginManifest, config?: Record<string, any>): MockContext {
-  const storage = new Map<string, any>();
-  const routes: any[] = [];
+export function createMockContext(
+  manifest: PluginManifest,
+  config?: Record<string, any>,
+  options: MockContextOptions = {},
+): MockContext {
+  const storage = new Map<string, any>(Object.entries(options.storage ?? {}));
+  const routes: PluginRouteOptions[] = [];
   const middlewares: any[] = [];
   const eventHandlers = new Map<string, Set<PluginEventHandler>>();
   const runtimeConfig: Record<string, any> = {};
+  const collections = new Map<string, PluginCollectionAPI>();
+  const exposedApis = new Map<string, (params: any) => Promise<any>>();
+  const eventPromises = new Set<Promise<void>>();
+  const fileTunnelCalls: MockContext['fileTunnelCalls'] = [];
+  let fileTunnelSeq = 0;
 
   // Seed runtime config from plain values or schema defaults
   const seed = config || manifest.config || {};
@@ -286,8 +291,72 @@ export function createMockContext(manifest: PluginManifest, config?: Record<stri
     runtimeConfig[k] = resolveConfigValue(v);
   }
 
+  const logger = createMockLogger();
+
+  const emit = (event: string, data: any): void => {
+    for (const handler of eventHandlers.get(event) || []) {
+      const tracked = Promise.resolve()
+        .then(() => handler(data))
+        .catch((err) => {
+          logger.error({ event, err }, 'Mock event handler rejected');
+          throw err;
+        });
+      // The handler error is surfaced by flushEvents(); attach a noop catch so
+      // Node does not report it as an unhandled rejection in the meantime.
+      tracked.catch(() => {});
+      eventPromises.add(tracked as Promise<void>);
+    }
+  };
+
+  const defaultAuth: PluginAuthBridge = {
+    async findUser(): Promise<PluginAuthUser | null> {
+      return null;
+    },
+    async createUser(input): Promise<PluginAuthUser> {
+      return {
+        id: 'mock-user',
+        email: input.email,
+        username: input.username,
+        name: input.name,
+        image: input.image ?? null,
+        emailVerified: input.emailVerified ?? false,
+        banned: false,
+        lockedUntil: null,
+      };
+    },
+    async createSession(): Promise<PluginAuthSession> {
+      return { token: 'mock-session', expiresAt: new Date(Date.now() + 86_400_000) };
+    },
+    async listRoles(): Promise<PluginAuthRole[]> {
+      return [];
+    },
+    async listUserRoles(): Promise<PluginAuthRole[]> {
+      return [];
+    },
+    async assignRoles(): Promise<void> {},
+    async removeRoles(): Promise<void> {},
+  };
+
+  const defaultFileTunnel: PluginFileTunnel = {
+    async queueRequest(nodeId, operation, serverUuid, filePath, data) {
+      fileTunnelCalls.push({ nodeId, operation, serverUuid, filePath, data });
+      return { requestId: `mock-${++fileTunnelSeq}`, success: true, data: {} };
+    },
+  };
+
+  const getCollection = (name: string): PluginCollectionAPI => {
+    let collection = collections.get(name);
+    if (!collection) {
+      collection = createMockCollection();
+      collections.set(name, collection);
+    }
+    return collection;
+  };
+
   return {
     manifest,
+    originalConfig: manifest.config,
+    installId: options.installId ?? 'inst_test',
     db: {
       servers: { findMany: async () => [], findUnique: async () => null, count: async () => 0, update: async () => null },
       users: { findMany: async () => [], findUnique: async () => null, count: async () => 0, update: async () => null },
@@ -301,18 +370,18 @@ export function createMockContext(manifest: PluginManifest, config?: Record<stri
         findUnique: async () => null,
         update: async () => null,
       },
-      collection: () => createMockCollection(),
+      collection: (name) => getCollection(name),
     },
-    logger: createMockLogger(),
+    logger,
     wsGateway: { registerPluginWsHandler: () => {}, unregisterPluginWsHandlers: () => {} },
-    registerRoute: (options) => routes.push(options),
-    registerMiddleware: (handler, options) => {
-      if (options?.scope === 'route') {
+    registerRoute: (routeOptions) => routes.push(routeOptions),
+    registerMiddleware: (handler, middlewareOptions) => {
+      if (middlewareOptions?.scope === 'route') {
         throw new Error(
           'Route-scoped middleware is not supported. Use registerRoute() with onRequest/preHandler hooks for route-specific behavior.',
         );
       }
-      middlewares.push({ handler, scope: options?.scope ?? 'global' });
+      middlewares.push({ handler, scope: middlewareOptions?.scope ?? 'global' });
     },
     onWebSocketMessage: () => {},
     sendWebSocketMessage: () => {},
@@ -321,11 +390,7 @@ export function createMockContext(manifest: PluginManifest, config?: Record<stri
       if (!eventHandlers.has(event)) eventHandlers.set(event, new Set());
       eventHandlers.get(event)!.add(handler);
     },
-    emit: (event, data) => {
-      for (const handler of eventHandlers.get(event) || []) {
-        void handler(data);
-      }
-    },
+    emit,
     getConfig: (key) => runtimeConfig[key],
     setConfig: async (key, value) => {
       runtimeConfig[key] = value;
@@ -337,7 +402,20 @@ export function createMockContext(manifest: PluginManifest, config?: Record<stri
     deleteStorage: async (key) => {
       storage.delete(key);
     },
-    collection: () => createMockCollection(),
+    collection: (name) => getCollection(name),
+    getDeclaredEvents: () => manifest.events,
+    emitTyped: (event, data) => emit(event, data),
+    exposeApi: (name, handler) => {
+      exposedApis.set(name, handler);
+    },
+    callPluginApi: async (pluginName, apiName, params) => {
+      if (pluginName !== manifest.name) {
+        throw new Error(`MockContext cannot call "${pluginName}.${apiName}": cross-plugin RPC is not simulated`);
+      }
+      const handler = exposedApis.get(apiName);
+      if (!handler) throw new Error(`Plugin "${manifest.name}" does not expose API "${apiName}"`);
+      return handler(params);
+    },
     getUserId: (request) => request?.user?.userId || request?.user?.id || null,
     hasPermission: (request, ...required) => {
       const perms: string[] = request?.user?.permissions ?? [];
@@ -350,6 +428,19 @@ export function createMockContext(manifest: PluginManifest, config?: Record<stri
         if (perms.includes('*') || required.some((p) => perms.includes(p))) return;
         return reply.status(403).send({ success: false, error: 'Permission denied' });
       };
+    },
+    fileTunnel: options.fileTunnel ?? defaultFileTunnel,
+    auth: options.auth ?? defaultAuth,
+    routes,
+    fileTunnelCalls,
+    async flushEvents() {
+      while (eventPromises.size > 0) {
+        const batch = [...eventPromises];
+        eventPromises.clear();
+        const settled = await Promise.allSettled(batch);
+        const failed = settled.find((result) => result.status === 'rejected') as PromiseRejectedResult | undefined;
+        if (failed) throw failed.reason;
+      }
     },
   };
 }
@@ -367,6 +458,7 @@ export class TestPluginHarness<T extends { onLoad?: any; onEnable?: any; onDisab
     if (this.plugin.onLoad) {
       await this.plugin.onLoad(this.context);
     }
+    await this.context.flushEvents();
     return this.context;
   }
 
@@ -374,6 +466,7 @@ export class TestPluginHarness<T extends { onLoad?: any; onEnable?: any; onDisab
     if (this.plugin.onEnable) {
       await this.plugin.onEnable(this.context);
     }
+    await this.context.flushEvents();
     return this.context;
   }
 
@@ -381,6 +474,7 @@ export class TestPluginHarness<T extends { onLoad?: any; onEnable?: any; onDisab
     if (this.plugin.onDisable) {
       await this.plugin.onDisable(this.context);
     }
+    await this.context.flushEvents();
     return this.context;
   }
 
@@ -388,6 +482,7 @@ export class TestPluginHarness<T extends { onLoad?: any; onEnable?: any; onDisab
     if (this.plugin.onUnload) {
       await this.plugin.onUnload(this.context);
     }
+    await this.context.flushEvents();
     return this.context;
   }
 

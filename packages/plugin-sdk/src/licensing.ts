@@ -87,6 +87,57 @@ const CACHE_KEY = 'licensing.activation';
 /** HKDF `info` — bump to version the whole wrap format. */
 export const DEK_WRAP_INFO = 'catalyst-catpkg-dek-wrap-v1';
 
+/** Default activation cache lifetime (7 days), matching the panel's docs. */
+export const DEFAULT_CACHE_TTL_HOURS = 168;
+
+export type LicensingErrorCode =
+  | 'NO_LICENSE_KEY'
+  | 'NOT_CONFIGURED'
+  | 'INSECURE_URL'
+  | 'INVALID_ENCODING'
+  | 'UNREACHABLE'
+  | 'REDIRECT_BLOCKED'
+  | 'REJECTED'
+  | 'BAD_RESPONSE'
+  | 'BAD_WRAP';
+
+/** Typed licensing failure with a stable code plugins can branch on. */
+export class LicensingError extends Error {
+  readonly code: LicensingErrorCode;
+
+  constructor(code: LicensingErrorCode, message: string) {
+    super(message.startsWith('licensing: ') ? message : `licensing: ${message}`);
+    this.name = 'LicensingError';
+    this.code = code;
+  }
+}
+
+/**
+ * Licensing endpoints must be HTTPS; plain HTTP is allowed only for loopback
+ * hosts so local development and tests work without weakening production.
+ */
+export function isSecureLicenseUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  if (url.protocol !== 'http:') return false;
+  const host = url.hostname.toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+function assertSecureLicenseUrl(value: string): void {
+  if (!isSecureLicenseUrl(value)) {
+    throw new LicensingError(
+      'INSECURE_URL',
+      `licenseServer must be an https URL (http is accepted only for localhost / 127.0.0.1): ${value}`,
+    );
+  }
+}
+
 const GCM_NONCE_BYTES = 12;
 const GCM_TAG_BYTES = 16;
 const KEK_BYTES = 32;
@@ -114,6 +165,14 @@ interface CacheRecord {
  * ```
  */
 export function defineLicensing(def: PluginLicensing): PluginLicensing {
+  assertSecureLicenseUrl(def.licenseServer);
+  if (def.buyUrl !== undefined) assertSecureLicenseUrl(def.buyUrl);
+  if (
+    def.cacheTtlHours !== undefined &&
+    (!Number.isInteger(def.cacheTtlHours) || def.cacheTtlHours < 1 || def.cacheTtlHours > 8760)
+  ) {
+    throw new LicensingError('NOT_CONFIGURED', 'cacheTtlHours must be an integer between 1 and 8760');
+  }
   return def;
 }
 
@@ -136,24 +195,35 @@ function encodeBase64(bytes: Uint8Array, alphabet: string = B64_STD): string {
   return out;
 }
 
+function base64Index(c: string): number {
+  const std = B64_STD.indexOf(c);
+  return std !== -1 ? std : B64_URL.indexOf(c);
+}
+
 function decodeBase64(text: string): Uint8Array {
-  const clean = text.replace(/[^A-Za-z0-9+/\-_]/g, '');
-  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  // Strict decode: padding is accepted, anything outside the base64/base64url
+  // alphabets is rejected. Silently stripping bad characters turned malformed
+  // transport data into a misleading GCM authentication failure.
+  if (!/^[A-Za-z0-9+/\-_]*={0,2}$/.test(text)) {
+    throw new LicensingError('INVALID_ENCODING', 'invalid base64url payload');
+  }
+  const withoutPadding = text.replace(/=+$/, '');
+  if (withoutPadding.length % 4 === 1) {
+    throw new LicensingError('INVALID_ENCODING', 'invalid base64url payload length');
+  }
+  if (text.length !== withoutPadding.length && text.length % 4 !== 0) {
+    throw new LicensingError('INVALID_ENCODING', 'invalid base64url padding');
+  }
+  const out = new Uint8Array(Math.floor((withoutPadding.length * 3) / 4));
   let o = 0;
-  for (let i = 0; i < clean.length; i += 4) {
-    const n = (idx: number) => {
-      const c = clean[idx];
-      if (c === undefined) return 0;
-      const v = B64_STD.indexOf(c) !== -1 ? B64_STD.indexOf(c) : B64_URL.indexOf(c);
-      return v === -1 ? 0 : v;
-    };
-    const c0 = n(i);
-    const c1 = n(i + 1);
-    const c2 = n(i + 2);
-    const c3 = n(i + 3);
+  for (let i = 0; i < withoutPadding.length; i += 4) {
+    const c0 = base64Index(withoutPadding[i]);
+    const c1 = base64Index(withoutPadding[i + 1] ?? 'A');
+    const c2 = i + 2 < withoutPadding.length ? base64Index(withoutPadding[i + 2]) : 0;
+    const c3 = i + 3 < withoutPadding.length ? base64Index(withoutPadding[i + 3]) : 0;
     out[o++] = (c0 << 2) | (c1 >> 4);
-    if (i + 2 < clean.length) out[o++] = ((c1 & 0x0f) << 4) | (c2 >> 2);
-    if (i + 3 < clean.length) out[o++] = ((c2 & 0x03) << 6) | c3;
+    if (i + 2 < withoutPadding.length) out[o++] = ((c1 & 0x0f) << 4) | (c2 >> 2);
+    if (i + 3 < withoutPadding.length) out[o++] = ((c2 & 0x03) << 6) | c3;
   }
   return out.subarray(0, o);
 }
@@ -202,15 +272,19 @@ function seal(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Arr
 
 function open(key: Uint8Array, envelope: Uint8Array, aad: Uint8Array): Uint8Array {
   if (envelope.length < GCM_NONCE_BYTES + GCM_TAG_BYTES) {
-    throw new Error('licensing: envelope is too short');
+    throw new LicensingError('BAD_WRAP', 'envelope is too short');
   }
   const nonce = envelope.subarray(0, GCM_NONCE_BYTES);
   const tag = envelope.subarray(envelope.length - GCM_TAG_BYTES);
   const body = envelope.subarray(GCM_NONCE_BYTES, envelope.length - GCM_TAG_BYTES);
-  const decipher = createDecipheriv('aes-256-gcm', key, nonce);
-  decipher.setAAD(aad);
-  decipher.setAuthTag(tag);
-  return new Uint8Array(Buffer.concat([decipher.update(body), decipher.final()]));
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAAD(aad);
+    decipher.setAuthTag(tag);
+    return new Uint8Array(Buffer.concat([decipher.update(body), decipher.final()]));
+  } catch (err) {
+    throw new LicensingError('BAD_WRAP', `envelope did not authenticate (${(err as Error).message})`);
+  }
 }
 
 /** Wrap a content key to `kek`. Returns base64url. Vendor server side. */
@@ -249,16 +323,28 @@ export async function importPayload(code: string): Promise<Record<string, unknow
 
 // ── Activation ──────────────────────────────────────────────────────────────
 
-function cacheValid(rec: unknown, installId: string, now: Date): rec is CacheRecord {
+function cacheValid(rec: unknown, installId: string, now: Date, ttlHours: number): rec is CacheRecord {
   if (!rec || typeof rec !== 'object') return false;
   const c = rec as Partial<CacheRecord>;
-  return (
-    typeof c.installId === 'string' &&
-    c.installId === installId &&
-    typeof c.wrappedDek === 'string' &&
-    typeof c.expiresAt === 'string' &&
-    new Date(c.expiresAt).getTime() > now.getTime()
-  );
+  if (
+    typeof c.installId !== 'string' ||
+    c.installId !== installId ||
+    typeof c.wrappedDek !== 'string' ||
+    typeof c.expiresAt !== 'string'
+  ) {
+    return false;
+  }
+  const expires = new Date(c.expiresAt).getTime();
+  if (!Number.isFinite(expires) || expires <= now.getTime()) return false;
+  if (typeof c.activatedAt === 'string') {
+    const activated = new Date(c.activatedAt).getTime();
+    if (!Number.isFinite(activated)) return false;
+    // Enforce the declared TTL even for records written before the TTL was
+    // applied (a vendor-controlled far-future expiresAt must not pin a cache).
+    if (now.getTime() >= activated + ttlHours * 3_600_000) return false;
+    if (expires > activated + ttlHours * 3_600_000 + 1000) return false;
+  }
+  return true;
 }
 
 /**
@@ -284,18 +370,22 @@ export async function activateLicense(
   const encrypted = lic?.encrypted === true;
   const failOpen = !encrypted && lic?.failMode === 'open';
   const aad = licensingAad(ctx.manifest.name, ctx.manifest.version);
+  const ttlHours =
+    typeof lic?.cacheTtlHours === 'number' && lic.cacheTtlHours > 0
+      ? lic.cacheTtlHours
+      : DEFAULT_CACHE_TTL_HOURS;
 
-  const bail = (message: string): Activation => {
-    ctx.logger?.error({ plugin: ctx.manifest.name, reason: message }, 'licensing: activation failed');
+  const bail = (code: LicensingErrorCode, message: string): Activation => {
+    ctx.logger?.error({ plugin: ctx.manifest.name, code, reason: message }, 'licensing: activation failed');
     if (failOpen) {
       return { enabled: false, dek: null, entitlements: [], expiresAt: null, cached: false, error: message };
     }
-    throw new Error(`licensing: ${message}`);
+    throw new LicensingError(code, message);
   };
 
   // 1. Cached activation first — survives vendor outages and panel restarts.
   const cached = await ctx.getStorage<CacheRecord>(CACHE_KEY);
-  if (cacheValid(cached, ctx.installId, now)) {
+  if (cacheValid(cached, ctx.installId, now, ttlHours)) {
     try {
       const dek = unwrapDek(deriveKek(String(ctx.getConfig(keyField) ?? ''), ctx.installId), cached.wrappedDek, aad);
       return {
@@ -316,12 +406,19 @@ export async function activateLicense(
   const licenseKey = String(ctx.getConfig(keyField) ?? '').trim();
   if (!licenseKey) {
     return bail(
+      'NO_LICENSE_KEY',
       `no license key set — open this plugin's config in the panel and fill in the "${keyField}" field, then reload it`,
     );
   }
 
   const url = opts.licenseServer ?? lic?.licenseServer;
-  if (!url) return bail('plugin.json declares no licensing.licenseServer');
+  if (!url) return bail('NOT_CONFIGURED', 'plugin.json declares no licensing.licenseServer');
+  if (!isSecureLicenseUrl(url)) {
+    return bail(
+      'INSECURE_URL',
+      `licenseServer must be an https URL (http is accepted only for localhost / 127.0.0.1): ${url}`,
+    );
+  }
 
   // 3. Ask the vendor.
   let body: Record<string, unknown>;
@@ -335,46 +432,65 @@ export async function activateLicense(
         pluginName: ctx.manifest.name,
         pluginVersion: ctx.manifest.version,
       }),
+      // A 307/308 would replay the POST body (including the license key) to a
+      // different URL/scheme; refuse redirects and never attach cookies.
+      redirect: 'error',
+      credentials: 'omit',
       signal: AbortSignal.timeout(timeoutMs),
     });
     body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || body.ok !== true) {
-      return bail(`activation rejected (${res.status} ${String(body.code ?? 'UNKNOWN')})`);
+      return bail('REJECTED', `activation rejected (${res.status} ${String(body.code ?? 'UNKNOWN')})`);
     }
   } catch (err) {
-    return bail(`license server unreachable (${(err as Error).message})`);
+    if (err instanceof LicensingError) throw err;
+    const e = err as Error & { cause?: { message?: string } };
+    const detail = [e?.message, e?.cause?.message].filter(Boolean).join(': ');
+    if (/redirect/i.test(detail)) {
+      return bail('REDIRECT_BLOCKED', 'license server attempted a redirect — activation refused');
+    }
+    return bail('UNREACHABLE', `license server unreachable (${detail || 'fetch failed'})`);
   }
 
   const wrappedDek = String(body.wrappedDek ?? '');
   const expiresAt = typeof body.expiresAt === 'string' ? body.expiresAt : null;
-  if (!wrappedDek || !expiresAt) return bail('license server returned no wrappedDek/expiresAt');
+  if (!wrappedDek || !expiresAt) return bail('BAD_RESPONSE', 'license server returned no wrappedDek/expiresAt');
+  const serverExpiresMs = new Date(expiresAt).getTime();
+  if (!Number.isFinite(serverExpiresMs)) {
+    return bail('BAD_RESPONSE', 'license server returned an invalid expiresAt');
+  }
 
   // 4. Unwrap — this is the integrity check.
   let dek: Uint8Array;
   try {
     dek = unwrapDek(deriveKek(licenseKey, ctx.installId), wrappedDek, aad);
   } catch {
-    return bail('content key did not unwrap — wrong license key or tampered response');
+    return bail('BAD_WRAP', 'content key did not unwrap — wrong license key or tampered response');
   }
 
   const entitlements = Array.isArray(body.entitlements)
     ? body.entitlements.filter((e): e is string => typeof e === 'string')
     : [];
 
+  // The vendor cannot extend the cache past the declared TTL.
+  const cacheExpiresAt = new Date(
+    Math.min(serverExpiresMs, now.getTime() + ttlHours * 3_600_000),
+  ).toISOString();
+
   await ctx.setStorage(CACHE_KEY, {
     installId: ctx.installId,
     wrappedDek,
-    expiresAt,
+    expiresAt: cacheExpiresAt,
     entitlements,
     activatedAt: now.toISOString(),
   } satisfies CacheRecord);
 
   ctx.logger?.info(
-    { plugin: ctx.manifest.name, expiresAt, entitlements },
+    { plugin: ctx.manifest.name, expiresAt: cacheExpiresAt, entitlements },
     'licensing: activated',
   );
 
-  return { enabled: true, dek, entitlements, expiresAt, cached: false };
+  return { enabled: true, dek, entitlements, expiresAt: cacheExpiresAt, cached: false };
 }
 
 /**

@@ -20,6 +20,7 @@ export type {
   FrontendComponentSlot,
   PluginApiResponse,
   PluginErrorFallbackProps,
+  PluginErrorMessages,
 } from './types.js';
 
 export type { FrontendPluginOptions } from './plugin.js';

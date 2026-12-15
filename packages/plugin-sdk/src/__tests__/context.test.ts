@@ -1,0 +1,104 @@
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { createTypedContext, defineTypedContext } from '../context.js';
+import { createMockContext, createTestPlugin } from '../testing.js';
+import type { PluginBackendContext, PluginManifest } from '../types.js';
+
+const manifest: PluginManifest = {
+  name: 'demo-plugin',
+  version: '1.0.0',
+  displayName: 'Demo',
+  description: 'Demo plugin',
+  author: 'Tests',
+  catalystVersion: '>=1.95.0',
+  permissions: [],
+  events: { done: { payload: { id: 'string' } } },
+};
+
+function rawContext(overrides: Partial<PluginBackendContext> = {}): PluginBackendContext {
+  const base = createMockContext(manifest, { greeting: 'hola' });
+  return { ...base, ...overrides };
+}
+
+describe('createTypedContext', () => {
+  it('preserves every host capability on the wrapper', () => {
+    const raw = rawContext();
+    const ctx = createTypedContext(raw);
+
+    expect(ctx.getUserId).toBeTypeOf('function');
+    expect(ctx.hasPermission).toBeTypeOf('function');
+    expect(ctx.requirePermission).toBeTypeOf('function');
+    expect(ctx.getDeclaredEvents).toBeTypeOf('function');
+    expect(ctx.emitTyped).toBeTypeOf('function');
+    expect(ctx.exposeApi).toBeTypeOf('function');
+    expect(ctx.callPluginApi).toBeTypeOf('function');
+    expect(ctx.collection).toBeTypeOf('function');
+    expect(ctx.originalConfig).toBe(raw.originalConfig);
+    expect(ctx.installId).toBe(raw.installId);
+    expect(ctx.fileTunnel).toBe(raw.fileTunnel);
+    expect(ctx.auth).toBe(raw.auth);
+
+    const request = { user: { userId: 'u1', permissions: ['server.read'] } };
+    expect(ctx.getUserId!(request)).toBe('u1');
+    expect(ctx.hasPermission!(request, 'server.read')).toBe(true);
+    expect(ctx.getDeclaredEvents()).toEqual(manifest.events);
+  });
+
+  it('applies config schema defaults and coercions to getConfig', () => {
+    const raw = rawContext({
+      getConfig: () => undefined,
+    });
+    const schema = {
+      greeting: z.string().default('Hello!'),
+      workers: z.coerce.number().default(2),
+    };
+    const ctx = createTypedContext<{ greeting: string; workers: number }, {}>(raw, schema);
+    expect(ctx.getConfig('greeting')).toBe('Hello!');
+    expect(ctx.getConfig('workers')).toBe(2);
+
+    const typed = defineTypedContext(raw, { config: schema });
+    const greeting: string = typed.getConfig('greeting') as string;
+    expect(greeting).toBe('Hello!');
+  });
+
+  it('throws on an invalid stored value and validates setConfig', async () => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), trace: vi.fn(), child: vi.fn() };
+    const raw = rawContext({
+      logger: logger as any,
+      getConfig: ((key: string) => (key === 'port' ? 'not-a-number' : undefined)) as any,
+      setConfig: vi.fn(async () => {}),
+    });
+    expect(() =>
+      createTypedContext<{ port: number }, {}>(raw, { port: z.number() }),
+    ).toThrow(/Config "port" validation failed/);
+
+    const okRaw = rawContext({
+      getConfig: ((key: string) => (key === 'port' ? 8080 : undefined)) as any,
+      setConfig: vi.fn(async () => {}),
+    });
+    const ctx = createTypedContext<{ port: number }, {}>(okRaw, { port: z.number() });
+    expect(ctx.getConfig('port')).toBe(8080);
+    await expect(ctx.setConfig('port', 9090 as any)).resolves.toBeUndefined();
+    expect((okRaw.setConfig as any)).toHaveBeenCalledWith('port', 9090);
+    await expect(ctx.setConfig('port', 'bad' as any)).rejects.toThrow(/validation failed/);
+  });
+
+  it('delegates config keys outside the schema and storage/events', async () => {
+    const raw = rawContext();
+    const ctx = createTypedContext<{}, { ping: { count: number } }>(raw, {}, { ping: z.object({ count: z.number() }) });
+    expect(ctx.getConfig('greeting' as never)).toBe('hola');
+    await ctx.setStorage('k', { v: 1 });
+    expect(await ctx.getStorage('k')).toEqual({ v: 1 });
+    ctx.on('ping', (data) => {
+      expect(data.count).toBe(3);
+    });
+    ctx.emit('ping', { count: 3 });
+    await (raw as unknown as { flushEvents: () => Promise<void> }).flushEvents();
+  });
+
+  it('rejects invalid event payloads before emitting', () => {
+    const raw = rawContext();
+    const ctx = createTypedContext<{}, { ping: { count: number } }>(raw, {}, { ping: z.object({ count: z.number() }) });
+    expect(() => ctx.emit('ping', { count: 'nope' as any })).toThrow(/payload validation failed/);
+  });
+});

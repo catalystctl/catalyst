@@ -2,31 +2,61 @@
  * Typed plugin context wrapper.
  *
  * Wraps the raw `PluginBackendContext` from the Catalyst host and provides
- * strongly-typed config, event, storage, and collection APIs.
+ * strongly-typed config, event, storage, and collection APIs while preserving
+ * every host capability (auth helpers, file tunnel, auth bridge, plugin RPC).
  */
 
+import { z } from 'zod';
 import type { ZodType } from 'zod';
 import type {
-  PluginManifest,
   PluginBackendContext,
-  PluginRouteHandler,
   PluginMiddlewareHandler,
+  PluginRouteOptions,
   PluginWebSocketHandler,
   PluginTaskHandler,
-  PluginCollectionAPI,
-  ScopedPluginDB,
+  TypedPluginContext,
+  LoggerLike,
 } from './types.js';
-import type { TypedPluginContext, LoggerLike } from './types.js';
+
+/** Parse every schema-backed config key once, applying defaults/coercions. */
+function parseConfigValues(
+  raw: PluginBackendContext,
+  configSchema: Record<string, ZodType> | undefined,
+): Record<string, unknown> {
+  const parsed: Record<string, unknown> = {};
+  if (!configSchema) return parsed;
+  for (const [key, schema] of Object.entries(configSchema)) {
+    const rawValue = raw.getConfig(key);
+    const result = schema.safeParse(rawValue);
+    if (result.success) {
+      parsed[key] = result.data;
+      continue;
+    }
+    if (rawValue === undefined) {
+      // Missing optional value: leave it unset (getConfig returns undefined)
+      // instead of failing the whole plugin load.
+      raw.logger.warn(
+        { key, errors: result.error.issues },
+        `Plugin config value for "${key}" is missing and has no default`,
+      );
+      continue;
+    }
+    const msg = `Config "${key}" validation failed: ${result.error.message}`;
+    raw.logger.error({ key, value: rawValue, errors: result.error.issues }, msg);
+    throw new Error(msg);
+  }
+  return parsed;
+}
 
 /**
  * Wraps a raw PluginBackendContext with typed Config and Events generics.
  *
  * @example
- * const MyConfig = z.object({ greeting: z.string().default('Hello!') });
+ * const MyConfig = { greeting: z.string().default('Hello!') };
  * const MyEvents = { 'task-done': z.object({ id: z.string() }) };
  *
  * const ctx = createTypedContext(rawCtx, MyConfig, MyEvents);
- * const greeting = ctx.getConfig('greeting'); // string
+ * const greeting = ctx.getConfig('greeting'); // string (default applied)
  * ctx.emit('task-done', { id: 'abc' }); // typed
  */
 export function createTypedContext<
@@ -37,45 +67,45 @@ export function createTypedContext<
   configSchema?: Record<string, ZodType>,
   eventSchemas?: Record<string, ZodType>,
 ): TypedPluginContext<Config, Events> {
-  // Validate config on load
-  if (configSchema) {
-    for (const [key, schema] of Object.entries(configSchema)) {
-      const rawValue = raw.getConfig(key);
-      if (rawValue !== undefined) {
-        const result = schema.safeParse(rawValue);
-        if (!result.success) {
-          raw.logger.warn(
-            { key, errors: result.error.issues },
-            `Plugin config value for "${key}" does not match schema`,
-          );
-        }
-      }
-    }
-  }
+  const parsedConfig = parseConfigValues(raw, configSchema);
 
-  return {
+  const typed: TypedPluginContext<Config, Events> = {
+    ...raw,
+
     // ── Metadata ────────────────────────────────────────────────────
     get manifest() {
       return raw.manifest;
     },
+    get originalConfig() {
+      return raw.originalConfig;
+    },
+    get installId() {
+      return raw.installId;
+    },
 
-    // ── Typed Config ────────────────────────────────────────────────
+    // ── Config (parsed once, defaults applied) ──────────────────────
     getConfig<K extends keyof Config>(key: K): Config[K] | undefined {
-      return raw.getConfig(key as string) as Config[K] | undefined;
+      const name = key as string;
+      if (configSchema && Object.prototype.hasOwnProperty.call(configSchema, name)) {
+        return parsedConfig[name] as Config[K] | undefined;
+      }
+      return raw.getConfig(name) as Config[K] | undefined;
     },
 
     async setConfig<K extends keyof Config>(key: K, value: Config[K]): Promise<void> {
-      // Validate before setting
-      if (configSchema && configSchema[key as string]) {
-        const schema = configSchema[key as string];
-        const result = schema.safeParse(value);
+      const name = key as string;
+      let next: unknown = value;
+      if (configSchema && configSchema[name]) {
+        const result = configSchema[name].safeParse(value);
         if (!result.success) {
-          const msg = `Config "${String(key)}" validation failed: ${result.error.message}`;
+          const msg = `Config "${name}" validation failed: ${result.error.message}`;
           raw.logger.error({ key, value, errors: result.error.issues }, msg);
           throw new Error(msg);
         }
+        next = result.data;
       }
-      return raw.setConfig(key as string, value);
+      parsedConfig[name] = next;
+      return raw.setConfig(name, next);
     },
 
     // ── Typed Events ────────────────────────────────────────────────
@@ -84,7 +114,6 @@ export function createTypedContext<
       handler: (data: Events[E]) => void | Promise<void>,
     ): void {
       raw.on(event as string, async (data: unknown) => {
-        // Validate event payload if schema exists
         if (eventSchemas && eventSchemas[event as string]) {
           const schema = eventSchemas[event as string];
           const result = schema.safeParse(data);
@@ -100,7 +129,6 @@ export function createTypedContext<
     },
 
     emit<E extends keyof Events>(event: E extends string ? E : never, data: Events[E]): void {
-      // Validate before emitting
       if (eventSchemas && eventSchemas[event as string]) {
         const schema = eventSchemas[event as string];
         const result = schema.safeParse(data);
@@ -117,26 +145,26 @@ export function createTypedContext<
     getStorage<T = unknown>(key: string): Promise<T | null> {
       return raw.getStorage(key);
     },
-
     setStorage<T = unknown>(key: string, value: T): Promise<void> {
       return raw.setStorage(key, value);
     },
-
     deleteStorage(key: string): Promise<void> {
       return raw.deleteStorage(key);
     },
 
-    // ── Database ────────────────────────────────────────────────────
-    get db(): ScopedPluginDB {
+    // ── Database / collections ──────────────────────────────────────
+    get db() {
       return raw.db;
+    },
+    collection(name: string) {
+      return raw.collection(name);
     },
 
     // ── Routes ──────────────────────────────────────────────────────
-    registerRoute(options: Parameters<PluginBackendContext['registerRoute']>[0]): void {
+    registerRoute(options: PluginRouteOptions): void {
       raw.registerRoute(options);
     },
-
-    registerMiddleware(handler: PluginMiddlewareHandler, options?: { scope?: 'global' | 'route' }): void {
+    registerMiddleware(handler: any, options?: { scope?: 'global' | 'route' }): void {
       if (options?.scope === 'route') {
         throw new Error(
           'Route-scoped middleware is not supported. Use registerRoute() with onRequest/preHandler hooks for route-specific behavior.',
@@ -149,9 +177,11 @@ export function createTypedContext<
     onWebSocketMessage(type: string, handler: PluginWebSocketHandler): void {
       raw.onWebSocketMessage(type, handler);
     },
-
-    sendWebSocketMessage(target: string, message: unknown): void {
+    sendWebSocketMessage(target: string, message: any): void {
       raw.sendWebSocketMessage(target, message);
+    },
+    get wsGateway() {
+      return raw.wsGateway;
     },
 
     // ── Tasks ───────────────────────────────────────────────────────
@@ -164,16 +194,45 @@ export function createTypedContext<
       return raw.logger as LoggerLike;
     },
 
-    // ── RPC ─────────────────────────────────────────────────────────
-    exposeApi(name: string, handler: (params: unknown) => Promise<unknown>): void {
+    // ── Typed events / RPC ──────────────────────────────────────────
+    getDeclaredEvents() {
+      return raw.getDeclaredEvents();
+    },
+    emitTyped(event: string, data: any): void {
+      raw.emitTyped(event, data);
+    },
+    exposeApi(name: string, handler: (params: any) => Promise<any>): void {
       raw.exposeApi(name, handler);
     },
-
-    callPluginApi(pluginName: string, apiName: string, params?: unknown): Promise<unknown> {
+    callPluginApi(pluginName: string, apiName: string, params?: any): Promise<any> {
       return raw.callPluginApi(pluginName, apiName, params);
     },
+
+    // ── Host auth / tunnel / auth bridge ────────────────────────────
+    getUserId(request: any): string | null {
+      return raw.getUserId ? raw.getUserId(request) : null;
+    },
+    hasPermission(request: any, ...required: string[]): boolean {
+      return raw.hasPermission ? raw.hasPermission(request, ...required) : false;
+    },
+    requirePermission(...required: string[]): (request: any, reply: any) => Promise<any> | any {
+      if (raw.requirePermission) return raw.requirePermission(...required);
+      return async (_request: any, reply: any) => {
+        reply.status?.(503)?.send?.({ success: false, error: 'Permission checks unavailable' });
+      };
+    },
+    get fileTunnel() {
+      return raw.fileTunnel;
+    },
+    get auth() {
+      return raw.auth;
+    },
   };
+
+  return typed;
 }
+
+export type { PluginMiddlewareHandler };
 
 /**
  * Convenience helper that creates a typed context with full type inference.
@@ -182,7 +241,7 @@ export function createTypedContext<
  * const config = { greeting: z.string().default('Hello!') };
  * const events = { 'ping': z.object({ count: z.number() }) };
  *
- * createTypedContext(raw, config, events);
+ * defineTypedContext(raw, { config, events });
  * // Infers: TypedPluginContext<{ greeting: string }, { ping: { count: number } }>
  */
 export function defineTypedContext<
@@ -195,8 +254,8 @@ export function defineTypedContext<
     events?: EventSchema;
   },
 ): TypedPluginContext<
-  { [K in keyof ConfigSchema]: ConfigSchema[K]['_output'] },
-  { [K in keyof EventSchema]: EventSchema[K]['_output'] }
+  { [K in keyof ConfigSchema]: z.output<ConfigSchema[K]> },
+  { [K in keyof EventSchema]: z.output<EventSchema[K]> }
 > {
   return createTypedContext(raw, options.config, options.events) as any;
 }

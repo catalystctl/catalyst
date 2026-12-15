@@ -1,3 +1,5 @@
+import type { PluginLicensing } from './licensing.js';
+
 // Re-exported types from catalyst-backend plugin system
 export interface PluginManifest {
   name: string;
@@ -19,7 +21,7 @@ export interface PluginManifest {
    */
   userPermissions?: { id: string; label: string; description?: string }[];
   backend?: { entry: string };
-  frontend?: { entry: string };
+  frontend?: { entry: string; hasTabs?: boolean; hasComponents?: boolean };
   dependencies?: Record<string, string>;
   config?: Record<string, any>;
   events?: Record<string, { payload: Record<string, any>; description?: string }>;
@@ -36,13 +38,18 @@ export interface PluginManifest {
     /** Route path (relative to the plugin namespace) starting the flow. Default "/authorize". */
     authorizePath?: string;
   }[];
+  /**
+   * Vendor-owned licensing declaration. Presence of this block flags that the
+   * plugin contacts an external license server; see `activateLicense()`.
+   */
+  licensing?: PluginLicensing;
 }
 
 export interface PluginLifecycle {
-  onLoad?(context: any): Promise<void> | void;
-  onEnable?(context: any): Promise<void> | void;
-  onDisable?(context: any): Promise<void> | void;
-  onUnload?(context: any): Promise<void> | void;
+  onLoad?(context: PluginBackendContext): Promise<void> | void;
+  onEnable?(context: PluginBackendContext): Promise<void> | void;
+  onDisable?(context: PluginBackendContext): Promise<void> | void;
+  onUnload?(context: PluginBackendContext): Promise<void> | void;
 }
 
 export interface PluginCollectionAPI {
@@ -61,10 +68,35 @@ export interface PluginCollectionOptions {
   projection?: Record<string, 0 | 1>;
 }
 
-export type PluginRouteHandler = (request: any, reply: any) => Promise<any> | any;
+/**
+ * Structural Fastify request/reply surfaces used by route handlers. Kept
+ * standalone (no fastify dependency, not even type-only) so the SDK compiles
+ * without the optional peer installed; the index signature keeps real
+ * FastifyRequest/FastifyReply assignable.
+ */
+export interface PluginHttpRequest {
+  user?: any;
+  params?: any;
+  query?: any;
+  body?: any;
+  headers?: any;
+  [key: string]: any;
+}
+
+export interface PluginHttpReply {
+  status(code: number): PluginHttpReply;
+  send(payload?: any): any;
+  [key: string]: any;
+}
+
+export type PluginRouteHandler = (request: PluginHttpRequest, reply: PluginHttpReply) => Promise<any> | any;
 /** Route-scoped hook executed by the host dispatcher after authentication. */
-export type PluginRouteHook = (request: any, reply: any) => Promise<unknown> | unknown;
-export type PluginMiddlewareHandler = (request: any, reply: any, done: (err?: Error) => void) => Promise<void> | void;
+export type PluginRouteHook = (request: PluginHttpRequest, reply: PluginHttpReply) => Promise<any> | any;
+export type PluginMiddlewareHandler = (
+  request: PluginHttpRequest,
+  reply: PluginHttpReply,
+  done: (err?: Error) => void,
+) => Promise<void> | void;
 export type PluginWebSocketHandler = (data: any, clientId?: string) => Promise<void> | void;
 export type PluginTaskHandler = () => Promise<void> | void;
 export type PluginEventHandler = (data: any) => Promise<void> | void;
@@ -168,6 +200,7 @@ export interface PluginRouteOptions {
    */
   onRequest?: PluginRouteHook | PluginRouteHook[];
   preHandler?: PluginRouteHook | PluginRouteHook[];
+  schema?: any;
   config?: {
     auth?: 'required' | 'optional' | 'public';
     /** Optional per-caller authorization gates enforced by the host dispatcher. */
@@ -223,6 +256,11 @@ export interface PluginBackendContext {
    * `roles.assign` → role operations. Present when the host provides it.
    */
   auth?: PluginAuthBridge;
+  /**
+   * Stable, opaque identity for this panel install. Handed to vendor license
+   * servers for seat binding. Identifier, not a secret.
+   */
+  installId: string;
 }
 
 /** User record returned by the plugin auth bridge. */
@@ -272,28 +310,18 @@ export interface PluginAuthBridge {
 
 /**
  * Typed wrapper around `PluginBackendContext` with strongly-typed config and
- * events generics, as produced by `createTypedContext`.
+ * events generics, as produced by `createTypedContext`. Every host capability
+ * is preserved: only config/event accessors are narrowed.
  */
-export interface TypedPluginContext<Config extends Record<string, unknown> = Record<string, unknown>, Events extends Record<string, unknown> = Record<string, unknown>> {
-  manifest: PluginManifest;
+export type TypedPluginContext<
+  Config extends Record<string, unknown> = Record<string, unknown>,
+  Events extends Record<string, unknown> = Record<string, unknown>,
+> = Omit<PluginBackendContext, 'getConfig' | 'setConfig' | 'on' | 'emit'> & {
   getConfig<K extends keyof Config>(key: K): Config[K] | undefined;
   setConfig<K extends keyof Config>(key: K, value: Config[K]): Promise<void>;
-  on<E extends keyof Events>(event: E extends string ? E : never, handler: (data: Events[E]) => void | Promise<void>): void;
+  on<E extends keyof Events>(
+    event: E extends string ? E : never,
+    handler: (data: Events[E]) => void | Promise<void>,
+  ): void;
   emit<E extends keyof Events>(event: E extends string ? E : never, data: Events[E]): void;
-  getStorage<T = unknown>(key: string): Promise<T | null>;
-  setStorage<T = unknown>(key: string, value: T): Promise<void>;
-  deleteStorage(key: string): Promise<void>;
-  db: ScopedPluginDB;
-  registerRoute(options: PluginRouteOptions): void;
-  /**
-   * Register plugin-wide middleware. `scope: 'route'` is unsupported; use
-   * `registerRoute({ onRequest/preHandler })` for route-specific hooks.
-   */
-  registerMiddleware(handler: PluginMiddlewareHandler, options?: { scope?: 'global' | 'route' }): void;
-  onWebSocketMessage(type: string, handler: PluginWebSocketHandler): void;
-  sendWebSocketMessage(target: string, message: unknown): void;
-  scheduleTask(cron: string, handler: PluginTaskHandler): void;
-  logger: LoggerLike;
-  exposeApi(name: string, handler: (params: unknown) => Promise<unknown>): void;
-  callPluginApi(pluginName: string, apiName: string, params?: unknown): Promise<unknown>;
-}
+};
