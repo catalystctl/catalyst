@@ -12,14 +12,13 @@ import { openSseStream } from '../utils/sse.js';
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
 import { requestImmediateStatsCoalesced } from '../lib/event-bus.js';
+import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 
-const HEARTBEAT_INTERVAL_MS = 25_000;
 const METRICS_EVENT_TYPES = ['resource_stats', 'storage_resize_complete'];
 
 // Module-level subscriber registry
 interface Subscriber {
   unsubscribe: () => void;
-  heartbeatTimer: ReturnType<typeof setInterval>;
 }
 
 const activeSubscribers = new Map<string, Subscriber>();
@@ -27,7 +26,6 @@ const activeSubscribers = new Map<string, Subscriber>();
 function cleanupSubscriber(id: string) {
   const sub = activeSubscribers.get(id);
   if (!sub) return;
-  clearInterval(sub.heartbeatTimer);
   sub.unsubscribe();
   activeSubscribers.delete(id);
 }
@@ -151,22 +149,17 @@ export function metricsStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       // Filter by serverId so we only receive metrics for this specific server
       const { unsubscribe, touch } = wsGateway.addGlobalSseSubscriber(METRICS_EVENT_TYPES, push, [serverId], userId);
 
-      const heartbeatTimer = setInterval(() => {
-        try {
-          sse.comment('heartbeat');
-          // Named-event heartbeat: the FE half-open watchdog (P2.5) waits on a
-          // dispatched event, which an SSE comment can never produce.
-          sse.push('ping', { t: Date.now() });
-          touch();
-        } catch {
-          clearInterval(heartbeatTimer);
-        }
-      }, HEARTBEAT_INTERVAL_MS);
+      const unregisterHeartbeat = registerSseHeartbeat({
+        comment: (text) => sse.comment(text),
+        push: (event, data) => sse.push(event, data),
+        touch,
+      });
 
       const subscriberId = `${serverId}-metrics-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      activeSubscribers.set(subscriberId, { unsubscribe, heartbeatTimer });
+      activeSubscribers.set(subscriberId, { unsubscribe });
 
       request.raw.on('close', () => {
+        unregisterHeartbeat();
         cleanupSubscriber(subscriberId);
       });
     },

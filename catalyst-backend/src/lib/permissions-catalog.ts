@@ -431,6 +431,7 @@ export async function resolveServerPermissions(
   userId: string,
   serverId: string,
   nodeId: string | null,
+  client: Pick<typeof prisma, "roleServerGrant" | "roleNodeGrant"> = prisma,
 ): Promise<string[]> {
   // SECURITY: the key must include nodeId. Node-scoped resolutions pass a
   // serverId of "" with a real nodeId; keying only on userId:serverId made a
@@ -441,14 +442,14 @@ export async function resolveServerPermissions(
 
   const [globalPerms, serverGrants, nodeGrants] = await Promise.all([
     resolveUserPermissions(userId),
-    prisma.roleServerGrant.findMany({
+    client.roleServerGrant.findMany({
       where: {
         serverId,
         role: { users: { some: { id: userId } } },
       },
       select: { permissions: true },
     }),
-    prisma.roleNodeGrant.findMany({
+    client.roleNodeGrant.findMany({
       where: {
         role: { users: { some: { id: userId } } },
         OR: [{ nodeId: null }, ...(nodeId ? [{ nodeId }] : [])],

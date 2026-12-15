@@ -27,7 +27,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
-      if (!(await canAccessServer(userId, server, request.user))) {
+      if (!(await canAccessServer(userId, server, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
@@ -51,8 +51,16 @@ export async function serverStatsRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Query window cannot exceed 7 days");
       }
 
-      // Parse interval (seconds) for downsampling
-      const interval = Math.max(1, Math.min(Number(query.interval) || 60, 3600));
+      // Parse interval (seconds) for downsampling and cap the number of
+      // returned buckets: interval=1 over a 7-day window would otherwise pull
+      // up to ~600k rows into memory and JSON.
+      const MAX_HISTORY_BUCKETS = 1000;
+      const requestedInterval = Math.max(1, Math.min(Number(query.interval) || 60, 3600));
+      const minIntervalForBuckets = Math.max(
+        1,
+        Math.ceil((to.getTime() - from.getTime()) / 1000 / MAX_HISTORY_BUCKETS),
+      );
+      const interval = Math.max(requestedInterval, minIntervalForBuckets);
 
       const bucketRows = await prisma.$queryRaw<Array<{
         id: string;
@@ -84,6 +92,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
         FROM ranked
         WHERE row_number = 1
         ORDER BY "createdAt" ASC
+        LIMIT ${MAX_HISTORY_BUCKETS + 1}
       `);
       const totalRaw = bucketRows.length > 0 ? Number(bucketRows[0].totalRaw) : 0;
 
@@ -142,7 +151,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
       }
 
       // Permission check: decideServerAccess contract (not bare node assignment)
-      if (!(await canAccessServer(userId, server, request.user))) {
+      if (!(await canAccessServer(userId, server, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 

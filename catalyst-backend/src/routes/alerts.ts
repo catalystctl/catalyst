@@ -641,6 +641,7 @@ export async function alertRoutes(app: FastifyInstance) {
           },
           deliveries: {
             orderBy: { createdAt: 'desc' },
+            take: 50,
           },
         },
       });

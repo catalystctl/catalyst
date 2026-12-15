@@ -7,6 +7,7 @@ import {
 	getCachedSessionUser,
 } from "../lib/auth-session-cache.js";
 import { resolveUserPermissions } from "../lib/permissions-catalog.js";
+import { resolveSessionUserFromHeaders, type SessionResolutionFailureReason } from "../lib/session-user.js";
 import { hasGrant } from "../lib/permissions.js";
 import { auth } from "../auth.js";
 import { fromNodeHeaders } from "better-auth/node";
@@ -73,6 +74,60 @@ export function enforceRouteKeyScope(
 	return true;
 }
 
+export interface SessionUser {
+	userId: string;
+	email: string;
+	username?: string;
+	permissions: string[];
+}
+
+export type SessionUserResolution =
+	| ({ ok: true } & SessionUser)
+	| {
+			ok: false;
+			reason: SessionResolutionFailureReason;
+			userId?: string;
+			email?: string;
+			username?: string;
+			permissions?: string[];
+	  };
+
+/**
+ * Resolve the session cookie to a user using the same 10s L1 session cache
+ * as the request authenticate middleware. Used by long-lived SSE routes so
+ * reconnects do not pay an uncached better-auth DB round trip per retry.
+ * Delegates to resolveSessionUserFromHeaders so the banned/locked account
+ * policy and its distinct reasons apply on the cached path too.
+ */
+export async function requireSessionUser(request: {
+	headers?: Record<string, string | string[] | undefined>;
+}): Promise<SessionUserResolution> {
+	const cookie = request.headers?.cookie;
+	const sessionToken = extractSessionToken(cookie);
+	if (sessionToken) {
+		const cachedUser = getCachedSessionUser(sessionToken);
+		if (cachedUser) return { ok: true, ...cachedUser };
+	}
+	try {
+		const resolution = await resolveSessionUserFromHeaders(
+			fromNodeHeaders(
+				(request.headers ?? {}) as Record<string, string | string[] | undefined>,
+			),
+		);
+		if (!resolution.ok) return resolution;
+		const user: SessionUser = {
+			userId: resolution.user.userId,
+			email: resolution.user.email,
+			username: resolution.user.username,
+			permissions: resolution.user.permissions,
+		};
+		if (sessionToken) cacheSessionUser(sessionToken, user);
+		return { ok: true, ...user };
+	} catch {
+		return { ok: false, reason: "UNAUTHORIZED" };
+	}
+}
+
 export interface AuthenticateLogger {
 	warn: (obj: unknown, msg?: string) => void;
 	error: (obj: unknown, msg?: string) => void;
@@ -106,16 +161,17 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 
 					}
 
-					// Reject banned or locked accounts before accepting API key auth
-					const account = await prisma.user.findUnique({
-						where: { id: verification.user.id },
-						select: { banned: true, lockedUntil: true },
-					});
-					if (account?.banned) {
+					// Reject banned or locked accounts before accepting API key auth.
+					// The banned/locked state travels with the cached key payload
+					// (invalidated on ban/lock/revoke) instead of a per-request query.
+					if (verification.user.banned) {
 						return reply.status(403).send({ error: "Account is banned", code: "ACCOUNT_BANNED" });
 
 					}
-					if (account?.lockedUntil && new Date(account.lockedUntil) > new Date()) {
+					if (
+						verification.user.lockedUntil &&
+						new Date(verification.user.lockedUntil) > new Date()
+					) {
 						return reply.status(403).send({ error: "Account is locked", code: "ACCOUNT_LOCKED" });
 
 					}

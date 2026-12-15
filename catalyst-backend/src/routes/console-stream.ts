@@ -15,13 +15,13 @@
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';
 import { prisma } from '../db.js';
-import { hasNodeAccess } from '../lib/permissions.js';
 import { captureSystemError } from '../services/error-logger.js';
 import { describeError } from '../utils/describe-error.js';
 import { ErrorCodes } from '../shared-types.js';
-import { checkIsAdmin, enforceKeyScope } from './servers/_helpers.js';
+import { enforceKeyScope } from './servers/_helpers.js';
 import { openSseStream, formatSse as formatSseMessage } from '../utils/sse.js';
 import { apiError } from "../lib/http-error.js";
+import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 
 interface ConsoleCommandBody {
   command: string;
@@ -65,25 +65,11 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
 
       }
 
-      const access = server.access.find((a) => a.userId === userId);
-      const hasConsoleRead = access?.permissions?.includes('console.read');
-      const isOwner = server.ownerId === userId;
-      const isAdmin = checkIsAdmin(request, 'admin.read');
-      // Server-scoped resolution: global roles + RoleServerGrant +
-      // RoleNodeGrant rows covering this server (mirrors
-      // getEffectiveServerPermissions / decideServerAccess).
-      const { resolveServerPermissions } = await import('../lib/permissions-catalog.js');
-      const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-      const hasRoleConsoleRead = rolePerms.includes('console.read');
-      // SECURITY: bare node assignment must not grant console read/write for
-      // every server on the node — require the node.server_manage pairing
-      // (legacy node.update split value still satisfies raw-includes
-      // checks; decideServerAccess node-manage contract).
-      const hasNodeAccessResult =
-        (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-        (rolePerms.includes('node.server_manage') || rolePerms.includes('node.update'));
-
-      if (!isOwner && !hasConsoleRead && !isAdmin && !hasNodeAccessResult && !hasRoleConsoleRead) {
+      // Canonical server access decision (owner | explicit access | admin |
+      // role grant | node-manage pairing), single source of truth.
+      const { resolveServerAccess } = await import('../lib/server-access-guard.js');
+      const decision = await resolveServerAccess(userId, server, 'console.read');
+      if (!decision.allowed) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
 
       }
@@ -135,28 +121,18 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
         return;
       }
 
-      // Keep-alive heartbeat every 25s (below most proxy 30s timeouts)
-      const heartbeat = setInterval(() => {
-        try {
-          sse.comment('heartbeat');
-          // Named-event heartbeat: the FE half-open watchdog (P2.5) waits on a
-          // dispatched event, which an SSE comment can never produce.
-          sse.push('ping', { t: Date.now() });
-          // Touch the subscriber so the backend sweep knows this connection is
-          // still alive even when the agent is offline and no console data is
-          // flowing. Without this, subscribers are deleted after 5 min of agent
-          // downtime, creating a zombie SSE connection that receives heartbeats
-          // but no actual console output.
-          touch();
-        } catch {
-          // Connection already dead
-          clearInterval(heartbeat);
-        }
-      }, 25_000);
+      // Keep-alive heartbeat via the single process-wide SSE heartbeat timer.
+      // Touch the subscriber so the backend sweep knows this connection is
+      // still alive even when the agent is offline and no console data flows.
+      const unregisterHeartbeat = registerSseHeartbeat({
+        comment: (text) => sse.comment(text),
+        push: (event, data) => sse.push(event, data),
+        touch,
+      });
 
       // Clean up when client disconnects (browser close, tab switch, network loss)
       request.raw.on('close', () => {
-        clearInterval(heartbeat);
+        unregisterHeartbeat();
         unsubscribe();
       });
 
@@ -207,31 +183,11 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
 
       }
 
-      // Console write is a write channel: admin requires admin.write
-      // (matches the gateway re-check in sendConsoleCommand). admin.read
-      // must never authorize command injection.
-      const isAdmin = checkIsAdmin(request, 'admin.write');
-      const access = server.access.find((a) => a.userId === userId);
-      // Server-scoped resolution: global roles + RoleServerGrant +
-      // RoleNodeGrant rows covering this server.
-      const { resolveServerPermissions } = await import('../lib/permissions-catalog.js');
-      const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-      // SECURITY: bare node assignment must not grant console read/write for
-      // every server on the node — require the node.server_manage pairing
-      // (legacy node.update split value still satisfies raw-includes
-      // checks; decideServerAccess node-manage contract).
-      const hasNodeAccessResult =
-        (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-        (rolePerms.includes('node.server_manage') || rolePerms.includes('node.update'));
-      const hasRoleConsoleWrite = rolePerms.includes('console.write');
-      const hasWritePermission =
-        access?.permissions?.includes('console.write') ||
-        server.ownerId === userId ||
-        isAdmin ||
-        hasNodeAccessResult ||
-        hasRoleConsoleWrite;
-
-      if (!hasWritePermission) {
+      // Console write is a write channel: admin.read must not authorize
+      // command input; canonical decideServerAccess with console.write.
+      const { resolveServerAccess } = await import('../lib/server-access-guard.js');
+      const decision = await resolveServerAccess(userId, server, 'console.write');
+      if (!decision.allowed) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
 
       }

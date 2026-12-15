@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
 import { captureSystemError } from './error-logger.js';
+import { pruneTableBatches, type RetentionTable } from '../lib/retention.js';
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const BATCH_SIZE = 5000;
@@ -16,25 +17,11 @@ export const startMetricsRetention = (prisma: PrismaClient, logger: pino.Logger)
     try {
       const cutoff = new Date(Date.now() - METRICS_RETENTION_DAYS * 24 * 60 * 60 * 1000);
 
-      for (const model of ['serverMetrics', 'nodeMetrics'] as const) {
-        let totalDeleted = 0;
-
-        while (true) {
-          const batch = await (prisma[model] as any).findMany({
-            where: { timestamp: { lt: cutoff } },
-            orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
-            take: BATCH_SIZE,
-            select: { id: true },
-          });
-          if (batch.length === 0) break;
-
-          const result = await (prisma[model] as any).deleteMany({
-            where: { id: { in: batch.map((b: any) => b.id) } },
-          });
-          totalDeleted += result.count;
-          if (batch.length < BATCH_SIZE) break;
-          await new Promise((r) => setTimeout(r, 50));
-        }
+      for (const [model, table] of [
+        ['serverMetrics', 'ServerMetrics'],
+        ['nodeMetrics', 'NodeMetrics'],
+      ] as const) {
+        const totalDeleted = await pruneTableBatches(prisma, table as RetentionTable, cutoff, BATCH_SIZE);
 
         if (totalDeleted > 0) {
           log.info({ model, count: totalDeleted }, 'Pruned metrics');

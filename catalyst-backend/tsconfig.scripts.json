@@ -12,5 +12,5 @@
     "noEmit": true,
     "ignoreDeprecations": "6.0"
   },
-  "include": ["prisma/**/*", "scripts/**/*", "vitest.config.ts"]
+  "include": ["prisma/**/*", "scripts/**/*", "vitest.config.ts", "src/types.ts"]
 }

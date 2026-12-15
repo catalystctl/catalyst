@@ -1,28 +1,52 @@
-import cron from 'node-cron';
 import { CronExpressionParser } from 'cron-parser';
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
 import { getWsGateway } from '../websocket/gateway.js';
 import { captureSystemError } from './error-logger.js';
+import { config } from '../config.js';
 
 interface TaskExecutor {
   executeTask(task: any): Promise<void>;
 }
 
+const TASK_SELECT = {
+  id: true, serverId: true, name: true, action: true, payload: true,
+  schedule: true, timeOffset: true, sequenceId: true, enabled: true,
+  lastRunAt: true, nextRunAt: true, lastStatus: true, lastError: true,
+  runCount: true, createdAt: true, updatedAt: true,
+} as const;
+
+/** Poll cadence for due tasks (single timer, uses the [enabled, nextRunAt] index). */
+const TICK_INTERVAL_MS = 15_000;
+/** Bounded concurrency for due-task execution and missed-task recovery. */
+const MAX_CONCURRENT_TASKS = 5;
+/** Maximum due tasks claimed per tick so one timer cannot fan out unbounded. */
+const MAX_DUE_PER_TICK = 100;
+
+function validateCronExpression(schedule: string): boolean {
+  try {
+    CronExpressionParser.parse(schedule, { tz: config.timezone.tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class TaskScheduler {
   private prisma: PrismaClient;
   private logger: pino.Logger;
-  private scheduledJobs: Map<string, any>;
   private taskExecutor?: TaskExecutor;
   private checkInterval?: ReturnType<typeof setInterval>;
   private runningTasks: Set<string>;
   /** Lease TTL renewed by a heartbeat while a task runs. */
   private readonly leaseMs: number;
+  private tickInFlight = false;
+  private activeTaskCount = 0;
+  private stopped = false;
 
   constructor(prisma: PrismaClient, logger: pino.Logger) {
     this.prisma = prisma;
     this.logger = logger;
-    this.scheduledJobs = new Map();
     this.runningTasks = new Set();
     const configured = Number(process.env.TASK_LEASE_MS);
     this.leaseMs = Number.isFinite(configured) && configured > 0 ? configured : 60_000;
@@ -36,21 +60,38 @@ export class TaskScheduler {
   }
 
   /**
-   * Start the task scheduler
+   * Start the task scheduler. One timer polls the indexed due-task query;
+   * missed-task recovery runs in the background so it never blocks boot.
    */
   async start() {
     this.logger.info('Starting task scheduler...');
+    this.stopped = false;
+    try {
+      this.activeTaskCount = await this.prisma.scheduledTask.count({
+        where: { enabled: true },
+      });
+    } catch {
+      this.activeTaskCount = 0;
+    }
 
-    // Load all enabled tasks
-    await this.loadTasks();
+    // Defer recovery past the current boot stack: start() must return before
+    // recovery runs so alert evaluation and retention scheduling are not
+    // blocked by a backlog of missed tasks.
+    setTimeout(() => {
+      if (this.stopped) return;
+      void this.recoverMissedTasks();
+    }, 0).unref?.();
 
-    // Recovery: restart tasks that should have run while the scheduler was down
-    await this.recoverMissedTasks();
-
-    // Check for tasks every minute to handle nextRunAt updates
     this.checkInterval = setInterval(() => {
-      this.checkAndUpdateTasks();
-    }, 60000); // 1 minute
+      void this.checkAndUpdateTasks();
+    }, TICK_INTERVAL_MS);
+    this.checkInterval.unref?.();
+
+    // Run the first due-task sweep asynchronously as well.
+    setTimeout(() => {
+      if (this.stopped) return;
+      void this.checkAndUpdateTasks();
+    }, 0).unref?.();
 
     this.logger.info('Task scheduler started');
   }
@@ -60,100 +101,48 @@ export class TaskScheduler {
    */
   stop() {
     this.logger.info('Stopping task scheduler...');
-
-    // Stop all scheduled jobs
-    for (const [taskId, job] of this.scheduledJobs.entries()) {
-      job.stop();
-      this.scheduledJobs.delete(taskId);
-    }
-
+    this.stopped = true;
     if (this.checkInterval) {
       clearInterval(this.checkInterval);
+      this.checkInterval = undefined;
     }
-
     this.logger.info('Task scheduler stopped');
   }
 
   /**
-   * Load all enabled tasks from database and schedule them
+   * Refresh the enabled-task count (kept for callers that previously reloaded
+   * every task into the in-memory job map).
    */
   async loadTasks() {
-    const tasks = await this.prisma.scheduledTask.findMany({
-      where: { enabled: true },
-      select: {
-        id: true, serverId: true, name: true, action: true, payload: true,
-        schedule: true, timeOffset: true, sequenceId: true, enabled: true,
-        lastRunAt: true, nextRunAt: true, lastStatus: true, lastError: true,
-        runCount: true, createdAt: true, updatedAt: true,
-      },
-    });
-
-    this.logger.info(`Loading ${tasks.length} scheduled tasks`);
-
-    for (const task of tasks) {
-      this.scheduleTask(task);
+    try {
+      this.activeTaskCount = await this.prisma.scheduledTask.count({
+        where: { enabled: true },
+      });
+    } catch (err) {
+      this.logger.warn({ err }, 'Failed to count scheduled tasks');
     }
   }
 
   /**
-   * Schedule a single task
+   * Register/refresh a task. The single poller picks tasks up from the DB, so
+   * this only validates the cron expression and refreshes nextRunAt.
    */
   scheduleTask(task: any) {
-    // Validate cron expression
-    if (!cron.validate(task.schedule)) {
+    if (!validateCronExpression(task.schedule)) {
       captureSystemError({ level: 'warn', component: 'TaskScheduler', message: `Invalid cron expression for task ${task.id}: ${task.schedule}`, metadata: { taskId: task.id, schedule: task.schedule } }).catch(() => {});
       this.logger.error(`Invalid cron expression for task ${task.id}: ${task.schedule}`);
       return;
     }
-
-    // Stop existing job if it exists
-    if (this.scheduledJobs.has(task.id)) {
-      this.scheduledJobs.get(task.id)?.stop();
-    }
-
-    let job;
-    try {
-      // Create new scheduled job
-      job = cron.schedule(
-        task.schedule,
-        async () => {
-          await this.executeTask(task);
-        },
-        {
-          timezone: process.env.TZ || 'UTC',
-        }
-      );
-      job.start();
-    } catch (error) {
-      this.logger.error(error, `Failed to schedule task ${task.id}`);
-      captureSystemError({
-        level: 'error',
-        component: 'TaskScheduler',
-        message: `Failed to schedule task ${task.id}`,
-        stack: error instanceof Error ? error.stack : undefined,
-        metadata: { taskId: task.id, schedule: task.schedule },
-      }).catch(() => {});
-      return;
-    }
-
-    this.scheduledJobs.set(task.id, job);
-
-    // Calculate next run time
-    this.updateNextRunTime(task.id, task.schedule);
-
-    this.logger.info(`Scheduled task: ${task.name} (${task.id}) with schedule: ${task.schedule}`);
+    if (task.enabled === false) return;
+    void this.updateNextRunTime(task.id, task.schedule);
   }
 
   /**
-   * Unschedule a task
+   * A task disabled in the DB is excluded by the due-task query; nothing to
+   * tear down in memory.
    */
   unscheduleTask(taskId: string) {
-    const job = this.scheduledJobs.get(taskId);
-    if (job) {
-      job.stop();
-      this.scheduledJobs.delete(taskId);
-      this.logger.info(`Unscheduled task: ${taskId}`);
-    }
+    this.logger.debug(`Task ${taskId} disabled; poller will skip it`);
   }
 
   /**
@@ -243,6 +232,13 @@ export class TaskScheduler {
       });
     }
 
+    let nextRunAt: Date | undefined;
+    try {
+      nextRunAt = this.calculateNextRun(task.schedule, startedAt);
+    } catch {
+      nextRunAt = undefined;
+    }
+
     try {
       // Check if server still exists
       const server = await this.prisma.server.findUnique({
@@ -261,7 +257,7 @@ export class TaskScheduler {
         throw new Error(`Task executor not set for task ${task.id}`);
       }
 
-      // Update task statistics
+      // Update task statistics + next run in one write
       await this.prisma.scheduledTask.update({
         where: { id: task.id },
         data: {
@@ -271,6 +267,7 @@ export class TaskScheduler {
           lastError: null,
           lockedBy: null,
           lockedUntil: null,
+          ...(nextRunAt ? { nextRunAt } : {}),
         },
       });
 
@@ -288,8 +285,7 @@ export class TaskScheduler {
         });
       }
 
-      // Update next run time
-      await this.updateNextRunTime(task.id, task.schedule, startedAt);
+      if (!nextRunAt) await this.updateNextRunTime(task.id, task.schedule, startedAt);
 
       this.logger.info(`Task executed successfully: ${task.name} (${task.id})`);
     } catch (error) {
@@ -302,7 +298,7 @@ export class TaskScheduler {
         stack: error instanceof Error ? error.stack : undefined,
         metadata: { taskId: task.id, taskName: task.name, serverId: task.serverId },
       }).catch(() => {});
-      // Failure-path DB write must not throw inside the node-cron callback.
+      // Failure-path DB write must not throw inside the poller.
       await this.prisma.scheduledTask.update({
         where: { id: task.id },
         data: {
@@ -312,6 +308,7 @@ export class TaskScheduler {
           lastError: message,
           lockedBy: null,
           lockedUntil: null,
+          ...(nextRunAt ? { nextRunAt } : {}),
         },
       }).catch((updateError) => {
         this.logger.error(
@@ -333,7 +330,7 @@ export class TaskScheduler {
           this.logger.debug({ err }, 'Failed to route task failed event to clients');
         });
       }
-      await this.updateNextRunTime(task.id, task.schedule, startedAt);
+      if (!nextRunAt) await this.updateNextRunTime(task.id, task.schedule, startedAt);
     } finally {
       if (heartbeat) clearInterval(heartbeat);
       this.runningTasks.delete(task.id);
@@ -369,14 +366,26 @@ export class TaskScheduler {
   calculateNextRun(schedule: string, baseDate = new Date()): Date {
     const interval = CronExpressionParser.parse(schedule, {
       currentDate: baseDate,
-      tz: process.env.TZ || 'UTC',
+      tz: config.timezone.tz,
     });
     return interval.next().toDate();
   }
 
+  private async runBounded<T>(items: T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+    let index = 0;
+    const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (index < items.length) {
+        const item = items[index++];
+        await worker(item);
+      }
+    });
+    await Promise.all(runners);
+  }
+
   /**
    * Recover tasks that were missed while the scheduler was offline.
-   * Only runs tasks whose nextRunAt has passed and that are not already running.
+   * Bounded concurrency so a backlog does not serialise for minutes or spin
+   * the event loop with unbounded parallel work.
    */
   async recoverMissedTasks() {
     try {
@@ -386,21 +395,20 @@ export class TaskScheduler {
           enabled: true,
           nextRunAt: { lte: now },
         },
-        select: {
-          id: true, serverId: true, name: true, action: true, payload: true,
-          schedule: true, timeOffset: true, sequenceId: true, enabled: true,
-          lastRunAt: true, nextRunAt: true, lastStatus: true, lastError: true,
-          runCount: true, createdAt: true, updatedAt: true,
-        },
+        select: TASK_SELECT,
+        orderBy: { nextRunAt: 'asc' },
+        take: MAX_DUE_PER_TICK,
       });
-      for (const task of missedTasks) {
+      if (missedTasks.length === 0) return;
+      this.logger.info(`Recovering ${missedTasks.length} missed task(s)`);
+      await this.runBounded(missedTasks, MAX_CONCURRENT_TASKS, async (task) => {
         if (this.runningTasks.has(task.id)) {
           this.logger.warn(`Skipping recovery of already running task ${task.id}`);
-          continue;
+          return;
         }
         this.logger.info(`Recovering missed task: ${task.name} (${task.id})`);
         await this.executeTask(task);
-      }
+      });
     } catch (error) {
       this.logger.error(error, 'Failed to recover missed tasks');
       captureSystemError({
@@ -413,61 +421,42 @@ export class TaskScheduler {
   }
 
   /**
-   * Check for tasks that need to be reloaded or updated.
-   * Uses lightweight queries to avoid full table scans.
+   * Single poller tick: fetch only due tasks through the [enabled, nextRunAt]
+   * index and dispatch them with bounded concurrency. Tasks with a null
+   * nextRunAt (legacy rows) get one calculated.
    */
   async checkAndUpdateTasks() {
+    if (this.tickInFlight) return;
+    this.tickInFlight = true;
     try {
-      // Fetch only IDs of enabled tasks for scheduling comparison (lightweight)
-      const enabledTaskIdRows = await this.prisma.scheduledTask.findMany({
-        where: { enabled: true },
-        select: { id: true },
-      });
-      const enabledTaskIds = new Set(enabledTaskIdRows.map((t) => t.id));
-
-      // Find tasks that are scheduled but disabled in DB
-      for (const [taskId] of this.scheduledJobs.entries()) {
-        if (!enabledTaskIds.has(taskId)) {
-          this.unscheduleTask(taskId);
-        }
-      }
-
-      // Fetch tasks that need execution or scheduling (targeted query)
       const now = new Date();
-      const tasks = await this.prisma.scheduledTask.findMany({
+      const dueTasks = await this.prisma.scheduledTask.findMany({
         where: {
           enabled: true,
-          OR: [
-            { nextRunAt: { lte: now } },
-            { nextRunAt: null },
-          ],
+          nextRunAt: { lte: now },
         },
-        select: {
-          id: true, serverId: true, name: true, action: true, payload: true,
-          schedule: true, timeOffset: true, sequenceId: true, enabled: true,
-          lastRunAt: true, nextRunAt: true, lastStatus: true, lastError: true,
-          runCount: true, createdAt: true, updatedAt: true,
-        },
+        select: TASK_SELECT,
+        orderBy: { nextRunAt: 'asc' },
+        take: MAX_DUE_PER_TICK,
       });
 
-      // Find tasks that are in DB but not scheduled
-      for (const task of tasks) {
-        if (!this.scheduledJobs.has(task.id)) {
-          this.scheduleTask(task);
-        }
-      }
+      const unscheduled = await this.prisma.scheduledTask.findMany({
+        where: { enabled: true, nextRunAt: null },
+        select: { id: true, schedule: true },
+        take: MAX_DUE_PER_TICK,
+      });
+      await this.runBounded(unscheduled, MAX_CONCURRENT_TASKS, async (task) => {
+        if (!validateCronExpression(task.schedule)) return;
+        await this.updateNextRunTime(task.id, task.schedule, now);
+      });
 
-      for (const task of tasks) {
-        if (task.nextRunAt && task.nextRunAt <= now) {
-          if (this.runningTasks.has(task.id)) {
-            this.logger.warn(`Task ${task.id} is already running, skipping scheduled execution`);
-            continue;
-          }
-          await this.executeTask(task);
-        } else if (!task.nextRunAt) {
-          await this.updateNextRunTime(task.id, task.schedule, now);
+      await this.runBounded(dueTasks, MAX_CONCURRENT_TASKS, async (task) => {
+        if (this.runningTasks.has(task.id)) {
+          this.logger.warn(`Task ${task.id} is already running, skipping scheduled execution`);
+          return;
         }
-      }
+        await this.executeTask(task);
+      });
     } catch (error) {
       this.logger.error(error, 'Failed to check and update tasks');
       captureSystemError({
@@ -476,13 +465,15 @@ export class TaskScheduler {
         message: 'Failed to check and update tasks',
         stack: error instanceof Error ? error.stack : undefined,
       }).catch(() => {});
+    } finally {
+      this.tickInFlight = false;
     }
   }
 
   /**
-   * Get current scheduled tasks count
+   * Enabled task count as of the last poll/start.
    */
   getScheduledTasksCount(): number {
-    return this.scheduledJobs.size;
+    return this.activeTaskCount;
   }
 }

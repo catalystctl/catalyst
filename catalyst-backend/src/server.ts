@@ -18,7 +18,6 @@ import fastifySwagger from "@fastify/swagger";
 import { describeError } from "./utils/describe-error.js";
 import { redactUrlForLog } from "./lib/secret-redaction.js";
 import fastifySwaggerUi from "@fastify/swagger-ui";
-import pino from "pino";
 import { prisma } from "./db.js";
 import "./types.js"; // Load type augmentations
 import { WebSocketGateway, setWsGateway } from "./websocket/gateway.js";
@@ -100,6 +99,11 @@ import {
 } from "./lib/agent-binary.js";
 import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
+import { resolveMetricsRoute } from "./lib/metrics-route.js";
+import { sendRemoteBody } from "./lib/remote-stream.js";
+import { config, isFairMode, isSuspensionEnforced } from "./config.js";
+import { logger } from "./lib/logger.js";
+import { generateDeploymentScript } from "./lib/deploy-script.js";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
 // neither is set so deployment-token / API-key routes never 500 mid-request.
@@ -107,52 +111,50 @@ if (process.env.NODE_ENV !== "test") {
 	resolveApiKeySecret();
 }
 
-const logger = pino(
-	process.env.NODE_ENV === "production"
-		? { level: process.env.LOG_LEVEL || "info" }
-		: {
-				transport: {
-					target: "pino-pretty",
-					options: { colorize: true },
-				},
-			},
-);
-
 /** How long a scheduled "stop before backup" waits for the graceful stop. */
 const SCHEDULED_BACKUP_STOP_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
- * Poll a server's status until it reaches `target`, the server errors out, or
- * the deadline passes. Scheduled "stop before backup" uses it so the backup
- * only starts once the agent has confirmed the container is down.
+ * Wait for a server's status to reach `target`, error out, or time out.
+ * Uses the gateway's server_state_update events (no 2 s DB polling): subscribe
+ * first, then read the current row once to close the subscribe/emit race.
+ * Scheduled "stop before backup" uses it so the backup only starts once the
+ * agent has confirmed the container is down.
  */
 async function waitForServerState(
 	serverId: string,
 	target: ServerState,
 	timeoutMs: number,
 ): Promise<boolean> {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const row = await prisma.server.findUnique({
-			where: { id: serverId },
-			select: { status: true },
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		let unsubscribe: () => void = () => {};
+		const finish = (value: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			unsubscribe();
+			resolve(value);
+		};
+		const timer = setTimeout(() => finish(false), timeoutMs);
+		unsubscribe = wsGateway.onServerStateUpdate(serverId, (state) => {
+			if (state === target) finish(true);
+			else if (state === ServerState.ERROR) finish(false);
 		});
-		if (row?.status === target) return true;
-		// A hard error means the stop failed; don't wait out the whole clock.
-		if (row?.status === ServerState.ERROR) return false;
-		await new Promise((resolve) => setTimeout(resolve, 2000));
-	}
-	return false;
+		void prisma.server
+			.findUnique({ where: { id: serverId }, select: { status: true } })
+			.then((row) => {
+				if (row?.status === target) finish(true);
+				else if (row?.status === ServerState.ERROR) finish(false);
+			})
+			.catch(() => finish(false));
+	});
 }
 
-// TRUST_PROXY defaults FALSE: client IPs must not be taken from X-Forwarded-*
-// unless the process is behind a known proxy. Set TRUST_PROXY=true (or 1/yes/on)
-// only when a trusted reverse proxy strips/spoofs headers correctly.
-const trustProxyEnv = process.env.TRUST_PROXY;
-const trustProxy =
-	trustProxyEnv === undefined || trustProxyEnv === ""
-		? false
-		: ["1", "true", "yes", "on"].includes(trustProxyEnv.toLowerCase());
+// TRUST_PROXY config contract (config.server.trustProxy) — defaults FALSE:
+// client IPs must not be taken from X-Forwarded-* unless the process is behind
+// a known proxy (1/true/yes/on enables it).
+const trustProxy = config.server.trustProxy;
 
 const app = Fastify({
 	// Share the module logger with Fastify so request logs honor LOG_LEVEL and
@@ -316,7 +318,7 @@ taskScheduler.setTaskExecutor({
 			logger.warn({ taskId: task.id }, "Scheduled task server not found");
 			return;
 		}
-		if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+		if (isSuspensionEnforced() && server.suspendedAt) {
 			logger.warn(
 				{ taskId: task.id, serverId: server.id },
 				"Scheduled task blocked: server suspended",
@@ -515,7 +517,7 @@ async function bootstrap() {
 				const durationSeconds = Number(durationNs) / 1_000_000_000;
 				metricsExporter.recordHttpRequest(
 					request.method,
-					request.url,
+					resolveMetricsRoute(request),
 					reply.statusCode,
 					durationSeconds,
 				);
@@ -563,18 +565,8 @@ async function bootstrap() {
 		});
 
 		// --- Benchmark fair mode: disable rate limiting for max-throughput tests ---
-		// Set DISABLE_RATE_LIMIT=1, BENCHMARK_DISABLE_RATE_LIMIT=1, or BENCHMARK_FAIR=1
-		// to bypass all rate limiting (global + per-route). Also disables external
-		// polling (auto-updater) and background retention noise for fair comparisons.
-		// Never honored in production.
-		const fairMode =
-			process.env.NODE_ENV !== "production" &&
-			(process.env.DISABLE_RATE_LIMIT === "1" ||
-			process.env.DISABLE_RATE_LIMIT === "true" ||
-			process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
-			process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
-			process.env.BENCHMARK_FAIR === "1" ||
-			process.env.BENCHMARK_FAIR === "true");
+		// Single policy in config.isFairMode() (never honored in production).
+		const fairMode = isFairMode();
 		if (fairMode) {
 			logger.warn("BENCHMARK FAIR MODE active: rate limiting disabled, external polling suppressed");
 		}
@@ -1042,7 +1034,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			const localPath = resolveLocalAgentBinary(localDir, normalizedArch, assetName);
 			if (localPath) {
 				app.log.info(`Serving agent binary from local file: ${localPath}`);
-				const stat = fs.statSync(localPath);
+				const stat = await fs.promises.stat(localPath);
 				reply.header("Content-Type", "application/octet-stream");
 				reply.header(
 					"Content-Disposition",
@@ -1085,9 +1077,9 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 				);
 				reply.header("Content-Encoding", "identity");
 
-				const buffer = Buffer.from(await response.arrayBuffer());
-				reply.header("Content-Length", String(buffer.length));
-				return reply.send(buffer);
+				// Stream the upstream body instead of buffering the whole
+				// binary in memory for every concurrent download.
+				return sendRemoteBody(response, reply);
 			} catch (err) {
 				app.log.error(
 					{ err },
@@ -1360,7 +1352,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 					return reply.status(401).send({ success: true, data: { valid: false } });
 				}
 				if (
-					process.env.SUSPENSION_ENFORCED !== "false" &&
+					isSuspensionEnforced() &&
 					sftpvServer?.suspendedAt
 				) {
 					return reply.send({ success: true, data: { valid: false } });
@@ -1768,11 +1760,11 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 
 		// Start server
 		await app.listen({
-			port: parseInt(process.env.PORT || "3000"),
-			host: "0.0.0.0",
+			port: config.server.port,
+			host: config.server.host,
 		});
 		logger.info(
-			`Catalyst Backend running on http://0.0.0.0:${process.env.PORT || 3000}`,
+			`Catalyst Backend running on http://${config.server.host}:${config.server.port}`,
 		);
 
 		// SFTP server has been moved to the node agent.
@@ -1878,92 +1870,6 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 	}
 }
 
-// ============================================================================
-// DEPLOYMENT SCRIPT GENERATOR
-// ============================================================================
-
-function generateDeploymentScript(
-	backendUrl: string,
-	nodeId: string,
-	hostName: string,
-	apiKey: string,
-	node: any,
-): string {
-	const shellEscape = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
-
-	// Build env var exports for any custom agent paths the admin configured.
-	// The deploy-agent.sh will pick these up and write them into config.toml.
-	const pathEnvLines: string[] = [];
-	if (node.serverDataDir) pathEnvLines.push(`export DATA_DIR=${shellEscape(node.serverDataDir)}`);
-	if (node.consoleLogDir) pathEnvLines.push(`export CONSOLE_LOG_DIR=${shellEscape(node.consoleLogDir)}`);
-	if (node.cniDir) pathEnvLines.push(`export CNI_DIR=${shellEscape(node.cniDir)}`);
-	if (node.cniBinDir) pathEnvLines.push(`export CNI_BIN_DIR=${shellEscape(node.cniBinDir)}`);
-	if (node.cniDataDir) pathEnvLines.push(`export CNI_DATA_DIR=${shellEscape(node.cniDataDir)}`);
-	if (node.cniResultsDir) pathEnvLines.push(`export CNI_RESULTS_DIR=${shellEscape(node.cniResultsDir)}`);
-	if (node.cniBridgeName) pathEnvLines.push(`export CNI_BRIDGE_NAME=${shellEscape(node.cniBridgeName)}`);
-	if (node.cniBridgeSubnet) pathEnvLines.push(`export CNI_BRIDGE_SUBNET=${shellEscape(node.cniBridgeSubnet)}`);
-	if (node.systemdOverrideDir) pathEnvLines.push(`export SYSTEMD_OVERRIDE_DIR=${shellEscape(node.systemdOverrideDir)}`);
-	if (node.agentConfigPath) pathEnvLines.push(`export CATALYST_CONFIG_PATH=${shellEscape(node.agentConfigPath)}`);
-	if (node.agentReleaseRepo) pathEnvLines.push(`export AGENT_RELEASE_REPO=${shellEscape(node.agentReleaseRepo)}`);
-	const panelVersion = normalizePanelVersion(getCurrentVersion());
-	if (panelVersion) pathEnvLines.push(`export AGENT_VERSION=${shellEscape(panelVersion)}`);
-	if (node.sftpPort && node.sftpPort !== 2022) pathEnvLines.push(`export SFTP_PORT=${shellEscape(String(node.sftpPort))}`);
-	const pathExports = pathEnvLines.length > 0
-		? `\n# --- Custom agent paths (from node configuration) ---\n${pathEnvLines.join("\n")}\n`
-		: "";
-
-	return `#!/usr/bin/env bash
-set -euo pipefail
-
-# --- Auto-elevate to root if needed -----------------------------------------------
-if [ "\$EUID" -ne 0 ]; then
-    if command -v sudo >/dev/null 2>&1; then
-        echo "Not running as root — re-executing with sudo ..."
-        exec sudo -- "\$(command -v bash || command -v sh)" "\$0" "\$@"
-    else
-        echo "ERROR: This script must be run as root and sudo is not available." >&2
-        exit 1
-    fi
-fi
-# ---------------------------------------------------------------------------
-
-BACKEND_HTTP_URL=${shellEscape(backendUrl)}
-case "$BACKEND_HTTP_URL" in
-  ws://*) BACKEND_HTTP_URL="http://\${BACKEND_HTTP_URL#ws://}" ;;
-  wss://*) BACKEND_HTTP_URL="https://\${BACKEND_HTTP_URL#wss://}" ;;
-esac
-BACKEND_HTTP_URL="\${BACKEND_HTTP_URL%/}"
-BACKEND_HTTP_URL="\${BACKEND_HTTP_URL%/ws}"
-BACKEND_HTTP_URL="\${BACKEND_HTTP_URL%/}"
-
-NODE_ID=${shellEscape(nodeId)}
-NODE_HOSTNAME=${shellEscape(hostName)}
-${pathExports}
-DEPLOY_SCRIPT_URL="\${BACKEND_HTTP_URL}/api/agent/deploy-script"
-TMP_SCRIPT="$(mktemp /tmp/catalyst-deploy-agent.XXXXXX.sh)"
-# Agent API key: kept out of argv and URLs — the bootstrap writes it to a 0600
-# file and the deploy script reads it from CATALYST_API_KEY_FILE.
-KEY_FILE="$(mktemp /tmp/catalyst-agent-key.XXXXXX)"
-chmod 600 "$KEY_FILE"
-# shellEscape already returns a single-quoted word — do NOT wrap it in double
-# quotes. Doing so makes the single quotes literal, so the key file would
-# contain 'catalyst_...' and config.toml would end up with api_key = "'...'".
-printf '%s' ${shellEscape(apiKey)} > "$KEY_FILE"
-
-cleanup() {
-  rm -f "$TMP_SCRIPT" "$KEY_FILE"
-}
-trap cleanup EXIT
-
-echo "Fetching deploy script from \${DEPLOY_SCRIPT_URL}"
-curl -fsSL "\${DEPLOY_SCRIPT_URL}" -o "$TMP_SCRIPT"
-chmod +x "$TMP_SCRIPT"
-
-echo "Running deploy script..."
-CATALYST_API_KEY_FILE="$KEY_FILE" "$TMP_SCRIPT" "$BACKEND_HTTP_URL" "$NODE_ID" "$NODE_HOSTNAME"
-`;
-}
-
 async function shutdown(signal: string) {
 	if (shutdown.started) return;
 	shutdown.started = true;
@@ -1972,8 +1878,8 @@ async function shutdown(signal: string) {
 	taskScheduler?.stop();
 	alertService?.stop();
 	wsGateway?.destroy();
-	pluginLoader?.shutdown().catch(() => {});
-	fileTunnel?.destroy();
+	void pluginLoader?.shutdown().catch(() => {});
+	void fileTunnel?.destroy();
 	await closeRedis().catch(() => {});
 	if (auditRetentionInterval) clearInterval(auditRetentionInterval);
 	if (statRetentionInterval) clearInterval(statRetentionInterval);
@@ -2044,5 +1950,5 @@ const run = () => bootstrap().catch((err) => {
 if (Number(process.env.WORKERS || 0) > 0) {
 	bootstrapCluster(run);
 } else {
-	run();
+	void run();
 }

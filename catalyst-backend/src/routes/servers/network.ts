@@ -60,7 +60,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         id: serverId,
         ownerId: server.ownerId,
         nodeId: server.nodeId,
-      }, request.user))) {
+      }, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
@@ -331,7 +331,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         wsGateway.pushToAdminSubscribers('server_updated', allocationAddedEvent);
       }
       if (wsGateway?.pushToGlobalSubscribers) {
-        wsGateway.pushToGlobalSubscribers('server_updated', allocationAddedEvent);
+        void wsGateway.pushToGlobalSubscribers('server_updated', allocationAddedEvent);
       }
       if (wsGateway?.routeToClients) {
         void wsGateway.routeToClients(serverId, allocationAddedEvent).catch(() => {});
@@ -493,7 +493,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         wsGateway.pushToAdminSubscribers('server_updated', allocationRemovedEvent);
       }
       if (wsGateway?.pushToGlobalSubscribers) {
-        wsGateway.pushToGlobalSubscribers('server_updated', allocationRemovedEvent);
+        void wsGateway.pushToGlobalSubscribers('server_updated', allocationRemovedEvent);
       }
       if (wsGateway?.routeToClients) {
         void wsGateway.routeToClients(serverId, allocationRemovedEvent).catch(() => {});
@@ -581,7 +581,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         wsGateway.pushToAdminSubscribers('server_updated', primaryChangedEvent);
       }
       if (wsGateway?.pushToGlobalSubscribers) {
-        wsGateway.pushToGlobalSubscribers('server_updated', primaryChangedEvent);
+        void wsGateway.pushToGlobalSubscribers('server_updated', primaryChangedEvent);
       }
       if (wsGateway?.routeToClients) {
         void wsGateway.routeToClients(serverId, primaryChangedEvent).catch(() => {});

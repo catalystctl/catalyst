@@ -1,5 +1,6 @@
 import { Registry, Counter, Histogram, Gauge } from "@prometheus-io/client";
 import type { FastifyInstance } from "fastify";
+import { pool } from "../db.js";
 
 export class MetricsExporter {
 	readonly registry: Registry;
@@ -59,12 +60,15 @@ export class MetricsExporter {
 		this.dbConnectionPoolSize.set({ state: "active" }, active);
 	}
 
+	// Also normalized here so unmatched routes (404s) do not mint labels for
+	// every CUID / nanoid / numeric id segment.
 	private normalizeRoute(url: string): string {
 		// Strip query params and normalize IDs to reduce cardinality
 		const path = url.split("?")[0];
 		return path
 			.replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "/:id")
-			.replace(/\/\d+/g, "/:id");
+			.replace(/\/\d+/g, "/:id")
+			.replace(/\/[a-z0-9]{20,}(?=\/|$)/gi, "/:id");
 	}
 
 	async getMetrics(): Promise<string> {
@@ -91,6 +95,13 @@ export function registerMetricsEndpoint(app: FastifyInstance): void {
 		if (!exporter) {
 			return reply.status(503).send({ error: "Metrics not initialized" });
 
+		}
+		try {
+			const idle = Math.max(0, pool.idleCount ?? 0);
+			const active = Math.max(0, (pool.totalCount ?? 0) - idle);
+			exporter.setDbConnectionPoolSize(idle, active);
+		} catch {
+			/* pool stats are best-effort */
 		}
 		const metrics = await exporter.getMetrics();
 		return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics);

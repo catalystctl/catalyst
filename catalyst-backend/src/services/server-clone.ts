@@ -38,7 +38,7 @@ import {
   dropDatabase,
   provisionDatabase,
 } from './mysql.js';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import { ErrorCodes, ServerState } from '../shared-types.js';
 import {
   isCpuSubset,
@@ -1269,7 +1269,7 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
     server = await prisma.$transaction(async (tx) => {
       const created = await tx.server.create({
         data: {
-          uuid: uuidv4(),
+          uuid: randomUUID(),
           name: plan.resolved.name,
           description: source.description,
           templateId: source.templateId,

@@ -767,7 +767,7 @@ export function createPluginContext(
       data: { roles: { [op]: existingIds.map((id) => ({ id })) } },
     });
 
-    recordAudit(prisma, manifest.name, op === 'connect' ? 'auth.roles_assigned' : 'auth.roles_removed', {
+    void recordAudit(prisma, manifest.name, op === 'connect' ? 'auth.roles_assigned' : 'auth.roles_removed', {
       userId,
       roles: existing.map((r) => r.name),
       reason,
@@ -893,7 +893,7 @@ export function createPluginContext(
           errorMessage = describeError(err);
           throw err;
         } finally {
-          recordAudit(prisma, manifest.name, 'route.accessed', {
+          void recordAudit(prisma, manifest.name, 'route.accessed', {
             route: prefixedPath,
             method: options.method,
             statusCode,
@@ -965,7 +965,7 @@ export function createPluginContext(
       const existing = tasks.get(taskId);
       if (existing?.job) {
         try {
-          existing.job.stop();
+          void existing.job.stop();
         } catch {
           /* ignore */
         }
@@ -1037,16 +1037,10 @@ export function createPluginContext(
       pluginLogger.info({ key }, 'Updated config');
 
       const isSecret = isPluginPasswordField(originalConfig, key);
-      recordAudit(
-        prisma,
-        manifest.name,
-        'config.updated',
-        { key, value: isSecret ? '********' : value },
-        {
-          duration: Date.now() - start,
-          success: true,
-        },
-      );
+      void recordAudit(prisma, manifest.name, 'config.updated', { key, value: isSecret ? '********' : value }, {
+        duration: Date.now() - start,
+        success: true,
+      });
     },
 
     async getStorage<T = any>(key: string): Promise<T | null> {
@@ -1060,7 +1054,7 @@ export function createPluginContext(
         },
       });
 
-      recordAudit(prisma, manifest.name, 'storage.read', { key }, {
+      void recordAudit(prisma, manifest.name, 'storage.read', { key }, {
         duration: Date.now() - start,
         success: true,
       });
@@ -1089,7 +1083,7 @@ export function createPluginContext(
 
       pluginLogger.debug({ key }, 'Updated storage');
 
-      recordAudit(prisma, manifest.name, 'storage.write', { key }, {
+      void recordAudit(prisma, manifest.name, 'storage.write', { key }, {
         duration: Date.now() - start,
         success: true,
       });
@@ -1106,7 +1100,7 @@ export function createPluginContext(
 
       pluginLogger.debug({ key }, 'Deleted storage');
 
-      recordAudit(prisma, manifest.name, 'storage.delete', { key }, {
+      void recordAudit(prisma, manifest.name, 'storage.delete', { key }, {
         duration: Date.now() - start,
         success: true,
       });
@@ -1134,7 +1128,7 @@ export function createPluginContext(
                 errorMessage = describeError(err);
                 throw err;
               } finally {
-                recordAudit(prisma, manifest.name, `collection.${String(prop)}`, { collection: name, args }, {
+                void recordAudit(prisma, manifest.name, `collection.${String(prop)}`, { collection: name, args }, {
                   duration: Date.now() - start,
                   success,
                   errorMessage,
@@ -1312,7 +1306,7 @@ export function createPluginContext(
             select: AUTH_USER_SELECT,
           });
           pluginLogger.info({ userId: row.id }, 'Plugin created panel user');
-          recordAudit(prisma, manifest.name, 'auth.user_created', {
+          void recordAudit(prisma, manifest.name, 'auth.user_created', {
             userId: row.id,
             email: row.email,
             username: row.username,
@@ -1353,7 +1347,7 @@ export function createPluginContext(
           ipAddress: opts?.ipAddress ?? '',
           userAgent: opts?.userAgent ?? '',
         });
-        recordAudit(prisma, manifest.name, 'auth.session_created', { userId }, { userId });
+        void recordAudit(prisma, manifest.name, 'auth.session_created', { userId }, { userId });
         pluginLogger.info({ userId }, 'Plugin created session');
 
         if (opts?.reply) {

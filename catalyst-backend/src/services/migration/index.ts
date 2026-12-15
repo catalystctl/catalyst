@@ -256,9 +256,9 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
     return job ? this.redactMigrationJob(job) : null;
   }
 
-  async listMigrations() {
+  async listMigrations(options: { page?: number; limit?: number } = {}) {
     const state = new MigrationStateManager(this.prisma);
-    const jobs = await state.listJobs();
+    const jobs = await state.listJobs(options);
     return jobs.map((job) => this.redactMigrationJob(job));
   }
 
@@ -516,27 +516,30 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
     let completed = 0;
     let failed = 0;
 
+    // Load completed steps once instead of re-reading the whole phase inside
+    // every iteration (O(n^2) on large migrations).
+    const existingSteps = await state.getStepsByPhase(jobId, "locations");
+    const completedBySource = new Map(
+      existingSteps
+        .filter((s) => s.status === "completed" && s.sourceId)
+        .map((s) => [s.sourceId as string, s] as const)
+    );
+
     for (const loc of locations) {
       if (activeFlag.cancelled) break;
 
       const ptero = loc.attributes;
-      const step = await state.createStep(jobId, "locations", "import_location", String(ptero.id));
-      const start = Date.now();
-
-      // Skip if already completed (resume)
-      const existing = await state.getStepsByPhase(jobId, "locations");
-      const alreadyDone = existing.find(
-        (s) => s.sourceId === String(ptero.id) && s.status === "completed"
-      );
+      // Skip before creating a step so a resume does not add duplicate rows.
+      const alreadyDone = completedBySource.get(String(ptero.id));
       if (alreadyDone) {
-        // Restore location mapping from step targetId
         if (alreadyDone.targetId) {
           mapper.locationMap.set(ptero.id, alreadyDone.targetId);
         }
-        await state.updateStepStatus(step.id, "skipped", { durationMs: 0 });
         completed++;
         continue;
       }
+      const step = await state.createStep(jobId, "locations", "import_location", String(ptero.id));
+      const start = Date.now();
 
       try {
         await state.updateStepStatus(step.id, "running");
@@ -614,6 +617,14 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
       }
     }
 
+    // Preload completed template steps once (instead of a phase query per egg).
+    const existingTemplateSteps = await state.getStepsByPhase(jobId, "templates");
+    const completedTemplateBySource = new Map(
+      existingTemplateSteps
+        .filter((s) => s.action === "import_template" && s.status === "completed" && s.sourceId)
+        .map((s) => [s.sourceId as string, s] as const)
+    );
+
     for (const nest of nests) {
       if (activeFlag.cancelled) break;
 
@@ -678,22 +689,17 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
         if (activeFlag.cancelled) break;
 
         let pteroEgg = egg.attributes;
-        const step = await state.createStep(jobId, "templates", "import_template", String(pteroEgg.id));
-        const start = Date.now();
-
-        // Skip already completed, but restore the mapping from step metadata
-        const existingSteps = await state.getStepsByPhase(jobId, "templates");
-        const alreadyDone = existingSteps.find(
-          (s) => s.sourceId === String(pteroEgg.id) && s.action === "import_template" && s.status === "completed"
-        );
+        // Skip already completed before creating a step (no duplicate rows on resume).
+        const alreadyDone = completedTemplateBySource.get(String(pteroEgg.id));
         if (alreadyDone) {
-          // Restore egg mapping from step targetId so downstream phases can resolve it
           if (alreadyDone.targetId) {
             mapper.eggMap.set(pteroEgg.id, alreadyDone.targetId);
           }
           completed++;
           continue;
         }
+        const step = await state.createStep(jobId, "templates", "import_template", String(pteroEgg.id));
+        const start = Date.now();
 
         try {
           await state.updateStepStatus(step.id, "running");

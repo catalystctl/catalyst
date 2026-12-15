@@ -2,6 +2,7 @@
  * Cache for Modrinth game version tags.
  * Keyed by provider id, stores the list of valid game version strings.
  */
+import { fetchWithTimeout } from "../lib/http-fetch.js";
 let versionCache: { key: string; versions: ModrinthGameVersion[]; fetchedAt: number } | null = null;
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -23,7 +24,7 @@ async function fetchGameVersions(baseUrl: string, headers: Record<string, string
   }
 
   const url = `${baseUrl}/v2/tag/game_version`;
-  const response = await fetch(url, { headers });
+  const response = await fetchWithTimeout(url, { headers });
   if (!response.ok) {
     // If the tag endpoint fails, return empty and don't cache
     return [];

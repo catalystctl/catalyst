@@ -393,8 +393,9 @@ export async function migrationRoutes(app: FastifyInstance) {
     if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
 
     try {
+      const { page, limit } = (request.query ?? {}) as { page?: string | number; limit?: string | number };
       const service = getMigrationService(logger);
-      const jobs = await service.listMigrations();
+      const jobs = await service.listMigrations({ page: Number(page) || 1, limit: Number(limit) || 50 });
       return reply.send(serialize(jobs));
     } catch (err: any) {
       return apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, "Internal Server Error");

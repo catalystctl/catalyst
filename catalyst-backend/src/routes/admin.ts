@@ -1,4 +1,5 @@
 import { prisma } from '../db.js';
+import { Prisma } from '@prisma/client';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth, syncUserAdminRoleColumn } from '../auth.js';
@@ -1116,6 +1117,10 @@ export async function adminRoutes(app: FastifyInstance) {
       // Agent API keys cascade-delete with the user, but success cache lives
       // up to 30s: flush it now so a deleted user's node key stops working.
       invalidateAgentApiKeyCache();
+      try {
+        const { invalidateVerifiedApiKeyCache } = await import('../services/api-key-service.js');
+        invalidateVerifiedApiKeyCache();
+      } catch { /* non-critical */ }
       invalidateUserPermissions(userId);
       invalidateAdminUserCache(userId);
       invalidateNodeAccessCache(userId);
@@ -1237,6 +1242,10 @@ export async function adminRoutes(app: FastifyInstance) {
             const { invalidateAuthSessionCache } = await import('../lib/auth-session-cache.js');
             invalidateAuthSessionCache(userId);
           } catch { /* non-critical */ }
+          try {
+            const { invalidateVerifiedApiKeyCache } = await import('../services/api-key-service.js');
+            invalidateVerifiedApiKeyCache();
+          } catch { /* non-critical */ }
         } else {
           throw err;
         }
@@ -1295,6 +1304,10 @@ export async function adminRoutes(app: FastifyInstance) {
           });
           // Same fallback gap as ban: auth.ts's unban after-hook never runs.
           pushUserUpdated(userId, 'unbanned', { banned: false });
+          try {
+            const { invalidateVerifiedApiKeyCache } = await import('../services/api-key-service.js');
+            invalidateVerifiedApiKeyCache();
+          } catch { /* non-critical */ }
         } else {
           throw err;
         }
@@ -1532,6 +1545,7 @@ export async function adminRoutes(app: FastifyInstance) {
         include: {
           location: true,
           servers: {
+            take: 50,
             select: {
               id: true,
               name: true,
@@ -2339,32 +2353,44 @@ export async function adminRoutes(app: FastifyInstance) {
       // would force a full scan. Free-text q search keeps its trigram index.
       if (action) where.action = { startsWith: action };
       if (resource) where.resource = resource;
-      // Free-text search runs in the database, not over one fetched page, so it
-      // matches every row in the window rather than the 50 already loaded.
-      // Details are a JSON column, so the only parameterized way to ILIKE them
-      // is a cast to text; the id set is bounded to the newest matches because
-      // the list itself is ordered newest-first.
+      // Free-text search runs as one parameterized SQL predicate (including
+      // the JSON details text) instead of a full-table id pre-query plus a
+      // 5000-parameter IN list. The list itself is still capped to one page.
       const search = typeof q === 'string' ? q.trim() : '';
+      let searchWhereSql: Prisma.Sql | null = null;
       if (search) {
-        const detailMatches = await prisma.$queryRaw<Array<{ id: string }>>`
-          SELECT "id" FROM "AuditLog"
-          WHERE "details"::text ILIKE ${`%${search}%`}
-          ORDER BY "timestamp" DESC
-          LIMIT 5000
-        `;
-        where.OR = [
-          { action: { contains: search, mode: 'insensitive' } },
-          { resource: { contains: search, mode: 'insensitive' } },
-          { resourceId: { contains: search, mode: 'insensitive' } },
-          { userId: { contains: search, mode: 'insensitive' } },
-          { user: { is: { OR: [
-            { username: { contains: search, mode: 'insensitive' } },
-            { email: { contains: search, mode: 'insensitive' } },
-          ] } } },
-          { id: { in: detailMatches.map((row) => row.id) } },
-        ];
+        const pattern = `%${search}%`;
+        const conditions: Prisma.Sql[] = [];
+        if (userId) conditions.push(Prisma.sql`"userId" = ${userId}`);
+        if (action) conditions.push(Prisma.sql`"action" LIKE ${`%${action}%`}`);
+        if (resource) conditions.push(Prisma.sql`"resource" = ${resource}`);
+        if (from || to) {
+          const parsedFrom = from ? new Date(from) : undefined;
+          const parsedTo = to ? new Date(to) : undefined;
+          if (parsedFrom && Number.isNaN(parsedFrom.getTime())) {
+            return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid from timestamp');
+          }
+          if (parsedTo && Number.isNaN(parsedTo.getTime())) {
+            return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid to timestamp');
+          }
+          if (parsedFrom) conditions.push(Prisma.sql`"timestamp" >= ${parsedFrom}`);
+          if (parsedTo) conditions.push(Prisma.sql`"timestamp" <= ${parsedTo}`);
+        }
+        conditions.push(Prisma.sql`(
+          "action" ILIKE ${pattern}
+          OR "resource" ILIKE ${pattern}
+          OR "resourceId" ILIKE ${pattern}
+          OR "userId" ILIKE ${pattern}
+          OR "details"::text ILIKE ${pattern}
+          OR EXISTS (
+            SELECT 1 FROM "User" u
+            WHERE u.id = "AuditLog"."userId"
+              AND (u.username ILIKE ${pattern} OR u.email ILIKE ${pattern})
+          )
+        )`);
+        searchWhereSql = Prisma.join(conditions, ' AND ');
       }
-      if (from || to) {
+      if (!searchWhereSql && (from || to)) {
         const parsedFrom = from ? new Date(from) : undefined;
         const parsedTo = to ? new Date(to) : undefined;
         if (parsedFrom && Number.isNaN(parsedFrom.getTime())) {
@@ -2379,26 +2405,54 @@ export async function adminRoutes(app: FastifyInstance) {
         };
       }
 
-      const [logs, total] = await Promise.all([
-        prisma.auditLog.findMany({
-          where,
-          skip,
-           take: pagination.limit,
-          include: {
-            user: {
-              select: {
-                id: true,
-                username: true,
-                email: true,
+      let logs: any[];
+      let total: number;
+      if (searchWhereSql) {
+        const [idRows, countRows] = await Promise.all([
+          prisma.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "AuditLog"
+            WHERE ${searchWhereSql}
+            ORDER BY "timestamp" DESC
+            LIMIT ${pagination.limit} OFFSET ${skip}
+          `,
+          prisma.$queryRaw<Array<{ count: bigint }>>`
+            SELECT COUNT(*)::bigint AS count FROM "AuditLog" WHERE ${searchWhereSql}
+          `,
+        ]);
+        total = Number(countRows[0]?.count ?? 0);
+        const ids = idRows.map((row) => row.id);
+        const rows = ids.length
+          ? await prisma.auditLog.findMany({
+              where: { id: { in: ids } },
+              include: {
+                user: { select: { id: true, username: true, email: true } },
+              },
+            })
+          : [];
+        const byId = new Map(rows.map((row) => [row.id, row] as const));
+        logs = ids.map((id) => byId.get(id)).filter(Boolean) as typeof rows;
+      } else {
+        [logs, total] = await Promise.all([
+          prisma.auditLog.findMany({
+            where,
+            skip,
+            take: pagination.limit,
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  email: true,
+                },
               },
             },
-          },
-          orderBy: {
-            timestamp: 'desc',
-          },
-        }),
-        prisma.auditLog.count({ where }),
-      ]);
+            orderBy: {
+              timestamp: 'desc',
+            },
+          }),
+          prisma.auditLog.count({ where }),
+        ]);
+      }
 
       // Expose details under both `details` and `metadata` so FE/clients never miss payload.
       return reply.send({
@@ -2940,23 +2994,34 @@ export async function adminRoutes(app: FastifyInstance) {
         };
       }
 
-      const resolvedIds = await prisma.systemError.findMany({ where, select: { id: true } });
-      const result = await prisma.systemError.updateMany({
-        where,
-        data: { resolved: true },
+      // Count + a bounded sample of affected ids: never load or broadcast the
+      // whole matching id set to every admin SSE subscriber.
+      const { sampleIds, resolvedCount } = await prisma.$transaction(async (tx) => {
+        const sample = await tx.systemError.findMany({
+          where,
+          select: { id: true },
+          take: 100,
+          orderBy: { createdAt: 'desc' },
+        });
+        const result = await tx.systemError.updateMany({
+          where,
+          data: { resolved: true },
+        });
+        return { sampleIds: sample.map((entry) => entry.id), resolvedCount: result.count };
       });
 
       const wsGatewayResolveAll = (app as any).wsGateway;
       if (wsGatewayResolveAll?.pushToAdminSubscribers) {
         wsGatewayResolveAll.pushToAdminSubscribers('system_error_resolved', {
           type: 'system_error_resolved',
-          errorIds: resolvedIds.map((entry) => entry.id),
-          resolvedCount: result.count,
+          errorIds: sampleIds,
+          errorIdsSample: true,
+          resolvedCount,
           timestamp: new Date().toISOString(),
         });
       }
 
-      return reply.send({ success: true, resolvedCount: result.count });
+      return reply.send({ success: true, resolvedCount });
     }
   );
 

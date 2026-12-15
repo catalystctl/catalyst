@@ -1,8 +1,13 @@
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
-import { spawn, spawnSync } from "child_process";
+import { spawn } from "child_process";
 import { captureSystemError } from "./error-logger.js";
+import {
+	getCachedDockerSelfLabels,
+	inspectDockerSelfImageRef,
+	inspectDockerSelfLabels,
+} from "./docker-inspect.js";
 import { getCurrentVersion } from "../lib/panel-version.js";
 import { getAutoUpdateSettings, DEFAULT_AUTO_UPDATE_INTERVAL_MS } from "./auto-update-settings.js";
 import {
@@ -712,25 +717,8 @@ function dockerBin(): string {
 	return process.env.DOCKER_BIN || "docker";
 }
 
-function readContainerId(): string | null {
-	try {
-		const cgroup = fs.readFileSync("/proc/self/cgroup", "utf-8");
-		const match = cgroup.match(/([0-9a-f]{64})/);
-		if (match?.[1]) return match[1];
-	} catch {
-		// cgroup may be missing outside Linux
-	}
-	try {
-		const hostname = fs.readFileSync("/etc/hostname", "utf-8").trim();
-		if (hostname) return hostname;
-	} catch {
-		return null;
-	}
-	return null;
-}
-
-export function inspectComposePathFromDocker(): string | null {
-	return composePathFromLabels(inspectSelfLabels());
+export async function inspectComposePathFromDocker(): Promise<string | null> {
+	return composePathFromLabels(await inspectDockerSelfLabels());
 }
 
 /**
@@ -740,33 +728,14 @@ export function inspectComposePathFromDocker(): string | null {
  * backend may not be able to read the digests there. Its own image reference is
  * the next-best evidence that the installation is pinned (#423).
  */
-export function inspectSelfImageRef(): string | null {
-	const id = readContainerId();
-	if (!id) return null;
-	const result = spawnSync(
-		dockerBin(),
-		["inspect", "--format", "{{.Config.Image}}", id],
-		{ encoding: "utf-8", timeout: 8000 },
-	);
-	if (result.status !== 0 || !result.stdout) return null;
-	const ref = result.stdout.trim();
-	return ref || null;
+export function inspectSelfImageRef(): Promise<string | null> {
+	return inspectDockerSelfImageRef();
 }
 
 function inspectSelfLabels(): Record<string, string> | null {
-	const id = readContainerId();
-	if (!id) return null;
-	const result = spawnSync(
-		dockerBin(),
-		["inspect", "--format", "{{json .Config.Labels}}", id],
-		{ encoding: "utf-8", timeout: 8000 },
-	);
-	if (result.status !== 0 || !result.stdout) return null;
-	try {
-		return JSON.parse(result.stdout) as Record<string, string>;
-	} catch {
-		return null;
-	}
+	// Synchronous lookups only see an already-resolved probe; async callers
+	// await inspectDockerSelfLabels() first. Never blocks the event loop.
+	return getCachedDockerSelfLabels();
 }
 
 /**
@@ -862,6 +831,20 @@ export function resolveComposeContext(
 		};
 	}
 	return null;
+}
+
+/**
+ * Async compose context: awaits the memoised, non-blocking docker label probe
+ * before delegating to the pure resolver.
+ */
+export async function resolveComposeContextAsync(options: {
+	labels?: Record<string, string> | null;
+} = {}): Promise<ComposeContext | null> {
+	if (options.labels !== undefined) {
+		return resolveComposeContext({ labels: options.labels });
+	}
+	const labels = await inspectDockerSelfLabels();
+	return resolveComposeContext({ labels });
 }
 
 /**
@@ -1086,7 +1069,7 @@ export async function performUpdate(
 			return { success: false, message: unavailable };
 		}
 
-		const context = resolveComposeContext();
+		const context = await resolveComposeContextAsync();
 		if (!context) {
 			const message =
 				"Could not find docker-compose.yml. The backend was not started by Docker Compose " +
@@ -1132,7 +1115,7 @@ export async function performUpdate(
 		const pinned = detectPinnedInstallation(context.composeDir);
 		// `.env` is root-only on a versioned install, so fall back to the image
 		// this container runs: a digest reference means the install is pinned.
-		const pinnedByImage = !pinned && isDigestImageRef(inspectSelfImageRef());
+		const pinnedByImage = !pinned && isDigestImageRef(await inspectSelfImageRef());
 		if (pinned || pinnedByImage) {
 			if (!targetVersion) {
 				const message =

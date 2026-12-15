@@ -13,9 +13,11 @@ import { normalizeHostIp } from "../../utils/ipam.js";
 import { hasGrant, hasNodeAccess } from "../../lib/permissions.js";
 import { READ_PERMISSIONS, expandPermissionAliases } from "../../lib/permission-vocabulary.js";
 import { decideServerAccess } from "../../lib/server-access.js";
+import { fetchWithTimeout } from "../../lib/http-fetch.js";
 import { getSecuritySettings } from "../../services/mailer.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
+import { config } from "../../config.js";
 
 
 export const INVITE_EXPIRY_DAYS = 7;
@@ -817,7 +819,7 @@ export const resolveCurseforgeGameId = async (
       index: String(index),
       pageSize: String(pageSize),
     });
-    const response = await fetch(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
+    const response = await fetchWithTimeout(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
     if (!response.ok) {
       const body = await response.text();
       throw new Error(`CurseForge game lookup failed: ${body}`);
@@ -889,7 +891,7 @@ export const resolveCurseforgeClassId = async (
     gameId,
     classesOnly: "true",
   });
-  const response = await fetch(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
+  const response = await fetchWithTimeout(`${baseUrl}${endpoint}?${params.toString()}`, { headers });
   if (!response.ok) {
     const body = await response.text();
     throw new Error(`CurseForge category lookup failed: ${body}`);
@@ -1020,7 +1022,7 @@ export const resolveSpigotDownload = async (
   versionId: string
 ): Promise<{ downloadUrl: string; filename: string }> => {
   const resourceUrl = `${baseUrl}/v2/resources/${encodeURIComponent(projectId)}`;
-  const resourceRes = await fetch(resourceUrl, { headers });
+  const resourceRes = await fetchWithTimeout(resourceUrl, { headers });
   let externalUrl = "";
   if (resourceRes.ok) {
     const data = (await resourceRes.json()) as any;
@@ -1053,7 +1055,7 @@ export const resolvePaperDownload = async (
   let filename = `${slug}-${versionId}.jar`;
 
   try {
-    const headRes = await fetch(hangarUrl, { headers, redirect: "manual" });
+    const headRes = await fetchWithTimeout(hangarUrl, { headers, redirect: "manual" });
     if (headRes.status >= 200 && headRes.status < 400) {
       return { downloadUrl: hangarUrl, filename };
     }
@@ -1063,7 +1065,7 @@ export const resolvePaperDownload = async (
 
   // Fetch version metadata to check for externalUrl
   const vUrl = `${baseUrl}/api/v1/projects/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`;
-  const vRes = await fetch(vUrl, { headers });
+  const vRes = await fetchWithTimeout(vUrl, { headers });
   if (!vRes.ok) return { downloadUrl: "", filename };
   const vData = (await vRes.json()) as any;
   const platformDl = vData?.downloads?.PAPER;
@@ -1080,7 +1082,7 @@ export const resolvePaperDownload = async (
     if (ghMatch) {
       const ghApiUrl = `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2]}/releases/tags/${ghMatch[3]}`;
       try {
-        const ghRes = await fetch(ghApiUrl, { headers: { "User-Agent": "CatalystPluginManager/1.0" } });
+        const ghRes = await fetchWithTimeout(ghApiUrl, { headers: { "User-Agent": "CatalystPluginManager/1.0" } });
         if (ghRes.ok) {
           const ghData = (await ghRes.json()) as any;
           const jarAsset = (ghData.assets || []).find((a: any) => a.name?.endsWith(".jar"));
@@ -1106,7 +1108,7 @@ export const resolveGitHubAsset = async (
   assetExcludePattern?: string
 ): Promise<{ downloadUrl: string; filename: string; tagName: string }> => {
   const apiUrl = `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;
-  const res = await fetch(apiUrl, {
+  const res = await fetchWithTimeout(apiUrl, {
     headers: { "User-Agent": "CatalystPluginManager/1.0", Accept: "application/vnd.github+json" },
   });
   if (!res.ok) {
@@ -1135,7 +1137,7 @@ export const fetchGitHubReleases = async (
 ): Promise<{ releases: any[]; totalCount?: number }> => {
   const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
   const url = `https://api.github.com/repos/${repo}/releases?${params.toString()}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     headers: { "User-Agent": "CatalystPluginManager/1.0", Accept: "application/vnd.github+json" },
   });
   if (!res.ok) {
@@ -1162,10 +1164,10 @@ export const fetchDownload = async (
   const dlHeaders = downloadUrl.startsWith(providerBaseUrl)
     ? providerHeaders
     : { "User-Agent": "CatalystPluginManager/1.0" };
-  return fetch(downloadUrl, { headers: dlHeaders, redirect: "follow" });
+  return fetchWithTimeout(downloadUrl, { headers: dlHeaders, redirect: "follow" });
 };
 
-export const isSuspensionEnforced = () => process.env.SUSPENSION_ENFORCED !== "false";
+export const isSuspensionEnforced = () => config.suspension.enforced;
 
 export const isSuspensionDeleteBlocked = () =>
   process.env.SUSPENSION_DELETE_POLICY === "block";
@@ -1214,29 +1216,10 @@ export const ensureSuspendPermission = (
   return false;
 };
 
-// isAdminUser remains DB-based — used by canAccessServer for per-server access checks
-// where request may not be available in the same context
-export const isAdminUser = async (userId: string, required: "admin.read" | "admin.write" = "admin.read") => {
-  const roles = await prisma.role.findMany({
-    where: { users: { some: { id: userId } } },
-    select: { name: true, permissions: true },
-  });
-  const permissions = roles.flatMap((role) => role.permissions);
-  // SECURITY: permission bits only — never role names (user-created roles
-  // can be named "Administrator").
-  return (
-    permissions.includes("*") ||
-    permissions.includes("admin.write") ||
-    (required === "admin.read" && permissions.includes("admin.read"))
-  );
-};
-
 /**
- * Check if user can access a server.
- * Aligns with decideServerAccess / ensureServerAccess:
- *   owner OR ServerAccess OR (hasNodeAccess AND node.update) OR admin.write/*
- *   OR admin.read (read-everything; writes still need their own permission)
- * Node assignment alone is NOT enough.
+ * Check if user can access a server for `requiredPermission`.
+ * Delegates to the canonical resolveServerAccess/decideServerAccess contract
+ * (single source of truth) after enforcing the API-key scope ceiling.
  */
 export const canAccessServer = async (
   userId: string,
@@ -1244,6 +1227,7 @@ export const canAccessServer = async (
   // Mandatory actor (request.user or SYSTEM_ACTOR): the key ceiling below
   // must never be silently skipped by an unthreaded call site.
   actor: Actor,
+  requiredPermission = "server.read",
 ): Promise<boolean> => {
   // Key-scope ceiling: an API key must itself cover at least one
   // server-scoped permission (or an admin bit) — the owner's grants never
@@ -1258,44 +1242,9 @@ export const canAccessServer = async (
     return false;
   }
   if (server.ownerId === userId) return true;
-
-  let hasExplicitServerAccess = false;
-  if (server.id) {
-    const access = await prisma.serverAccess.findFirst({
-      where: { serverId: server.id, userId },
-      select: { userId: true },
-    });
-    hasExplicitServerAccess = Boolean(access);
-  }
-
-  // Server-scoped role permissions include RoleServerGrant / RoleNodeGrant
-  // rows — holding any server permission via a scoped grant implies access.
-  const { resolveServerPermissions, ALL_SERVER_PERMISSIONS } = await import(
-    "../../lib/permissions-catalog.js"
-  );
-  const rolePermissions = await resolveServerPermissions(
-    userId,
-    server.id ?? "",
-    server.nodeId,
-  );
-  const hasScopedGrant =
-    server.id !== undefined &&
-    server.id !== "" &&
-    rolePermissions.some((p) => (ALL_SERVER_PERMISSIONS as readonly string[]).includes(p));
-  const hasNodeAccessToServer = await hasNodeAccess(prisma, userId, server.nodeId);
-
-  return (
-    decideServerAccess({
-      isOwner: false,
-      hasExplicitServerAccess,
-      rolePermissions,
-      hasNodeAccess: hasNodeAccessToServer,
-    }).allowed ||
-    hasScopedGrant ||
-    // admin.read is read-everything. Callers still enforce the operation's
-    // own write permission (clone needs server.create, etc.).
-    rolePermissions.includes("admin.read")
-  );
+  const { resolveServerAccess } = await import("../../lib/server-access-guard.js");
+  const decision = await resolveServerAccess(userId, server, requiredPermission);
+  return decision.allowed;
 };
 
 /**
@@ -1426,7 +1375,7 @@ export const ensureDatabasePermission = async (
     return false;
   }
 
-  if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+  if (config.suspension.enforced && server.suspendedAt) {
     reply.status(423).send({
       error: "Server is suspended",
       code: ErrorCodes.SERVER_SUSPENDED,
@@ -1519,10 +1468,8 @@ export { fileURLToPath } from "url";
 export type { Readable } from "stream";
 export { pipeline } from "stream/promises";
 export { captureSystemError } from "../../services/error-logger.js";
-export { nanoid } from "nanoid";
 export { auth } from "../../auth.js";
 export { serialize } from '../../utils/serialize.js';
-export { v4 as uuidv4 } from "uuid";
 export { randomBytes } from "crypto";
 export {
   allocateIpForServer,

@@ -35,6 +35,12 @@ export function fileTunnelRoutes(
       return null;
     }
 
+    // The rate-limit allow-list already verified this exact key and node in
+    // this request; reuse it instead of querying + HMAC-verifying twice.
+    if ((request as { agentVerifiedNodeId?: string }).agentVerifiedNodeId === nodeId) {
+      return nodeId;
+    }
+
     const node = await prisma.node.findUnique({ where: { id: nodeId } });
     if (!node) {
       apiError(reply, 401, ErrorCodes.NODE_NOT_FOUND, "Unknown node");
@@ -57,7 +63,15 @@ export function fileTunnelRoutes(
     const nodeId = request.headers["x-node-id"] as string;
     const apiKey = request.headers["x-node-api-key"] as string;
     if (!nodeId || !apiKey) return false;
-    return verifyAgentApiKey(prisma, nodeId, apiKey);
+    const valid = await verifyAgentApiKey(prisma, nodeId, apiKey);
+    if (!valid) return false;
+    const node = await prisma.node.findUnique({
+      where: { id: nodeId },
+      select: { id: true },
+    });
+    if (!node) return false;
+    (request as { agentVerifiedNodeId?: string }).agentVerifiedNodeId = nodeId;
+    return true;
   }
 
   /**

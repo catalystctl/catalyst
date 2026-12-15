@@ -161,6 +161,7 @@ model apikey {
   start               String?
   prefix              String?
   key                 String    @unique
+  keyLookup           String?   @unique
   userId              String
   user                User      @relation("UserApiKeys", fields: [userId], references: [id], onDelete: Cascade)
   refillInterval      Int?

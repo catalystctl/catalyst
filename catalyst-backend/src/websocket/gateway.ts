@@ -13,6 +13,8 @@ import {
   ErrorCodes,
 } from "../shared-types.js";
 import { hasGrant, hasPermission, hasNodeAccess } from "../lib/permissions.js";
+import { resolveAllowedUsersForServerBatch } from "../lib/server-access-batch.js";
+import { resolveServerPermissions } from "../lib/permissions-catalog.js";
 import { ALL_SERVER_PERMISSIONS } from "../lib/permissions-catalog.js";
 import { ServerStateMachine } from "../services/state-machine.js";
 import { buildServerStartMessage } from "../services/start-message.js";
@@ -38,6 +40,31 @@ import {
   type RelayFlowState,
 } from "./relay-flow-control.js";
 import { acknowledgeAgentCommand, onFanoutResubscribed, publishAgentCommand, publishFanout, subscribeAgentCommand, subscribeFanout, type AgentCommandRelayResult, type FanoutEvent } from "../lib/event-bus.js";
+import { config, isSuspensionEnforced } from "../config.js";
+const INT4_MAX = 2_147_483_647;
+import {
+  sanitizeMetric,
+  sanitizeIntMetric,
+  parseSplitDiskIo,
+  toStatBlockIo,
+  sanitizeIntMetricOrNull,
+  toByteCounterBig,
+  toStatByteCounter,
+  sanitizeBatchTimestamp,
+  evaluateGlobalSseDelivery,
+} from "./gateway-utils.js";
+export {
+  sanitizeMetric,
+  sanitizeIntMetric,
+  parseSplitDiskIo,
+  toStatBlockIo,
+  sanitizeIntMetricOrNull,
+  toByteCounterBig,
+  toStatByteCounter,
+  sanitizeBatchTimestamp,
+  evaluateGlobalSseDelivery,
+  type GlobalSseDeliveryDecision,
+} from "./gateway-utils.js";
 
 /**
  * Simple capped Map that evicts the oldest entries when max size is reached.
@@ -67,7 +94,7 @@ const resolveConsoleOutputByteLimit = (value?: number | null) => {
   const raw =
     typeof value === "number" && Number.isFinite(value) && value > 0
       ? value
-      : Number.parseInt(process.env.CONSOLE_OUTPUT_BYTE_LIMIT_BYTES ?? "", 10);
+      : (config.limits.consoleOutputByteLimitBytes ?? NaN);
   if (!Number.isFinite(raw) || raw <= 0) {
     return DEFAULT_CONSOLE_OUTPUT_BYTE_LIMIT;
   }
@@ -151,96 +178,6 @@ const POWER_OUTBOX_COMMANDS = new Set([
 // window per node (finalizeAgentConnection resets the marker on reconnect).
 const HEARTBEAT_PERSIST_THROTTLE_MS = 30_000;
 
-/**
- * Coerce an inbound metric value into a finite number clamped to
- * [min, max]. Non-finite inputs (NaN, missing, wrong type) fall back to
- * `fallback` instead of poisoning the rest of the report — previously one
- * bad field could void an entire metrics payload or throw mid-persist.
- */
-export function sanitizeMetric(value: unknown, min: number, max: number, fallback = 0): number {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(Math.max(n, min), max);
-}
-
-/** Round-and-clamp helper for integer MiB fields. */
-export function sanitizeIntMetric(value: unknown, min: number, max: number, fallback = 0): number {
-  return Math.round(sanitizeMetric(value, min, max, fallback));
-}
-
-/**
- * Split disk IO halves from a newer agent. Absent or non-numeric on older
- * agents, which only report the combined `diskIoMb`; returns null then so the
- * caller keeps the total instead of guessing a split.
- */
-export function parseSplitDiskIo(
-  readRaw: unknown,
-  writeRaw: unknown,
-): { diskReadMb: number; diskWriteMb: number } | null {
-  if (readRaw === undefined || writeRaw === undefined) return null;
-  if (!Number.isFinite(Number(readRaw)) || !Number.isFinite(Number(writeRaw))) return null;
-  return { diskReadMb: sanitizeIntMetric(readRaw, 0, INT4_MAX), diskWriteMb: sanitizeIntMetric(writeRaw, 0, INT4_MAX) };
-}
-
-/** Non-zero byte counter as BigInt for the historical ServerStat columns. */
-export function toStatByteCounter(value: unknown): bigint | null {
-  if (value === null || value === undefined) return null;
-  try {
-    const raw = typeof value === "bigint" ? value : BigInt(String(value).split(".")[0] || "0");
-    return raw === 0n ? null : raw;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * History-row disk IO columns (ServerStat.blockRead/blockWrite, bytes). With a
- * split, each half is stored on its own, zero included; with only a legacy
- * total the total goes to blockRead and blockWrite stays null.
- */
-export function toStatBlockIo(
-  split: { diskReadMb: number; diskWriteMb: number } | null,
-  totalMb: number,
-): { blockRead: bigint | null; blockWrite: bigint | null } {
-  if (split) {
-    return {
-      blockRead: BigInt(Math.round(split.diskReadMb * 1024 * 1024)),
-      blockWrite: BigInt(Math.round(split.diskWriteMb * 1024 * 1024)),
-    };
-  }
-  return {
-    blockRead: totalMb ? BigInt(Math.round(totalMb * 1024 * 1024)) : null,
-    blockWrite: null,
-  };
-}
-
-/**
- * Like sanitizeIntMetric, but an absent or unreadable reading stays `null`
- * instead of becoming 0 (#443): the agent omits `memoryUsageMb` when it
- * cannot read the memory counter, and 0 is a legitimate measurement. An
- * out-of-range or malformed value is still clamped to a number.
- */
-export function sanitizeIntMetricOrNull(value: unknown, min: number, max: number): number | null {
-  if (value === undefined || value === null || value === '') return null;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return null;
-  return Math.round(Math.min(Math.max(n, min), max));
-}
-
-/**
- * Byte counters arrive as u64 from the agent; numbers beyond 2^53 lose
- * precision in JS but remain positive. Non-numeric/NaN input becomes 0n —
- * BigInt(NaN) throws, which used to abort health-report processing entirely.
- */
-export function toByteCounterBig(value: unknown): bigint {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return 0n;
-  // Clamp to the int8 column range: 1e20 is finite but overflows bigint
-  // columns (networkRxBytes/networkTxBytes) and would void the whole write.
-  const bytes = BigInt(Math.floor(n));
-  return bytes > INT8_MAX ? INT8_MAX : bytes;
-}
-
 interface ClientConnection {
   userId: string;
   socket: any;
@@ -264,29 +201,6 @@ type PendingAgentRequest = {
   onChunk?: (chunk: Buffer) => void;
 };
 
-// Postgres int4/int8 ceilings: metric columns are Int/BigInt, so values beyond
-// these make the whole write (or an entire batch INSERT) fail.
-const INT4_MAX = 2_147_483_647;
-const INT8_MAX = 9_223_372_036_854_775_807n;
-
-/**
- * Validate an agent-supplied epoch-milliseconds timestamp. Returns null for
- * non-finite input and for values outside the JS Date range (±8.64e15 ms) —
- * e.g. 1e20 produces an Invalid Date which would poison a whole batch INSERT.
- */
-export function sanitizeBatchTimestamp(value: unknown): Date | null {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return null;
-  const ms = Math.floor(n);
-  if (Math.abs(ms) > 8.64e15) return null;
-  const d = new Date(ms);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
-/** Scope decision for one global-stream subscriber (see evaluateGlobalSseDelivery). */
-export type GlobalSseDeliveryDecision = 'deliver' | 'drop' | 'recheck-live';
-
-/** One global-stream (all-servers / metrics) SSE subscriber. */
 interface GlobalSseSubscriber {
   eventTypes: string[];
   push: (event: string, data: any) => void;
@@ -301,7 +215,6 @@ interface GlobalSseSubscriber {
   adminOk?: boolean;
 }
 
-/** One admin entity-events SSE subscriber (unfiltered — admin.read gated). */
 interface AdminSseSubscriber {
   eventTypes: string[];
   push: (event: string, data: any) => void;
@@ -314,51 +227,69 @@ interface AdminSseSubscriber {
   adminOk?: boolean;
 }
 
-/**
- * Pure scope predicate for global-stream fan-out. Unit-tested; no I/O.
- *
- * Subscriber scope is `serverIds === undefined` (full-admin, unfiltered →
- * receives everything) vs an explicit snapshot set (everyone else).
- *
- * Rules:
- * 1. Unfiltered subscribers ('serverIds' undefined) always deliver.
- * 2. Payload `serverId` inside the handshake snapshot → check user scope,
- *    then 'deliver'. The snapshot can predate a grant, so a payload serverId
- *    outside the snapshot returns 'recheck-live' (caller must re-check access
- *    against the live/cache access list — gap G3) unless the subscriber has
- *    no userId to check, in which case it is 'drop'.
- * 3. User scope: when the payload carries a string `userId` and the
- *    subscriber is scoped with a known userId, only the matching user's own
- *    subscriber delivers (keeps user-scoped events off other tenants'
- *    streams). Payloads without `userId` are unaffected.
- */
-export function evaluateGlobalSseDelivery(
-  payload: { serverId?: unknown; userId?: unknown },
-  sub: { serverIds?: Set<string> | undefined; userId?: string | undefined },
-): GlobalSseDeliveryDecision {
-  // Unfiltered (full-admin) subscribers receive everything.
-  if (sub.serverIds === undefined) return 'deliver';
-
-  const payloadServerId = typeof payload.serverId === 'string' ? payload.serverId : undefined;
-  const payloadUserId = typeof payload.userId === 'string' ? payload.userId : undefined;
-
-  // User scope: a user-scoped payload only reaches that user's own subscriber.
-  if (payloadUserId !== undefined && typeof sub.userId === 'string' && payloadUserId !== sub.userId) {
-    return 'drop';
-  }
-
-  if (payloadServerId === undefined) return 'deliver';
-  if (sub.serverIds.has(payloadServerId)) return 'deliver';
-
-  // Snapshot miss: the grant may be newer than the handshake snapshot —
-  // deliver only after a live access re-check (needs a subscriber userId).
-  if (typeof sub.userId === 'string') return 'recheck-live';
-  return 'drop';
-}
-
 export class WebSocketGateway {
   private agents = new Map<string, ConnectedAgent>();
   private clients = new Map<string, ClientConnection>();
+  /** Reverse index: serverId → listeners awaiting a state transition. */
+  private serverStateListeners = new Map<string, Set<(state: string) => void>>();
+
+  /** Subscribe to server state transitions routed through the gateway. */
+  onServerStateUpdate(serverId: string, listener: (state: string) => void): () => void {
+    let set = this.serverStateListeners.get(serverId);
+    if (!set) {
+      set = new Set();
+      this.serverStateListeners.set(serverId, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.serverStateListeners.get(serverId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.serverStateListeners.delete(serverId);
+    };
+  }
+
+  private notifyServerStateUpdate(serverId: string, state: string): void {
+    const set = this.serverStateListeners.get(serverId);
+    if (!set) return;
+    for (const listener of [...set]) {
+      try {
+        listener(state);
+      } catch {
+        /* listener errors must not break fan-out */
+      }
+    }
+  }
+
+  /** Reverse index: serverId → clientIds subscribed (WS) to that server. */
+  private serverClients = new Map<string, Set<string>>();
+
+  private indexClientSubscription(clientId: string, serverId: string): void {
+    let set = this.serverClients.get(serverId);
+    if (!set) {
+      set = new Set<string>();
+      this.serverClients.set(serverId, set);
+    }
+    set.add(clientId);
+  }
+
+  private unindexClientSubscription(clientId: string, serverId: string): void {
+    const set = this.serverClients.get(serverId);
+    if (!set) return;
+    set.delete(clientId);
+    if (set.size === 0) this.serverClients.delete(serverId);
+  }
+
+  private forgetClient(clientId: string): void {
+    const client = this.clients.get(clientId);
+    if (client) {
+      for (const serverId of client.subscriptions) {
+        this.unindexClientSubscription(clientId, serverId);
+      }
+    }
+    this.clients.delete(clientId);
+  }
+
   private logger: pino.Logger;
   private pendingAgentRequests = new Map<string, PendingAgentRequest>();
   // Pre-handshake agent sockets are registered under a temporary key so an
@@ -403,6 +334,50 @@ export class WebSocketGateway {
   // requester's grant, so revoke/transfer stops fan-out immediately.
   private serverAccessCache = new CappedMap<string, { allowedUsers: Set<string>; expiresAt: number; grantVersion: number }>(5000);
 
+  // Bounded TTL cache of the four server fields the resource_stats hot path
+  // needs. Avoids a full-row server.findUnique per metrics sample per server.
+  private serverStatsMetaCache = new CappedMap<
+    string,
+    {
+      id: string;
+      nodeId: string;
+      allocatedCpuCores: number | null;
+      allocatedMemoryMb: number | null;
+      allocatedDiskMb: number | null;
+      expiresAt: number;
+    }
+  >(5000);
+  private static readonly SERVER_STATS_META_TTL_MS = 15_000;
+
+  /** Drop cached stats metadata for a server (or all) after an update/delete. */
+  invalidateServerStatsMeta(serverId?: string): void {
+    if (serverId) this.serverStatsMetaCache.delete(serverId);
+    else this.serverStatsMetaCache.clear();
+  }
+
+  private async getServerStatsMeta(serverId: string) {
+    const now = Date.now();
+    const cached = this.serverStatsMetaCache.get(serverId);
+    if (cached && cached.expiresAt > now) return cached;
+    const row = await this.prisma.server.findUnique({
+      where: { id: serverId },
+      select: {
+        id: true,
+        nodeId: true,
+        allocatedCpuCores: true,
+        allocatedMemoryMb: true,
+        allocatedDiskMb: true,
+      },
+    });
+    if (!row) {
+      this.serverStatsMetaCache.delete(serverId);
+      return null;
+    }
+    const meta = { ...row, expiresAt: now + WebSocketGateway.SERVER_STATS_META_TTL_MS };
+    this.serverStatsMetaCache.set(serverId, meta);
+    return meta;
+  }
+
   /** Drop a cached server access list after grant/revoke/transfer/user-delete. */
   invalidateServerAccess(serverId?: string): void {
     this.grantVersion += 1;
@@ -445,20 +420,29 @@ export class WebSocketGateway {
       };
       if (serverId) {
         const holders = new Set<string>();
-        for (const [, client] of this.clients) {
-          if (client.subscriptions.has(serverId)) holders.add(client.userId);
+        const indexed = this.serverClients.get(serverId);
+        if (indexed) {
+          for (const clientId of indexed) {
+            const client = this.clients.get(clientId);
+            if (client) holders.add(client.userId);
+          }
         }
         for (const uid of sseUserIds(this.sseEventSubscribers.get(serverId))) holders.add(uid);
         const consoleHolders = sseUserIds(this.sseSubscribers.get(serverId));
-        for (const [, client] of this.clients) {
-          if (client.consoleSubscriptions?.has(serverId)) consoleHolders.add(client.userId);
+        if (indexed) {
+          for (const clientId of indexed) {
+            const client = this.clients.get(clientId);
+            if (client?.consoleSubscriptions?.has(serverId)) consoleHolders.add(client.userId);
+          }
         }
         void checkServer(serverId, holders);
         void checkServer(serverId, consoleHolders, "console.read");
       } else {
         const byServer = new Map<string, Set<string>>();
-        for (const [, client] of this.clients) {
-          for (const sid of client.subscriptions) {
+        for (const [sid, clientIds] of this.serverClients) {
+          for (const clientId of clientIds) {
+            const client = this.clients.get(clientId);
+            if (!client) continue;
             const set = byServer.get(sid) ?? new Set<string>();
             set.add(client.userId);
             byServer.set(sid, set);
@@ -475,8 +459,10 @@ export class WebSocketGateway {
         // the global flush: revoked console readers kept their streams when
         // no serverId was targeted.
         const consoleByServer = new Map<string, Set<string>>();
-        for (const [, client] of this.clients) {
-          for (const sid of client.consoleSubscriptions ?? []) {
+        for (const [sid, clientIds] of this.serverClients) {
+          for (const clientId of clientIds) {
+            const client = this.clients.get(clientId);
+            if (!client?.consoleSubscriptions?.has(sid)) continue;
             const set = consoleByServer.get(sid) ?? new Set<string>();
             set.add(client.userId);
             consoleByServer.set(sid, set);
@@ -497,11 +483,14 @@ export class WebSocketGateway {
 
   /** Remove every WS/SSE subscription a user holds on a server. */
   private removeUserServerSubscriptions(userId: string, serverId: string): void {
-    for (const [, client] of this.clients) {
-      if (client.userId === userId) {
-        client.subscriptions.delete(serverId);
-        client.consoleSubscriptions?.delete(serverId);
-      }
+    const indexed = this.serverClients.get(serverId);
+    const indexedIds = indexed ? [...indexed] : [];
+    for (const clientId of indexedIds) {
+      const client = this.clients.get(clientId);
+      if (client?.userId !== userId) continue;
+      client.subscriptions.delete(serverId);
+      client.consoleSubscriptions?.delete(serverId);
+      this.unindexClientSubscription(clientId, serverId);
     }
     for (const map of [this.sseSubscribers, this.sseEventSubscribers]) {
       const subs = map.get(serverId);
@@ -562,8 +551,8 @@ export class WebSocketGateway {
   // many unsent bytes (slow consumer, half-open peer), shed non-critical
   // outbound traffic instead of growing memory without bound.
   private static readonly AGENT_BACKPRESSURE_BYTES = (() => {
-    const n = Number(process.env.AGENT_BACKPRESSURE_BYTES);
-    return Number.isFinite(n) && n > 0 ? n : 4 * 1024 * 1024;
+    const n = config.limits.agentBackpressureBytes;
+    return n && Number.isFinite(n) && n > 0 ? n : 4 * 1024 * 1024;
   })();
 
   // Browser-facing watermark: a suspended/slow tab must not make Node buffer
@@ -748,7 +737,7 @@ export class WebSocketGateway {
         for (const [serverId, commands] of pendingPower) {
           const server = byId.get(serverId);
           // Deleted or suspended server: never replay power commands.
-          if (!server || (server.suspendedAt && process.env.SUSPENSION_ENFORCED !== "false")) {
+          if (!server || (server.suspendedAt && isSuspensionEnforced())) {
             staleServerIds.add(serverId);
             continue;
           }
@@ -770,7 +759,7 @@ export class WebSocketGateway {
         // rejected by the API and would be rejected by the agent too).
         for (const [serverId, targets] of pendingResize) {
           const server = byId.get(serverId);
-          if (!server || (server.suspendedAt && process.env.SUSPENSION_ENFORCED !== "false")) {
+          if (!server || (server.suspendedAt && isSuspensionEnforced())) {
             staleResizeServerIds.add(serverId);
             continue;
           }
@@ -1007,10 +996,10 @@ export class WebSocketGateway {
     { handler: (data: any, clientId?: string, userId?: string) => Promise<void> | void; pluginName: string }
   >();
 
-  // Connection limits (environment-driven with safe defaults)
-  private readonly MAX_AGENT_CONNECTIONS = Number(process.env.MAX_AGENT_CONNECTIONS || 1000);
-  private readonly MAX_CLIENT_CONNECTIONS = Number(process.env.MAX_CLIENT_CONNECTIONS || 10000);
-  private readonly MAX_CONNECTIONS_PER_USER = Number(process.env.MAX_CONNECTIONS_PER_USER || 10);
+  // Connection limits (config-contract driven with safe defaults)
+  private readonly MAX_AGENT_CONNECTIONS = config.limits.maxAgentConnections;
+  private readonly MAX_CLIENT_CONNECTIONS = config.limits.maxClientConnections;
+  private readonly MAX_CONNECTIONS_PER_USER = config.limits.maxConnectionsPerUser;
 
   // SSE hard caps (per-worker: registries are process-local, each cluster
   // worker enforces its own cap)
@@ -1192,8 +1181,11 @@ export class WebSocketGateway {
       // for token-authenticated connections; for the handshake path it starts
       // as a temporary pre-auth key and is re-bound after successful auth.
       const agentKey = () => agent.nodeId;
-      const onMessage = (data: any, isBinary: boolean) =>
-        this.handleAgentMessage(agentKey(), socket, data, isBinary);
+      const onMessage = (data: any, isBinary: boolean) => {
+    void this.handleAgentMessage(agentKey(), socket, data, isBinary).catch((err) => {
+      this.logger.error({ err, nodeId }, "Unhandled error in agent message handler");
+    });
+  };
       // WS-level pong from the panel's ping loop is direct proof the agent
       // socket is still alive in the panel→agent direction.
       const onPong = () => {
@@ -1242,7 +1234,7 @@ export class WebSocketGateway {
         });
 
         // Revert stuck backup/restore states for servers on this node
-        this.revertStuckBackupStatesForNode(nodeId);
+        void this.revertStuckBackupStatesForNode(nodeId);
 
         this.pushToAdminSubscribers('node_updated', {
           type: 'node_updated',
@@ -1486,7 +1478,7 @@ export class WebSocketGateway {
           if (userConnections >= this.MAX_CONNECTIONS_PER_USER) {
             this.logger.warn({ userId: sessionUserId, current: userConnections }, 'User connection limit reached');
             socket.send(JSON.stringify({ type: 'error', error: 'Too many connections for this user', code: ErrorCodes.RATE_LIMITED }));
-            this.clients.delete(clientId);
+            this.forgetClient(clientId);
             this.updateConnectionMetrics();
             socket.close();
             return;
@@ -1506,8 +1498,7 @@ export class WebSocketGateway {
             error: resolution.reason === 'ACCOUNT_BANNED' ? 'Account is banned' : 'Account is locked',
             code: resolution.reason,
           }));
-          this.clients.delete(clientId);
-          this.updateConnectionMetrics();
+          this.forgetClient(clientId);
           socket.close();
           return;
         } else {
@@ -1519,10 +1510,12 @@ export class WebSocketGateway {
 
       socket.on("message", (data: any) => {
         this.logger.debug({ clientId, dataType: typeof data, dataLength: data?.length }, "Raw message received");
-        this.handleClientMessage(clientId, data);
+        void this.handleClientMessage(clientId, data).catch((err) => {
+          this.logger.error({ err, clientId }, "Unhandled error in client message handler");
+        });
       });
       socket.on("close", () => {
-        this.clients.delete(clientId);
+        this.forgetClient(clientId);
         this.clientCommandCounters.delete(clientId);
         this.clientMessageCounters.delete(clientId);
         this.logger.info(`Client disconnected: ${clientId}`);
@@ -1532,7 +1525,7 @@ export class WebSocketGateway {
         const pending = this.clients.get(clientId);
         if (pending && !pending.authenticated) {
           pending.socket.close();
-          this.clients.delete(clientId);
+          this.forgetClient(clientId);
           this.updateConnectionMetrics();
           this.logger.warn({ clientId }, "Client handshake timeout");
         }
@@ -1582,7 +1575,6 @@ export class WebSocketGateway {
     nodeId: string,
   ): Promise<string[]> {
     try {
-      const { resolveServerPermissions } = await import("../lib/permissions-catalog.js");
       return await resolveServerPermissions(userId, serverId, nodeId);
     } catch (err) {
       this.logger.warn({ err, userId, serverId }, "Failed to load server-scoped role permissions");
@@ -2244,9 +2236,7 @@ export class WebSocketGateway {
         }
         // Note: serverUuid here is actually the serverId (container name from agent)
         // Agent uses server.id as container name, so lookup by id not uuid
-        const server = await this.prisma.server.findUnique({
-          where: { id: serverUuid },
-        });
+        const server = await this.getServerStatsMeta(serverUuid);
         if (!server) {
           this.logger.warn({ serverId: serverUuid }, "resource_stats for unknown server");
           return;
@@ -2322,7 +2312,7 @@ export class WebSocketGateway {
             serverId: server.id,
             cpuPercent: metricsData.cpuPercent,
             memoryUsed: toOptionalStatBytes(metricsData.memoryUsageMb),
-            memoryLimit: toStatBytesBig(server.allocatedMemoryMb),
+            memoryLimit: toStatBytesBig(server.allocatedMemoryMb ?? 0),
             diskUsed: metricsData.diskUsageMb ? toStatBytesBig(metricsData.diskUsageMb) : null,
             netRx: networkRxBytes !== 0n ? networkRxBytes : null,
             netTx: networkTxBytes !== 0n ? networkTxBytes : null,
@@ -2693,7 +2683,7 @@ export class WebSocketGateway {
         if (!message.serverId || typeof message.state !== "string") {
           return;
         }
-        if (process.env.SUSPENSION_ENFORCED !== "false") {
+        if (isSuspensionEnforced()) {
           const current = await this.prisma.server.findUnique({
             where: { id: message.serverId },
             select: { suspendedAt: true },
@@ -2907,7 +2897,7 @@ export class WebSocketGateway {
         }
 
         // Check if server is suspended - don't update suspended servers
-        if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+        if (isSuspensionEnforced() && server.suspendedAt) {
           return;
         }
 
@@ -3020,7 +3010,7 @@ export class WebSocketGateway {
         // Check which servers are missing (container not found)
         for (const server of serversOnNode) {
           // Skip suspended servers
-          if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+          if (isSuspensionEnforced() && server.suspendedAt) {
             continue;
           }
 
@@ -3893,7 +3883,7 @@ export class WebSocketGateway {
         if (!token) {
           this.logger.warn({ clientId }, "client_handshake missing token and no cookie auth");
           client.socket.close();
-          this.clients.delete(clientId);
+          this.forgetClient(clientId);
           this.updateConnectionMetrics();
           return;
         }
@@ -3913,7 +3903,7 @@ export class WebSocketGateway {
           }
           this.logger.warn({ clientId, reason: handshakeResolution.reason }, "client_handshake rejected");
           client.socket.close();
-          this.clients.delete(clientId);
+          this.forgetClient(clientId);
           this.updateConnectionMetrics();
           return;
         }
@@ -3930,7 +3920,7 @@ export class WebSocketGateway {
             "Client connection rejected: per-user limit reached (token handshake)",
           );
           client.socket.close();
-          this.clients.delete(clientId);
+          this.forgetClient(clientId);
           this.updateConnectionMetrics();
           return;
         }
@@ -4039,6 +4029,7 @@ export class WebSocketGateway {
           return;
         }
         client.subscriptions.add(server.id);
+        this.indexClientSubscription(clientId, server.id);
         if (canConsoleRead) {
           client.consoleSubscriptions?.add(server.id);
           await this.requestConsoleStream(server.id, server.uuid);
@@ -4057,6 +4048,7 @@ export class WebSocketGateway {
         if (message.serverId) {
           client.subscriptions.delete(message.serverId);
           client.consoleSubscriptions?.delete(message.serverId);
+          this.unindexClientSubscription(clientId, message.serverId);
         }
         return;
       }
@@ -4131,7 +4123,7 @@ export class WebSocketGateway {
           );
         }
 
-        if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+        if (isSuspensionEnforced() && server.suspendedAt) {
           return client.socket.send(
             JSON.stringify({
                 type: "error",
@@ -4268,7 +4260,7 @@ export class WebSocketGateway {
           }
           return;
         }
-        if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+        if (isSuspensionEnforced() && server.suspendedAt) {
           if (client.socket.readyState === 1) {
             client.socket.send(
               JSON.stringify({
@@ -4352,11 +4344,14 @@ export class WebSocketGateway {
    * Used for server-scoped events (state changes, backups, alerts).
    */
   async routeToClients(serverId: string, message: any): Promise<void> {
-    // Bypass the TTL cache on mutation/auth fan-out so a just-revoked user
-    // stops receiving immediately, not up to 30s later. Console/stats stay on
-    // the cached path (per-line DB lookups would flood).
-    const bypass = message?.type !== "console_output" && message?.type !== "resource_stats";
-    const allowedUsers = await this.getAllowedUsersForServer(serverId, bypass);
+    if (message?.type === "server_state_update" && typeof message.state === "string") {
+      this.notifyServerStateUpdate(serverId, message.state);
+    }
+    // The allowlist comes from the 30s access cache; grant/revoke/transfer
+    // mutations invalidate it explicitly (invalidateServerAccess via the
+    // server-access cache-bus channel), so state-change events no longer
+    // bypass the cache and recompute over every connected user.
+    const allowedUsers = await this.getAllowedUsersForServer(serverId);
     if (!allowedUsers) return;
 
     // Enforce the allowlist on every SSE emit: handshake-scoped global subs
@@ -4377,16 +4372,20 @@ export class WebSocketGateway {
       this.latestResourceStatsWire.set(serverId, wire);
     }
 
-    for (const [, client] of this.clients) {
-      if (!client.subscriptions.has(serverId)) continue;
-      if (allowedUsers.has(client.userId)) {
-        if (client.socket.readyState === 1) {
-          // Skip clients whose socket is congested — mirrors the agent
-          // backpressure guard and bounds per-connection buffering.
-          if (Number(client.socket.bufferedAmount ?? 0) > WebSocketGateway.CLIENT_BACKPRESSURE_BYTES) {
-            continue;
+    const indexedClientIds = this.serverClients.get(serverId);
+    if (indexedClientIds) {
+      for (const clientId of indexedClientIds) {
+        const client = this.clients.get(clientId);
+        if (!client || !client.subscriptions.has(serverId)) continue;
+        if (allowedUsers.has(client.userId)) {
+          if (client.socket.readyState === 1) {
+            // Skip clients whose socket is congested — mirrors the agent
+            // backpressure guard and bounds per-connection buffering.
+            if (Number(client.socket.bufferedAmount ?? 0) > WebSocketGateway.CLIENT_BACKPRESSURE_BYTES) {
+              continue;
+            }
+            client.socket.send(wire);
           }
-          client.socket.send(wire);
         }
       }
     }
@@ -4425,7 +4424,7 @@ export class WebSocketGateway {
       try { sub.push(eventType, wire); } catch (err) { this.warnEmitFailure('global-sse', eventType, err); }
     }
 
-    publishFanout({ scope: 'server', serverId, eventType, payload: messageToSend });
+    publishFanout({ scope: 'server', serverId, eventType, payload: messageToSend, wire });
   }
 
   private async deliverToLocalSubscribers(serverId: string, message: unknown): Promise<void> {
@@ -4488,18 +4487,22 @@ export class WebSocketGateway {
       if (!consoleAllowedUsers) return;
     }
     const data = JSON.stringify(payload);
-    for (const [, client] of this.clients) {
-      if (!client.subscriptions.has(serverId)) continue;
-      if (!allowedUsers.has(client.userId)) continue;
-      if (isConsoleEvent) {
-        // Mirror local console delivery: only clients holding a console
-        // subscription (granted at subscribe time via console.read) receive
-        // console_output; the console.read allowlist is the revocation backstop.
-        if (!client.consoleSubscriptions?.has(serverId)) continue;
-        if (!consoleAllowedUsers?.has(client.userId)) continue;
-      }
-      if (client.socket.readyState === 1) {
-        try { client.socket.send(data); } catch { /* ignore */ }
+    const indexedClientIds = this.serverClients.get(serverId);
+    if (indexedClientIds) {
+      for (const clientId of indexedClientIds) {
+        const client = this.clients.get(clientId);
+        if (!client || !client.subscriptions.has(serverId)) continue;
+        if (!allowedUsers.has(client.userId)) continue;
+        if (isConsoleEvent) {
+          // Mirror local console delivery: only clients holding a console
+          // subscription (granted at subscribe time via console.read) receive
+          // console_output; the console.read allowlist is the revocation backstop.
+          if (!client.consoleSubscriptions?.has(serverId)) continue;
+          if (!consoleAllowedUsers?.has(client.userId)) continue;
+        }
+        if (client.socket.readyState === 1) {
+          try { client.socket.send(data); } catch { /* ignore */ }
+        }
       }
     }
     const sseEventSubs = this.sseEventSubscribers.get(serverId);
@@ -4600,7 +4603,7 @@ export class WebSocketGateway {
           if (isAdminRead || (await this.serverAllowsUser(payload.serverId, sub.userId))) deliver(sub);
         }
       }
-      publishFanout({ scope: 'global', eventType, payload: data });
+      publishFanout({ scope: 'global', eventType, payload: data, wire: eventData });
     } catch (err) {
       this.logger.warn({ err, eventType }, 'pushToGlobalSubscribers failed');
     }
@@ -4624,7 +4627,7 @@ export class WebSocketGateway {
         }
       }
     }
-    publishFanout({ scope: 'admin', eventType, payload: data });
+    publishFanout({ scope: 'admin', eventType, payload: data, wire: eventData });
   }
 
   /**
@@ -4706,16 +4709,18 @@ export class WebSocketGateway {
       requiredPermission === "console.read"
         ? server.access.filter((a) => (a.permissions ?? []).includes("console.read"))
         : server.access;
-    const allowedUsers = new Set([server.ownerId, ...baselineAccess.map((a) => a.userId)]);
+    let allowedUsers: Set<string>;
     try {
-      const { resolveServerPermissions } = await import("../lib/permissions-catalog.js");
-      const { decideServerAccess } = await import("../lib/server-access.js");
-      const candidateIds = new Set<string>([...allowedUsers]);
+      const candidateIds = new Set<string>([
+        server.ownerId,
+        ...baselineAccess.map((a) => a.userId),
+      ]);
       for (const assignment of (server.node as unknown as { nodeAssignments?: Array<{ userId?: string | null }> })?.nodeAssignments ?? []) {
         if (assignment.userId) candidateIds.add(assignment.userId);
       }
-      for (const [, client] of this.clients) {
-        if (client.userId) candidateIds.add(client.userId);
+      for (const clientId of this.serverClients.get(serverId) ?? []) {
+        const client = this.clients.get(clientId);
+        if (client?.userId) candidateIds.add(client.userId);
       }
       // SSE subscribers are delivery targets too. Only WS clients were
       // candidates before, so SSE-only admins and role-grant holders never
@@ -4732,20 +4737,18 @@ export class WebSocketGateway {
         if (!sub.userId) continue;
         if (sub.serverIds === undefined || sub.serverIds.has(serverId)) candidateIds.add(sub.userId);
       }
-      for (const candidate of candidateIds) {
-        if (allowedUsers.has(candidate)) continue;
-        const rolePerms = await resolveServerPermissions(candidate, serverId, server.nodeId);
-        const { hasNodeAccess } = await import("../lib/permissions.js");
-        const decision = decideServerAccess({
-          isOwner: false,
-          hasExplicitServerAccess: false,
-          rolePermissions: rolePerms,
-          hasNodeAccess: await hasNodeAccess(this.prisma, candidate, server.nodeId),
-          requiredPermission,
-        });
-        if (decision.allowed) allowedUsers.add(candidate);
-      }
-    } catch { /* owner+access baseline still enforced */ }
+      // One batched resolution (4 queries) instead of per-candidate serial
+      // resolveServerPermissions + hasNodeAccess queries.
+      allowedUsers = await resolveAllowedUsersForServerBatch(
+        this.prisma,
+        server,
+        requiredPermission,
+        candidateIds,
+      );
+    } catch {
+      // owner+access baseline still enforced
+      allowedUsers = new Set([server.ownerId, ...baselineAccess.map((a) => a.userId)]);
+    }
     this.serverAccessCache.set(cacheKey, { allowedUsers, expiresAt: now + WebSocketGateway.SERVER_ACCESS_TTL_MS, grantVersion: this.grantVersion });
     return allowedUsers;
   }
@@ -4777,26 +4780,30 @@ export class WebSocketGateway {
     // allocations per console line on the hottest path.
     const wire = JSON.stringify(message);
 
-    for (const [, client] of this.clients) {
-      if (!client.subscriptions.has(serverId)) {
-        continue;
-      }
-      // Console output is console.read territory. The subscribe handler
-      // recorded consoleSubscriptions for holders; server.read-only viewers
-      // must not receive it. allowedUsers stays as a revocation backstop.
-      if (!client.consoleSubscriptions?.has(serverId)) {
-        continue;
-      }
-      if (allowedUsers.has(client.userId)) {
-        try {
-          if (
-            client.socket.readyState === 1 &&
-            Number(client.socket.bufferedAmount ?? 0) <= WebSocketGateway.CLIENT_BACKPRESSURE_BYTES
-          ) {
-            client.socket.send(wire);
+    const indexedClientIds = this.serverClients.get(serverId);
+    if (indexedClientIds) {
+      for (const clientId of indexedClientIds) {
+        const client = this.clients.get(clientId);
+        if (!client || !client.subscriptions.has(serverId)) {
+          continue;
+        }
+        // Console output is console.read territory. The subscribe handler
+        // recorded consoleSubscriptions for holders; server.read-only viewers
+        // must not receive it. allowedUsers stays as a revocation backstop.
+        if (!client.consoleSubscriptions?.has(serverId)) {
+          continue;
+        }
+        if (allowedUsers.has(client.userId)) {
+          try {
+            if (
+              client.socket.readyState === 1 &&
+              Number(client.socket.bufferedAmount ?? 0) <= WebSocketGateway.CLIENT_BACKPRESSURE_BYTES
+            ) {
+              client.socket.send(wire);
+            }
+          } catch {
+            // Stale socket — ignore
           }
-        } catch {
-          // Stale socket — ignore
         }
       }
     }
@@ -4846,7 +4853,7 @@ export class WebSocketGateway {
     }
     // Always fan out so viewers on other instances receive console output
     // even when this instance has no local SSE subscribers.
-    publishFanout({ scope: 'server', serverId, eventType: event, payload });
+    publishFanout({ scope: 'server', serverId, eventType: event, payload, wire: eventData });
   }
 
   // ── SSE Subscriber Management ────────────────────────────────────────────────
@@ -5171,7 +5178,7 @@ export class WebSocketGateway {
           // Revert stuck backup/restore states (mirrors the onClose path) so
           // servers don't linger in CREATING_BACKUP/RESTORING until the
           // 15-minute watchdog fires.
-          this.revertStuckBackupStatesForNode(nodeId);
+          void this.revertStuckBackupStatesForNode(nodeId);
         }
       }
     }, 10000); // Check every 10 seconds
@@ -5181,36 +5188,59 @@ export class WebSocketGateway {
    * Revert servers on a node that are stuck in CREATING_BACKUP/RESTORING to
    * STOPPED. Shared by the disconnect-close path and the heartbeat reaper.
    */
-  private revertStuckBackupStatesForNode(nodeId: string): void {
-    this.prisma.server.findMany({
-      where: {
-        nodeId,
-        status: { in: [ServerState.CREATING_BACKUP, ServerState.RESTORING] },
-      },
-      select: { id: true, status: true },
-    }).then(async (stuckServers) => {
-      for (const server of stuckServers) {
-        await this.prisma.server.update({
-          where: { id: server.id },
-          data: { status: ServerState.STOPPED },
-        });
-        // A backup in flight when the agent went away can no longer finish:
-        // record why instead of leaving the row pending forever (#446).
-        if (server.status === ServerState.CREATING_BACKUP) {
-          const pending = await this.prisma.backup
+  private async revertStuckBackupStatesForNode(nodeId: string): Promise<void> {
+    let stuckServers: Array<{ id: string; status: string }>;
+    try {
+      stuckServers = await this.prisma.server.findMany({
+        where: {
+          nodeId,
+          status: { in: [ServerState.CREATING_BACKUP, ServerState.RESTORING] },
+        },
+        select: { id: true, status: true },
+      });
+    } catch (err) {
+      this.logger.error({ err, nodeId }, "Failed to revert stuck states on node disconnect");
+      return;
+    }
+    if (stuckServers.length === 0) return;
+    try {
+      const serverIds = stuckServers.map((s) => s.id);
+      const statusById = new Map(stuckServers.map((s) => [s.id, s.status] as const));
+      // One updateMany for every stuck server, one backup lookup for all of
+      // them, one createMany for logs; per-row work runs with bounded
+      // concurrency instead of a serial N+1.
+      await this.prisma.server.updateMany({
+        where: {
+          id: { in: serverIds },
+          status: { in: [ServerState.CREATING_BACKUP, ServerState.RESTORING] },
+        },
+        data: { status: ServerState.STOPPED },
+      });
+
+      const backupServerIds = stuckServers
+        .filter((s) => s.status === ServerState.CREATING_BACKUP)
+        .map((s) => s.id);
+      const pendingBackups = backupServerIds.length
+        ? await this.prisma.backup
             .findMany({
               where: {
-                serverId: server.id,
+                serverId: { in: backupServerIds },
                 sizeMb: 0,
                 status: { in: ["pending", "running"] },
               },
-              select: { id: true, metadata: true, status: true },
+              select: { id: true, serverId: true, metadata: true, status: true },
             })
-            .catch(() => []);
-          for (const backup of pending) {
-            if (backupRowFailed(backup)) continue;
-            const reason = "Node disconnected while the backup was queued or running";
-            await this.prisma.backup
+            .catch(() => [])
+        : [];
+      const liveBackups = pendingBackups.filter((b) => !backupRowFailed(b));
+      const reason = "Node disconnected while the backup was queued or running";
+
+      // Bounded concurrency for the per-backup metadata updates.
+      const CONCURRENCY = 10;
+      for (let i = 0; i < liveBackups.length; i += CONCURRENCY) {
+        await Promise.all(
+          liveBackups.slice(i, i + CONCURRENCY).map((backup) =>
+            this.prisma.backup
               .update({
                 where: { id: backup.id },
                 data: {
@@ -5219,7 +5249,22 @@ export class WebSocketGateway {
                   metadata: markBackupFailedMetadata(backup.metadata, reason),
                 },
               })
-              .catch(() => {});
+              .catch(() => {}),
+          ),
+        );
+      }
+
+      await this.prisma.serverLog.createMany({
+        data: stuckServers.map((server) => ({
+          serverId: server.id,
+          stream: "system",
+          data: `[Node Disconnect] Node ${nodeId} went offline while server was in ${server.status}. Transitioned to STOPPED.`,
+        })),
+      });
+
+      await Promise.all(
+        stuckServers.map(async (server) => {
+          for (const backup of liveBackups.filter((b) => b.serverId === server.id)) {
             await this.routeToClients(server.id, {
               type: "backup_updated",
               serverId: server.id,
@@ -5227,30 +5272,23 @@ export class WebSocketGateway {
               timestamp: Date.now(),
             }).catch(() => {});
           }
-        }
-        await this.prisma.serverLog.create({
-          data: {
+          await this.routeToClients(server.id, {
+            type: "server_state_update",
             serverId: server.id,
-            stream: "system",
-            data: `[Node Disconnect] Node ${nodeId} went offline while server was in ${server.status}. Transitioned to STOPPED.`,
-          },
-        });
-        await this.routeToClients(server.id, {
-          type: "server_state_update",
-          serverId: server.id,
-          state: ServerState.STOPPED,
-          reason: `Node ${nodeId} disconnected during ${server.status}`,
-          timestamp: Date.now(),
-        });
-        await this.broadcastZeroedResourceStats(server.id).catch(() => {});
-        this.logger.info(
-          { serverId: server.id, nodeId, fromStatus: server.status },
-          "Reverted stuck state to STOPPED on node disconnect"
-        );
-      }
-    }).catch(err => {
+            state: ServerState.STOPPED,
+            reason: `Node ${nodeId} disconnected during ${statusById.get(server.id) ?? server.status}`,
+            timestamp: Date.now(),
+          }).catch(() => {});
+          await this.broadcastZeroedResourceStats(server.id).catch(() => {});
+          this.logger.info(
+            { serverId: server.id, nodeId, fromStatus: statusById.get(server.id) ?? server.status },
+            "Reverted stuck state to STOPPED on node disconnect"
+          );
+        }),
+      );
+    } catch (err) {
       this.logger.error({ err, nodeId }, "Failed to revert stuck states on node disconnect");
-    });
+    }
   }
 
   /**
@@ -5477,7 +5515,7 @@ export class WebSocketGateway {
       include: { node: true, template: true },
     });
     if (!server) return;
-    if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+    if (isSuspensionEnforced() && server.suspendedAt) {
       this.logger.warn({ serverId }, "Skipping start-after-backup: server is suspended");
       return;
     }
@@ -6219,7 +6257,7 @@ export class WebSocketGateway {
         } catch {
           // Socket may already be closing
         }
-        this.clients.delete(clientId);
+        this.forgetClient(clientId);
         closed++;
       }
     }
@@ -6327,7 +6365,7 @@ export class WebSocketGateway {
     }
 
     // Suspension check
-    if (process.env.SUSPENSION_ENFORCED !== 'false' && server.suspendedAt) {
+    if (isSuspensionEnforced() && server.suspendedAt) {
       throw new Error('Server is suspended');
     }
 
@@ -6519,7 +6557,7 @@ export class WebSocketGateway {
       } catch {
         // ignore
       }
-      this.clients.delete(clientId);
+      this.forgetClient(clientId);
     }
     // Reject (not just clear) pending requests so callers fail fast and no
     // per-request timeout timers outlive the gateway, and clear the relay so

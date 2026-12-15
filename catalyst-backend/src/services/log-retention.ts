@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
 import { captureSystemError } from './error-logger.js';
+import { pruneTableBatches } from '../lib/retention.js';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 1000;
@@ -113,31 +114,21 @@ export async function runRetentionPass(
     lockout: 0,
   };
 
-  results.serverLog = await pruneBatched(
-    log,
-    'server logs',
-    () =>
-      prisma.serverLog.findMany({
-        where: { timestamp: { lt: cutoffFor(windows.serverLog) } },
-        orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
-        take: BATCH_SIZE,
-        select: { id: true },
-      }),
-    (ids) => prisma.serverLog.deleteMany({ where: { id: { in: ids } } }),
+  results.serverLog = await pruneTableBatches(
+    prisma,
+    'ServerLog',
+    cutoffFor(windows.serverLog),
+    BATCH_SIZE,
   );
+  if (results.serverLog > 0) log.info({ count: results.serverLog }, 'Pruned old server logs');
 
-  results.systemError = await pruneBatched(
-    log,
-    'system errors',
-    () =>
-      prisma.systemError.findMany({
-        where: { createdAt: { lt: cutoffFor(windows.systemError) } },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        take: BATCH_SIZE,
-        select: { id: true },
-      }),
-    (ids) => prisma.systemError.deleteMany({ where: { id: { in: ids } } }),
+  results.systemError = await pruneTableBatches(
+    prisma,
+    'SystemError',
+    cutoffFor(windows.systemError),
+    BATCH_SIZE,
   );
+  if (results.systemError > 0) log.info({ count: results.systemError }, 'Pruned old system errors');
 
   results.pluginAudit = await pruneBatched(
     log,

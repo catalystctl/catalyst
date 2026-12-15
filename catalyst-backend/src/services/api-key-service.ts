@@ -16,7 +16,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { invalidateAgentApiKeyCache } from "../lib/agent-auth.js";
 import { SimpleCache, registerCacheStats } from "../lib/cache.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus.js";
-import { config } from "../config.js";
+import { checkRateLimit } from "../lib/rate-limiter.js";
+import { config, isFairMode } from "../config.js";
 
 const DEFAULT_PREFIX = "catalyst";
 const KEY_LENGTH = 32; // bytes of randomness
@@ -84,6 +85,45 @@ export function hashApiKey(key: string, salt?: string): string {
 
 export function newApiKeySalt(): string {
   return randomBytes(16).toString("hex");
+}
+
+/**
+ * Non-secret deterministic lookup id stored alongside the hash so verification
+ * is one indexed row lookup + one HMAC instead of an unindexed scan over every
+ * key sharing the prefix. Derived from the presented secret (SHA-256), which
+ * is one-way and cannot be used to forge a key.
+ */
+export function apiKeyLookupValue(fullKey: string): string {
+  return createHash("sha256").update(`catalyst-apikey-lookup:${fullKey}`).digest("hex");
+}
+
+/**
+ * Constant-time comparison of a presented key against one stored record,
+ * covering per-key salt, deterministic legacy salt, legacy unsalted and the
+ * secret-rotation grace hashes.
+ */
+export function matchApiKeyHash(
+  fullKey: string,
+  storedKey: string,
+  rawMetadata: unknown,
+): { matched: boolean; matchedPrevious: boolean } {
+  const meta = parseApiKeyRecordMetadata(rawMetadata);
+  const salted = meta?.salt ? hashApiKey(fullKey, meta.salt) : null;
+  const deterministic = hashApiKey(fullKey);
+  const legacyUnsalted = isLegacyHashAllowed() ? hashApiKeyLegacyUnsalted(fullKey) : null;
+  const prevSalted = meta?.salt ? hashApiKeyPreviousSecret(fullKey, meta.salt) : null;
+  const prevDeterministic = hashApiKeyPreviousSecret(fullKey);
+  const matchedCurrent =
+    (salted !== null && timingSafeCompare(storedKey, salted)) ||
+    timingSafeCompare(storedKey, deterministic) ||
+    (legacyUnsalted !== null && timingSafeCompare(storedKey, legacyUnsalted));
+  const matchedPrevious =
+    (prevSalted !== null && timingSafeCompare(storedKey, prevSalted)) ||
+    (prevDeterministic !== null && timingSafeCompare(storedKey, prevDeterministic));
+  return {
+    matched: Boolean(matchedCurrent || matchedPrevious),
+    matchedPrevious: Boolean(matchedPrevious && !matchedCurrent),
+  };
 }
 
 /** Legacy unsalted sha256 path — only honored when explicitly enabled. */
@@ -200,6 +240,8 @@ export interface VerifiedApiKey {
     username: string;
     emailVerified: boolean;
     role: string;
+    banned: boolean;
+    lockedUntil: Date | null;
   };
 }
 
@@ -245,6 +287,7 @@ export async function createApiKey(params: CreateApiKeyParams): Promise<ApiKeyRe
     data: {
       name: name || null,
       key: hashedKey,
+      keyLookup: apiKeyLookupValue(fullKey),
       start: `${fullKey.slice(0, prefix.length + 3)  }...`,
       prefix,
       userId,
@@ -315,6 +358,7 @@ type ApiKeyCandidate = {
   expiresAt: Date | null;
   rateLimitEnabled: boolean;
   rateLimitMax: number;
+  rateLimitTimeWindow: number;
   refillInterval: number | null;
   refillAmount: number | null;
   lastRefillAt: Date | null;
@@ -330,6 +374,8 @@ type ApiKeyCandidate = {
     username: string;
     emailVerified: boolean;
     role: string;
+    banned: boolean | null;
+    lockedUntil: Date | null;
     roles: Array<{ name: string; permissions: string[] }>;
   };
 };
@@ -344,6 +390,71 @@ export function invalidateVerifiedApiKeyCache(): void {
 
 onCacheInvalidate('apikey', () => verifiedKeyCache.clear());
 
+/**
+ * Batched usage statistics: accumulating requestCount/lastRequest in memory
+ * and flushing periodically keeps the hot verification path free of Postgres
+ * writes (the previous CAS UPDATE per request serialised on one row under
+ * sustained API-key polling). A crash loses at most the last flush window of
+ * usage counters, never auth correctness.
+ */
+const USAGE_FLUSH_INTERVAL_MS = 15_000;
+const USAGE_FLUSH_THRESHOLD = 200;
+const pendingUsage = new Map<string, { lastRequest: Date; count: number }>();
+let usageTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingUsageTotal = 0;
+
+function scheduleUsageFlush(): void {
+  if (usageTimer) return;
+  usageTimer = setTimeout(() => {
+    usageTimer = null;
+    void flushApiKeyUsage();
+  }, USAGE_FLUSH_INTERVAL_MS);
+  usageTimer.unref?.();
+}
+
+function recordApiKeyUsage(id: string): void {
+  const now = new Date();
+  const entry = pendingUsage.get(id);
+  if (entry) {
+    entry.count += 1;
+    entry.lastRequest = now;
+  } else {
+    pendingUsage.set(id, { lastRequest: now, count: 1 });
+  }
+  pendingUsageTotal += 1;
+  if (pendingUsageTotal >= USAGE_FLUSH_THRESHOLD) {
+    void flushApiKeyUsage();
+  } else {
+    scheduleUsageFlush();
+  }
+}
+
+/** Flush accumulated API-key usage counters to Postgres. */
+export async function flushApiKeyUsage(): Promise<void> {
+  if (usageTimer) {
+    clearTimeout(usageTimer);
+    usageTimer = null;
+  }
+  if (pendingUsage.size === 0) return;
+  const snapshot = [...pendingUsage.entries()];
+  pendingUsage.clear();
+  pendingUsageTotal = 0;
+  await Promise.all(
+    snapshot.map(([id, entry]) =>
+      prisma.apikey
+        .update({
+          where: { id },
+          data: {
+            lastRequest: entry.lastRequest,
+            requestCount: { increment: entry.count },
+          },
+        })
+        .catch(() => {}),
+    ),
+  );
+}
+
+
 export async function verifyApiKey(fullKey: string): Promise<VerifiedApiKey | null> {
   const cacheTtl = resolvedApikeyCacheTtl();
   const cacheKey = cacheTtl > 0 ? createHash("sha256").update(fullKey).digest("hex") : null;
@@ -355,49 +466,49 @@ export async function verifyApiKey(fullKey: string): Promise<VerifiedApiKey | nu
   }
 
   if (!apiKeyRecord) {
-    const prefix = fullKey.includes("_") ? fullKey.split("_")[0] : "";
-    const candidates = await prisma.apikey.findMany({
-      where: prefix ? { prefix } : {},
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            name: true,
-            username: true,
-            emailVerified: true,
-            role: true,
-            roles: {
-              select: { name: true, permissions: true },
-            },
+    const lookup = apiKeyLookupValue(fullKey);
+    const include = {
+      user: {
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          username: true,
+          emailVerified: true,
+          role: true,
+          banned: true,
+          lockedUntil: true,
+          roles: {
+            select: { name: true, permissions: true },
           },
         },
       },
+    } as const;
+    // Deterministic single-row lookup for keys created with a lookup id.
+    const byLookup = await prisma.apikey.findUnique({
+      where: { keyLookup: lookup },
+      include,
     });
-
-    for (const candidate of candidates) {
-      const meta = parseApiKeyRecordMetadata(candidate.metadata);
-      const saltedHash = meta?.salt ? hashApiKey(fullKey, meta.salt) : null;
-      // Rotation window: keys minted before per-key salts used key.slice(0,16).
-      const deterministicHash = hashApiKey(fullKey);
-      const legacyAllowed = isLegacyHashAllowed();
-      const legacyHash = legacyAllowed ? hashApiKeyLegacyUnsalted(fullKey) : null;
-      // Secret-rotation grace: keys minted before the dedicated secret existed.
-      const prevSaltedHash = meta?.salt ? hashApiKeyPreviousSecret(fullKey, meta.salt) : null;
-      const prevDeterministicHash = hashApiKeyPreviousSecret(fullKey);
-      const matchedCurrent =
-        (saltedHash && timingSafeCompare(candidate.key, saltedHash)) ||
-        timingSafeCompare(candidate.key, deterministicHash) ||
-        (legacyHash && timingSafeCompare(candidate.key, legacyHash));
-      const matchedPrevious =
-        (prevSaltedHash && timingSafeCompare(candidate.key, prevSaltedHash)) ||
-        (prevDeterministicHash !== null && timingSafeCompare(candidate.key, prevDeterministicHash));
-      if (matchedCurrent || matchedPrevious) {
-        if (matchedPrevious && !matchedCurrent) {
-          warnApiKeySecretRotationNeeded();
+    if (byLookup && matchApiKeyHash(fullKey, byLookup.key, byLookup.metadata).matched) {
+      apiKeyRecord = byLookup as unknown as ApiKeyCandidate;
+    } else if (!byLookup) {
+      // Legacy rows created before keyLookup existed: bounded fallback scan,
+      // then backfill the lookup id so the next verification is indexed.
+      const prefix = fullKey.includes("_") ? fullKey.split("_")[0] : "";
+      const candidates = await prisma.apikey.findMany({
+        where: { prefix: prefix || undefined, keyLookup: null },
+        include,
+      });
+      for (const candidate of candidates) {
+        const result = matchApiKeyHash(fullKey, candidate.key, candidate.metadata);
+        if (result.matched) {
+          if (result.matchedPrevious) warnApiKeySecretRotationNeeded();
+          apiKeyRecord = candidate as unknown as ApiKeyCandidate;
+          prisma.apikey
+            .update({ where: { id: candidate.id }, data: { keyLookup: lookup } })
+            .catch(() => {});
+          break;
         }
-        apiKeyRecord = candidate as unknown as ApiKeyCandidate;
-        break;
       }
     }
 
@@ -414,72 +525,22 @@ export async function verifyApiKey(fullKey: string): Promise<VerifiedApiKey | nu
     return null;
   }
 
-  // Rate limit check and refill — bypass in benchmark fair mode
-  const fairMode =
-    process.env.DISABLE_RATE_LIMIT === "1" ||
-    process.env.DISABLE_RATE_LIMIT === "true" ||
-    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
-    process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
-    process.env.BENCHMARK_FAIR === "1" ||
-    process.env.BENCHMARK_FAIR === "true";
-  if (!fairMode && apiKeyRecord.rateLimitEnabled && apiKeyRecord.remaining !== null) {
-    const now = new Date();
-    const lastRefill = apiKeyRecord.lastRefillAt ? new Date(apiKeyRecord.lastRefillAt) : now;
-    const elapsed = now.getTime() - lastRefill.getTime();
-
-    if (
-      apiKeyRecord.refillInterval &&
-      apiKeyRecord.refillAmount &&
-      elapsed >= apiKeyRecord.refillInterval
-    ) {
-      // CAS-style refill: the update only lands if lastRefillAt is unchanged,
-      // so concurrent requests cannot each apply a full refill window.
-      const refilled = Math.min(
-        (apiKeyRecord.remaining ?? 0) + apiKeyRecord.refillAmount,
-        apiKeyRecord.rateLimitMax,
-      );
-      const refillClaim = await prisma.apikey.updateMany({
-        where: { id: apiKeyRecord.id, lastRefillAt: apiKeyRecord.lastRefillAt ?? null },
-        data: { remaining: refilled, lastRefillAt: now },
-      });
-      if (refillClaim.count > 0) {
-        apiKeyRecord.remaining = refilled;
-      }
+  // Rate limit check — fixed window in Redis (or process-local fallback),
+  // bypassed in benchmark fair mode (single config policy). Accounting no
+  // longer writes the apikey row on every request.
+  if (!isFairMode() && apiKeyRecord.rateLimitEnabled) {
+    const decision = await checkRateLimit(
+      "apikey",
+      apiKeyRecord.id,
+      apiKeyRecord.rateLimitMax,
+      apiKeyRecord.refillInterval ?? apiKeyRecord.rateLimitTimeWindow,
+    );
+    if (!decision.allowed) {
+      return null;
     }
-
-    if ((apiKeyRecord.remaining ?? 0) <= 0) {
-      return null; // Rate limited
-    }
-
-    // Atomic consume: only one concurrent request wins when remaining is low.
-    const consumed = await prisma.apikey.updateMany({
-      where: { id: apiKeyRecord.id, remaining: { gt: 0 } },
-      data: {
-        remaining: { decrement: 1 },
-        lastRequest: now,
-        requestCount: { increment: 1 },
-      },
-    });
-    if (consumed.count === 0) {
-      return null; // Lost the race — budget exhausted
-    }
-    // Keep the cached snapshot aligned with the successful consume; the DB
-    // CAS guards true budgets, this only refreshes the advisory local value.
-    apiKeyRecord.remaining = (apiKeyRecord.remaining ?? 1) - 1;
-  } else {
-    // Pure usage statistics — no correctness impact. Fire-and-forget (same
-    // trade-off agent-auth already makes) so the hot path never waits on the
-    // write; a crash can lose the last counter tick.
-    prisma.apikey
-      .update({
-        where: { id: apiKeyRecord.id },
-        data: {
-          lastRequest: new Date(),
-          requestCount: { increment: 1 },
-        },
-      })
-      .catch(() => {});
   }
+  // Usage statistics are batched in memory and flushed periodically.
+  recordApiKeyUsage(apiKeyRecord.id);
 
   const userRole = apiKeyRecord.user.roles?.[0]?.name || "user";
 
@@ -500,6 +561,8 @@ export async function verifyApiKey(fullKey: string): Promise<VerifiedApiKey | nu
       username: apiKeyRecord.user.username,
       emailVerified: !!apiKeyRecord.user.emailVerified,
       role: userRole,
+      banned: Boolean(apiKeyRecord.user.banned),
+      lockedUntil: apiKeyRecord.user.lockedUntil ?? null,
     },
   };
 }

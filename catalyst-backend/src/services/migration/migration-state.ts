@@ -68,9 +68,13 @@ export class MigrationStateManager {
     });
   }
 
-  async listJobs() {
+  async listJobs(options: { page?: number; limit?: number } = {}) {
+    const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 50) || 50));
+    const page = Math.max(1, Math.floor(options.page ?? 1) || 1);
     return this.prisma.migrationJob.findMany({
       orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
       include: {
         _count: {
           select: { steps: true },

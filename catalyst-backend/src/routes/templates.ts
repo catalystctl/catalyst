@@ -79,7 +79,7 @@ function normalizeTemplateDiskMb(value: unknown): number {
 }
 
 // Apply remote template invalidations from sibling workers/hosts.
-subscribeCacheInvalidations((channel) => {
+void subscribeCacheInvalidations((channel) => {
   if (channel === 'template') templateListCache.clear();
 });
 

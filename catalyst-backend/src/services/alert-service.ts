@@ -459,41 +459,41 @@ export class AlertService {
     const thresholdDate = new Date(Date.now() - offlineThreshold * 60 * 1000);
 
     const offlineNodes = await this.offlineNodesForRule(rule, thresholdDate);
+    if (offlineNodes.length === 0) return;
 
-    for (const node of offlineNodes) {
-      // Dedupe per rule and node (issue #384): an earlier rule's unresolved
-      // alert used to suppress this rule, so its recipients were never
-      // notified even though it matched the same event.
-      const existingAlert = await this.prisma.alert.findFirst({
-        where: {
-          nodeId: node.id,
-          ruleId: rule.id,
-          type: 'node_offline',
-          resolved: false,
-        },
-      });
+    // One query for existing unresolved alerts instead of findFirst per node.
+    const existingAlerts = await this.prisma.alert.findMany({
+      where: {
+        ruleId: rule.id,
+        type: 'node_offline',
+        resolved: false,
+        nodeId: { in: offlineNodes.map((n) => n.id) },
+      },
+      select: { nodeId: true },
+    });
+    const alreadyAlerted = new Set(existingAlerts.map((a: any) => a.nodeId));
+    const dueNodes = offlineNodes.filter((node) => !alreadyAlerted.has(node.id));
 
-      if (!existingAlert) {
+    await runWithConcurrency(dueNodes, 4, async (node) => {
       const alert = await this.createAlert({
         ruleId: rule.id,
         userId: rule.userId ?? undefined,
         nodeId: node.id,
         type: 'node_offline',
         severity: 'critical',
-          title: `Node ${node.name} is Offline`,
-          message: `Node has been offline for more than ${offlineThreshold} minutes`,
-          metadata: { lastSeenAt: node.lastSeenAt, offlineThreshold },
-        });
+        title: `Node ${node.name} is Offline`,
+        message: `Node has been offline for more than ${offlineThreshold} minutes`,
+        metadata: { lastSeenAt: node.lastSeenAt, offlineThreshold },
+      });
 
-        if (alert) {
-          await this.executeActions(actions, {
-            alertType: 'node_offline',
-            nodeName: node.name,
-            offlineMinutes: offlineThreshold,
-          }, alert);
-        }
+      if (alert) {
+        await this.executeActions(actions, {
+          alertType: 'node_offline',
+          nodeName: node.name,
+          offlineMinutes: offlineThreshold,
+        }, alert);
       }
-    }
+    });
   }
 
   /** Nodes this `node_offline` rule is responsible for. */
@@ -529,42 +529,52 @@ export class AlertService {
    */
   async checkServerCrashes(rule: any, conditions: AlertConditions, actions: AlertActions) {
     const crashedServers = await this.crashedServersForRule(rule);
+    if (crashedServers.length === 0) return;
 
-    for (const server of crashedServers) {
-      // Dedupe per rule and entity (issue #384): the check is per matching
-      // rule, not across rules, so every rule with its own recipients fires.
-      const existingAlert = await this.prisma.alert.findFirst({
-        where: {
-          serverId: server.id,
-          ruleId: rule.id,
-          type: 'server_crashed',
-          resolved: false,
-          createdAt: { gt: server.lastCrashAt || new Date(0) },
-        },
+    // One query for existing unresolved alerts, then compare timestamps in
+    // memory (no per-server findFirst round trip).
+    const existingAlerts = await this.prisma.alert.findMany({
+      where: {
+        ruleId: rule.id,
+        type: 'server_crashed',
+        resolved: false,
+        serverId: { in: crashedServers.map((s) => s.id) },
+      },
+      select: { serverId: true, createdAt: true },
+    });
+    const latestByServer = new Map<string, number>();
+    for (const alert of existingAlerts as Array<{ serverId: string | null; createdAt: Date }>) {
+      if (!alert.serverId) continue;
+      const time = new Date(alert.createdAt).getTime();
+      const prev = latestByServer.get(alert.serverId) ?? 0;
+      if (time > prev) latestByServer.set(alert.serverId, time);
+    }
+    const dueServers = crashedServers.filter((server) => {
+      const lastCrash = server.lastCrashAt ? new Date(server.lastCrashAt).getTime() : 0;
+      return (latestByServer.get(server.id) ?? -1) <= lastCrash;
+    });
+
+    await runWithConcurrency(dueServers, 4, async (server) => {
+      const alert = await this.createAlert({
+        ruleId: rule.id,
+        userId: rule.userId ?? undefined,
+        serverId: server.id,
+        type: 'server_crashed',
+        severity: 'critical',
+        title: `Server ${server.name} Crashed`,
+        message: `Server has crashed. Crash count: ${server.crashCount}/${server.maxCrashCount}`,
+        metadata: { crashCount: server.crashCount, maxCrashCount: server.maxCrashCount },
       });
 
-      if (!existingAlert) {
-        const alert = await this.createAlert({
-          ruleId: rule.id,
-          userId: rule.userId ?? undefined,
-          serverId: server.id,
-          type: 'server_crashed',
-          severity: 'critical',
-          title: `Server ${server.name} Crashed`,
-          message: `Server has crashed. Crash count: ${server.crashCount}/${server.maxCrashCount}`,
-          metadata: { crashCount: server.crashCount, maxCrashCount: server.maxCrashCount },
-        });
-
-        if (alert) {
-          await this.executeActions(actions, {
-            alertType: 'server_crashed',
-            serverName: server.name,
-            crashCount: server.crashCount,
-            maxCrashCount: server.maxCrashCount,
-          }, alert);
-        }
+      if (alert) {
+        await this.executeActions(actions, {
+          alertType: 'server_crashed',
+          serverName: server.name,
+          crashCount: server.crashCount,
+          maxCrashCount: server.maxCrashCount,
+        }, alert);
       }
-    }
+    });
   }
 
   /** Crashing servers this `server_crashed` rule is responsible for. */

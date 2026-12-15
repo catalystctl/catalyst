@@ -23,6 +23,14 @@ const serverSchema = z.object({
   host: z.string().default('0.0.0.0'),
   nodeEnv: z.enum(['development', 'production', 'test']).default('development'),
   workers: z.coerce.number().int().nonnegative().default(0),
+  trustProxy: z
+    .string()
+    .optional()
+    .transform((val) =>
+      val === undefined || val === ''
+        ? false
+        : ['1', 'true', 'yes', 'on'].includes(val.toLowerCase()),
+    ),
 });
 
 const databaseSchema = z.object({
@@ -118,6 +126,14 @@ const clusterSchema = z.object({
   backgroundJobOwner: z.enum(['0', '1']).optional().transform(val => val === '1'),
 });
 
+const limitsSchema = z.object({
+  maxAgentConnections: z.coerce.number().int().positive().default(1000),
+  maxClientConnections: z.coerce.number().int().positive().default(10000),
+  maxConnectionsPerUser: z.coerce.number().int().positive().default(10),
+  consoleOutputByteLimitBytes: z.coerce.number().int().positive().optional(),
+  agentBackpressureBytes: z.coerce.number().int().positive().optional(),
+});
+
 // ── Root Schema ─────────────────────────────────────────────────────────
 
 const configSchema = z.object({
@@ -137,6 +153,7 @@ const configSchema = z.object({
   deploy: deploySchema,
   timezone: timezoneSchema,
   cluster: clusterSchema,
+  limits: limitsSchema,
 });
 
 // ── Load and Validate ───────────────────────────────────────────────────
@@ -145,9 +162,10 @@ function loadConfig() {
   const raw = {
     server: {
       port: process.env.PORT,
-      host: '0.0.0.0',
+      host: process.env.HOST,
       nodeEnv: process.env.NODE_ENV,
       workers: process.env.WORKERS,
+      trustProxy: process.env.TRUST_PROXY,
     },
     database: {
       url: process.env.DATABASE_URL,
@@ -219,6 +237,13 @@ function loadConfig() {
     cluster: {
       backgroundJobOwner: process.env.CATALYST_BACKGROUND_JOB_OWNER,
     },
+    limits: {
+      maxAgentConnections: process.env.MAX_AGENT_CONNECTIONS,
+      maxClientConnections: process.env.MAX_CLIENT_CONNECTIONS,
+      maxConnectionsPerUser: process.env.MAX_CONNECTIONS_PER_USER,
+      consoleOutputByteLimitBytes: process.env.CONSOLE_OUTPUT_BYTE_LIMIT_BYTES,
+      agentBackpressureBytes: process.env.AGENT_BACKPRESSURE_BYTES,
+    },
   };
 
   const result = configSchema.safeParse(raw);
@@ -240,7 +265,7 @@ export const config = (() => {
   if (process.env.NODE_ENV === 'test' && !process.env.BETTER_AUTH_SECRET) {
     // Return a mock config for tests that don't need full validation
     return {
-      server: { port: 3000, host: '0.0.0.0', nodeEnv: 'test' as const, workers: 0 },
+      server: { port: 3000, host: '0.0.0.0', nodeEnv: 'test' as const, workers: 0, trustProxy: false },
       database: { url: process.env.DATABASE_URL || '' },
       redis: { url: undefined, enabled: false },
       auth: { 
@@ -252,7 +277,7 @@ export const config = (() => {
       },
       backend: { externalAddress: 'http://localhost:3000', url: undefined, publicUrl: undefined, frontendUrl: undefined },
       cors: { origin: 'http://localhost:3000', devExtraOrigins: undefined },
-      suspension: { enforced: false, deletePolicy: undefined, deleteBlocked: false },
+      suspension: { enforced: true, deletePolicy: undefined, deleteBlocked: true },
       backup: {
         dir: '/var/lib/catalyst/backups',
         streamDir: '/tmp/catalyst-backup-stream',
@@ -273,10 +298,36 @@ export const config = (() => {
       deploy: { dockerBin: undefined },
       timezone: { tz: 'UTC' },
       cluster: { backgroundJobOwner: false },
+      limits: {
+        maxAgentConnections: 1000,
+        maxClientConnections: 10000,
+        maxConnectionsPerUser: 10,
+        consoleOutputByteLimitBytes: undefined,
+        agentBackpressureBytes: undefined,
+      },
     } as z.infer<typeof configSchema>;
   }
   return loadConfig();
 })();
+
+/**
+ * Benchmark fair mode: disables global rate limiting and external polling.
+ * Never honored in production. Single policy shared by server.ts and the
+ * API-key verifier (they previously parsed env differently).
+ */
+export function isFairMode(): boolean {
+  if (config.server.nodeEnv === 'production') return false;
+  return (
+    config.rateLimit.disabled ||
+    config.rateLimit.benchmarkDisabled ||
+    config.rateLimit.benchmarkFair
+  );
+}
+
+/** Suspension enforcement flag from the validated config contract. */
+export function isSuspensionEnforced(): boolean {
+  return config.suspension.enforced;
+}
 
 // Type export for external use
 export type Config = z.infer<typeof configSchema>;

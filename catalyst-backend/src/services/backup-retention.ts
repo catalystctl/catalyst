@@ -276,45 +276,71 @@ export async function cleanupStuckBackupStates(
 
   logger.info({ count: stuckServers.length, cutoff }, "Found stuck backup/restore states");
 
-  for (const server of stuckServers) {
+  // Servers in plain transfer/restore states transition to ERROR in bulk:
+  // one updateMany + one createMany + concurrent fan-out, no serial N+1.
+  const terminalServers = stuckServers.filter(
+    (s) => s.status !== ServerState.CREATING_BACKUP,
+  );
+  if (terminalServers.length > 0) {
     try {
-      if (server.status === ServerState.CREATING_BACKUP) {
-        // #447: the age of the server row alone does not mean the backup is
-        // gone. The agent archives one backup at a time per node, so a queued
-        // or slow archive is still expected to finish; only give up once its
-        // lease is spent or the agent is offline.
-        if (await deferLiveBackup(prisma, logger, server, STUCK_BACKUP_JOB_TIMEOUT_MS, now)) {
-          continue;
-        }
-        await expireStuckBackup(prisma, logger, gateway, server, STUCK_BACKUP_JOB_TIMEOUT_MS, now);
-        continue;
-      }
-
-      await prisma.server.update({
-        where: { id: server.id },
+      const ids = terminalServers.map((s) => s.id);
+      await prisma.server.updateMany({
+        where: {
+          id: { in: ids },
+          status: { in: [ServerState.RESTORING, ServerState.TRANSFERRING, ServerState.CLONING] },
+        },
         data: { status: ServerState.ERROR },
       });
-
-      await prisma.serverLog.create({
-        data: {
+      await prisma.serverLog.createMany({
+        data: terminalServers.map((server) => ({
           serverId: server.id,
           stream: "system",
           data: `[State Watchdog] Server was stuck in ${server.status} state for >${Math.round(timeoutMs / 60000)} minutes. Transitioned to ERROR.`,
-        },
+        })),
       });
-
       if (gateway?.routeToClients) {
-        gateway.routeToClients(server.id, {
-          type: "server_state_update",
-          serverId: server.id,
-          state: ServerState.ERROR,
-          reason: `Stuck in ${server.status} state for >${Math.round(timeoutMs / 60000)} minutes`,
-          timestamp: Date.now(),
-        }).catch(() => {});
+        await Promise.all(
+          terminalServers.map((server) =>
+            gateway
+              .routeToClients(server.id, {
+                type: "server_state_update",
+                serverId: server.id,
+                state: ServerState.ERROR,
+                reason: `Stuck in ${server.status} state for >${Math.round(timeoutMs / 60000)} minutes`,
+                timestamp: Date.now(),
+              })
+              .catch(() => {}),
+          ),
+        );
       }
     } catch (err: any) {
-      logger.warn({ serverId: server.id, err: err.message }, "Failed to clean up stuck backup state");
+      logger.warn({ err: err.message }, "Failed to clean up stuck server states");
     }
+  }
+
+  // CREATING_BACKUP needs per-server lease/queue evaluation, but run it with
+  // bounded concurrency instead of serially across the whole fleet.
+  const creatingServers = stuckServers.filter(
+    (s) => s.status === ServerState.CREATING_BACKUP,
+  );
+  const CONCURRENCY = 5;
+  for (let i = 0; i < creatingServers.length; i += CONCURRENCY) {
+    await Promise.all(
+      creatingServers.slice(i, i + CONCURRENCY).map(async (server) => {
+        try {
+          // #447: the age of the server row alone does not mean the backup is
+          // gone. The agent archives one backup at a time per node, so a queued
+          // or slow archive is still expected to finish; only give up once its
+          // lease is spent or the agent is offline.
+          if (await deferLiveBackup(prisma, logger, server, STUCK_BACKUP_JOB_TIMEOUT_MS, now)) {
+            return;
+          }
+          await expireStuckBackup(prisma, logger, gateway, server, STUCK_BACKUP_JOB_TIMEOUT_MS, now);
+        } catch (err: any) {
+          logger.warn({ serverId: server.id, err: err.message }, "Failed to clean up stuck backup state");
+        }
+      }),
+    );
   }
 }
 

@@ -20,20 +20,20 @@
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';
 import { prisma } from '../db.js';
-import { resolveSessionUserFromHeaders } from '../lib/session-user.js';
-import { fromNodeHeaders } from 'better-auth/node';
 import { hasNodeAccess, getUserAccessibleNodes } from '../lib/permissions.js';
 import { decideServerAccess, isFullAdminRole } from '../lib/server-access.js';
 import { openSseStream } from '../utils/sse.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
 import { requestImmediateStatsCoalesced } from '../lib/event-bus.js';
+import { requireSessionUser } from '../middleware/authenticate.js';
+import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
 interface SseSubscriber {
   unsubscribe: () => void;
-  heartbeatTimer: ReturnType<typeof setInterval>;
+  heartbeatTimer?: ReturnType<typeof setInterval>;
 }
 
 // Module-level subscriber registry so timers survive across HTTP requests
@@ -42,12 +42,10 @@ const activeSubscribers = new Map<string, SseSubscriber>();
 function cleanupSubscriber(id: string) {
   const sub = activeSubscribers.get(id);
   if (!sub) return;
-  clearInterval(sub.heartbeatTimer);
+  if (sub.heartbeatTimer) clearInterval(sub.heartbeatTimer);
   sub.unsubscribe();
   activeSubscribers.delete(id);
 }
-
-type ReqHeaders = Record<string, string | string[] | undefined>;
 
 // Cap the global stream (all-servers + metrics subscribers share the gateway
 // registry). Checked before openSseStream so a full stream still returns JSON 503.
@@ -137,11 +135,10 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
       const { serverId } = request.params;
       const isGlobal = serverId === 'all-servers';
 
-      // Authenticate (session policy: banned/locked accounts are rejected,
-      // fail-closed on DB error — same contract as REST authenticate).
-      const resolution = await resolveSessionUserFromHeaders(
-        fromNodeHeaders(request.headers as ReqHeaders),
-      );
+      // Authenticate through the cached helper (10s L1 session cache), which
+      // delegates to resolveSessionUserFromHeaders so banned/locked accounts
+      // are rejected with their distinct codes (fail-closed on DB error).
+      const resolution = await requireSessionUser(request);
       if (!resolution.ok) {
         if (resolution.reason === 'ACCOUNT_BANNED') {
           return apiError(reply, 403, ErrorCodes.ACCOUNT_BANNED, 'Account is banned');
@@ -151,8 +148,8 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         }
         return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
       }
-      const userId = resolution.user.userId;
-      const sessionRolePerms = resolution.user.permissions;
+      const userId = resolution.userId;
+      const sessionRolePerms = resolution.permissions;
       let serverNodeId: string | undefined;
       let allowedServerIds: Set<string> | undefined;
 
@@ -163,7 +160,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         const server = await prisma.server.findUnique({
           where: { id: serverId },
           include: {
-            access: { select: { userId: true } },
+            access: { select: { userId: true, permissions: true } },
           },
         });
 
@@ -392,30 +389,22 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         );
       }
 
-      // Keep-alive heartbeat
-      const heartbeatTimer = setInterval(() => {
-        try {
-          sse.comment('heartbeat');
-          // Named-event heartbeat: the FE half-open watchdog (P2.5) waits on a
-          // dispatched event, which an SSE comment can never produce.
-          sse.push('ping', { t: Date.now() });
-          // Keep the gateway subscriber alive while the browser stream lives
-          // (otherwise the idle sweeper drops it after 300s of quiet).
-          touch();
-        } catch {
-          // Socket is dead (destroyed by the write failure) — stop the timer.
-          clearInterval(heartbeatTimer);
-        }
-      }, HEARTBEAT_INTERVAL_MS);
+      // Keep-alive heartbeat via the single process-wide SSE heartbeat timer
+      const unregisterHeartbeat = registerSseHeartbeat({
+        comment: (text) => sse.comment(text),
+        push: (event, data) => sse.push(event, data),
+        touch,
+      });
 
       // Generate a unique subscriber ID for tracking
       const subscriberId = `${serverId}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
       // Register subscriber
-      activeSubscribers.set(subscriberId, { unsubscribe, heartbeatTimer });
+      activeSubscribers.set(subscriberId, { unsubscribe, heartbeatTimer: undefined });
 
       // Cleanup on disconnect
       request.raw.on('close', () => {
+        unregisterHeartbeat();
         cleanupSubscriber(subscriberId);
       });
     },

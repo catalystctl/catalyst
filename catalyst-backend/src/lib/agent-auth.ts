@@ -1,6 +1,12 @@
 import type { PrismaClient } from "@prisma/client";
 import { createHash } from "crypto";
-import { hashApiKey as hashApiKeyHmac, hashApiKeyLegacyUnsalted, hashApiKeyPreviousSecret, isLegacyHashAllowed, parseApiKeyRecordMetadata, timingSafeCompare, warnApiKeySecretRotationNeeded } from "../services/api-key-service.js";
+import {
+  apiKeyLookupValue,
+  hashApiKeyLegacyUnsalted,
+  isLegacyHashAllowed,
+  matchApiKeyHash,
+  warnApiKeySecretRotationNeeded,
+} from "../services/api-key-service.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "./cache-bus.js";
 
 function parseApiKeyMetadata(rawMetadata: unknown): Record<string, unknown> | null {
@@ -41,12 +47,18 @@ export function computeAgentHandshakeTag(apiKey: string, nonce: string, nodeId: 
   return createHash("sha256").update(`${apiKey}${nonce}${nodeId}`).digest("hex");
 }
 
-// In-memory cache for verified agent API keys: "nodeId:hashedKey" → expiry timestamp
+// In-memory cache for verified agent API keys: "nodeId:sha256(presentedKey)"
+// → expiry timestamp. Keyed on the presented secret so the cache is consulted
+// BEFORE any database work.
 const verifiedKeyCache = new Map<string, number>();
 const CACHE_TTL_MS = 30_000; // 30 seconds
 
-function getCachedVerification(nodeId: string, hashedKey: string): boolean | null {
-  const cacheKey = `${nodeId}:${hashedKey}`;
+function presentedKeyCacheId(apiKey: string): string {
+  return createHash("sha256").update(apiKey).digest("hex");
+}
+
+function getCachedVerification(nodeId: string, presentedHash: string): boolean | null {
+  const cacheKey = `${nodeId}:${presentedHash}`;
   const expiry = verifiedKeyCache.get(cacheKey);
   if (expiry === undefined) return null;
   if (Date.now() > expiry) {
@@ -56,8 +68,8 @@ function getCachedVerification(nodeId: string, hashedKey: string): boolean | nul
   return true;
 }
 
-function setCachedVerification(nodeId: string, hashedKey: string, ttlMs = CACHE_TTL_MS): void {
-  const cacheKey = `${nodeId}:${hashedKey}`;
+function setCachedVerification(nodeId: string, presentedHash: string, ttlMs = CACHE_TTL_MS): void {
+  const cacheKey = `${nodeId}:${presentedHash}`;
   verifiedKeyCache.set(cacheKey, Date.now() + Math.max(1000, Math.min(CACHE_TTL_MS, ttlMs)));
   // Periodically prune stale entries
   if (verifiedKeyCache.size > 1000) {
@@ -68,10 +80,20 @@ function setCachedVerification(nodeId: string, hashedKey: string, ttlMs = CACHE_
   }
 }
 
+type AgentKeySelect = {
+  id: string;
+  key: string;
+  enabled: boolean;
+  expiresAt: Date | null;
+  metadata: unknown;
+  userId: string;
+  user: { banned: boolean | null };
+};
+
 /**
  * Validates that an API key is active and assigned to the given node.
- * Bypasses Better Auth's verifyApiKey (which has its own rate limit) by
- * hashing the key and looking it up directly in the database.
+ * Cache-first (keyed by sha256 of the presented key), then one indexed
+ * lookup by the non-secret keyLookup id and a single HMAC comparison.
  */
 export async function verifyAgentApiKey(
   prisma: PrismaClient,
@@ -83,70 +105,62 @@ export async function verifyAgentApiKey(
   }
 
   try {
-    // Salt-aware lookup: find candidate keys for this node, then HMAC with
-    // each record's stored salt. Single-shot hash lookups cannot work once
-    // salts are per-key random.
-    const prefix = apiKey.includes("_") ? apiKey.split("_")[0] : "";
-    const candidates = await prisma.apikey.findMany({
-      where: prefix ? { prefix } : {},
-      select: {
-        id: true,
-        key: true,
-        enabled: true,
-        expiresAt: true,
-        metadata: true,
-        userId: true,
-        user: { select: { banned: true } },
-      },
-    });
+    const presentedHash = presentedKeyCacheId(apiKey);
+    const cached = getCachedVerification(nodeId, presentedHash);
+    if (cached === true) return true;
 
-    let apiKeyRecord: (typeof candidates)[number] | null = null;
-    for (const candidate of candidates) {
-      const meta = parseApiKeyRecordMetadata(candidate.metadata as unknown);
-      const salted = meta?.salt ? hashApiKeyHmac(apiKey, meta.salt) : null;
-      const deterministic = hashApiKeyHmac(apiKey);
-      const legacyUnsalted = isLegacyHashAllowed() ? hashApiKeyLegacyUnsalted(apiKey) : null;
-      // Secret-rotation grace: keys minted before the dedicated secret existed.
-      const prevSalted = meta?.salt ? hashApiKeyPreviousSecret(apiKey, meta.salt) : null;
-      const prevDeterministic = hashApiKeyPreviousSecret(apiKey);
-      const matchedCurrent =
-        (salted && timingSafeCompare(candidate.key, salted)) ||
-        timingSafeCompare(candidate.key, deterministic) ||
-        (legacyUnsalted && timingSafeCompare(candidate.key, legacyUnsalted));
-      const matchedPrevious =
-        (prevSalted && timingSafeCompare(candidate.key, prevSalted)) ||
-        (prevDeterministic !== null && timingSafeCompare(candidate.key, prevDeterministic));
-      if (matchedCurrent || matchedPrevious) {
-        if (matchedPrevious && !matchedCurrent) {
-          warnApiKeySecretRotationNeeded();
+    const select = {
+      id: true,
+      key: true,
+      enabled: true,
+      expiresAt: true,
+      metadata: true,
+      userId: true,
+      user: { select: { banned: true } },
+    } as const;
+
+    const lookup = apiKeyLookupValue(apiKey);
+    let apiKeyRecord: AgentKeySelect | null = await prisma.apikey.findUnique({
+      where: { keyLookup: lookup },
+      select,
+    });
+    if (apiKeyRecord && !matchApiKeyHash(apiKey, apiKeyRecord.key, apiKeyRecord.metadata).matched) {
+      apiKeyRecord = null;
+    }
+
+    // Legacy rows without a lookup id: bounded scan with a null filter and a
+    // one-time backfill so subsequent requests use the indexed path.
+    if (!apiKeyRecord) {
+      const prefix = apiKey.includes("_") ? apiKey.split("_")[0] : "";
+      const candidates = await prisma.apikey.findMany({
+        where: { keyLookup: null, ...(prefix ? { prefix } : {}) },
+        select,
+      });
+      for (const candidate of candidates) {
+        const result = matchApiKeyHash(apiKey, candidate.key, candidate.metadata);
+        if (result.matched) {
+          if (result.matchedPrevious) warnApiKeySecretRotationNeeded();
+          apiKeyRecord = candidate;
+          prisma.apikey
+            .update({ where: { id: candidate.id }, data: { keyLookup: lookup } })
+            .catch(() => {});
+          break;
         }
-        apiKeyRecord = candidate;
-        break;
       }
     }
 
     // Legacy SHA-256 base64url format: only when explicitly enabled.
     if (!apiKeyRecord && isLegacyHashAllowed()) {
-      const legacyHashedKey = hashApiKeyLegacy(apiKey);
-      apiKeyRecord = await prisma.apikey.findUnique({
-        where: { key: legacyHashedKey },
-        select: {
-          id: true,
-          key: true,
-          enabled: true,
-          expiresAt: true,
-          metadata: true,
-          userId: true,
-          user: { select: { banned: true } },
-        },
+      const legacyRecord = await prisma.apikey.findUnique({
+        where: { key: hashApiKeyLegacy(apiKey) },
+        select,
       });
-    }
-    const hashedKey = apiKeyRecord?.key ?? "";
-
-    // Check in-memory cache (bypassed in test so rotation tests observe DB).
-    if (process.env.NODE_ENV !== "test" && hashedKey) {
-      const cached = getCachedVerification(nodeId, hashedKey);
-      if (cached === true) return true;
+      if (legacyRecord) {
+        apiKeyRecord = legacyRecord;
+        prisma.apikey
+          .update({ where: { id: legacyRecord.id }, data: { keyLookup: lookup } })
+          .catch(() => {});
+      }
     }
 
     if (!apiKeyRecord || !apiKeyRecord.enabled) {
@@ -155,7 +169,7 @@ export async function verifyAgentApiKey(
 
     // Node agent keys are machine credentials, but a banned owner must not
     // keep a live agent session: fail closed on ban.
-    if ((apiKeyRecord as { user?: { banned?: boolean } }).user?.banned) {
+    if (apiKeyRecord.user?.banned) {
       return false;
     }
 
@@ -178,12 +192,13 @@ export async function verifyAgentApiKey(
     if (apiKeyRecord.expiresAt) {
       const msLeft = new Date(apiKeyRecord.expiresAt).getTime() - Date.now();
       if (msLeft <= 5000) return true;
-      setCachedVerification(nodeId, hashedKey, msLeft);
+      setCachedVerification(nodeId, presentedHash, msLeft);
     } else {
-      setCachedVerification(nodeId, hashedKey);
+      setCachedVerification(nodeId, presentedHash);
     }
 
-    // Fire-and-forget: track usage (requestCount + lastRequest)
+    // Fire-and-forget: track usage (requestCount + lastRequest). Cache hits
+    // above never reach here, so steady-state polling performs no writes.
     prisma.apikey.update({
       where: { id: apiKeyRecord.id },
       data: {

@@ -260,9 +260,19 @@ function makeRolePrisma(
     nodeAssignment: { findFirst: async () => null, findMany: async () => [] },
     role: {
       findMany: async ({ where }: any) => {
-        const uid = where?.users?.some?.id as string | undefined;
+        const some = where?.users?.some?.id;
+        if (Array.isArray(some?.in)) {
+          return some.in
+            .filter((id: string) => rolesByUser[id])
+            .map((id: string, i: number) => ({
+              id: `role-${i}-${id}`,
+              permissions: rolesByUser[id],
+              users: [{ id }],
+            }));
+        }
+        const uid = some as string | undefined;
         const perms = uid ? rolesByUser[uid] : undefined;
-        return perms ? [{ permissions: perms }] : [];
+        return perms ? [{ id: `role-${uid}`, permissions: perms, users: [{ id: uid }] }] : [];
       },
     },
     roleServerGrant: { findMany: async () => [] },

@@ -20,14 +20,12 @@
  */
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';
-import { resolveSessionUserFromHeaders } from '../lib/session-user.js';
-import { fromNodeHeaders } from 'better-auth/node';
 import { hasGrant } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
 import { openSseStream } from '../utils/sse.js';
-
-const HEARTBEAT_INTERVAL_MS = 25_000;
+import { requireSessionUser } from '../middleware/authenticate.js';
+import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
 // Cap the admin stream like the per-server (100) and console (50) streams.
 // Checked before openSseStream so a full stream still returns JSON 503.
 // Per-worker: each cluster worker enforces its own registry cap.
@@ -82,11 +80,9 @@ export const ADMIN_EVENT_TYPES = [
   'discovered_servers_updated',
 ];
 
-type ReqHeaders = Record<string, string | string[] | undefined>;
 
 interface AdminSubscriber {
   unsubscribe: () => void;
-  heartbeatTimer: ReturnType<typeof setInterval>;
 }
 
 const activeSubscribers = new Map<string, AdminSubscriber>();
@@ -94,7 +90,6 @@ const activeSubscribers = new Map<string, AdminSubscriber>();
 function cleanupSubscriber(id: string) {
   const sub = activeSubscribers.get(id);
   if (!sub) return;
-  clearInterval(sub.heartbeatTimer);
   sub.unsubscribe();
   activeSubscribers.delete(id);
 }
@@ -110,11 +105,10 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
     '/',
     { schema: { summary: 'Subscribe to admin events', tags: ['Admin events'], produces: ['text/event-stream'], security: [{ bearerAuth: [], cookieAuth: [] }], response: { 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } } }, config: { rateLimit: false } },
     async (request, reply) => {
-      // Authenticate (session policy: banned/locked accounts are rejected,
-      // fail-closed on DB error — same contract as REST authenticate).
-      const resolution = await resolveSessionUserFromHeaders(
-        fromNodeHeaders(request.headers as ReqHeaders),
-      );
+      // Authenticate through the cached helper (10s L1 session cache), which
+      // delegates to resolveSessionUserFromHeaders so banned/locked accounts
+      // are rejected with their distinct codes (fail-closed on DB error).
+      const resolution = await requireSessionUser(request);
       if (!resolution.ok) {
         if (resolution.reason === 'ACCOUNT_BANNED') {
           return apiError(reply, 403, ErrorCodes.ACCOUNT_BANNED, 'Account is banned');
@@ -124,10 +118,10 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
         }
         return apiError(reply, 401, ErrorCodes.AUTH_EXPIRED, 'Unauthorized');
       }
-      const userId = resolution.user.userId;
+      const userId = resolution.userId;
 
       // Authorize: require admin.read permission
-      if (!hasGrant(resolution.user.permissions, 'admin.read')) {
+      if (!hasGrant(resolution.permissions, 'admin.read')) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
 
@@ -166,24 +160,17 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
         },
       });
 
-      const heartbeatTimer = setInterval(() => {
-        try {
-          sse.comment('heartbeat');
-          // Named-event heartbeat: the FE half-open watchdog (P2.5) needs a
-          // real dispatched event, not just an SSE comment.
-          sse.push('ping', { t: Date.now() });
-          // Keep the gateway subscriber alive while the browser stream lives.
-          touch();
-        } catch {
-          // Socket is dead (destroyed by the write failure) — stop the timer.
-          clearInterval(heartbeatTimer);
-        }
-      }, HEARTBEAT_INTERVAL_MS);
+      const unregisterHeartbeat = registerSseHeartbeat({
+        comment: (text) => sse.comment(text),
+        push: (event, data) => sse.push(event, data),
+        touch,
+      });
 
       const subscriberId = `admin-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      activeSubscribers.set(subscriberId, { unsubscribe, heartbeatTimer });
+      activeSubscribers.set(subscriberId, { unsubscribe });
 
       request.raw.on('close', () => {
+        unregisterHeartbeat();
         cleanupSubscriber(subscriberId);
       });
     },
