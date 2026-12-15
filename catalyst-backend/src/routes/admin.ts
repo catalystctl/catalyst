@@ -2184,7 +2184,7 @@ export async function adminRoutes(app: FastifyInstance) {
               await prisma.$transaction(async (tx) => {
                 await releaseIpForServer(tx, server.id);
                 await tx.server.delete({ where: { id: server.id } });
-              });
+              }, { maxWait: 10_000, timeout: 60_000 });
 
               await createAuditLog(user.userId, {
                 action: 'server.delete',
@@ -2301,7 +2301,9 @@ export async function adminRoutes(app: FastifyInstance) {
 
       const where: any = {};
       if (userId) where.userId = userId;
-      if (action) where.action = { contains: action };
+      // Prefix match uses the (action, timestamp) B-tree; substring matching
+      // would force a full scan. Free-text q search keeps its trigram index.
+      if (action) where.action = { startsWith: action };
       if (resource) where.resource = resource;
       // Free-text search runs in the database, not over one fetched page, so it
       // matches every row in the window rather than the 50 already loaded.
@@ -2415,7 +2417,9 @@ export async function adminRoutes(app: FastifyInstance) {
 
       const where: any = {};
       if (userId) where.userId = userId;
-      if (action) where.action = { contains: action };
+      // Prefix match uses the (action, timestamp) B-tree; substring matching
+      // would force a full scan. Free-text q search keeps its trigram index.
+      if (action) where.action = { startsWith: action };
       if (resource) where.resource = resource;
       if (from || to) {
         const parsedFrom = from ? new Date(from) : undefined;

@@ -122,6 +122,14 @@ function sendImportResult(
 	return reply.send({ success: true, data: result });
 }
 
+/** Drop the legacy features.recommendedDiskMb duplicate (allocatedDiskMb wins). */
+function stripLegacyTemplateFeatures(
+	features: Record<string, unknown> | undefined | null,
+): Record<string, unknown> {
+	const { recommendedDiskMb: _legacy, ...rest } = (features ?? {}) as Record<string, unknown>;
+	return rest;
+}
+
 export async function templateRoutes(app: FastifyInstance) {
 	// Using shared prisma instance from db.ts
 
@@ -342,7 +350,7 @@ export async function templateRoutes(app: FastifyInstance) {
 						// #433: a template created without a runtime policy records the
 						// legacy-equivalent profile explicitly instead of inheriting it
 						// implicitly from the agent's migration defaults.
-						...withExplicitRuntimePolicy(features),
+						...withExplicitRuntimePolicy(stripLegacyTemplateFeatures(features)),
 						...(configFile ? { configFile } : {}),
 					},
 					nestId: nestId || null,
@@ -475,12 +483,12 @@ export async function templateRoutes(app: FastifyInstance) {
 			}
 			if (features !== undefined) {
 				nextData.features = {
-					...features,
+					...stripLegacyTemplateFeatures(features),
 					...(configFile ? { configFile } : {}),
 				};
 			} else if (configFile !== undefined) {
 				nextData.features = {
-					...(template.features as Record<string, unknown>),
+					...stripLegacyTemplateFeatures(template.features as Record<string, unknown>),
 					configFile,
 				};
 			}

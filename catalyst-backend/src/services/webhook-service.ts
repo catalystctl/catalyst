@@ -43,7 +43,8 @@ export class WebhookService {
 
   /**
    * Ensure HMAC secret is available. Env WEBHOOK_SECRET wins; otherwise
-   * SystemSetting(id="webhooks").smtpPassword holds a persisted random secret.
+   * SystemSetting(id="webhooks").webhookSecret holds a persisted random secret
+   * (the legacy smtpPassword column is only read to migrate older rows).
    */
   private async ensureSecret(): Promise<string> {
     if (config.webhook.secret) {
@@ -54,8 +55,19 @@ export class WebhookService {
 
     try {
       const existing = await this.prisma.systemSetting.findUnique({ where: { id: "webhooks" } });
-      if (existing?.smtpPassword && existing.smtpPassword.length > 0) {
-        this.secret = existing.smtpPassword;
+      const legacySecret = existing?.smtpPassword ?? null;
+      const storedSecret = existing?.webhookSecret ?? legacySecret;
+      if (storedSecret && storedSecret.length > 0) {
+        this.secret = storedSecret;
+        // One-time in-place migration of a legacy secret into its own column.
+        if (!existing?.webhookSecret && legacySecret) {
+          await this.prisma.systemSetting
+            .update({
+              where: { id: "webhooks" },
+              data: { webhookSecret: legacySecret, smtpPassword: null },
+            })
+            .catch(() => {});
+        }
         return this.secret;
       }
       const generated = crypto.randomBytes(32).toString("hex");
@@ -63,12 +75,13 @@ export class WebhookService {
         where: { id: "webhooks" },
         create: {
           id: "webhooks",
-          smtpPassword: generated,
+          webhookSecret: generated,
           // Preserve any existing URL payload if present later via getWebhookUrls
           smtpHost: existing?.smtpHost ?? null,
         },
         update: {
-          smtpPassword: generated,
+          webhookSecret: generated,
+          smtpPassword: null,
         },
       });
       this.secret = generated;

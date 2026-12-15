@@ -551,7 +551,9 @@ export function importPterodactylEgg(
 
 	const recommendedDiskMb = recommendedDiskForEgg(egg);
 	if (recommendedDiskMb > 10240) {
-		features.recommendedDiskMb = recommendedDiskMb;
+		// allocatedDiskMb is the single source of truth; minimumDiskMb keeps the
+		// validation hint. The legacy features.recommendedDiskMb duplicate is
+		// no longer written.
 		features.minimumDiskMb = recommendedDiskMb;
 	}
 
