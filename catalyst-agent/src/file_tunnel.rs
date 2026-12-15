@@ -3,11 +3,11 @@ use std::time::Duration;
 use tokio::sync::{RwLock, Semaphore};
 
 use futures::StreamExt;
-use reqwest::header::LOCATION;
 use reqwest::Client;
 use reqwest::Url;
+use reqwest::header::LOCATION;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tracing::{error, info, warn};
 
 use crate::config::AgentConfig;
@@ -706,13 +706,13 @@ async fn handle_create(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelReques
         .await
     {
         Ok(()) => {
-            if let Some(mode) = requested_mode(req) {
-                if let Err(e) = fm.set_permissions(&req.server_uuid, &req.path, mode).await {
-                    warn!(
-                        "Failed to apply requested mode {:o} to {}: {}",
-                        mode, req.path, e
-                    );
-                }
+            if let Some(mode) = requested_mode(req)
+                && let Err(e) = fm.set_permissions(&req.server_uuid, &req.path, mode).await
+            {
+                warn!(
+                    "Failed to apply requested mode {:o} to {}: {}",
+                    mode, req.path, e
+                );
             }
             send_json_response(ctx, true, None, None).await;
         }
@@ -965,20 +965,20 @@ async fn handle_install_url(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelR
         }
 
         let max_bytes = fm.max_file_size();
-        if let Some(len) = response.content_length() {
-            if len > max_bytes {
-                send_json_response(
-                    ctx,
-                    false,
-                    None,
-                    Some(format!(
-                        "Download too large: {} bytes (max {} bytes)",
-                        len, max_bytes
-                    )),
-                )
-                .await;
-                return;
-            }
+        if let Some(len) = response.content_length()
+            && len > max_bytes
+        {
+            send_json_response(
+                ctx,
+                false,
+                None,
+                Some(format!(
+                    "Download too large: {} bytes (max {} bytes)",
+                    len, max_bytes
+                )),
+            )
+            .await;
+            return;
         }
 
         // Stream into an unpredictable O_EXCL temp (never File::create on a
@@ -1144,8 +1144,10 @@ fn format_timestamp(secs: u64) -> String {
         return String::new();
     }
     // Convert unix timestamp to ISO 8601
-    chrono::DateTime::from_timestamp(secs as i64, 0)
-        .map(|dt| dt.to_rfc3339())
+    i64::try_from(secs)
+        .ok()
+        .and_then(crate::clock::from_unix_timestamp)
+        .map(crate::clock::format_rfc3339)
         .unwrap_or_default()
 }
 

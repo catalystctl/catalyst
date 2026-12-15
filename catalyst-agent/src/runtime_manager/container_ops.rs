@@ -309,30 +309,28 @@ impl ContainerdRuntime {
         );
 
         // Configure firewall
-        if let Ok(ip) = self.get_container_ip(config.container_id).await {
-            if !ip.is_empty() {
-                let ports: Vec<u16> = if config.port_bindings.is_empty() {
-                    vec![config.port]
-                } else {
-                    config.port_bindings.values().copied().collect()
-                };
-                for p in ports {
-                    if let Err(e) =
-                        FirewallManager::allow_port(p, "tcp", &ip, config.server_id).await
-                    {
-                        error!("Firewall config failed for port {}: {}", p, e);
-                        // Non-fatal but security-relevant: the container is running while
-                        // its port rule could not be applied. Surface on the panel.
-                        self.report_runtime_error(
-                            crate::error_reporter::ErrorLevel::Warn,
-                            "agent:firewall",
-                            format!(
-                                "Firewall config failed for port {} on server {}: {}",
-                                p, config.server_id, e
-                            ),
-                            Some(serde_json::json!({ "serverId": config.server_id, "port": p })),
-                        );
-                    }
+        if let Ok(ip) = self.get_container_ip(config.container_id).await
+            && !ip.is_empty()
+        {
+            let ports: Vec<u16> = if config.port_bindings.is_empty() {
+                vec![config.port]
+            } else {
+                config.port_bindings.values().copied().collect()
+            };
+            for p in ports {
+                if let Err(e) = FirewallManager::allow_port(p, "tcp", &ip, config.server_id).await {
+                    error!("Firewall config failed for port {}: {}", p, e);
+                    // Non-fatal but security-relevant: the container is running while
+                    // its port rule could not be applied. Surface on the panel.
+                    self.report_runtime_error(
+                        crate::error_reporter::ErrorLevel::Warn,
+                        "agent:firewall",
+                        format!(
+                            "Firewall config failed for port {} on server {}: {}",
+                            p, config.server_id, e
+                        ),
+                        Some(serde_json::json!({ "serverId": config.server_id, "port": p })),
+                    );
                 }
             }
         }
@@ -581,8 +579,8 @@ impl ContainerdRuntime {
         // Establish CNI while the runc-created task still owns its network
         // namespace, before the untrusted script can perform its first network
         // operation. No arbitrary route-wait timeout is involved.
-        if !bypass_cni_for_isolated_test() {
-            if let Err(e) = self
+        if !bypass_cni_for_isolated_test()
+            && let Err(e) = self
                 .setup_cni_network(
                     &container_id,
                     installer_pid,
@@ -592,14 +590,13 @@ impl ContainerdRuntime {
                     &HashMap::new(),
                 )
                 .await
-            {
-                warn!("Installer CNI network setup failed: {}", e);
-                let primary = AgentError::ContainerError(format!(
-                    "Installer CNI network setup failed for {}: {}",
-                    container_id, e
-                ));
-                return Err(self.unwind_created_container(&container_id, primary).await);
-            }
+        {
+            warn!("Installer CNI network setup failed: {}", e);
+            let primary = AgentError::ContainerError(format!(
+                "Installer CNI network setup failed for {}: {}",
+                container_id, e
+            ));
+            return Err(self.unwind_created_container(&container_id, primary).await);
         }
 
         Ok(PreparedInstallerHandle {
@@ -629,9 +626,9 @@ impl ContainerdRuntime {
         match tokio::time::timeout(Duration::from_secs(5), tasks.get(get_req)).await {
             Err(_) => {
                 return Err(AgentError::ContainerError(format!(
-                "Task existence probe timed out for {}; refusing to start over indeterminate state",
-                container_id
-            )))
+                    "Task existence probe timed out for {}; refusing to start over indeterminate state",
+                    container_id
+                )));
             }
             Ok(Ok(resp)) => {
                 if let Some(process) = resp.into_inner().process {
@@ -662,7 +659,7 @@ impl ContainerdRuntime {
                             return Err(AgentError::ContainerError(format!(
                                 "Timed out deleting stale task for {}",
                                 container_id
-                            )))
+                            )));
                         }
                     }
                 }
@@ -736,7 +733,7 @@ impl ContainerdRuntime {
                 Ok(Err(status)) => {
                     return Err(self
                         .unwind_created_task(container_id, grpc_err(status))
-                        .await)
+                        .await);
                 }
                 Err(_) => {
                     // A timed-out create may still have committed the task. Probe
@@ -1452,13 +1449,13 @@ impl ContainerdRuntime {
                         // EOF — file may have been rotated; reopen and seek
                         drop(stdout_buf);
                         stdout_file = tokio::fs::File::open(&stdout_path).await.ok();
-                        if let Some(ref mut f) = stdout_file {
-                            if let Ok(meta) = f.metadata().await {
-                                if meta.len() < stdout_pos {
-                                    stdout_pos = 0;
-                                }
-                                let _ = f.seek(SeekFrom::Start(stdout_pos)).await;
+                        if let Some(ref mut f) = stdout_file
+                            && let Ok(meta) = f.metadata().await
+                        {
+                            if meta.len() < stdout_pos {
+                                stdout_pos = 0;
                             }
+                            let _ = f.seek(SeekFrom::Start(stdout_pos)).await;
                         }
                         stdout_buf = stdout_file.take().map(tokio::io::BufReader::new);
                     }
@@ -1479,13 +1476,13 @@ impl ContainerdRuntime {
                     Ok(Ok(0)) => {
                         drop(stderr_buf);
                         stderr_file = tokio::fs::File::open(&stderr_path).await.ok();
-                        if let Some(ref mut f) = stderr_file {
-                            if let Ok(meta) = f.metadata().await {
-                                if meta.len() < stderr_pos {
-                                    stderr_pos = 0;
-                                }
-                                let _ = f.seek(SeekFrom::Start(stderr_pos)).await;
+                        if let Some(ref mut f) = stderr_file
+                            && let Ok(meta) = f.metadata().await
+                        {
+                            if meta.len() < stderr_pos {
+                                stderr_pos = 0;
                             }
+                            let _ = f.seek(SeekFrom::Start(stderr_pos)).await;
                         }
                         stderr_buf = stderr_file.take().map(tokio::io::BufReader::new);
                     }
@@ -1692,93 +1689,90 @@ impl ContainerdRuntime {
         let mut info = ContainerInspectInfo::default();
 
         // Parse OCI spec to extract network mode and resource limits
-        if let Some(spec_any) = container.spec {
-            if spec_any.type_url == SPEC_TYPE_URL {
-                if let Ok(spec_value) = serde_json::from_slice::<serde_json::Value>(&spec_any.value)
-                {
-                    // Network mode: absence of "network" namespace = host networking
-                    if let Some(namespaces) = spec_value
-                        .get("linux")
-                        .and_then(|l| l.get("namespaces"))
-                        .and_then(|n| n.as_array())
-                    {
-                        let has_network_ns = namespaces
-                            .iter()
-                            .any(|ns| ns.get("type").and_then(|t| t.as_str()) == Some("network"));
-                        info.network_mode =
-                            if has_network_ns { "bridge" } else { "host" }.to_string();
-                    }
+        if let Some(spec_any) = container.spec
+            && spec_any.type_url == SPEC_TYPE_URL
+            && let Ok(spec_value) = serde_json::from_slice::<serde_json::Value>(&spec_any.value)
+        {
+            // Network mode: absence of "network" namespace = host networking
+            if let Some(namespaces) = spec_value
+                .get("linux")
+                .and_then(|l| l.get("namespaces"))
+                .and_then(|n| n.as_array())
+            {
+                let has_network_ns = namespaces
+                    .iter()
+                    .any(|ns| ns.get("type").and_then(|t| t.as_str()) == Some("network"));
+                info.network_mode = if has_network_ns { "bridge" } else { "host" }.to_string();
+            }
 
-                    // Memory limit (bytes)
-                    if let Some(limit) = spec_value
-                        .get("linux")
-                        .and_then(|l| l.get("resources"))
-                        .and_then(|r| r.get("memory"))
-                        .and_then(|m| m.get("limit"))
-                        .and_then(|l| l.as_i64())
-                    {
-                        info.memory_limit_bytes = limit;
-                    }
+            // Memory limit (bytes)
+            if let Some(limit) = spec_value
+                .get("linux")
+                .and_then(|l| l.get("resources"))
+                .and_then(|r| r.get("memory"))
+                .and_then(|m| m.get("limit"))
+                .and_then(|l| l.as_i64())
+            {
+                info.memory_limit_bytes = limit;
+            }
 
-                    // CPU quota and period
-                    if let Some(quota) = spec_value
-                        .get("linux")
-                        .and_then(|l| l.get("resources"))
-                        .and_then(|r| r.get("cpu"))
-                        .and_then(|c| c.get("quota"))
-                        .and_then(|q| q.as_i64())
-                    {
-                        info.cpu_quota = quota;
-                    }
-                    if let Some(period) = spec_value
-                        .get("linux")
-                        .and_then(|l| l.get("resources"))
-                        .and_then(|r| r.get("cpu"))
-                        .and_then(|c| c.get("period"))
-                        .and_then(|p| p.as_i64())
-                    {
-                        info.cpu_period = period;
-                    }
+            // CPU quota and period
+            if let Some(quota) = spec_value
+                .get("linux")
+                .and_then(|l| l.get("resources"))
+                .and_then(|r| r.get("cpu"))
+                .and_then(|c| c.get("quota"))
+                .and_then(|q| q.as_i64())
+            {
+                info.cpu_quota = quota;
+            }
+            if let Some(period) = spec_value
+                .get("linux")
+                .and_then(|l| l.get("resources"))
+                .and_then(|r| r.get("cpu"))
+                .and_then(|c| c.get("period"))
+                .and_then(|p| p.as_i64())
+            {
+                info.cpu_period = period;
+            }
 
-                    // CPU pinning (cpuset), read back so a container imported
-                    // from the node keeps its pin on the next start.
-                    if let Some(cpus) = spec_value
-                        .get("linux")
-                        .and_then(|l| l.get("resources"))
-                        .and_then(|r| r.get("cpu"))
-                        .and_then(|c| c.get("cpus"))
-                        .and_then(|c| c.as_str())
-                    {
-                        info.cpu_cpus = super::helpers::parse_cpu_list(cpus)
-                            .map(|set| super::helpers::format_cpu_list(&set));
-                    }
+            // CPU pinning (cpuset), read back so a container imported
+            // from the node keeps its pin on the next start.
+            if let Some(cpus) = spec_value
+                .get("linux")
+                .and_then(|l| l.get("resources"))
+                .and_then(|r| r.get("cpu"))
+                .and_then(|c| c.get("cpus"))
+                .and_then(|c| c.as_str())
+            {
+                info.cpu_cpus = super::helpers::parse_cpu_list(cpus)
+                    .map(|set| super::helpers::format_cpu_list(&set));
+            }
 
-                    // Startup command (process.args)
-                    if let Some(args) = spec_value
-                        .get("process")
-                        .and_then(|p| p.get("args"))
-                        .and_then(|a| a.as_array())
-                    {
-                        let arg_strings: Vec<String> = args
-                            .iter()
-                            .filter_map(|a| a.as_str().map(String::from))
-                            .collect();
-                        info.startup_command = arg_strings.join(" ");
-                    }
+            // Startup command (process.args)
+            if let Some(args) = spec_value
+                .get("process")
+                .and_then(|p| p.get("args"))
+                .and_then(|a| a.as_array())
+            {
+                let arg_strings: Vec<String> = args
+                    .iter()
+                    .filter_map(|a| a.as_str().map(String::from))
+                    .collect();
+                info.startup_command = arg_strings.join(" ");
+            }
 
-                    // Environment variable NAMES only (not values — may contain secrets)
-                    if let Some(env_list) = spec_value
-                        .get("process")
-                        .and_then(|p| p.get("env"))
-                        .and_then(|e| e.as_array())
-                    {
-                        info.env_var_names = env_list
-                            .iter()
-                            .filter_map(|e| e.as_str())
-                            .filter_map(|entry| entry.split_once('=').map(|(k, _)| k.to_string()))
-                            .collect();
-                    }
-                }
+            // Environment variable NAMES only (not values — may contain secrets)
+            if let Some(env_list) = spec_value
+                .get("process")
+                .and_then(|p| p.get("env"))
+                .and_then(|e| e.as_array())
+            {
+                info.env_var_names = env_list
+                    .iter()
+                    .filter_map(|e| e.as_str())
+                    .filter_map(|entry| entry.split_once('=').map(|(k, _)| k.to_string()))
+                    .collect();
             }
         }
 
@@ -1926,16 +1920,15 @@ impl ContainerdRuntime {
         let cni_state = self
             .cni_results_dir
             .join(format!("catalyst-{}", container_id));
-        if let Ok(content) = tokio::fs::read_to_string(&cni_state).await {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
-                if let Some(ips) = v.get("ips").and_then(|v| v.as_array()) {
-                    for ip in ips {
-                        if let Some(addr) = ip.get("address").and_then(|v| v.as_str()) {
-                            let a = addr.split('/').next().unwrap_or("");
-                            if !a.is_empty() {
-                                return Ok(a.to_string());
-                            }
-                        }
+        if let Ok(content) = tokio::fs::read_to_string(&cni_state).await
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&content)
+            && let Some(ips) = v.get("ips").and_then(|v| v.as_array())
+        {
+            for ip in ips {
+                if let Some(addr) = ip.get("address").and_then(|v| v.as_str()) {
+                    let a = addr.split('/').next().unwrap_or("");
+                    if !a.is_empty() {
+                        return Ok(a.to_string());
                     }
                 }
             }
@@ -1954,14 +1947,14 @@ impl ContainerdRuntime {
                 if let Ok(mut files) = tokio::fs::read_dir(&d).await {
                     while let Ok(Some(f)) = files.next_entry().await {
                         let n = f.file_name().to_string_lossy().to_string();
-                        if n.parse::<Ipv4Addr>().is_ok() {
-                            if let Ok(c) = tokio::fs::read_to_string(f.path()).await {
-                                // host-local lease files start with the owning
-                                // container ID (`<id>\r\n<ifname>`); a substring
-                                // test could match a different container.
-                                if cni_network::lease_belongs_to(&c, container_id) {
-                                    return Ok(n);
-                                }
+                        if n.parse::<Ipv4Addr>().is_ok()
+                            && let Ok(c) = tokio::fs::read_to_string(f.path()).await
+                        {
+                            // host-local lease files start with the owning
+                            // container ID (`<id>\r\n<ifname>`); a substring
+                            // test could match a different container.
+                            if cni_network::lease_belongs_to(&c, container_id) {
+                                return Ok(n);
                             }
                         }
                     }
@@ -2508,13 +2501,12 @@ fn build_installer_process_args(
     image: &str,
     script: &str,
 ) -> AgentResult<Vec<String>> {
-    if let Some(entrypoint) = install_entrypoint {
-        if entrypoint.is_empty() || entrypoint.trim() != entrypoint || entrypoint.contains('\0') {
-            return Err(AgentError::InvalidRequest(
-                "installEntrypoint must be one non-empty, untrimmed executable argument"
-                    .to_string(),
-            ));
-        }
+    if let Some(entrypoint) = install_entrypoint
+        && (entrypoint.is_empty() || entrypoint.trim() != entrypoint || entrypoint.contains('\0'))
+    {
+        return Err(AgentError::InvalidRequest(
+            "installEntrypoint must be one non-empty, untrimmed executable argument".to_string(),
+        ));
     }
     let interpreter = match install_entrypoint {
         // The database's standard shell entrypoint is a compatibility request,
@@ -2653,8 +2645,8 @@ pub(crate) fn build_installer_oci_spec(config: InstallerOciSpecConfig<'_>) -> se
 #[cfg(test)]
 mod installer_spec_tests {
     use super::{
-        build_installer_oci_spec, build_installer_process_args, InstallerIoDirectoryCleanup,
-        InstallerOciSpecConfig, INSTALLER_SCRIPT_DESTINATION,
+        INSTALLER_SCRIPT_DESTINATION, InstallerIoDirectoryCleanup, InstallerOciSpecConfig,
+        build_installer_oci_spec, build_installer_process_args,
     };
     use crate::runtime_manager::{ContainerdRuntime, ContainerdRuntimeConfig};
     use serde_json::Value;
@@ -2819,14 +2811,16 @@ mod installer_spec_tests {
             without_burst.pointer("/process/cwd"),
             Some(&serde_json::json!("/"))
         );
-        assert!(without_burst["mounts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|mount| {
-                mount["destination"] == "/etc/resolv.conf"
-                    && mount["source"] == "/private-test-io/resolv.conf"
-            }));
+        assert!(
+            without_burst["mounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|mount| {
+                    mount["destination"] == "/etc/resolv.conf"
+                        && mount["source"] == "/private-test-io/resolv.conf"
+                })
+        );
 
         let with_burst = build_installer_oci_spec(InstallerOciSpecConfig {
             container_id: "catalyst-installer-test",
@@ -3159,10 +3153,10 @@ fn data_dir_from_spec(spec: &serde_json::Value) -> Option<String> {
         if mount.get("destination").and_then(|d| d.as_str()) != Some("/data") {
             continue;
         }
-        if let Some(source) = mount.get("source").and_then(|s| s.as_str()) {
-            if !source.is_empty() {
-                return Some(source.to_string());
-            }
+        if let Some(source) = mount.get("source").and_then(|s| s.as_str())
+            && !source.is_empty()
+        {
+            return Some(source.to_string());
         }
     }
     None
@@ -3239,14 +3233,14 @@ pub fn match_task_exit_event(
     // its event backlog to new subscribers — without this check, the monitor
     // attached after a restart would immediately see the PREVIOUS task's exit
     // event and falsely report another exit (restart loop).
-    if let Some(expected) = expected_pid {
-        if task_event.pid != expected {
-            debug!(
-                "Ignoring stale/replayed task event for container {} (event pid {}, live task pid {})",
-                container_id, task_event.pid, expected
-            );
-            return None;
-        }
+    if let Some(expected) = expected_pid
+        && task_event.pid != expected
+    {
+        debug!(
+            "Ignoring stale/replayed task event for container {} (event pid {}, live task pid {})",
+            container_id, task_event.pid, expected
+        );
+        return None;
     }
 
     Some(task_event)

@@ -66,13 +66,13 @@ fn ensure_sudo_password() -> Result<(), AgentError> {
     let probe = std::process::Command::new("sudo")
         .args(["-n", "true"])
         .status();
-    if let Ok(status) = probe {
-        if status.success() {
-            // Passwordless sudo works – cache an empty marker.
-            let mut guard = lock_sudo_password();
-            *guard = Some(zeroize::Zeroizing::new(String::new()));
-            return Ok(());
-        }
+    if let Ok(status) = probe
+        && status.success()
+    {
+        // Passwordless sudo works – cache an empty marker.
+        let mut guard = lock_sudo_password();
+        *guard = Some(zeroize::Zeroizing::new(String::new()));
+        return Ok(());
     }
 
     let _ = tty.write_all(b"[catalyst-agent] sudo password: ");
@@ -1039,12 +1039,12 @@ impl SystemSetup {
             .map_err(|e| AgentError::IoError(format!("Failed to run {}: {}", cmd, e)))?;
 
         // Feed the sudo password via stdin before waiting.
-        if let Some(ref pw) = sudo_pw {
-            if let Some(mut handle) = child.stdin.take() {
-                let _ = handle
-                    .write_all(format!("{}\n", pw.as_str()).as_bytes())
-                    .await;
-            }
+        if let Some(ref pw) = sudo_pw
+            && let Some(mut handle) = child.stdin.take()
+        {
+            let _ = handle
+                .write_all(format!("{}\n", pw.as_str()).as_bytes())
+                .await;
         }
 
         let output = tokio::time::timeout(
@@ -1086,12 +1086,12 @@ impl SystemSetup {
             Err(_) => return false,
         };
 
-        if let Some(ref pw) = sudo_pw {
-            if let Some(mut handle) = child.stdin.take() {
-                let _ = handle
-                    .write_all(format!("{}\n", pw.as_str()).as_bytes())
-                    .await;
-            }
+        if let Some(ref pw) = sudo_pw
+            && let Some(mut handle) = child.stdin.take()
+        {
+            let _ = handle
+                .write_all(format!("{}\n", pw.as_str()).as_bytes())
+                .await;
         }
 
         match tokio::time::timeout(

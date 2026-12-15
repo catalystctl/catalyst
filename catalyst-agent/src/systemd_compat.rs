@@ -219,7 +219,7 @@ fn read_configs(paths: &[PathBuf]) -> AgentResult<Vec<(String, String)>> {
                     "Cannot read {}: {}",
                     path.display(),
                     e
-                )))
+                )));
             }
         }
     }

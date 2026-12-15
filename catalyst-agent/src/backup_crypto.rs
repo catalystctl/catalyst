@@ -3,7 +3,7 @@
 //! Extracted from `websocket_handler.rs` to keep crypto concerns isolated.
 
 use aes_gcm::aead::Generate;
-use aes_gcm::aead::{consts::U12, Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, consts::U12};
 use aes_gcm::{Aes256Gcm, Nonce};
 
 /// Magic header prepended to encrypted backups for format identification.
@@ -99,17 +99,17 @@ pub fn decrypt_backup_streaming(
     let mut chunked = false;
     if (12..=BACKUP_CRYPTO_CHUNK + 64).contains(&first_len) {
         let mut frame = vec![0u8; first_len];
-        if reader.read_exact(&mut frame).is_ok() {
-            if let Ok(pt) = decrypt_chunk(&cipher, &frame) {
-                chunked = true;
-                total = total.saturating_add(pt.len() as u64);
-                if total > BACKUP_CRYPTO_MAX_BYTES {
-                    return Err("Backup exceeds maximum size".to_string());
-                }
-                writer
-                    .write_all(&pt)
-                    .map_err(|e| format!("write failed: {}", e))?;
+        if reader.read_exact(&mut frame).is_ok()
+            && let Ok(pt) = decrypt_chunk(&cipher, &frame)
+        {
+            chunked = true;
+            total = total.saturating_add(pt.len() as u64);
+            if total > BACKUP_CRYPTO_MAX_BYTES {
+                return Err("Backup exceeds maximum size".to_string());
             }
+            writer
+                .write_all(&pt)
+                .map_err(|e| format!("write failed: {}", e))?;
         }
     }
     if !chunked {

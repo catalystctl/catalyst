@@ -4,10 +4,12 @@ use std::net::Ipv4Addr;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use containerd_client::services::v1::GetImageRequest;
+use containerd_client::services::v1::SubscribeRequest;
 use containerd_client::services::v1::container::Runtime;
 use containerd_client::services::v1::containers_client::ContainersClient;
 use containerd_client::services::v1::content_client::ContentClient;
@@ -19,8 +21,6 @@ use containerd_client::services::v1::snapshots::{
 };
 use containerd_client::services::v1::tasks_client::TasksClient;
 use containerd_client::services::v1::version_client::VersionClient;
-use containerd_client::services::v1::GetImageRequest;
-use containerd_client::services::v1::SubscribeRequest;
 use containerd_client::services::v1::{
     Container, CreateContainerRequest, DeleteContainerRequest, GetContainerRequest, InfoRequest,
     ListContainersRequest, ReadContentRequest,
@@ -39,11 +39,11 @@ use tonic::Request;
 use tracing::{debug, error, info, warn};
 
 use nix::errno::Errno;
-use nix::fcntl::{fcntl, FcntlArg, OFlag};
-use nix::sys::signal::{kill, Signal};
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
+use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
-use nix::unistd::mkfifo;
 use nix::unistd::Pid;
+use nix::unistd::mkfifo;
 
 /// Guard that reliably kills a `ctr events` child process on Drop.
 /// Uses raw SIGKILL via libc so cleanup works even when the tokio
@@ -128,7 +128,9 @@ impl CpuTracker {
             None => 0.0,
         };
         samples.insert(container_id.to_string(), (usage_usec, now));
-        let max_cpus = num_cpus::get() as f64;
+        let max_cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1) as f64;
         percent.clamp(0.0, 100.0 * max_cpus)
     }
 
@@ -697,18 +699,17 @@ pub mod container_ops;
 pub mod helpers;
 
 pub use helpers::{
-    calculate_ip_range_from_subnet, create_fifo, detect_default_route_interface,
+    NetNamespaceScope, calculate_ip_range_from_subnet, create_fifo, detect_default_route_interface,
     detect_host_network, discover_cni_bin_dir, find_container_cgroup, get_container_pids, grpc_err,
     is_not_found, load_named_cni_plugin_config, open_fifo_rdwr, parse_ctr_event_line, parse_signal,
     pid_netns_scope, read_block_io, read_cgroup_cpu_throttling, read_cgroup_cpu_usage,
     read_cgroup_memory, read_cgroup_memory_limit, read_cgroup_oom_kills, read_network_io,
     resolve_cni_plugin_path, rotate_logs, set_dir_perms, write_container_bind_file,
-    NetNamespaceScope,
 };
 pub use image_and_spec::{
-    base_mounts, build_installer_env, default_seccomp_profile, detect_install_interpreter,
-    installer_capabilities, installer_namespaces, masked_paths, readonly_paths, MAX_CPU_CORES,
-    MAX_MEMORY_MB,
+    MAX_CPU_CORES, MAX_MEMORY_MB, base_mounts, build_installer_env, default_seccomp_profile,
+    detect_install_interpreter, installer_capabilities, installer_namespaces, masked_paths,
+    readonly_paths,
 };
 pub mod image_and_spec;
 

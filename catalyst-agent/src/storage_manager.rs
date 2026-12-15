@@ -36,12 +36,12 @@ async fn secure_buffer_file(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = fs::metadata(path).await {
-            if meta.permissions().mode() & 0o077 != 0 {
-                let perms = std::fs::Permissions::from_mode(0o600);
-                if let Err(e) = fs::set_permissions(path, perms).await {
-                    warn!("Failed to set 0600 on {}: {}", path.display(), e);
-                }
+        if let Ok(meta) = fs::metadata(path).await
+            && meta.permissions().mode() & 0o077 != 0
+        {
+            let perms = std::fs::Permissions::from_mode(0o600);
+            if let Err(e) = fs::set_permissions(path, perms).await {
+                warn!("Failed to set 0600 on {}: {}", path.display(), e);
             }
         }
     }
@@ -181,15 +181,15 @@ impl StorageManager {
 
         match self.mount_image(&image_path, mount_dir).await {
             Ok(()) => {
-                if let Ok(fs_mb) = self.filesystem_size_mb(mount_dir).await {
-                    if filesystem_needs_grow(fs_mb, size_mb) {
-                        info!(
-                            "Mounted {} but filesystem is {} MB (requested {} MB); growing",
-                            server_uuid, fs_mb, size_mb
-                        );
-                        self.grow_image(&image_path, mount_dir, size_mb, true)
-                            .await?;
-                    }
+                if let Ok(fs_mb) = self.filesystem_size_mb(mount_dir).await
+                    && filesystem_needs_grow(fs_mb, size_mb)
+                {
+                    info!(
+                        "Mounted {} but filesystem is {} MB (requested {} MB); growing",
+                        server_uuid, fs_mb, size_mb
+                    );
+                    self.grow_image(&image_path, mount_dir, size_mb, true)
+                        .await?;
                 }
                 Ok(image_path)
             }
@@ -557,14 +557,13 @@ impl StorageManager {
                 "Shrink failed for {}, attempting to remount: {}",
                 server_uuid, e
             );
-            if was_mounted {
-                if let Err(remount_err) = self.mount_image(&image_path, mount_dir).await {
-                    error!("Failed to remount after shrink failure: {}", remount_err);
-                    return Err(AgentError::FileSystemError(format!(
-                        "Shrink failed ({}), and remount failed ({})",
-                        e, remount_err
-                    )));
-                }
+            if was_mounted && let Err(remount_err) = self.mount_image(&image_path, mount_dir).await
+            {
+                error!("Failed to remount after shrink failure: {}", remount_err);
+                return Err(AgentError::FileSystemError(format!(
+                    "Shrink failed ({}), and remount failed ({})",
+                    e, remount_err
+                )));
             }
             return Err(e);
         }
@@ -1070,12 +1069,12 @@ impl StorageManager {
         secure_data_dir(&self.data_dir).await?;
         let path = self.metrics_buffer_path();
         // Rotate if buffer exceeds cap; drop oldest backup
-        if let Ok(meta) = fs::metadata(&path).await {
-            if meta.len() > MAX_METRICS_BUFFER_BYTES {
-                let rotated = self.data_dir.join("metrics_buffer.jsonl.1");
-                let _ = fs::remove_file(&rotated).await;
-                let _ = fs::rename(&path, &rotated).await;
-            }
+        if let Ok(meta) = fs::metadata(&path).await
+            && meta.len() > MAX_METRICS_BUFFER_BYTES
+        {
+            let rotated = self.data_dir.join("metrics_buffer.jsonl.1");
+            let _ = fs::remove_file(&rotated).await;
+            let _ = fs::rename(&path, &rotated).await;
         }
         secure_buffer_file(&path).await;
         let file = fs::OpenOptions::new()
@@ -1152,14 +1151,14 @@ impl StorageManager {
         secure_data_dir(&self.data_dir).await?;
         let path = self.events_buffer_path();
         const MAX_EVENT_BUFFER_BYTES: u64 = 4 * 1024 * 1024;
-        if let Ok(meta) = fs::metadata(&path).await {
-            if meta.len() > MAX_EVENT_BUFFER_BYTES {
-                // Rotate; drop the oldest half of history implicitly by keeping
-                // only the rotated (newer) file going forward.
-                let rotated = self.data_dir.join("events_buffer.jsonl.1");
-                let _ = fs::remove_file(&rotated).await;
-                let _ = fs::rename(&path, &rotated).await;
-            }
+        if let Ok(meta) = fs::metadata(&path).await
+            && meta.len() > MAX_EVENT_BUFFER_BYTES
+        {
+            // Rotate; drop the oldest half of history implicitly by keeping
+            // only the rotated (newer) file going forward.
+            let rotated = self.data_dir.join("events_buffer.jsonl.1");
+            let _ = fs::remove_file(&rotated).await;
+            let _ = fs::rename(&path, &rotated).await;
         }
         secure_buffer_file(&path).await;
         let file = fs::OpenOptions::new()
@@ -1302,12 +1301,11 @@ fn grow_mounted_filesystem(image: &str, mount: &str) -> AgentResult<()> {
 
 fn find_loop_device(image: &str, mount: &str) -> AgentResult<String> {
     for mounts_file in ["/proc/1/mounts", "/proc/mounts"] {
-        if let Ok(contents) = std::fs::read_to_string(mounts_file) {
-            if let Some(src) = parse_mount_source(&contents, Path::new(mount)) {
-                if src.starts_with("/dev/loop") {
-                    return Ok(src);
-                }
-            }
+        if let Ok(contents) = std::fs::read_to_string(mounts_file)
+            && let Some(src) = parse_mount_source(&contents, Path::new(mount))
+            && src.starts_with("/dev/loop")
+        {
+            return Ok(src);
         }
     }
     let out = command_utils::run_in_host_mount_ns_capture("losetup", &["-j", image])?;

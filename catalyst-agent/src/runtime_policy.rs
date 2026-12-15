@@ -213,15 +213,16 @@ fn apply_java_memory(policy: &mut JavaMemoryPolicy, value: &Value) {
     if let Some(enabled) = obj.get("enabled").and_then(value_bool) {
         policy.enabled = enabled;
     }
-    if let Some(mb) = obj.get("xmsMb").and_then(value_u64) {
-        if mb > 0 && mb <= crate::runtime_manager::MAX_MEMORY_MB {
-            policy.xms_mb = Some(mb);
-        }
+    if let Some(mb) = obj.get("xmsMb").and_then(value_u64)
+        && mb > 0
+        && mb <= crate::runtime_manager::MAX_MEMORY_MB
+    {
+        policy.xms_mb = Some(mb);
     }
-    if let Some(pct) = obj.get("xmsPercent").and_then(value_u64) {
-        if (1..=100).contains(&pct) {
-            policy.xms_percent = Some(pct);
-        }
+    if let Some(pct) = obj.get("xmsPercent").and_then(value_u64)
+        && (1..=100).contains(&pct)
+    {
+        policy.xms_percent = Some(pct);
     }
 }
 

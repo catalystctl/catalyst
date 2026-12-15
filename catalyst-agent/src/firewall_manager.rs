@@ -545,11 +545,11 @@ impl FirewallManager {
             });
             if is_port_match && line.contains("catalyst-game-server") {
                 // Extract the number between [ and ].
-                if let Some(start) = line.find('[') {
-                    if let Some(end) = line[start..].find(']') {
-                        let num = line[start + 1..start + end].trim();
-                        matching_numbers.push(num.to_string());
-                    }
+                if let Some(start) = line.find('[')
+                    && let Some(end) = line[start..].find(']')
+                {
+                    let num = line[start + 1..start + end].trim();
+                    matching_numbers.push(num.to_string());
                 }
             }
         }
@@ -810,10 +810,10 @@ impl FirewallManager {
                     if !is_port_match {
                         continue;
                     }
-                    if let Some(num_str) = line.split_whitespace().next() {
-                        if let Ok(num) = num_str.parse::<usize>() {
-                            numbers.push(num);
-                        }
+                    if let Some(num_str) = line.split_whitespace().next()
+                        && let Ok(num) = num_str.parse::<usize>()
+                    {
+                        numbers.push(num);
                     }
                 }
             }
@@ -899,13 +899,11 @@ impl FirewallManager {
                     // rules, deleting OTHER containers' rules.
                     if line.contains("catalyst-container")
                         && line.split_whitespace().any(|tok| tok == container_ip)
+                        && let Some(num_str) = line.split_whitespace().next()
+                        && let Ok(num) = num_str.parse::<usize>()
                     {
-                        if let Some(num_str) = line.split_whitespace().next() {
-                            if let Ok(num) = num_str.parse::<usize>() {
-                                found_num = Some(num);
-                                break;
-                            }
-                        }
+                        found_num = Some(num);
+                        break;
                     }
                 }
 
@@ -941,10 +939,10 @@ impl FirewallManager {
         }
 
         let check = run_firewall_command(cmd, &check_args).await;
-        if let Ok(output) = check {
-            if output.status.success() {
-                return Ok(()); // rule already exists
-            }
+        if let Ok(output) = check
+            && output.status.success()
+        {
+            return Ok(()); // rule already exists
         }
 
         // Rule doesn't exist — insert it.
@@ -1241,11 +1239,13 @@ mod tests {
         // Phase 3: Hot-remove one secondary port (remove_server_ports + re-add survivors)
         let removed = retain_and_collect(&mut rules, server_id);
         assert_eq!(removed.len(), 8);
-        assert!(rules
-            .iter()
-            .filter(|r| r.server_id == server_id)
-            .collect::<Vec<_>>()
-            .is_empty());
+        assert!(
+            rules
+                .iter()
+                .filter(|r| r.server_id == server_id)
+                .collect::<Vec<_>>()
+                .is_empty()
+        );
 
         // Re-add surviving ports (all except 25568 which was removed)
         push_dedup(
@@ -1312,11 +1312,13 @@ mod tests {
         // Phase 4: Server deleted — all remaining rules removed
         let removed = retain_and_collect(&mut rules, server_id);
         assert_eq!(removed.len(), 6);
-        assert!(rules
-            .iter()
-            .filter(|r| r.server_id == server_id)
-            .collect::<Vec<_>>()
-            .is_empty());
+        assert!(
+            rules
+                .iter()
+                .filter(|r| r.server_id == server_id)
+                .collect::<Vec<_>>()
+                .is_empty()
+        );
     }
 
     /// Test that duplicate tracking is idempotent even with multi-port servers.

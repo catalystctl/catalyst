@@ -164,7 +164,7 @@ fn open_dir_tree_nofollow(jail: &Path, resolved: &Path) -> AgentResult<OwnedFd> 
             _ => {
                 return Err(AgentError::PermissionDenied(
                     "Access denied: path outside data directory".to_string(),
-                ))
+                ));
             }
         }
     }
@@ -464,7 +464,7 @@ fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str, mode: u32) -> AgentResult
             return Err(AgentError::FileSystemError(format!(
                 "Cannot inspect destination '{}': {}",
                 name, e
-            )))
+            )));
         }
     };
     let child = open_dir_at(dest_dir, name).map_err(|e| {
@@ -472,12 +472,10 @@ fn ensure_merge_dir_at(dest_dir: &OwnedFd, name: &str, mode: u32) -> AgentResult
     })?;
     // Only a directory this call created takes the extracted mode; an existing
     // one keeps whatever mode it already had (0700 must stay 0700).
-    if !existed {
-        if let Err(e) = chmod_dir_fd(&child, mode) {
-            // Not fatal: an unprivileged agent cannot chmod a directory the
-            // container user owns, and the post-merge chown covers ownership.
-            warn!("Failed to set mode {:o} on new dir '{}': {}", mode, name, e);
-        }
+    if !existed && let Err(e) = chmod_dir_fd(&child, mode) {
+        // Not fatal: an unprivileged agent cannot chmod a directory the
+        // container user owns, and the post-merge chown covers ownership.
+        warn!("Failed to set mode {:o} on new dir '{}': {}", mode, name, e);
     }
     Ok(child)
 }
@@ -662,7 +660,7 @@ pub(crate) fn resolve_beneath(jail: &Path, requested: &str, create: bool) -> Age
                 return Err(AgentError::FileSystemError(format!(
                     "Failed to create server directory: {}",
                     e
-                )))
+                )));
             }
         }
     }
@@ -773,7 +771,7 @@ pub(crate) fn ensure_dir_beneath(jail: &Path, requested: &str) -> AgentResult<Pa
             return Err(AgentError::FileSystemError(format!(
                 "Failed to create dir: {}",
                 e
-            )))
+            )));
         }
     }
     Ok(target)
@@ -814,7 +812,7 @@ fn open_parent_beneath(jail: &Path, resolved: &Path) -> AgentResult<(OwnedFd, St
             _ => {
                 return Err(AgentError::PermissionDenied(
                     "Access denied: path outside data directory".to_string(),
-                ))
+                ));
             }
         }
     }
@@ -889,11 +887,11 @@ async fn normalize_extracted_modes(root: &Path) -> std::io::Result<()> {
             let _ = fs::set_permissions(&current, std::fs::Permissions::from_mode(mode)).await;
         }
 
-        if meta.is_dir() {
-            if let Ok(mut entries) = fs::read_dir(&current).await {
-                while let Ok(Some(entry)) = entries.next_entry().await {
-                    stack.push(entry.path());
-                }
+        if meta.is_dir()
+            && let Ok(mut entries) = fs::read_dir(&current).await
+        {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                stack.push(entry.path());
             }
         }
     }
@@ -1682,7 +1680,7 @@ impl FileManager {
                     return Err(AgentError::FileSystemError(format!(
                         "Failed to create dir: {}",
                         e
-                    )))
+                    )));
                 }
             }
         } else {
@@ -1870,7 +1868,7 @@ impl FileManager {
                 return Err(AgentError::FileSystemError(format!(
                     "Failed to create dir: {}",
                     e
-                )))
+                )));
             }
         }
         // Hand the new directory (and created parents) to the container user (#237).
@@ -1966,7 +1964,7 @@ impl FileManager {
                     return Err(AgentError::FileSystemError(format!(
                         "Failed to create extraction staging dir: {}",
                         e
-                    )))
+                    )));
                 }
             }
         }
@@ -2126,7 +2124,7 @@ impl FileManager {
                 return Err(AgentError::FileSystemError(format!(
                     "Failed to create target directory: {}",
                     e
-                )))
+                )));
             }
         };
         let target_meta = std::fs::symlink_metadata(&target_full).map_err(|e| {
@@ -2196,10 +2194,10 @@ impl FileManager {
         let staging_fd = open_dir_nofollow(staging)
             .map_err(|e| AgentError::FileSystemError(format!("Cannot open staging dir: {}", e)))?;
         let target_fd = open_dir_tree_nofollow(jail, target)?;
-        if let Some(mode) = new_root_mode {
-            if let Err(e) = chmod_dir_fd(&target_fd, mode) {
-                warn!("Failed to set mode {:o} on destination: {}", mode, e);
-            }
+        if let Some(mode) = new_root_mode
+            && let Err(e) = chmod_dir_fd(&target_fd, mode)
+        {
+            warn!("Failed to set mode {:o} on destination: {}", mode, e);
         }
         self.merge_staged_dir(staging, &staging_fd, &target_fd)
     }
@@ -2987,10 +2985,12 @@ mod tests {
             "the symlink target must not be written through"
         );
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
-        assert!(!std::fs::symlink_metadata(&target)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            !std::fs::symlink_metadata(&target)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
     #[tokio::test]
     async fn tar_slip_members_rejected_before_extract() {
@@ -3514,9 +3514,10 @@ mod tests {
     fn rejects_nested_dotdot_segments() {
         let fm = make_fm();
         // Even mixed with legitimate segments, ParentDir must be rejected before join.
-        assert!(fm
-            .resolve_path("srv1", "world/../../../etc/passwd")
-            .is_err());
+        assert!(
+            fm.resolve_path("srv1", "world/../../../etc/passwd")
+                .is_err()
+        );
         assert!(fm.resolve_path("srv1", "./../secret").is_err());
     }
 

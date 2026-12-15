@@ -65,7 +65,7 @@ pub async fn atomic_write(path: &Path, data: &str) -> AgentResult<()> {
                     return Err(AgentError::IoError(format!(
                         "Failed to create temp file: {}",
                         e
-                    )))
+                    )));
                 }
             }
         }
@@ -139,7 +139,7 @@ pub async fn atomic_write(path: &Path, data: &str) -> AgentResult<()> {
                     return Err(AgentError::IoError(format!(
                         "Failed to write temp file: {}",
                         e
-                    )))
+                    )));
                 }
             }
         }

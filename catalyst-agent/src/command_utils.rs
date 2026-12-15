@@ -100,10 +100,8 @@ fn run_command_with_timeout(
                     let _ = err.read_to_string(&mut stderr);
                 }
                 let mut stdout = String::new();
-                if capture_stdout {
-                    if let Some(mut out) = child.stdout.take() {
-                        let _ = out.read_to_string(&mut stdout);
-                    }
+                if capture_stdout && let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_string(&mut stdout);
                 }
                 let code = status.code().unwrap_or(-1);
                 if status.success() || ok_codes.contains(&code) {

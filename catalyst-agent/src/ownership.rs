@@ -158,11 +158,11 @@ fn chown_tree_sync(dir: &Path) -> std::io::Result<()> {
         }
         if meta.is_dir() {
             // Never descend through a dir that canonicalizes outside base.
-            if let Ok(c) = current.canonicalize() {
-                if !c.starts_with(&base) {
-                    warn!("chown_tree: skipping dir outside base: {:?}", current);
-                    continue;
-                }
+            if let Ok(c) = current.canonicalize()
+                && !c.starts_with(&base)
+            {
+                warn!("chown_tree: skipping dir outside base: {:?}", current);
+                continue;
             }
             let entries = match std::fs::read_dir(&current) {
                 Ok(e) => e,
@@ -339,10 +339,12 @@ mod tests {
         assert_eq!(outside_after.len(), outside_before.len());
         assert_eq!(std::fs::read(&outside).unwrap(), b"secret");
         // The link itself still exists (lchown'd or skipped, never followed).
-        assert!(std::fs::symlink_metadata(tree.join("evil-link"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            std::fs::symlink_metadata(tree.join("evil-link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         if ownership_observable() {
             let meta = std::fs::metadata(tree.join("ok.txt")).unwrap();
             assert_eq!(meta.uid(), CONTAINER_UID);

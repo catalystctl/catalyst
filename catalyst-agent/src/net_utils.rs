@@ -56,11 +56,7 @@ pub fn detect_network_interface_sync() -> Result<String, AgentError> {
                 let mut parts = line.split(':');
                 let _idx = parts.next()?;
                 let name = parts.next()?.trim().to_string();
-                if name == "lo" {
-                    None
-                } else {
-                    Some(name)
-                }
+                if name == "lo" { None } else { Some(name) }
             })
             .unwrap_or_default();
         if !interface.is_empty() && interface != "lo" {
@@ -170,11 +166,7 @@ pub async fn detect_network_interface_async() -> Result<String, AgentError> {
                 let mut parts = line.split(':');
                 let _idx = parts.next()?;
                 let name = parts.next()?.trim().to_string();
-                if name == "lo" {
-                    None
-                } else {
-                    Some(name)
-                }
+                if name == "lo" { None } else { Some(name) }
             })
             .unwrap_or_default();
         if !interface.is_empty() && interface != "lo" {
@@ -200,10 +192,10 @@ pub async fn detect_default_gateway_async() -> Result<String, AgentError> {
             if line.contains("default") {
                 let mut parts = line.split_whitespace();
                 while let Some(part) = parts.next() {
-                    if part == "via" {
-                        if let Some(gateway) = parts.next() {
-                            return Ok(gateway.to_string());
-                        }
+                    if part == "via"
+                        && let Some(gateway) = parts.next()
+                    {
+                        return Ok(gateway.to_string());
                     }
                 }
             }
