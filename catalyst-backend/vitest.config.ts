@@ -21,17 +21,15 @@ export default defineConfig({
     testTimeout: 30000,
     hookTimeout: 30000,
     teardownTimeout: 30000,
-    // Keep each test file's module graph isolated so focused vi.mock() calls
-    // cannot leak a stubbed Prisma client into later DB-backed suites.
-    // Sequential execution still prevents shared database fixtures from
-    // stomping on one another.
+    // Each worker runs against its own freshly cloned database
+    // (src/__tests__/global-setup.ts + test-setup.ts), so test files can run
+    // in parallel without fixed-name fixtures or singleton rows colliding.
     isolate: true,
-    // Vitest 4 removed poolOptions; keep sequential single-worker runs so
-    // DB-backed suites do not stomp on shared fixtures.
     pool: 'forks',
-    fileParallelism: false,
-    maxWorkers: 1,
+    fileParallelism: true,
+    maxWorkers: Number(process.env.VITEST_MAX_WORKERS || 4),
     reporters: ['verbose'],
-    setupFiles: [],
+    setupFiles: ['./src/__tests__/test-setup.ts'],
+    globalSetup: ['./src/__tests__/global-setup.ts'],
   },
 });

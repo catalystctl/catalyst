@@ -13,10 +13,13 @@
  */
 
 import 'dotenv/config';
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { nanoid } from 'nanoid';
 import Fastify from 'fastify';
 import { prisma } from '../db.js';
 import { setupRoutes } from '../routes/setup.js';
+
+let userId = '';
 
 async function buildTestApp() {
   const app = Fastify({ logger: false });
@@ -25,13 +28,28 @@ async function buildTestApp() {
 }
 
 describe('GET /api/setup/status — ratchet cache', () => {
-  afterAll(async () => {
-    // Restore the flag row no matter what happened above.
+  beforeAll(async () => {
+    // Seed the "installed panel" state this suite relies on instead of
+    // assuming a long-lived dev database already has users + the flag row.
+    const user = await prisma.user.create({
+      data: {
+        email: `setup-status-${nanoid(8)}@example.com`,
+        username: `setupstatus${nanoid(4)}`,
+        name: 'Setup status fixture',
+        emailVerified: true,
+      },
+    });
+    userId = user.id;
     await prisma.systemSetting.upsert({
       where: { id: 'setup' },
       create: { id: 'setup' },
       update: {},
     });
+  });
+
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: userId } });
+    await prisma.systemSetting.deleteMany({ where: { id: 'setup' } });
   });
 
   it('answers from the in-process cache while the flag row is missing mid-restore', async () => {
