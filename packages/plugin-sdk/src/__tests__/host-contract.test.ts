@@ -17,6 +17,11 @@ import type {
 // Every host context must be usable wherever the SDK context is expected.
 const sdkContextAcceptsHost: (host: HostContext) => SdkContext = (host) => host;
 
+// `loadLicensedModule(ctx)` consumes this runtime slice; a host context must
+// be assignable to it without casts (installId + manifest.licensing present).
+type LicensingRuntimeSlice = import('../licensing.js').PluginRuntimeContext;
+const licensingAcceptsHostContext: (host: SdkContext) => LicensingRuntimeSlice = (host) => host;
+
 // Every host manifest must satisfy the SDK manifest (the SDK may declare
 // extra optional fields, never fewer).
 const sdkManifestAcceptsHost: (host: HostManifest) => SdkManifest = (host) => host;
@@ -30,6 +35,7 @@ describe('SDK ↔ host type contract', () => {
   it('pins the host surfaces used by plugin authors', () => {
     expect(sdkContextAcceptsHost).toBeTypeOf('function');
     expect(sdkManifestAcceptsHost).toBeTypeOf('function');
+    expect(licensingAcceptsHostContext).toBeTypeOf('function');
     expect(installIdIsString).toBeTypeOf('function');
     expect(typedContextKeepsAuth).toBeTypeOf('function');
   });
