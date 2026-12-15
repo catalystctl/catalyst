@@ -52,7 +52,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       }
 
       // Check if user has access - owner, admin.write/*, ServerAccess, or (node + node.update)
-      if (!(await canAccessServer(userId, { id: serverId, ownerId: server.ownerId, nodeId: server.nodeId }, request.user))) {
+      if (!(await canAccessServer(userId, { id: serverId, ownerId: server.ownerId, nodeId: server.nodeId }, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
@@ -91,7 +91,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!(await canAccessServer(userId, server, request.user))) {
+      if (!(await canAccessServer(userId, server, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 

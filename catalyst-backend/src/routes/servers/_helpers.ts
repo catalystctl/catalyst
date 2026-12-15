@@ -1213,29 +1213,10 @@ export const ensureSuspendPermission = (
   return false;
 };
 
-// isAdminUser remains DB-based — used by canAccessServer for per-server access checks
-// where request may not be available in the same context
-export const isAdminUser = async (userId: string, required: "admin.read" | "admin.write" = "admin.read") => {
-  const roles = await prisma.role.findMany({
-    where: { users: { some: { id: userId } } },
-    select: { name: true, permissions: true },
-  });
-  const permissions = roles.flatMap((role) => role.permissions);
-  // SECURITY: permission bits only — never role names (user-created roles
-  // can be named "Administrator").
-  return (
-    permissions.includes("*") ||
-    permissions.includes("admin.write") ||
-    (required === "admin.read" && permissions.includes("admin.read"))
-  );
-};
-
 /**
- * Check if user can access a server.
- * Aligns with decideServerAccess / ensureServerAccess:
- *   owner OR ServerAccess OR (hasNodeAccess AND node.update) OR admin.write/*
- *   OR admin.read (read-everything; writes still need their own permission)
- * Node assignment alone is NOT enough.
+ * Check if user can access a server for `requiredPermission`.
+ * Delegates to the canonical resolveServerAccess/decideServerAccess contract
+ * (single source of truth) after enforcing the API-key scope ceiling.
  */
 export const canAccessServer = async (
   userId: string,
@@ -1243,6 +1224,7 @@ export const canAccessServer = async (
   // Mandatory actor (request.user or SYSTEM_ACTOR): the key ceiling below
   // must never be silently skipped by an unthreaded call site.
   actor: Actor,
+  requiredPermission = "server.read",
 ): Promise<boolean> => {
   // Key-scope ceiling: an API key must itself cover at least one
   // server-scoped permission (or an admin bit) — the owner's grants never
@@ -1257,44 +1239,9 @@ export const canAccessServer = async (
     return false;
   }
   if (server.ownerId === userId) return true;
-
-  let hasExplicitServerAccess = false;
-  if (server.id) {
-    const access = await prisma.serverAccess.findFirst({
-      where: { serverId: server.id, userId },
-      select: { userId: true },
-    });
-    hasExplicitServerAccess = Boolean(access);
-  }
-
-  // Server-scoped role permissions include RoleServerGrant / RoleNodeGrant
-  // rows — holding any server permission via a scoped grant implies access.
-  const { resolveServerPermissions, ALL_SERVER_PERMISSIONS } = await import(
-    "../../lib/permissions-catalog.js"
-  );
-  const rolePermissions = await resolveServerPermissions(
-    userId,
-    server.id ?? "",
-    server.nodeId,
-  );
-  const hasScopedGrant =
-    server.id !== undefined &&
-    server.id !== "" &&
-    rolePermissions.some((p) => (ALL_SERVER_PERMISSIONS as readonly string[]).includes(p));
-  const hasNodeAccessToServer = await hasNodeAccess(prisma, userId, server.nodeId);
-
-  return (
-    decideServerAccess({
-      isOwner: false,
-      hasExplicitServerAccess,
-      rolePermissions,
-      hasNodeAccess: hasNodeAccessToServer,
-    }).allowed ||
-    hasScopedGrant ||
-    // admin.read is read-everything. Callers still enforce the operation's
-    // own write permission (clone needs server.create, etc.).
-    rolePermissions.includes("admin.read")
-  );
+  const { resolveServerAccess } = await import("../../lib/server-access-guard.js");
+  const decision = await resolveServerAccess(userId, server, requiredPermission);
+  return decision.allowed;
 };
 
 /**

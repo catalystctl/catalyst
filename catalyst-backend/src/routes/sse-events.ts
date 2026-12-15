@@ -22,8 +22,8 @@ import type { WebSocketGateway } from '../websocket/gateway';
 import { prisma } from '../db.js';
 import { auth } from '../auth.js';
 import { fromNodeHeaders } from 'better-auth/node';
-import { hasNodeAccess, getUserAccessibleNodes } from '../lib/permissions.js';
-import { decideServerAccess, isFullAdminRole } from '../lib/server-access.js';
+import { getUserAccessibleNodes } from '../lib/permissions.js';
+import { isFullAdminRole } from '../lib/server-access.js';
 import { openSseStream } from '../utils/sse.js';
 import { apiError } from '../lib/http-error';
 import { ErrorCodes } from '../shared-types';
@@ -162,7 +162,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         const server = await prisma.server.findUnique({
           where: { id: serverId },
           include: {
-            access: { select: { userId: true } },
+            access: { select: { userId: true, permissions: true } },
           },
         });
 
@@ -176,18 +176,8 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
 
         }
 
-        const { resolveUserPermissions } = await import('../lib/permissions-catalog.js');
-        const rolePerms = await resolveUserPermissions(userId);
-        const hasExplicitServerAccess = server.access.some((a) => a.userId === userId);
-        const hasNodeAccessToServer = await hasNodeAccess(prisma, userId, server.nodeId);
-        const decision = decideServerAccess({
-          isOwner: server.ownerId === userId,
-          hasExplicitServerAccess,
-          rolePermissions: rolePerms,
-          hasNodeAccess: hasNodeAccessToServer,
-          // Server events are a read stream.
-          requiredPermission: "server.read",
-        });
+        const { resolveServerAccess } = await import('../lib/server-access-guard.js');
+        const decision = await resolveServerAccess(userId, server, "server.read");
 
         if (!decision.allowed) {
           return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');

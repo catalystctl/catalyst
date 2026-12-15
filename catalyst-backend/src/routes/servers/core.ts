@@ -960,7 +960,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       if (!source) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Source server not found');
       }
-      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user))) {
+      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access source server');
       }
 
@@ -1067,7 +1067,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
         await releaseCloneClaim();
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Source server not found');
       }
-      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user))) {
+      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone"))) {
         await releaseCloneClaim();
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access source server');
       }
@@ -1380,7 +1380,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       if (!source) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Source server not found');
       }
-      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user))) {
+      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access source server');
       }
 

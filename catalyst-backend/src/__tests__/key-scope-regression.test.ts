@@ -53,9 +53,9 @@ describe("key-scope — mandatory actor on the access helpers (Guard A)", () => 
     // passing request.user; anchors catch wholesale copy-paste regressions.
     const invites = readSrc("routes/servers/invites.ts");
     expect(invites).toContain("canManageSubusers(userId, server, request.user)");
-    expect(invites).toContain("canAccessServer(userId, server, request.user)");
+    expect(invites).toContain("canAccessServer(userId, server, request.user, \"server.read\")");
     const core = readSrc("routes/servers/core.ts");
-    expect(core).toContain("canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user)");
+    expect(core).toContain("canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, \"server.clone\")");
   });
 });
 

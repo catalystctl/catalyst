@@ -59,7 +59,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         id: serverId,
         ownerId: server.ownerId,
         nodeId: server.nodeId,
-      }, request.user))) {
+      }, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 

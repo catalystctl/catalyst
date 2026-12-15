@@ -27,7 +27,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
-      if (!(await canAccessServer(userId, server, request.user))) {
+      if (!(await canAccessServer(userId, server, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
@@ -136,7 +136,7 @@ export async function serverStatsRoutes(app: FastifyInstance) {
       }
 
       // Permission check: decideServerAccess contract (not bare node assignment)
-      if (!(await canAccessServer(userId, server, request.user))) {
+      if (!(await canAccessServer(userId, server, request.user, "server.read"))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 

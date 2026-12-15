@@ -4,8 +4,7 @@ import { prisma } from "../db.js";
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
 import { serialize } from "../utils/serialize.js";
-import { resolveServerPermissions } from "../lib/permissions-catalog.js";
-import { hasNodeAccess, hasGrant } from "../lib/permissions.js";
+import { hasGrant } from "../lib/permissions.js";
 import { SimpleCache } from "../lib/cache.js";
 import { config } from "../config.js";
 
@@ -162,26 +161,18 @@ export async function metricsRoutes(app: FastifyInstance) {
         });
       }
 
-      // Check permissions — owner, explicit access, global role grant
-      // (server.read / admin), or node assignment
-      const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-      // SECURITY: bare node assignment must not expose other tenants'
-      // metrics — require the node-manage pairing (mirrors
-      // decideServerAccess: legacy node.update or its split value
-      // node.server_manage).
-      const hasNodeAccessToServer =
-        (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-        (rolePerms.includes("node.update") ||
-          rolePerms.includes("node.server_manage") ||
-          rolePerms.includes("*"));
-      // hasGrant: admin.read and bare admin.write roles also satisfy
-      // server.read (the exact-match include previously locked them out).
-      const canReadMetrics =
-        server.ownerId === userId ||
-        Boolean(access?.permissions?.includes("server.read")) ||
-        hasGrant(rolePerms, "server.read") ||
-        hasNodeAccessToServer;
-      if (!canReadMetrics) {
+      // Canonical server read gate (owner | ServerAccess | admin bits |
+      // server.read role grant | node-manage pairing).
+      const { resolveServerAccess } = await import("../lib/server-access-guard.js");
+      const decision = await resolveServerAccess(
+        userId,
+        {
+          ...server,
+          access: access ? [{ userId, permissions: access.permissions ?? [] }] : [],
+        },
+        "server.read",
+      );
+      if (!decision.allowed) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
@@ -349,26 +340,18 @@ export async function metricsRoutes(app: FastifyInstance) {
         });
       }
 
-      // Check permissions — owner, explicit access, global role grant
-      // (server.read / admin), or node assignment
-      const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-      // SECURITY: bare node assignment must not expose other tenants'
-      // metrics — require the node-manage pairing (mirrors
-      // decideServerAccess: legacy node.update or its split value
-      // node.server_manage).
-      const hasNodeAccessToServer =
-        (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-        (rolePerms.includes("node.update") ||
-          rolePerms.includes("node.server_manage") ||
-          rolePerms.includes("*"));
-      // hasGrant: admin.read and bare admin.write roles also satisfy
-      // server.read (the exact-match include previously locked them out).
-      const canReadMetrics =
-        server.ownerId === userId ||
-        Boolean(access?.permissions?.includes("server.read")) ||
-        hasGrant(rolePerms, "server.read") ||
-        hasNodeAccessToServer;
-      if (!canReadMetrics) {
+      // Canonical server read gate (owner | ServerAccess | admin bits |
+      // server.read role grant | node-manage pairing).
+      const { resolveServerAccess } = await import("../lib/server-access-guard.js");
+      const decision = await resolveServerAccess(
+        userId,
+        {
+          ...server,
+          access: access ? [{ userId, permissions: access.permissions ?? [] }] : [],
+        },
+        "server.read",
+      );
+      if (!decision.allowed) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
