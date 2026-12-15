@@ -7,10 +7,10 @@ import { emitServerOperationProgress } from "../../lib/server-operation-progress
 import { streamServerData } from "../../services/server-file-stream.js";
 import { publishCacheInvalidate } from "../../lib/event-bus.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
-import { apiError } from "../../lib/http-error";
+import { apiError } from "../../lib/http-error.js";
 import { isCpuSubset } from "../../lib/cpu-affinity.js";
 import { parseSshHostKeyFingerprint } from "../../lib/ssh-host-key.js";
-import { ErrorCodes } from "../../shared-types";
+import { ErrorCodes } from "../../shared-types.js";
 
 export async function serverAdminopsRoutes(app: FastifyInstance) {
   /**

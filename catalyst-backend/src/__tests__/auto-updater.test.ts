@@ -13,7 +13,7 @@ import {
 	getUpdateState,
 	performUpdate,
 	resolveComposeContext,
-} from "../services/auto-updater";
+} from "../services/auto-updater.js";
 
 const originalEnv = {
 	compose: process.env.AUTO_UPDATE_DOCKER_COMPOSE_PATH,

@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
-import { captureSystemError } from './error-logger';
+import { captureSystemError } from './error-logger.js';
 
 const MAX_RETENTION = 7 * 24 * 60 * 60 * 1000; // 7 days
 const BATCH_SIZE = 1000;

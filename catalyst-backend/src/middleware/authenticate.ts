@@ -5,14 +5,14 @@ import {
 	cacheSessionUser,
 	extractSessionToken,
 	getCachedSessionUser,
-} from "../lib/auth-session-cache";
-import { resolveUserPermissions } from "../lib/permissions-catalog";
-import { hasGrant } from "../lib/permissions";
-import { auth } from "../auth";
+} from "../lib/auth-session-cache.js";
+import { resolveUserPermissions } from "../lib/permissions-catalog.js";
+import { hasGrant } from "../lib/permissions.js";
+import { auth } from "../auth.js";
 import { fromNodeHeaders } from "better-auth/node";
-import { captureSystemError } from "../services/error-logger";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { captureSystemError } from "../services/error-logger.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 /**
  * Route-level key-scope declaration, carried on the route's `config` object

@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { getCurrentVersion, normalizePanelVersion } from "./panel-version";
+import { getCurrentVersion, normalizePanelVersion } from "./panel-version.js";
 
 export const DEFAULT_AGENT_RELEASE_REPO = "catalystctl/catalyst";
 

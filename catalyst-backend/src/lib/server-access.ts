@@ -1,4 +1,4 @@
-import { hasGrant, isReadPermission } from "./permissions";
+import { hasGrant, isReadPermission } from "./permissions.js";
 
 /**
  * Pure access decision for ensureServerAccess (no DB / reply side-effects).

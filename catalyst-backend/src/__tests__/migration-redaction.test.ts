@@ -2,7 +2,7 @@
  * Ensure migration job API payloads never leak Pterodactyl source/client keys.
  */
 import { describe, it, expect } from "vitest";
-import { redactMigrationJobSecrets } from "../services/migration/index";
+import { redactMigrationJobSecrets } from "../services/migration/index.js";
 
 describe("redactMigrationJobSecrets", () => {
   it("redacts sourceKey when present", () => {

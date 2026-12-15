@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterPterodactylServersByScope } from "../services/migration/index";
+import { filterPterodactylServersByScope } from "../services/migration/index.js";
 
 const servers = [
   { attributes: { id: 1, node: 1 } },

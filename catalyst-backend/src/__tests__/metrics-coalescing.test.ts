@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestImmediateStatsCoalesced } from '../lib/event-bus';
+import { requestImmediateStatsCoalesced } from '../lib/event-bus.js';
 
 describe('requestImmediateStatsCoalesced', () => {
   afterEach(() => {

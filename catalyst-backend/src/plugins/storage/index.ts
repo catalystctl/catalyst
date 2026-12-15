@@ -1,1 +1,1 @@
-export { CollectionStorage, createCollectionStorage } from './collection-storage';
+export { CollectionStorage, createCollectionStorage } from './collection-storage.js';

@@ -4,7 +4,7 @@ import { useQuery } from '@/csync';
 import { qk } from '@/lib/queryKeys';
 
 import { ChevronDown, File, Folder, FolderOpen, Server } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { filesApi } from '../../services/api/files';
 import type { FileEntry } from '../../types/file';
 import { normalizePath } from '../../utils/filePaths';

@@ -4,14 +4,14 @@
 
 import { EventEmitter } from "node:events";
 import type { PrismaClient } from "@prisma/client";
-import { PterodactylClient, PterodactylClientError, backupMigrationSkipReason } from "./pterodactyl-client";
-import { EntityMapper, indexPterodactylAllocations } from "./entity-mapper";
-import { MigrationStateManager } from "./migration-state";
-import type { MigrationPhase } from "./types";
-import { MIGRATION_PHASES } from "./types";
+import { PterodactylClient, PterodactylClientError, backupMigrationSkipReason } from "./pterodactyl-client.js";
+import { EntityMapper, indexPterodactylAllocations } from "./entity-mapper.js";
+import { MigrationStateManager } from "./migration-state.js";
+import type { MigrationPhase } from "./types.js";
+import { MIGRATION_PHASES } from "./types.js";
 import crypto from "node:crypto";
-import { captureSystemError } from "../../services/error-logger";
-import { validatePathSegment } from "../../lib/path-validation";
+import { captureSystemError } from "../../services/error-logger.js";
+import { validatePathSegment } from "../../lib/path-validation.js";
 
 /** Never expose sourceKey / clientApiKey in admin API responses. */
 export function redactMigrationJobSecrets<
@@ -93,8 +93,8 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
       users: number;
       servers: number;
     };
-    nodesList?: import("./pterodactyl-client").MigrationPreviewNode[];
-    serversList?: import("./pterodactyl-client").MigrationPreviewServer[];
+    nodesList?: import("./pterodactyl-client.js").MigrationPreviewNode[];
+    serversList?: import("./pterodactyl-client.js").MigrationPreviewServer[];
     error?: string;
   }> {
     // Migration often targets panels with self-signed certs — explicitly opt out of strict validation
@@ -1582,7 +1582,7 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
     let totalExpected = 0;
 
     const allowedIds = config._allowedPteroServerIds as Set<number> | undefined;
-    const fileTunnel = (this.app as any)?.fileTunnel as import("../file-tunnel").FileTunnelService | undefined;
+    const fileTunnel = (this.app as any)?.fileTunnel as import("../file-tunnel.js").FileTunnelService | undefined;
 
     if (!fileTunnel) {
       this.logger.warn("File tunnel not available, skipping file migration");

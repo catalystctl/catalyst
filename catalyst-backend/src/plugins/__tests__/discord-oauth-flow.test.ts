@@ -67,6 +67,7 @@ function stubDiscordApi() {
 }
 
 async function loadPlugin() {
+  // @ts-expect-error external plugin backend JS has no declarations
   const mod = await import('../../../../catalyst-plugins/discord-oauth/backend/index.js');
   return mod.default;
 }

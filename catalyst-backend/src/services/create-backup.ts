@@ -11,16 +11,16 @@ import type { Logger } from "pino";
 import {
   resolveBackupStorageMode,
   buildBackupPaths,
-} from "./backup-storage";
+} from "./backup-storage.js";
 import {
   getBackupSecondarySettings,
   planSecondaryBackupPath,
   resolveSecondaryBackupRoot,
-} from "./backup-secondary";
-import { ServerState } from "../shared-types";
-import type { ErrorCode } from "../shared-types";
-import { getWsGateway } from "../websocket/gateway";
-import { BACKUP_ENCRYPTION_REQUESTED_KEY } from "../lib/backup-progress";
+} from "./backup-secondary.js";
+import { ServerState } from "../shared-types.js";
+import type { ErrorCode } from "../shared-types.js";
+import { getWsGateway } from "../websocket/gateway.js";
+import { BACKUP_ENCRYPTION_REQUESTED_KEY } from "../lib/backup-progress.js";
 
 export type BackupServer = Server & {
   node: Node;

@@ -90,6 +90,9 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: 1.95.0
+        with:
+          toolchain: 1.95.0
           components: rustfmt, clippy
 
       # ── Install protoc (required by agent's protobuf dependencies) ──
@@ -209,14 +212,12 @@ jobs:
       - name: Cargo audit (blocking)
         run: |
           cargo install --locked cargo-audit 2>/dev/null || cargo install cargo-audit
-          # RUSTSEC-2023-0071 (rsa Marvin Attack) has no patched release; rsa is
-          # a transitive dep of russh (SFTP key exchange), not panel traffic.
-          # Revisit when russh drops the rsa default feature.
+          # RUSTSEC-2026-0543 (chrono unmaintained) is the only allowed warning:
+          # russh-sftp still depends on chrono; the agent's direct date handling
+          # uses `time`. Any other advisory fails the job.
           # cargo-audit selects its input with -f <lockfile>; it has no
           # --manifest-path flag.
-          mkdir -p /tmp/audit-home
-          printf '[advisories]\nignore = ["RUSTSEC-2023-0071"]\n' > /tmp/audit-home/audit.toml
-          CARGO_HOME=/tmp/audit-home cargo audit -f catalyst-agent/Cargo.lock
+          cargo audit -f catalyst-agent/Cargo.lock
 
       - name: Cargo deny (blocking)
         run: |
@@ -301,6 +302,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.95.0
 
       # ── Install protoc ──
       - name: Cache protoc
@@ -440,6 +443,8 @@ jobs:
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.95.0
 
       # ── Install protoc ──
       - name: Cache protoc
@@ -537,7 +542,11 @@ jobs:
         run: pnpm --filter @catalyst/plugin-sdk run build
 
       - name: Build plugin SDK CLI
-        run: pnpm --filter @catalyst/plugin-sdk-cli run build
+        run: |
+          # pnpm --filter exits 0 when nothing matches; require a real match so
+          # the CLI cannot silently drop out of the workspace again.
+          pnpm --filter @catalyst/plugin-sdk-cli exec pwd | grep -q plugin-sdk/cli
+          pnpm --filter @catalyst/plugin-sdk-cli run build
 
       - name: Build agent (debug)
         run: cargo build --manifest-path catalyst-agent/Cargo.toml

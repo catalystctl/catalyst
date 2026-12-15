@@ -9,11 +9,11 @@ import path from "node:path";
 
 const getModManagerSettings = vi.fn();
 
-vi.mock("../services/mailer", () => ({
+vi.mock("../services/mailer.js", () => ({
 	getModManagerSettings: (...args: unknown[]) => getModManagerSettings(...args),
 }));
 
-vi.mock("../auth", () => ({
+vi.mock("../auth.js", () => ({
 	auth: {
 		api: {
 			getSession: vi.fn(async () => null),
@@ -21,10 +21,10 @@ vi.mock("../auth", () => ({
 	},
 }));
 
-import { providerKeyRoutes } from "../routes/provider-keys";
-import { pluginRoutes } from "../routes/plugins";
-import { nestRoutes } from "../routes/nests";
-import { createAuthenticate } from "../middleware/authenticate";
+import { providerKeyRoutes } from "../routes/provider-keys.js";
+import { pluginRoutes } from "../routes/plugins.js";
+import { nestRoutes } from "../routes/nests.js";
+import { createAuthenticate } from "../middleware/authenticate.js";
 
 function decode(res: { headers: Record<string, unknown>; rawPayload: Buffer }): string {
 	expect(res.headers["content-encoding"]).toBe("gzip");

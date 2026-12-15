@@ -8,11 +8,11 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useInRouterContext, useSearchParams } from 'react-router-dom';
+import { useInRouterContext, useSearchParams } from 'react-router';
 import { useMutation, useQueryClient, useVirtualizer } from '@/csync';
 import { qk } from '@/lib/queryKeys';
 
-import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import { motion, AnimatePresence, type Variants } from 'motion/react';
 import {
   ArrowUp,
   ChevronRight,

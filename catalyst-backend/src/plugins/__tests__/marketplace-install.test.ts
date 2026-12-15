@@ -1,7 +1,7 @@
 /**
  * Regression tests for PluginMarketplaceService.installFromUrl staging.
  *
- * extract-zip refuses a relative target directory, so the staging root must be
+ * the extractor writes into the absolute staging root handed to it, so it must be
  * resolved before it is handed over. PLUGINS_DIR is relative in the shipped
  * .env.example (`./plugins`), so a relative pluginsDir must still install.
  */
@@ -20,12 +20,12 @@ const extractPackage = vi.fn(async (_tmp: string, targetDir: string) => {
 });
 const promoteIntoPlace = vi.fn(async () => {});
 
-vi.mock('../marketplace/packaging', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../marketplace/packaging')>();
+vi.mock('../marketplace/packaging.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../marketplace/packaging.js')>();
   return { ...actual, downloadPackage, extractPackage, promoteIntoPlace };
 });
 
-const { PluginMarketplaceService } = await import('../marketplace/service');
+const { PluginMarketplaceService } = await import('../marketplace/service.js');
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 

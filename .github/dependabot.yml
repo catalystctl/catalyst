@@ -10,6 +10,12 @@ updates:
       day: "monday"
       time: "09:00"
     open-pull-requests-limit: 10
+    # Let pnpm's minimumReleaseAge cooldown elapse before proposing releases.
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 7
+      semver-patch-days: 3
     reviewers:
       - "catalystctl/maintainers"
     labels:
@@ -29,11 +35,6 @@ updates:
         dependency-type: "production"
         update-types:
           - "patch"
-    # Allow overrides defined in pnpm-workspace.yaml to control transitive
-    # patch versions, preventing Dependabot from proposing updates that
-    # conflict with security-patched transitive dependencies.
-    allow:
-      - dependency-type: "all"
 
   # Agent - Rust/Cargo dependencies
   - package-ecosystem: "cargo"
@@ -43,6 +44,11 @@ updates:
       day: "monday"
       time: "09:00"
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+      semver-minor-days: 7
+      semver-patch-days: 3
     reviewers:
       - "catalystctl/maintainers"
     labels:
@@ -69,6 +75,8 @@ updates:
       day: "monday"
       time: "09:00"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     reviewers:
       - "catalystctl/maintainers"
     labels:
@@ -87,6 +95,8 @@ updates:
       day: "monday"
       time: "09:00"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     reviewers:
       - "catalystctl/maintainers"
     labels:

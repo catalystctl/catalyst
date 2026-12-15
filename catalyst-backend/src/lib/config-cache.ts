@@ -8,10 +8,10 @@
  * effect without waiting for TTL expiry.
  */
 
-import { RedisKeys, RedisTTL, ttlWithJitter, type ConfigCacheKind } from './cache-keys';
-import { getRedis } from './redis';
-import { publishCacheInvalidate, subscribeCacheInvalidations } from './event-bus';
-import type { CacheInvalidateChannel } from './cache-bus';
+import { RedisKeys, RedisTTL, ttlWithJitter, type ConfigCacheKind } from './cache-keys.js';
+import { getRedis } from './redis.js';
+import { publishCacheInvalidate, subscribeCacheInvalidations } from './event-bus.js';
+import type { CacheInvalidateChannel } from './cache-bus.js';
 
 type Entry<T> = { value: T; expiresAt: number };
 const local = new Map<string, Entry<unknown>>();
@@ -58,7 +58,7 @@ async function ensureRemoteSubscription(): Promise<void> {
   }
 }
 
-export type { ConfigCacheKind } from './cache-keys';
+export type { ConfigCacheKind } from './cache-keys.js';
 
 export async function cachedConfig<T>(kind: ConfigCacheKind, fetcher: () => Promise<T>): Promise<T> {
   void ensureRemoteSubscription();

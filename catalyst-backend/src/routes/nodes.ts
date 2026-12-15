@@ -2,21 +2,21 @@ import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { v4 as uuidv4 } from "uuid";
 import { randomBytes } from "crypto";
-import { listAvailableIps, summarizePool, parseCidr, parseIp, formatIp } from "../utils/ipam";
-import { serialize } from "../utils/serialize";
-import { verifyAgentApiKey } from "../lib/agent-auth";
-import { createApiKey, deleteApiKey } from "../services/api-key-service";
-import { captureSystemError } from "../services/error-logger";
+import { listAvailableIps, summarizePool, parseCidr, parseIp, formatIp } from "../utils/ipam.js";
+import { serialize } from "../utils/serialize.js";
+import { verifyAgentApiKey } from "../lib/agent-auth.js";
+import { createApiKey, deleteApiKey } from "../services/api-key-service.js";
+import { captureSystemError } from "../services/error-logger.js";
 import { normalizeCpuAffinity } from "../lib/cpu-affinity.js";
-import { invalidateNodeAutoUpdateCache } from "../services/node-update-policy";
-import { getUpdateStatus } from "../services/auto-updater";
-import { getCurrentVersion } from "../lib/panel-version";
+import { invalidateNodeAutoUpdateCache } from "../services/node-update-policy.js";
+import { getUpdateStatus } from "../services/auto-updater.js";
+import { getCurrentVersion } from "../lib/panel-version.js";
 import { createAuditLog } from "../middleware/audit.js";
 import { openSseStream } from "../utils/sse.js";
 import { SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../utils/java-memory.js";
 import { parsePaginationParams, buildPaginationMeta } from "../lib/pagination.js";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 import { findDisallowedServerEnvironmentKeys } from "../lib/server-environment.js";
 import { config } from "../config.js";
 
@@ -42,9 +42,9 @@ import {
 	assignNode,
 	removeNodeAssignment,
 	invalidateNodeAccessCache,
-} from "../lib/permissions";
-import { SimpleCache } from "../lib/cache";
-import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus";
+} from "../lib/permissions.js";
+import { SimpleCache } from "../lib/cache.js";
+import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus.js";
 
 // Pre-serialized node-list responses (GET /), 5s TTL. Node create/update/
 // delete and assignment mutations flush it via the 'node-list' cache-bus
@@ -1501,7 +1501,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 				deletedKeys = result.count;
 
 				// Invalidate agent-auth cache so deleted keys are immediately rejected
-				const { invalidateAgentApiKeyCache } = await import("../lib/agent-auth");
+				const { invalidateAgentApiKeyCache } = await import("../lib/agent-auth.js");
 				invalidateAgentApiKeyCache(nodeId);
 			}
 

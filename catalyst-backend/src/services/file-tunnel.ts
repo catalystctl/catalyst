@@ -5,10 +5,10 @@ import os from "os";
 import path from "path";
 import { Readable } from "stream";
 import type { Logger } from "pino";
-import { getSecuritySettings } from "./mailer";
-import { normalizeRequestPath } from "../lib/path-validation";
+import { getSecuritySettings } from "./mailer.js";
+import { normalizeRequestPath } from "../lib/path-validation.js";
 import { prisma } from "../db.js";
-import { captureSystemError } from "../services/error-logger";
+import { captureSystemError } from "../services/error-logger.js";
 
 export interface FileTunnelRequest {
   requestId: string;

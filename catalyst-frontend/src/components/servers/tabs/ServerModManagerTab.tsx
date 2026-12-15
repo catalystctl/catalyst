@@ -14,7 +14,7 @@ import {
  Search,
  Trash2,
 } from 'lucide-react';
-import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import { motion, AnimatePresence, type Variants } from 'motion/react';
 import { formatBytes } from '../../../utils/formatters';
 import { formatDate, formatNumber } from '@/i18n/format';
 import { modManagerApi } from '../../../services/api/modManager';

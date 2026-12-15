@@ -3,8 +3,8 @@ import { z } from "zod";
 import { prisma } from "../../db.js";
 import { hasGrant } from "../../lib/permissions.js";
 import { canAccessServer, checkIsAdmin, collectUsedHostPortsByIp, enforceKeyScope, ensureNotSuspended, findPortConflict, parsePortValue, parseStoredPortBindings, shouldUseIpam, validateRequestBody } from './_helpers.js';
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 
 /** Statuses that allow allocation changes. Stopped servers can always change allocations;
  *  running servers support hot-add / hot-remove (the agent will sync firewall rules). */

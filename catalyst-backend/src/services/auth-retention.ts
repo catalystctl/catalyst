@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
-import { captureSystemError } from './error-logger';
+import { captureSystemError } from './error-logger.js';
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 1000;

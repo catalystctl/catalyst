@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { FastifyReply } from "fastify";
-import { CatalystError } from "../shared-types";
+import { CatalystError } from "../shared-types.js";
 import type { ErrorCode } from "./error-codes/index.js";
 
 export type MappedHttpError = {

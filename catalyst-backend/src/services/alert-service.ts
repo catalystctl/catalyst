@@ -1,13 +1,12 @@
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
-import fetch from 'node-fetch';
 import dns from 'dns';
 import net from 'net';
-import { renderAlertEmail, sendEmail } from './mailer';
-import { captureSystemError } from '../services/error-logger';
+import { renderAlertEmail, sendEmail } from './mailer.js';
+import { captureSystemError } from '../services/error-logger.js';
 import { localeForEmail } from '../i18n/user-locale.js';
-import { getWsGateway, type WebSocketGateway } from '../websocket/gateway';
-import { withDistributedLock } from '../lib/distributed-lock';
+import { getWsGateway, type WebSocketGateway } from '../websocket/gateway.js';
+import { withDistributedLock } from '../lib/distributed-lock.js';
 import { alertScopeIssue, type AlertScopeIssue } from '../lib/alert-rule-scope.js';
 
 interface AlertConditions {

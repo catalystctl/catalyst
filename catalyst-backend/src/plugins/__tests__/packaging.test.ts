@@ -11,7 +11,7 @@ import {
   renameOrCopy,
   PackagingError,
   MAX_EXTRACTED_BYTES,
-} from '../marketplace/packaging';
+} from '../marketplace/packaging.js';
 
 let tmpRoot: string;
 

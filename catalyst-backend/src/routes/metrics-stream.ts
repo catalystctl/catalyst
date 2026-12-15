@@ -6,11 +6,11 @@
  * via the globalSseSubscribers list — this endpoint just provides a dedicated HTTP stream.
  */
 import type { FastifyInstance } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
+import type { WebSocketGateway } from '../websocket/gateway.js';
 import { prisma } from '../db.js';
 import { openSseStream } from '../utils/sse.js';
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 import { requestImmediateStatsCoalesced } from '../lib/event-bus.js';
 
 const HEARTBEAT_INTERVAL_MS = 25_000;

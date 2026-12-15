@@ -6,7 +6,7 @@ describe('Redis key strategy', () => {
   });
 
   it('namespaces keys per environment to avoid collisions', async () => {
-    const { RedisKeys, RedisChannels } = await import('../lib/cache-keys');
+    const { RedisKeys, RedisChannels } = await import('../lib/cache-keys.js');
     expect(RedisKeys.config('security')).toBe('catalyst:test:config:security');
     expect(RedisKeys.lock('background:alert')).toBe('catalyst:test:lock:background_alert');
     expect(RedisChannels.fanout()).toBe('catalyst:test:pubsub:fanout');
@@ -14,14 +14,14 @@ describe('Redis key strategy', () => {
   });
 
   it('sanitizes user-controlled key parts', async () => {
-    const { safeKeyPart, cacheKey } = await import('../lib/cache-keys');
+    const { safeKeyPart, cacheKey } = await import('../lib/cache-keys.js');
     expect(safeKeyPart('user:123 *')).toBe('user_123_');
     expect(safeKeyPart('')).toBe('unknown');
     expect(cacheKey('cache', 'perms:user:1')).not.toContain(' ');
   });
 
   it('adds jitter within bounds', async () => {
-    const { ttlWithJitter } = await import('../lib/cache-keys');
+    const { ttlWithJitter } = await import('../lib/cache-keys.js');
     for (let i = 0; i < 50; i++) {
       const v = ttlWithJitter(100, 0.15);
       expect(v).toBeGreaterThanOrEqual(85);
@@ -35,7 +35,7 @@ describe('Redis client degraded mode', () => {
     const prev = process.env.REDIS_URL;
     delete process.env.REDIS_URL;
     try {
-      const { getRedis, isRedisConfigured, withRedisFallback, getRedisStats } = await import('../lib/redis');
+      const { getRedis, isRedisConfigured, withRedisFallback, getRedisStats } = await import('../lib/redis.js');
       expect(isRedisConfigured()).toBe(false);
       expect(getRedis()).toBeNull();
       expect(await withRedisFallback(async () => 'remote', 'fallback')).toBe('fallback');
@@ -51,7 +51,7 @@ describe('Redis client degraded mode', () => {
     process.env.REDIS_URL = 'redis://localhost:6379';
     process.env.REDIS_ENABLED = 'false';
     try {
-      const { getRedis, isRedisConfigured } = await import('../lib/redis');
+      const { getRedis, isRedisConfigured } = await import('../lib/redis.js');
       expect(isRedisConfigured()).toBe(false);
       expect(getRedis()).toBeNull();
     } finally {
@@ -65,7 +65,7 @@ describe('Redis client degraded mode', () => {
 
 describe('Distributed lock safety', () => {
   it('releases only with the owning token (Lua compare-and-delete)', async () => {
-    const { acquireLock } = await import('../lib/distributed-lock');
+    const { acquireLock } = await import('../lib/distributed-lock.js');
     const store = new Map<string, string>();
     const fakeRedis: any = {
       set: async (key: string, value: string, _ttl: number, nx: boolean) => {
@@ -97,14 +97,14 @@ describe('Distributed lock safety', () => {
   });
 
   it('returns null immediately when Redis is unavailable', async () => {
-    const { acquireLock } = await import('../lib/distributed-lock');
+    const { acquireLock } = await import('../lib/distributed-lock.js');
     expect(await acquireLock('test:down', 1000, 0, null)).toBeNull();
   });
 });
 
 describe('Rate limiter', () => {
   it('enforces fixed window with memory fallback', async () => {
-    const { checkRateLimit, clearRateLimiterMemory } = await import('../lib/rate-limiter');
+    const { checkRateLimit, clearRateLimiterMemory } = await import('../lib/rate-limiter.js');
     clearRateLimiterMemory();
     const first = await checkRateLimit('test-scope', 'user-1', 2, 60_000, null);
     expect(first.allowed).toBe(true);
@@ -118,7 +118,7 @@ describe('Rate limiter', () => {
   });
 
   it('uses atomic Lua consume when Redis is available', async () => {
-    const { checkRateLimit } = await import('../lib/rate-limiter');
+    const { checkRateLimit } = await import('../lib/rate-limiter.js');
     let count = 0;
     const fakeRedis: any = {
       evalSha: async () => {
@@ -137,7 +137,7 @@ describe('Rate limiter', () => {
 describe('Idempotency store', () => {
   it('first claim wins, replay returns stored result', async () => {
     const { claimIdempotency, completeIdempotency, getIdempotency, clearIdempotencyMemory } =
-      await import('../lib/idempotency');
+      await import('../lib/idempotency.js');
     clearIdempotencyMemory();
     expect(await claimIdempotency('migration', 'abc123', 60, null)).toBe(true);
     expect(await claimIdempotency('migration', 'abc123', 60, null)).toBe(false);
@@ -146,7 +146,7 @@ describe('Idempotency store', () => {
   });
 
   it('fingerprints are stable and scoped', async () => {
-    const { fingerprintRequest } = await import('../lib/idempotency');
+    const { fingerprintRequest } = await import('../lib/idempotency.js');
     expect(fingerprintRequest(['a', 1])).toBe(fingerprintRequest(['a', 1]));
     expect(fingerprintRequest(['a', 1])).not.toBe(fingerprintRequest(['a', 2]));
   });
@@ -154,8 +154,8 @@ describe('Idempotency store', () => {
 
 describe('RBAC fast path (no N+1)', () => {
   it('hasAny/hasAll resolve with a single role fetch', async () => {
-    const { hasAnyPermission, hasAllPermissions, hasPermission } = await import('../lib/permissions');
-    const { flushPermissionsCache } = await import('../lib/permissions-catalog');
+    const { hasAnyPermission, hasAllPermissions, hasPermission } = await import('../lib/permissions.js');
+    const { flushPermissionsCache } = await import('../lib/permissions-catalog.js');
     flushPermissionsCache();
     let fetchCount = 0;
     const fakePrisma: any = {
@@ -176,7 +176,7 @@ describe('RBAC fast path (no N+1)', () => {
   });
 
   it('pre-resolved permissions avoid DB entirely', async () => {
-    const { hasPermission } = await import('../lib/permissions');
+    const { hasPermission } = await import('../lib/permissions.js');
     const failingPrisma: any = {
       role: {
         findMany: async () => {
@@ -194,7 +194,7 @@ describe('Config cache invalidation', () => {
     const prevEnabled = process.env.REDIS_ENABLED;
     process.env.REDIS_ENABLED = 'false';
     try {
-      const { cachedConfig, invalidateConfig, clearConfigCacheMemory } = await import('../lib/config-cache');
+      const { cachedConfig, invalidateConfig, clearConfigCacheMemory } = await import('../lib/config-cache.js');
       clearConfigCacheMemory();
       let fetches = 0;
       const fetcher = async () => {
@@ -219,8 +219,8 @@ describe('Config cache invalidation', () => {
     const prevEnabled = process.env.REDIS_ENABLED;
     process.env.REDIS_ENABLED = 'false';
     try {
-      const { cachedConfig, clearConfigCacheMemory } = await import('../lib/config-cache');
-      const { getRedis } = await import('../lib/redis');
+      const { cachedConfig, clearConfigCacheMemory } = await import('../lib/config-cache.js');
+      const { getRedis } = await import('../lib/redis.js');
       clearConfigCacheMemory();
       expect(getRedis()).toBeNull();
       const value = await cachedConfig('smtp', async () => ({ host: 'mail.example' }));
@@ -234,7 +234,7 @@ describe('Config cache invalidation', () => {
 
 describe('Subscriber handshake (single-consumer)', () => {
   it('routes subscribe acks to waiters and messages to handlers exactly once', async () => {
-    const { CatalystRedis } = await import('../lib/redis');
+    const { CatalystRedis } = await import('../lib/redis.js');
     const client = new CatalystRedis('redis://localhost:6379');
     const seen: string[] = [];
     (client as any).subAckWaiters = [];
@@ -274,7 +274,7 @@ describe('Subscriber handshake (single-consumer)', () => {
 describe('Idempotency completion safety', () => {
   it('never overwrites a stored winner result', async () => {
     const { claimIdempotency, completeIdempotency, getIdempotency, clearIdempotencyMemory } =
-      await import('../lib/idempotency');
+      await import('../lib/idempotency.js');
     clearIdempotencyMemory();
     expect(await claimIdempotency('scope', 'k1', 60, null)).toBe(true);
     await completeIdempotency('scope', 'k1', JSON.stringify({ winner: 1 }), 60, null);
@@ -284,7 +284,7 @@ describe('Idempotency completion safety', () => {
   });
 
   it('completes via Lua compare-and-set on Redis (only sentinel is replaced)', async () => {
-    const { completeIdempotency } = await import('../lib/idempotency');
+    const { completeIdempotency } = await import('../lib/idempotency.js');
     const calls: Array<{ script: string; keys: string[]; args: Array<string | number> }> = [];
     const fakeRedis: any = {
       evalSha: async (script: string, keys: string[], args: Array<string | number>) => {
@@ -304,7 +304,7 @@ describe('Config cache observability', () => {
     const prevEnabled = process.env.REDIS_ENABLED;
     process.env.REDIS_ENABLED = 'false';
     try {
-      const { cachedConfig, clearConfigCacheMemory, getConfigCacheStats } = await import('../lib/config-cache');
+      const { cachedConfig, clearConfigCacheMemory, getConfigCacheStats } = await import('../lib/config-cache.js');
       clearConfigCacheMemory();
       const before = getConfigCacheStats();
       let fetches = 0;

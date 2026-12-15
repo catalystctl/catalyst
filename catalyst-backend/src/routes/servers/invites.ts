@@ -7,8 +7,8 @@ import { forwardAuthHeaders } from '../auth.js';
 import { localeForEmail } from '../../i18n/user-locale.js';
 import { publishCacheInvalidate } from '../../lib/event-bus.js';
 import { withRegistrationBypass } from '../../lib/registration-gate.js';
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 
 export async function serverInvitesRoutes(app: FastifyInstance) {
   /**

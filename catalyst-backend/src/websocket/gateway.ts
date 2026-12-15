@@ -3,38 +3,38 @@ import crypto from "crypto";
 import type { PrismaClient } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
-import { auth } from "../auth";
-import { verifyAgentApiKey, computeAgentHandshakeTag } from "../lib/agent-auth";
+import { auth } from "../auth.js";
+import { verifyAgentApiKey, computeAgentHandshakeTag } from "../lib/agent-auth.js";
 import type {
-  WsEvent} from "../shared-types";
+  WsEvent} from "../shared-types.js";
 import {
   ServerState,
   ErrorCodes,
-} from "../shared-types";
-import { hasGrant, hasPermission, hasNodeAccess } from "../lib/permissions";
-import { ALL_SERVER_PERMISSIONS } from "../lib/permissions-catalog";
-import { ServerStateMachine } from "../services/state-machine";
+} from "../shared-types.js";
+import { hasGrant, hasPermission, hasNodeAccess } from "../lib/permissions.js";
+import { ALL_SERVER_PERMISSIONS } from "../lib/permissions-catalog.js";
+import { ServerStateMachine } from "../services/state-machine.js";
 import { buildServerStartMessage } from "../services/start-message.js";
 import { normalizeCpuAffinity } from "../lib/cpu-affinity.js";
 import { broadcastCacheInvalidate } from "../lib/cache-bus.js";
 import { parseStoredPortBindings } from "../lib/template-runtime.js";
-import { captureSystemError } from "../services/error-logger";
+import { captureSystemError } from "../services/error-logger.js";
 import {
   backupEncryptionContradicted,
   isFailedBackupMetadata,
   markBackupCompletedMetadata,
   markBackupFailedMetadata,
   mergeBackupMetadata,
-} from "../lib/backup-progress";
-import { isNodeAutoUpdateEnabled } from "../services/node-update-policy";
-import { getSecuritySettings, maxUploadBytesFromMb } from "../services/mailer";
-import { getMetrics } from "../services/metrics-exporter";
+} from "../lib/backup-progress.js";
+import { isNodeAutoUpdateEnabled } from "../services/node-update-policy.js";
+import { getSecuritySettings, maxUploadBytesFromMb } from "../services/mailer.js";
+import { getMetrics } from "../services/metrics-exporter.js";
 import {
   DEFAULT_RELAY_FLOW_CONFIG,
   evaluateRelayFlow,
   initialRelayFlowState,
   type RelayFlowState,
-} from "./relay-flow-control";
+} from "./relay-flow-control.js";
 import { acknowledgeAgentCommand, onFanoutResubscribed, publishAgentCommand, publishFanout, subscribeAgentCommand, subscribeFanout, type AgentCommandRelayResult, type FanoutEvent } from "../lib/event-bus.js";
 
 /**
@@ -3255,7 +3255,7 @@ export class WebSocketGateway {
           );
         } else if (mode === "s3") {
           try {
-            const { streamAgentBackupToS3 } = await import("../services/backup-storage");
+            const { streamAgentBackupToS3 } = await import("../services/backup-storage.js");
             const storageKey = currentMetadata?.storageKey;
             if (storageKey) {
               await streamAgentBackupToS3(
@@ -3315,7 +3315,7 @@ export class WebSocketGateway {
           }
         } else if (mode === "sftp") {
           try {
-            const { streamAgentBackupToSftp } = await import("../services/backup-storage");
+            const { streamAgentBackupToSftp } = await import("../services/backup-storage.js");
             const storageKey = currentMetadata?.storageKey;
             if (storageKey) {
               await streamAgentBackupToSftp(
@@ -3375,7 +3375,7 @@ export class WebSocketGateway {
           }
         } else if (mode === "stream") {
           try {
-            const { streamAgentBackupToLocal } = await import("../services/backup-storage");
+            const { streamAgentBackupToLocal } = await import("../services/backup-storage.js");
             await streamAgentBackupToLocal(
               this,
               server.nodeId,
@@ -3416,9 +3416,9 @@ export class WebSocketGateway {
             };
             try {
               const { materializeSecondaryCopy, copyLocalArchiveToSecondary } =
-                await import("../services/backup-secondary");
+                await import("../services/backup-secondary.js");
               if (mode === "local") {
-                const { streamAgentBackupToLocal } = await import("../services/backup-storage");
+                const { streamAgentBackupToLocal } = await import("../services/backup-storage.js");
                 await materializeSecondaryCopy({
                   secondaryPath,
                   fetchTo: (destination) =>
@@ -3491,7 +3491,7 @@ export class WebSocketGateway {
           if (toDelete.size) {
             for (const backup of toDelete.values()) {
               try {
-                const { deleteBackupFromStorage } = await import("../services/backup-storage");
+                const { deleteBackupFromStorage } = await import("../services/backup-storage.js");
                 await deleteBackupFromStorage(this, backup, {
                   id: server.id,
                   uuid: server.uuid,
@@ -6376,7 +6376,7 @@ export class WebSocketGateway {
 
     if (!(await isNodeAutoUpdateEnabled(nodeId))) return;
 
-    const panelVersion = (await import('../services/auto-updater')).getCurrentVersion();
+    const panelVersion = (await import('../services/auto-updater.js')).getCurrentVersion();
     if (!panelVersion || panelVersion === 'unknown') return;
 
     const agentParts = agentVersion.replace(/^v/, '').split('.').map(Number);

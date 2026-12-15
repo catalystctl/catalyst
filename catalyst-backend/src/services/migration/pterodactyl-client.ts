@@ -25,7 +25,7 @@ import type {
   PterodactylDatabaseHost,
   PterodactylSchedule,
   PterodactylBackup,
-} from "./types";
+} from "./types.js";
 
 export function backupMigrationSkipReason(error: unknown): string | null {
   const err = error as { statusCode?: number; code?: string; message?: string };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { formatZodIssues } from '../lib/validation';
+import { formatZodIssues } from '../lib/validation.js';
 
 function codesFor(schema: z.ZodType, value: unknown) {
   const result = schema.safeParse(value);

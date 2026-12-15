@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router';
 
 const h = vi.hoisted(() => ({ allocations: [] as any[], pools: [] as any[], bulkDelete: vi.fn() }));
 vi.mock('@/csync', async (importOriginal) => ({

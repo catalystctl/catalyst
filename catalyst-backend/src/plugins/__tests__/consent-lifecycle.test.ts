@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PluginLoader } from '../loader';
-import { DISCLAIMER_VERSION, PluginConsentRequiredError } from '../safety';
-import type { LoadedPlugin } from '../types';
+import { PluginLoader } from '../loader.js';
+import { DISCLAIMER_VERSION, PluginConsentRequiredError } from '../safety.js';
+import type { LoadedPlugin } from '../types.js';
 
 const dirs: string[] = [];
 

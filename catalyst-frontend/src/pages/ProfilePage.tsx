@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { QRCodeSVG } from 'qrcode.react';
 import { useMutation, useQuery, useQueryClient } from '@/csync';
 import { qk } from '../lib/queryKeys';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import {
  Shield, ShieldCheck, ShieldOff, Key, KeyRound, Fingerprint, Smartphone,
  Globe, Monitor, Trash2, AlertTriangle, Mail, Calendar,

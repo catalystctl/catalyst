@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	collectPanelLogs,
 	type CommandRunner,
-} from "../services/diagnostics/panel-logs";
+} from "../services/diagnostics/panel-logs.js";
 
 const WINDOW = {
 	since: new Date("2026-11-15T00:00:00Z"),

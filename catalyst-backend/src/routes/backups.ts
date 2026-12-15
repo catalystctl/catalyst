@@ -11,19 +11,19 @@ import {
   openStorageStream,
   deleteBackupFromStorage,
   uploadStreamToAgent,
-} from "../services/backup-storage";
-import { serialize } from '../utils/serialize';
-import { captureSystemError } from '../services/error-logger';
-import { hasGrant, hasNodeAccess } from '../lib/permissions';
+} from "../services/backup-storage.js";
+import { serialize } from '../utils/serialize.js';
+import { captureSystemError } from '../services/error-logger.js';
+import { hasGrant, hasNodeAccess } from '../lib/permissions.js';
 import { Actor, enforceKeyScope } from './servers/_helpers.js';
-import { ServerState } from '../shared-types';
-import { createServerBackup } from '../services/create-backup';
+import { ServerState } from '../shared-types.js';
+import { createServerBackup } from '../services/create-backup.js';
 import {
   getBackupSecondarySettings,
   resolveSecondaryBackupFile,
-} from '../services/backup-secondary';
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+} from '../services/backup-secondary.js';
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 export async function backupRoutes(app: FastifyInstance) {
   // Using shared prisma instance from db.ts

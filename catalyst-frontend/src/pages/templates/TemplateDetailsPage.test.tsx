@@ -31,7 +31,7 @@ const { templateUpdate, permissions, templateState, setQueryData, invalidateQuer
   },
 }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   useParams: () => ({ templateId: 'template-1' }),
   useNavigate: () => vi.fn(),
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,

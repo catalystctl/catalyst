@@ -10,7 +10,7 @@ import crypto from "crypto";
 import fastifyWebsocket from "@fastify/websocket";
 import fastifyCors from "@fastify/cors";
 import fastifyRateLimit from "@fastify/rate-limit";
-import { RedisRateLimitStore } from "./lib/rate-limit-store";
+import { RedisRateLimitStore } from "./lib/rate-limit-store.js";
 import fastifyHelmet from "@fastify/helmet";
 import fastifyMultipart from "@fastify/multipart";
 import fastifySwagger from "@fastify/swagger";
@@ -18,74 +18,74 @@ import { describeError } from "./utils/describe-error.js";
 import { redactUrlForLog } from "./lib/secret-redaction.js";
 import fastifySwaggerUi from "@fastify/swagger-ui";
 import pino from "pino";
-import { prisma } from "./db";
-import "./types"; // Load type augmentations
-import { WebSocketGateway, setWsGateway } from "./websocket/gateway";
-import { setErrorLoggerGateway, captureSystemError } from "./services/error-logger";
-import { mapHttpError, apiError } from "./lib/http-error";
-import { ErrorCodes, ServerState } from "./shared-types";
-import { ServerStateMachine } from "./services/state-machine";
-import { applyRemoteCacheInvalidate, onCacheInvalidate } from "./lib/cache-bus";
-import { subscribeCacheInvalidations } from "./lib/event-bus";
-import { cachedConfig } from "./lib/config-cache";
-import { createAuthenticate, enforceRouteKeyScope } from "./middleware/authenticate";
-import { hasGrant } from "./lib/permissions";
-import { closeRedis, getRedis, getRedisStats } from "./lib/redis";
-import { authRoutes } from "./routes/auth";
-import { nodeRoutes } from "./routes/nodes";
-import { serverRoutes } from "./routes/servers";
-import { templateRoutes } from "./routes/templates";
-import { nestRoutes } from "./routes/nests";
-import { locationRoutes } from "./routes/locations";
-import { metricsRoutes } from "./routes/metrics";
-import { adminEventsRoutes } from "./routes/admin-events";
-import { metricsStreamRoutes } from "./routes/metrics-stream";
-import { backupRoutes } from "./routes/backups";
-import { adminRoutes } from "./routes/admin";
-import { envRoutes } from "./routes/env";
-import { roleRoutes } from "./routes/roles";
-import { taskRoutes } from "./routes/tasks";
-import { bulkServerRoutes } from "./routes/bulk-servers";
-import { consoleStreamRoutes } from "./routes/console-stream";
-import { sseEventsRoutes } from "./routes/sse-events";
-import { WebhookService } from "./services/webhook-service";
-import { TaskScheduler } from "./services/task-scheduler";
-import { alertRoutes } from "./routes/alerts";
-import { dashboardRoutes } from "./routes/dashboard";
-import { providerKeyRoutes } from "./routes/provider-keys";
-import { setupRoutes } from "./routes/setup";
-import { settingsRoutes } from "./routes/settings";
-import { resolveApiKeySecret } from "./services/api-key-service";
-import { apiKeyRoutes } from "./routes/api-keys";
-import { AlertService } from "./services/alert-service";
-import { getSecuritySettings, MAX_UPLOAD_MB_CEILING } from "./services/mailer";
+import { prisma } from "./db.js";
+import "./types.js"; // Load type augmentations
+import { WebSocketGateway, setWsGateway } from "./websocket/gateway.js";
+import { setErrorLoggerGateway, captureSystemError } from "./services/error-logger.js";
+import { mapHttpError, apiError } from "./lib/http-error.js";
+import { ErrorCodes, ServerState } from "./shared-types.js";
+import { ServerStateMachine } from "./services/state-machine.js";
+import { applyRemoteCacheInvalidate, onCacheInvalidate } from "./lib/cache-bus.js";
+import { subscribeCacheInvalidations } from "./lib/event-bus.js";
+import { cachedConfig } from "./lib/config-cache.js";
+import { createAuthenticate, enforceRouteKeyScope } from "./middleware/authenticate.js";
+import { hasGrant } from "./lib/permissions.js";
+import { closeRedis, getRedis, getRedisStats } from "./lib/redis.js";
+import { authRoutes } from "./routes/auth.js";
+import { nodeRoutes } from "./routes/nodes.js";
+import { serverRoutes } from "./routes/servers.js";
+import { templateRoutes } from "./routes/templates.js";
+import { nestRoutes } from "./routes/nests.js";
+import { locationRoutes } from "./routes/locations.js";
+import { metricsRoutes } from "./routes/metrics.js";
+import { adminEventsRoutes } from "./routes/admin-events.js";
+import { metricsStreamRoutes } from "./routes/metrics-stream.js";
+import { backupRoutes } from "./routes/backups.js";
+import { adminRoutes } from "./routes/admin.js";
+import { envRoutes } from "./routes/env.js";
+import { roleRoutes } from "./routes/roles.js";
+import { taskRoutes } from "./routes/tasks.js";
+import { bulkServerRoutes } from "./routes/bulk-servers.js";
+import { consoleStreamRoutes } from "./routes/console-stream.js";
+import { sseEventsRoutes } from "./routes/sse-events.js";
+import { WebhookService } from "./services/webhook-service.js";
+import { TaskScheduler } from "./services/task-scheduler.js";
+import { alertRoutes } from "./routes/alerts.js";
+import { dashboardRoutes } from "./routes/dashboard.js";
+import { providerKeyRoutes } from "./routes/provider-keys.js";
+import { setupRoutes } from "./routes/setup.js";
+import { settingsRoutes } from "./routes/settings.js";
+import { resolveApiKeySecret } from "./services/api-key-service.js";
+import { apiKeyRoutes } from "./routes/api-keys.js";
+import { AlertService } from "./services/alert-service.js";
+import { getSecuritySettings, MAX_UPLOAD_MB_CEILING } from "./services/mailer.js";
 import {
 	bootstrapCluster,
 	shouldRunBackgroundJobs,
 	backgroundJobOwnerLabel,
-} from "./cluster";
-import { createServerBackup } from "./services/create-backup";
-import { validateSftpTokenAsync } from "./services/sftp-token-manager";
-import { startAuditRetention } from "./services/audit-retention";
-import { startStatRetention } from "./services/stat-retention";
-import { startBackupRetention, startStuckBackupStateWatchdog } from "./services/backup-retention";
-import { startLogRetention } from "./services/log-retention";
-import { startMetricsRetention } from "./services/metrics-retention";
-import { startAuthRetention } from "./services/auth-retention";
-import { auth } from "./auth";
-import { PluginLoader } from "./plugins/loader";
-import { collectAuthProviders } from "./plugins/auth-providers";
-import { DISCLAIMER_VERSION } from "./plugins/safety";
-import { pluginRoutes } from "./routes/plugins";
-import { FileTunnelService } from "./services/file-tunnel";
+} from "./cluster.js";
+import { createServerBackup } from "./services/create-backup.js";
+import { validateSftpTokenAsync } from "./services/sftp-token-manager.js";
+import { startAuditRetention } from "./services/audit-retention.js";
+import { startStatRetention } from "./services/stat-retention.js";
+import { startBackupRetention, startStuckBackupStateWatchdog } from "./services/backup-retention.js";
+import { startLogRetention } from "./services/log-retention.js";
+import { startMetricsRetention } from "./services/metrics-retention.js";
+import { startAuthRetention } from "./services/auth-retention.js";
+import { auth } from "./auth.js";
+import { PluginLoader } from "./plugins/loader.js";
+import { collectAuthProviders } from "./plugins/auth-providers.js";
+import { DISCLAIMER_VERSION } from "./plugins/safety.js";
+import { pluginRoutes } from "./routes/plugins.js";
+import { FileTunnelService } from "./services/file-tunnel.js";
 import { buildServerStartMessage } from "./services/start-message.js";
-import { fileTunnelRoutes } from "./routes/file-tunnel";
-import { migrationRoutes } from "./routes/migration";
-import { mcpRoutes } from "./routes/mcp";
-import { updateRoutes } from "./routes/update";
-import { sftpRoutes } from "./routes/sftp";
-import { verifyAgentApiKey } from "./lib/agent-auth";
-import { getCurrentVersion, normalizePanelVersion } from "./lib/panel-version";
+import { fileTunnelRoutes } from "./routes/file-tunnel.js";
+import { migrationRoutes } from "./routes/migration.js";
+import { mcpRoutes } from "./routes/mcp.js";
+import { updateRoutes } from "./routes/update.js";
+import { sftpRoutes } from "./routes/sftp.js";
+import { verifyAgentApiKey } from "./lib/agent-auth.js";
+import { getCurrentVersion, normalizePanelVersion } from "./lib/panel-version.js";
 import {
 	agentBinaryDir,
 	agentMuslAssetName,
@@ -95,9 +95,9 @@ import {
 	normalizeAgentArch,
 	resolveLocalAgentBinary,
 	resolveLocalAgentChecksum,
-} from "./lib/agent-binary";
-import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter";
-import { requestIdMiddleware } from "./middleware/request-id";
+} from "./lib/agent-binary.js";
+import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter.js";
+import { requestIdMiddleware } from "./middleware/request-id.js";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
 // neither is set so deployment-token / API-key routes never 500 mid-request.
@@ -865,7 +865,7 @@ async function bootstrap() {
 						const settings = await getSecuritySettings();
 						return settings.authRateLimitWindowMs;
 					},
-					allowList: (request) => request.url.startsWith("/api/auth/passkey/"),
+					allowList: (request: { url: string }) => request.url.startsWith("/api/auth/passkey/"),
 				},
 			},
 		};
@@ -965,7 +965,7 @@ await app.register(settingsRoutes, { prefix: "/api/settings" });
 						setCookies.push(
 							...rawSetCookie
 								.split(/,(?=[^;]+=[^;]+)/)
-								.map((cookie) => cookie.trim())
+								.map((cookie: unknown) => String(cookie).trim())
 								.filter(Boolean),
 						);
 					}
@@ -1484,7 +1484,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			if (!hasGrant(perms, "admin.read")) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin read permission required");
 			}
-			const { getUpdateStatus, checkForUpdate } = await import("./services/auto-updater");
+			const { getUpdateStatus, checkForUpdate } = await import("./services/auto-updater.js");
 			const status = getUpdateStatus();
 			// Refresh cache if stale (> 5 min) so the frontend gets real data
 			const isStale =
@@ -1783,7 +1783,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 		}
 
 		// Initialize auth after OIDC env vars have been bootstrapped from DB
-		const authModule = await import("./auth");
+		const authModule = await import("./auth.js");
 		authModule.initAuth();
 		// Update app.auth reference now that initAuth() has reassigned the module-level auth
 		(app as any).auth = authModule.auth;
@@ -1821,7 +1821,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 
 			// Recover servers whose clone/transfer was interrupted by a restart.
 			try {
-				const { reconcileStuckOperations } = await import("./lib/reconcile-operations");
+				const { reconcileStuckOperations } = await import("./lib/reconcile-operations.js");
 				await reconcileStuckOperations(prisma, logger);
 			} catch (error) {
 				logger.warn({ error }, "Stuck-operation reconciliation failed");
@@ -1837,7 +1837,7 @@ await app.register(providerKeyRoutes, { prefix: "/api/providers" });
 			// Skipped entirely in benchmark fair mode to eliminate external
 			// GitHub polling that steals network/CPU from throughput tests.
 			if (!fairMode) {
-				const { applyAutoUpdateScheme, emitUpdateCompletedFromBoot } = await import("./services/auto-updater");
+				const { applyAutoUpdateScheme, emitUpdateCompletedFromBoot } = await import("./services/auto-updater.js");
 				await applyAutoUpdateScheme(logger);
 				// The previous process may have died mid-panel-update (compose
 				// recreated this container). Now that this one is serving, close

@@ -1,9 +1,9 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { hasGrant } from "../lib/permissions";
-import { serialize } from '../utils/serialize';
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { hasGrant } from "../lib/permissions.js";
+import { serialize } from '../utils/serialize.js';
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 // There is no nest.* permission. Nests group templates, so nest reads follow
 // template.read and nest mutations follow the matching template.* permission.

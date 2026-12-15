@@ -5,7 +5,7 @@
  * Ensures proper network isolation based on the network mode selected.
  */
 
-import { hasPermission } from './permissions';
+import { hasPermission } from './permissions.js';
 import type { PrismaClient } from '@prisma/client';
 
 /**

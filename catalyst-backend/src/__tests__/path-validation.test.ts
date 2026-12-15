@@ -7,7 +7,7 @@ import {
   normalizeRequestPath,
   validateAndNormalizePath,
   validateServerId,
-} from "../lib/path-validation";
+} from "../lib/path-validation.js";
 
 const SERVER_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 

@@ -14,7 +14,7 @@ const templateDetail = { id: 'template-1', variables: [] };
 const nodes = [{ id: 'node-1', name: 'Node', locationId: 'location-1', hostCpuSet: '0-3' }];
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, args?: { field?: string; error?: string }) => args?.field ? `${key}: ${args.field}` : args?.error ? `${key}: ${args.error}` : key }) }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
+vi.mock('react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('../../stores/authStore', () => ({ useAuthStore: (select: (state: any) => unknown) => select({ user: { permissions: setPermissions.current } }) }));
 vi.mock('../../hooks/useTemplates', () => ({ useTemplates: () => ({ data: templates }), useTemplate: () => ({ data: templateDetail }) }));
 vi.mock('../../hooks/useNodes', () => ({ useNodes: () => ({ data: nodes }), useAccessibleNodes: () => ({ data: { nodes, hasWildcard: false } }) }));

@@ -6,7 +6,7 @@ const stats = { current: { servers: 0, serversOnline: 0, nodes: 1, nodesOnline: 
 const activity = { current: [] as unknown[] };
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   // Mirror Link's DOM contract closely enough for role/href queries.
   Link: ({ children, to, ...rest }: { children?: React.ReactNode; to: string }) => (
     <a href={to} {...rest}>{children}</a>

@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { betterAuth } from 'better-auth';
 import { genericOAuth } from 'better-auth/plugins';
 import { memoryAdapter } from 'better-auth/adapters/memory';
-import { buildOAuthConfig } from '../auth';
+import { buildOAuthConfig } from '../auth.js';
 
 const OIDC_ENV = {
   WHMCS_OIDC_CLIENT_ID: 'whmcs-client',

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createIsolatedDispatcher, serializeIsolatedRequest } from '../runtime/isolated-context';
-import { PluginLoader } from '../loader';
-import { DISCLAIMER_VERSION } from '../safety';
+import { createIsolatedDispatcher, serializeIsolatedRequest } from '../runtime/isolated-context.js';
+import { PluginLoader } from '../loader.js';
+import { DISCLAIMER_VERSION } from '../safety.js';
 
 /**
  * Issue #448: isolated plugins may only touch the panel through the host's

@@ -1,15 +1,15 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-vi.mock('../../services/error-logger', () => ({
+vi.mock('../../services/error-logger.js', () => ({
   captureSystemError: vi.fn(async () => {}),
 }));
 
-import { captureSystemError } from '../../services/error-logger';
+import { captureSystemError } from '../../services/error-logger.js';
 import {
   createGatedHandler,
   setPluginGateEnabled,
   DEFAULT_GATE_CONFIG,
-} from '../runtime/request-gate';
+} from '../runtime/request-gate.js';
 
 function makeReply() {
   const state: {

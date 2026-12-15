@@ -12,8 +12,8 @@
  */
 
 import type { Logger } from 'pino';
-import type { WebSocketGateway } from '../websocket/gateway';
-import type { PluginFileTunnel, PluginWebSocketHost } from './types';
+import type { WebSocketGateway } from '../websocket/gateway.js';
+import type { PluginFileTunnel, PluginWebSocketHost } from './types.js';
 import { hasGrant } from '../lib/permissions.js';
 
 /**

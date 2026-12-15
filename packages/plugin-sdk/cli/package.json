@@ -14,11 +14,10 @@
 		"@catalyst/plugin-sdk": "workspace:*"
 	},
 	"devDependencies": {
-		"typescript": "npm:@typescript/typescript6@^6.0.2",
-		"@typescript/native": "npm:typescript@^7.0.2",
-		"@types/node": "^26.6.2"
+		"@typescript/native": "catalog:",
+		"@types/node": "catalog:"
 	},
 	"engines": {
-		"node": ">=20.0.0"
+		"node": ">=22 <23 || >=24"
 	}
 }

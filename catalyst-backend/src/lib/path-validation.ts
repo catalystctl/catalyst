@@ -13,7 +13,7 @@
  */
 
 import path from 'path';
-import { captureSystemError } from '../services/error-logger';
+import { captureSystemError } from '../services/error-logger.js';
 
 // Unicode normalization - use built-in Intl for NFC normalization
 // This prevents homograph attacks where different Unicode representations

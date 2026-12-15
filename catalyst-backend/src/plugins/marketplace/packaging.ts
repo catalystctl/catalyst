@@ -7,10 +7,9 @@ import path from 'path';
 import crypto from 'crypto';
 import dns from 'dns';
 import net from 'net';
-import fetch from 'node-fetch';
-import extract from 'extract-zip';
-import { validateManifest } from '../validator';
-import { hasEncryptedPayload } from '../licensing';
+import yauzl from 'yauzl';
+import { validateManifest } from '../validator.js';
+import { hasEncryptedPayload } from '../licensing.js';
 
 /**
  * Plugin package (.catpkg.zip) handling.
@@ -204,9 +203,8 @@ export async function assertInstallableUrl(rawUrl: string, allowLocal = false): 
 // ── Download ────────────────────────────────────────────────────────────────
 
 /**
- * Minimal fetch surface the downloader needs. Structural on purpose: the
- * global `fetch` in this project resolves to node-fetch's `Response`, which is
- * not assignable to the DOM/undici `Response` type, and tests inject fakes.
+ * Minimal fetch surface the downloader needs. Structural on purpose: tests
+ * inject fakes, and the redirection loop only reads status, headers and body.
  */
 export interface PackageFetchResponse {
   status: number;
@@ -398,6 +396,105 @@ export interface ExtractionResult {
   manifest: Record<string, unknown>;
 }
 
+
+/**
+ * Extract a zip archive into destDir, validating every entry before it is
+ * written: per-entry caps, the top-level allowlist, and regular files /
+ * directories only. Symlinks, devices and FIFOs are rejected by their Unix
+ * mode bits because a link planted by a package could redirect a later write
+ * outside destDir. Mode 0 means the archive recorded no attributes (common for
+ * Windows-built zips), so allow it.
+ */
+async function extractZipEntries(zipPath: string, destDir: string): Promise<void> {
+  const root = path.resolve(destDir);
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let totalUncompressed = 0;
+    let entryCount = 0;
+    let zip: yauzl.ZipFile | undefined;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      try { zip?.close(); } catch { /* already closed */ }
+      reject(err);
+    };
+    yauzl.open(
+      zipPath,
+      { lazyEntries: true, autoClose: true, validateEntrySizes: true },
+      (openErr, opened) => {
+        if (openErr || !opened) {
+          fail(new PackagingError('BAD_ARCHIVE', `Could not read package archive: ${(openErr ?? new Error('open failed')).message}`));
+          return;
+        }
+        zip = opened;
+        opened.on('error', fail);
+        opened.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        });
+        opened.on('entry', (entry: yauzl.Entry) => {
+          void (async () => {
+            try {
+              entryCount++;
+              if (entryCount > MAX_ENTRY_COUNT) {
+                throw new PackagingError('TOO_MANY_ENTRIES', 'Package contains too many entries');
+              }
+              totalUncompressed += Number(entry.uncompressedSize ?? 0);
+              if (totalUncompressed > MAX_EXTRACTED_BYTES) {
+                throw new PackagingError('BOMB', 'Extracted size exceeds limit');
+              }
+              const normalized = safeEntryName(entry.fileName);
+              if (!entry.fileName || !normalized) {
+                throw new PackagingError(
+                  'UNSAFE_ENTRY',
+                  `Package contains disallowed entry: ${entry.fileName}`,
+                );
+              }
+              const entryType = (entry.externalFileAttributes >>> 16) & 0o170000;
+              if (entryType !== 0 && entryType !== 0o040000 && entryType !== 0o100000) {
+                throw new PackagingError(
+                  'UNSAFE_ENTRY',
+                  `Package contains a non-regular file entry: ${entry.fileName}`,
+                );
+              }
+              const target = path.resolve(root, normalized);
+              if (target !== root && !target.startsWith(root + path.sep)) {
+                throw new PackagingError(
+                  'UNSAFE_ENTRY',
+                  `Package entry escapes extraction root: ${entry.fileName}`,
+                );
+              }
+              if (normalized.endsWith('/') || entryType === 0o040000) {
+                await fsp.mkdir(target, { recursive: true });
+              } else {
+                await fsp.mkdir(path.dirname(target), { recursive: true });
+                await new Promise<void>((res, rej) => {
+                  opened.openReadStream(entry, (streamErr, stream) => {
+                    if (streamErr || !stream) {
+                      rej(streamErr ?? new Error(`Could not read entry ${entry.fileName}`));
+                      return;
+                    }
+                    pipeline(stream, fs.createWriteStream(target)).then(
+                      () => res(),
+                      (err) => rej(err),
+                    );
+                  });
+                });
+              }
+              if (settled) return;
+              opened.readEntry();
+            } catch (err) {
+              fail(err);
+            }
+          })();
+        });
+        opened.readEntry();
+      },
+    );
+  });
+}
+
 /**
  * Extract a downloaded package into a fresh destination directory. Enforces
  * per-entry caps and the top-level allowlist BEFORE writing, then validates
@@ -408,48 +505,10 @@ export async function extractPackage(
   destDir: string,
   opts: { stripRoot?: boolean } = {},
 ): Promise<ExtractionResult> {
-  // Pre-open to fail fast on corrupt archives before creating destDir
-  let totalUncompressed = 0;
-  let entryCount = 0;
-
   await fsp.mkdir(destDir, { recursive: true });
 
   try {
-    await extract(zipPath, {
-      dir: destDir,
-      onEntry: (entry) => {
-        entryCount++;
-        if (entryCount > MAX_ENTRY_COUNT) {
-          throw new PackagingError('TOO_MANY_ENTRIES', 'Package contains too many entries');
-        }
-        const uncompressedSize = Number(entry.uncompressedSize ?? 0);
-        totalUncompressed += uncompressedSize;
-        if (totalUncompressed > MAX_EXTRACTED_BYTES) {
-          throw new PackagingError('BOMB', 'Extracted size exceeds limit');
-        }
-
-        if (!safeEntryName(entry.fileName)) {
-          throw new PackagingError(
-            'UNSAFE_ENTRY',
-            `Package contains disallowed entry: ${entry.fileName}`,
-          );
-        }
-
-        // Regular files and directories only. extract-zip materializes symlink
-        // entries verbatim (GHSA-jmr9-qjv8-65gv), so a link planted by a
-        // package would redirect a later write outside destDir. A .catpkg has
-        // no legitimate need for links, devices or FIFOs. Mode 0 means the
-        // archive recorded no attributes (common for Windows-built zips) and
-        // extract-zip falls back to name-based detection, so allow it.
-        const entryType = (entry.externalFileAttributes >>> 16) & 0o170000;
-        if (entryType !== 0 && entryType !== 0o040000 && entryType !== 0o100000) {
-          throw new PackagingError(
-            'UNSAFE_ENTRY',
-            `Package contains a non-regular file entry: ${entry.fileName}`,
-          );
-        }
-      },
-    });
+    await extractZipEntries(zipPath, destDir);
   } catch (err) {
     await fsp.rm(destDir, { recursive: true, force: true }).catch(() => {});
     if (err instanceof PackagingError) throw err;

@@ -140,13 +140,15 @@ export default defineConfig(async ({ mode }) => {
       },
     },
     build: {
+      // Mirror tsconfig target so shipped JS matches the typechecked syntax.
+      target: 'es2022',
       // Generate source maps for easier debugging in production
       sourcemap: false,
       // Chunk size warnings for large dependencies
       chunkSizeWarningLimit: 1000,
       // Manual chunks for better caching — vendors change less frequently
       manualChunks: {
-        'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+        'vendor-react': ['react', 'react-dom', 'react-router'],
         'vendor-csync': [
           path.resolve(import.meta.dirname, './src/csync/index.ts'),
         ],
@@ -168,7 +170,7 @@ export default defineConfig(async ({ mode }) => {
           '@radix-ui/react-scroll-area',
           '@radix-ui/react-avatar',
         ],
-        'vendor-motion': ['framer-motion'],
+        'vendor-motion': ['motion/react'],
         'vendor-charts': ['recharts'],
         'vendor-form': ['react-hook-form', 'zod', '@hookform/resolvers'],
         'vendor-cmdk': ['cmdk'],

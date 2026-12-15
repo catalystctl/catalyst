@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { createHash } from "crypto";
-import { hashApiKey as hashApiKeyHmac, hashApiKeyLegacyUnsalted, hashApiKeyPreviousSecret, isLegacyHashAllowed, parseApiKeyRecordMetadata, timingSafeCompare, warnApiKeySecretRotationNeeded } from "../services/api-key-service";
-import { broadcastCacheInvalidate, onCacheInvalidate } from "./cache-bus";
+import { hashApiKey as hashApiKeyHmac, hashApiKeyLegacyUnsalted, hashApiKeyPreviousSecret, isLegacyHashAllowed, parseApiKeyRecordMetadata, timingSafeCompare, warnApiKeySecretRotationNeeded } from "../services/api-key-service.js";
+import { broadcastCacheInvalidate, onCacheInvalidate } from "./cache-bus.js";
 
 function parseApiKeyMetadata(rawMetadata: unknown): Record<string, unknown> | null {
   if (rawMetadata && typeof rawMetadata === "object" && !Array.isArray(rawMetadata)) {

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Logger } from 'pino';
-import { createPluginContext } from '../context';
+import { createPluginContext } from '../context.js';
 
 /**
  * Contract under test: permission checks consult the live grants provider on

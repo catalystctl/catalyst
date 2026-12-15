@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeStartupCommand } from "../utils/sanitize-startup";
+import { sanitizeStartupCommand } from "../utils/sanitize-startup.js";
 
 describe("sanitizeStartupCommand", () => {
 	it("fixes {{ENS_PID}} when ENS_PID=$! is assigned", () => {

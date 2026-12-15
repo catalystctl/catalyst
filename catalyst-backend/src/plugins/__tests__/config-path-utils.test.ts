@@ -3,13 +3,13 @@ import {
   isConfigSchemaField,
   resolveConfigValue,
   buildRuntimeConfig,
-} from '../config-utils';
+} from '../config-utils.js';
 import {
   getByPath,
   setByPath,
   matchFilter,
   applyUpdateOperators,
-} from '../path-utils';
+} from '../path-utils.js';
 
 describe('config-utils', () => {
   it('detects schema fields only for known type keywords', () => {

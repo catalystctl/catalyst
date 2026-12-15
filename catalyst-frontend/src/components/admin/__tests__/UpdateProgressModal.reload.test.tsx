@@ -94,7 +94,7 @@ vi.mock('../../services/api/admin', () => ({
   adminApi: { updateState: vi.fn(async () => queryState.current) },
 }));
 
-vi.mock('framer-motion', () => ({
+vi.mock('motion/react', () => ({
   motion: { div: ({ children }: any) => <div>{children}</div> },
   AnimatePresence: ({ children }: any) => <>{children}</>,
 }));

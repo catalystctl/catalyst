@@ -125,10 +125,12 @@ function buildBody(row: ContractRow): Record<string, unknown> | undefined {
 
 // ── Table-driven execution ─────────────────────────────────────────────────
 
-const PERSONA_ORDER: readonly PersonaId[] = ['pu', 'ar', 'aw', 'star'];
+const PERSONA_ORDER: readonly ContractPersona[] = ['pu', 'ar', 'aw', 'star'];
 
-function cellFor(row: ContractRow, persona: PersonaId): ContractCell {
-  return row[persona] as ContractCell;
+type ContractPersona = Exclude<PersonaId, 'owner'>;
+
+function cellFor(row: ContractRow, persona: ContractPersona): ContractCell {
+  return row[persona];
 }
 
 function groupOf(row: ContractRow): string {

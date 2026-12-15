@@ -8,12 +8,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { nanoid } from 'nanoid';
 import { prisma } from '../db.js';
 
-vi.mock('../services/auto-updater', () => ({
+vi.mock('../services/auto-updater.js', () => ({
 	getCurrentVersion: () => '1.0.0',
 }));
 
 import { WebSocketGateway } from '../websocket/gateway.js';
-import { invalidateNodeAutoUpdateCache } from '../services/node-update-policy';
+import { invalidateNodeAutoUpdateCache } from '../services/node-update-policy.js';
 
 let locationId: string;
 let manualNodeId: string;

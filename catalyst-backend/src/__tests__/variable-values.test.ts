@@ -10,7 +10,7 @@ import {
 	isCheckedValue,
 	isKnownVariableValue,
 	normalizeCheckboxValue,
-} from "../utils/variable-values";
+} from "../utils/variable-values.js";
 
 describe("checkboxTokens", () => {
 	it("uses an explicit template pair", () => {

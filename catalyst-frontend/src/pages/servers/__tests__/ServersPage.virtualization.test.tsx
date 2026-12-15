@@ -14,7 +14,7 @@ vi.mock('@/csync', () => ({
   }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   Link: ({ children, to, ...rest }: any) => <a href={to} {...rest}>{children}</a>,
   useNavigate: () => navigate,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],

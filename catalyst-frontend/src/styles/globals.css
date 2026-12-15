@@ -1,6 +1,109 @@
 @import 'tailwindcss';
 @import 'sonner/dist/styles.css';
-@config "../../tailwind.config.js";
+@import 'tw-animate-css';
+/* External plugin UIs live outside this package and would be skipped by
+   Tailwind's automatic source detection. */
+@source "../../../catalyst-plugins/**/*.{ts,tsx,js,jsx}";
+
+/* Theme toggle is class-based (darkMode: ['class'] in the old JS config). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Tailwind v4 CSS-first theme. `inline` keeps runtime theme variables working:
+ * utilities resolve to hsl(var(--…)) so the Theme Settings store can rewrite
+ * the tokens without a rebuild. Values mirror the old tailwind.config.js.
+ */
+@theme inline {
+  --font-sans: "DM Sans Variable", "DM Sans", system-ui, sans-serif;
+  --font-display: "Oxanium Variable", "Oxanium", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Fira Code", monospace;
+
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-primary-muted: hsl(var(--primary-muted));
+  --color-primary-50: hsl(var(--primary-50));
+  --color-primary-100: hsl(var(--primary-100));
+  --color-primary-200: hsl(var(--primary-200));
+  --color-primary-300: hsl(var(--primary-300));
+  --color-primary-400: hsl(var(--primary-400));
+  --color-primary-500: hsl(var(--primary-500, var(--primary)));
+  --color-primary-600: hsl(var(--primary-600));
+  --color-primary-700: hsl(var(--primary-700));
+  --color-primary-800: hsl(var(--primary-800));
+  --color-primary-900: hsl(var(--primary-900));
+  --color-primary-950: hsl(var(--primary-950));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-ring: hsl(var(--ring));
+  --color-success: hsl(var(--success));
+  --color-success-muted: hsl(var(--success-muted));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-muted: hsl(var(--warning-muted));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-danger: hsl(var(--danger));
+  --color-danger-muted: hsl(var(--danger-muted));
+  --color-danger-foreground: hsl(var(--danger-foreground));
+  --color-info: hsl(var(--info));
+  --color-info-muted: hsl(var(--info-muted));
+  --color-info-foreground: hsl(var(--info-foreground));
+  --color-surface: hsl(var(--surface-1));
+  --color-surface-0: hsl(var(--surface-0));
+  --color-surface-1: hsl(var(--surface-1));
+  --color-surface-2: hsl(var(--surface-2));
+  --color-surface-3: hsl(var(--surface-3));
+  /* Deprecated alias retained for legacy plugin UIs. */
+  --color-zinc-500: hsl(var(--zinc-500));
+
+  /* Control radius is pinned to 4px; `lg` and up stay theme-driven. */
+  --radius-sm: 4px;
+  --radius: 4px;
+  --radius-md: 6px;
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --shadow-surface-light: var(--shadow-surface);
+  --shadow-surface-dark: var(--shadow-surface);
+  --shadow-elevated: var(--shadow-elevated);
+  --shadow-elevated-dark: var(--shadow-elevated);
+  --shadow-panel: var(--shadow-panel);
+
+  --ease-standard: var(--ease-standard);
+  --transition-duration-fast: var(--duration-fast);
+  --transition-duration-normal: var(--duration-normal);
+
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+  --animate-fade-up: fade-up 0.2s var(--ease-standard);
+}
+
+@keyframes accordion-down {
+  from { height: 0; }
+  to { height: var(--radix-accordion-content-height); }
+}
+@keyframes accordion-up {
+  from { height: var(--radix-accordion-content-height); }
+  to { height: 0; }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 /*
  * Tailwind v4's preflight leaves buttons on `cursor: default` (matching native

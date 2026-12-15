@@ -4,7 +4,7 @@ import ConfirmDialog from '../shared/ConfirmDialog';
 
 const Editor = lazy(() => import('@monaco-editor/react'));
 import { ChevronLeft, ChevronRight, Download, Eye, RotateCcw, Save, X, FileCode, Circle } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { useThemeStore } from '../../stores/themeStore';
 import { getFileTypeInfo, isMarkdownFile } from './fileTypes';
 import MarkdownPreview from './MarkdownPreview';

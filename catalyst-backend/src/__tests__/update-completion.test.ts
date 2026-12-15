@@ -25,8 +25,8 @@ import {
   readUpdateAttempt,
   readUpdateResult,
   updateConfirmsRelease,
-} from '../services/auto-updater';
-import { getCurrentVersion } from '../lib/panel-version';
+} from '../services/auto-updater.js';
+import { getCurrentVersion } from '../lib/panel-version.js';
 
 const SOURCE = readFileSync(resolve(__dirname, '../services/auto-updater.ts'), 'utf8');
 const SERVER_SOURCE = readFileSync(resolve(__dirname, '../server.ts'), 'utf8');

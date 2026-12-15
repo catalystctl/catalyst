@@ -4,7 +4,7 @@ import { useMutation, useQuery, useVirtualizer } from '@/csync';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
 import { queryClient } from '@/lib/queryClient';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link } from 'react-router';
 import {
  Plug,
  Globe,

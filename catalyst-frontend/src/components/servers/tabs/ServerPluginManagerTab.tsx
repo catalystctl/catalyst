@@ -23,7 +23,7 @@ import {
  TrendingUp,
  type LucideIcon,
 } from 'lucide-react';
-import { motion, AnimatePresence, type Variants } from 'framer-motion';
+import { motion, AnimatePresence, type Variants } from 'motion/react';
 import {
  formatBytes,
  formatRelativeTime,

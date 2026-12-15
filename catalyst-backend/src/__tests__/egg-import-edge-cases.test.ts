@@ -18,14 +18,14 @@ import {
 	convertStartupCommand,
 	convertInstallScript,
 	parseStopCommand,
-} from '../utils/egg-import';
+} from '../utils/egg-import.js';
 import type {
 	PteroEgg,
 	ImportError,
 	ImportSafeResult,
 	BatchImportResult,
 	ImportedEggResult,
-} from '../utils/egg-import';
+} from '../utils/egg-import.js';
 
 // ============================================================================
 // Minimal valid egg (used as a base for mutations)

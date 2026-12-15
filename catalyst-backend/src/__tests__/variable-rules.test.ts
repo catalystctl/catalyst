@@ -6,7 +6,7 @@
  * fail PATCH /variables with 422 "Invalid numeric value".
  */
 import { describe, it, expect } from "vitest";
-import { validateVariableRule } from "../routes/servers/_helpers";
+import { validateVariableRule } from "../routes/servers/_helpers.js";
 
 describe("validateVariableRule — between (Laravel semantics)", () => {
   const pteroVersionRules = ["required", "string", "between:3,15"];

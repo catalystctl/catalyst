@@ -7,11 +7,11 @@ import {
   fingerprintSshHostKey,
   formatSshHostKeyFingerprint,
   parseSshHostKeyFingerprint,
-} from "../lib/ssh-host-key";
+} from "../lib/ssh-host-key.js";
 import {
   buildBackupPaths,
   connectSftp,
-} from "../services/backup-storage";
+} from "../services/backup-storage.js";
 
 const hostKeyPair = crypto.generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -112,16 +112,16 @@ describe("connectSftp host key verification (local ssh2 server)", () => {
   let port: number;
 
   beforeAll(async () => {
-    server = new SshServer({ hostKeys: [hostKeyPair.privateKey] }, (client) => {
+    server = new SshServer({ hostKeys: [hostKeyPair.privateKey] }, (client: any) => {
       // A rejected host key aborts the handshake; ssh2 surfaces that on the
       // server-side connection. Without a listener Node treats it as an
       // uncaught exception and fails the whole suite.
       client.on("error", () => {});
-      client.on("authentication", (ctx) => ctx.accept());
+      client.on("authentication", (ctx: any) => ctx.accept());
       client.on("ready", () => {
-        client.on("session", (acceptSession) => {
+        client.on("session", (acceptSession: any) => {
           const session = acceptSession();
-          session.on("sftp", (acceptSftp) => {
+          session.on("sftp", (acceptSftp: any) => {
             acceptSftp();
           });
         });

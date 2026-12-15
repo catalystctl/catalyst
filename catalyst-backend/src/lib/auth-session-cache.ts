@@ -18,9 +18,9 @@
  */
 
 import { createHash } from 'crypto';
-import { SimpleCache } from './cache';
-import { registerCacheStats } from './cache';
-import { broadcastCacheInvalidate, onCacheInvalidate } from './cache-bus';
+import { SimpleCache } from './cache.js';
+import { registerCacheStats } from './cache.js';
+import { broadcastCacheInvalidate, onCacheInvalidate } from './cache-bus.js';
 
 export type CachedRequestUser = {
 	userId: string;

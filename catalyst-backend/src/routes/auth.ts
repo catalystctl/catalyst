@@ -2,19 +2,19 @@ import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from 'zod';
 
-import { getAuth } from '../auth';
-import { captureSystemError } from "../services/error-logger";
+import { getAuth } from '../auth.js';
+import { captureSystemError } from "../services/error-logger.js";
 import { fromNodeHeaders } from "better-auth/node";
-import { logAuthAttempt } from "../middleware/audit";
-import { serialize } from '../utils/serialize';
-import { revokeSftpTokensForUser } from '../services/sftp-token-manager';
-import { publishCacheInvalidate } from '../lib/event-bus';
+import { logAuthAttempt } from "../middleware/audit.js";
+import { serialize } from '../utils/serialize.js';
+import { revokeSftpTokensForUser } from '../services/sftp-token-manager.js';
+import { publishCacheInvalidate } from '../lib/event-bus.js';
 import {
   bruteForceProtection,
   handleFailedLogin,
   handleSuccessfulLogin,
   recordIpAttempt,
-} from "../middleware/brute-force";
+} from "../middleware/brute-force.js";
 import { SimpleCache } from "../lib/cache.js";
 import { onCacheInvalidate } from "../lib/cache-bus.js";
 import { invalidateAuthSessionCache } from "../lib/auth-session-cache.js";
@@ -22,10 +22,10 @@ import {
   userRegistrationSchema,
   userLoginSchema,
   formatZodIssues,
-} from "../lib/validation";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
-import { isSupportedLocale, SUPPORTED_LOCALES } from "../i18n/locales";
+} from "../lib/validation.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
+import { isSupportedLocale, SUPPORTED_LOCALES } from "../i18n/locales.js";
 
 // Pre-serialized GET /api/auth/me responses, 5s TTL. The /me handler runs
 // one user+roles query per request and is the panel's session bootstrap call.
@@ -108,7 +108,7 @@ export async function authRoutes(app: FastifyInstance) {
 
       try {
         // Gate open self-registration (env REGISTRATION_ENABLED overrides DB security setting).
-        const security = await (await import('../services/mailer')).getSecuritySettings();
+        const security = await (await import('../services/mailer.js')).getSecuritySettings();
         if (!security.registrationEnabled) {
           return reply.status(403).send({
             error: 'Registration is disabled. Contact an administrator for an invite.',
@@ -164,10 +164,10 @@ export async function authRoutes(app: FastifyInstance) {
 
         // Send welcome email (non-blocking)
         try {
-          const { sendEmail } = await import('../services/mailer');
-          const { renderWelcomeEmail } = await import('../i18n/emails');
-          const { localeForEmail } = await import('../i18n/user-locale');
-          const rawPanelName = (await import('../db').then(m => m.prisma.themeSettings.findUnique({ where: { id: 'default' } })))?.panelName || process.env.APP_NAME || 'Catalyst';
+          const { sendEmail } = await import('../services/mailer.js');
+          const { renderWelcomeEmail } = await import('../i18n/emails.js');
+          const { localeForEmail } = await import('../i18n/user-locale.js');
+          const rawPanelName = (await import('../db.js').then(m => m.prisma.themeSettings.findUnique({ where: { id: 'default' } })))?.panelName || process.env.APP_NAME || 'Catalyst';
           await sendEmail({
             to: email,
             ...renderWelcomeEmail({

@@ -11,7 +11,7 @@
 
 import type { PrismaClient } from '@prisma/client';
 import type pino from 'pino';
-import { ServerState } from '../shared-types';
+import { ServerState } from '../shared-types.js';
 
 const DEFAULT_GRACE_MS = 10 * 60 * 1000;
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { MetricsExporter } from "../services/metrics-exporter";
+import { MetricsExporter } from "../services/metrics-exporter.js";
 
 describe("MetricsExporter", () => {
 	it("exposes every registered metric in the Prometheus text format", async () => {

@@ -6,7 +6,7 @@ import { createRequire } from "module";
 import {
 	isPanelSemver,
 	normalizePanelVersion,
-} from "../lib/panel-version";
+} from "../lib/panel-version.js";
 
 describe("normalizePanelVersion", () => {
 	it("accepts 2- and 3-part semver and strips a leading v", () => {
@@ -57,7 +57,7 @@ describe("getCurrentVersion", () => {
 		// Fresh import is unnecessary — getCurrentVersion walks cwd last, after
 		// the compiled/source package.json which exists in this repo. Just assert
 		// the production helper returns a real semver from this checkout.
-		const { getCurrentVersion } = await import("../lib/panel-version");
+		const { getCurrentVersion } = await import("../lib/panel-version.js");
 		const version = getCurrentVersion();
 		expect(isPanelSemver(version)).toBe(true);
 		expect(version).not.toBe("unknown");

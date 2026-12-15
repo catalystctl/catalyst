@@ -8,9 +8,9 @@
 
 import type { FastifyRequest, FastifyReply } from "fastify";
 import type { PrismaClient } from "@prisma/client";
-import { createRbacMiddleware } from "./rbac";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { createRbacMiddleware } from "./rbac.js";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 /**
  * Composite middleware ensuring authentication + authorization

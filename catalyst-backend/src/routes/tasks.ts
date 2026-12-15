@@ -2,11 +2,11 @@ import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import cron from 'node-cron';
 import { CronExpressionParser } from 'cron-parser';
-import { serialize } from '../utils/serialize';
-import { hasNodeAccess } from '../lib/permissions';
+import { serialize } from '../utils/serialize.js';
+import { hasNodeAccess } from '../lib/permissions.js';
 import { Actor, enforceKeyScope, ensureServerAccess } from './servers/_helpers.js';
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 import { config } from "../config.js";
 import { parsePaginationParams, buildPaginationMeta } from '../lib/pagination.js';
 

@@ -8,8 +8,8 @@
  * installs a host-side proxy that invokes it when the event fires.
  */
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { PluginBackendContext } from '../types';
-import type { PluginWorkerHost } from './plugin-worker-host';
+import type { PluginBackendContext } from '../types.js';
+import type { PluginWorkerHost } from './plugin-worker-host.js';
 
 /** Prototype-pollution guard for the dotted method path. */
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);

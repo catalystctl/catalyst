@@ -3,7 +3,7 @@
  * Manages server lifecycle state transitions with validation
  */
 
-import { ServerState } from "../shared-types";
+import { ServerState } from "../shared-types.js";
 
 export interface StateTransition {
   from: ServerState;

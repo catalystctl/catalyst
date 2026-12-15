@@ -3,6 +3,7 @@
  * (catalyst-plugins/discord-oauth/backend/sync.js + state helpers in index.js).
  */
 import { describe, it, expect, vi } from 'vitest';
+// @ts-expect-error external plugin backend JS has no declarations
 import { syncUserRoles } from '../../../../catalyst-plugins/discord-oauth/backend/sync.js';
 
 function makeCtx(currentRoles: string[] = []) {

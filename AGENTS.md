@@ -89,6 +89,10 @@ non-trivial, all of them:
   both lists. Changing the image is the Image card's variant picker, never an env
   row.
 
+- TypeScript toolchain: `@typescript/native` (TypeScript 7 native, bin `tsc`) is
+  the build/typecheck compiler in every package; `typescript` (TypeScript 6, bin
+  `tsc6`) exists only where typescript-eslint needs the JS compiler API. Both are
+  pinned once in the `pnpm-workspace.yaml` catalog (`catalog:` protocol).
 - Conventional commits: the release workflow derives minor/patch bumps from them (`feat:` minor, `fix:` and `chore(deps):` patch — dependency overhauls must ship; other `chore`/`ci`/`build`/`style` never bump).
 - Tests live next to the code (`src/__tests__/`, `src/**/__tests__/`). Backend tests hit the real dev database and must clean up the rows they create.
 - When behaviour changes, update the matching doc: the `catalyst-doc` page for the feature, this file for contributor-facing rules, or the generated API reference (`pnpm --filter catalyst-backend run openapi:export`).

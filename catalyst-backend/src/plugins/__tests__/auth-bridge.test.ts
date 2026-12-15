@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Logger } from 'pino';
-import { createPluginContext } from '../context';
-import { collectAuthProviders } from '../auth-providers';
+import { createPluginContext } from '../context.js';
+import { collectAuthProviders } from '../auth-providers.js';
 
 /**
  * Contract under test: the plugin auth bridge methods are live-gated on the
@@ -10,7 +10,7 @@ import { collectAuthProviders } from '../auth-providers';
  * exercised with a stubbed host auth module (better-auth internals).
  */
 
-vi.mock('../../auth', () => ({
+vi.mock('../../auth.js', () => ({
   getAuth: () => ({
     $context: {
       secret: 'unit-test-secret',

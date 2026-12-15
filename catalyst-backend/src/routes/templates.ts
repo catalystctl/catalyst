@@ -1,29 +1,29 @@
 import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { hasGrant } from "../lib/permissions";
-import { serialize } from "../utils/serialize";
+import { hasGrant } from "../lib/permissions.js";
+import { serialize } from "../utils/serialize.js";
 import {
 	fetchRepositoryText,
 	listRepositoryFiles,
 	parseGithubOwnerRepo,
-} from "../lib/github-repo";
-import { normalizeOverview } from "../lib/template-overview";
-import { withExplicitRuntimePolicy } from "../lib/runtime-policy-defaults";
-import { importEggEntries, summarizeImport } from "../lib/template-import";
+} from "../lib/github-repo.js";
+import { normalizeOverview } from "../lib/template-overview.js";
+import { withExplicitRuntimePolicy } from "../lib/runtime-policy-defaults.js";
+import { importEggEntries, summarizeImport } from "../lib/template-import.js";
 import {
 	CATALYST_TEMPLATES_REPO,
 	DEFAULTS_MANIFEST_PATH,
 	isEggPath,
 	reposFor,
 	resolveDefaultEntries,
-} from "../lib/template-defaults";
-import { importPterodactylEggSafe } from "../utils/egg-import";
-import type { ImportError } from "../utils/egg-import";
+} from "../lib/template-defaults.js";
+import { importPterodactylEggSafe } from "../utils/egg-import.js";
+import type { ImportError } from "../utils/egg-import.js";
 import { SimpleCache } from "../lib/cache.js";
 import { registerCacheStats } from "../lib/cache.js";
 import { publishCacheInvalidate, subscribeCacheInvalidations } from "../lib/event-bus.js";
-import { apiError } from "../lib/http-error";
-import { ErrorCodes } from "../shared-types";
+import { apiError } from "../lib/http-error.js";
+import { ErrorCodes } from "../shared-types.js";
 
 // Hot-path cache for GET /api/templates — 261 templates with large JSON blobs.
 // 10s TTL gives ~90% hit rate under benchmark hammering; coalesces burst.

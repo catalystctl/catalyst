@@ -28,7 +28,7 @@ import {
   dropDatabase,
   provisionDatabase,
 } from '../services/mysql.js';
-import { ServerState } from '../shared-types';
+import { ServerState } from '../shared-types.js';
 
 const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 

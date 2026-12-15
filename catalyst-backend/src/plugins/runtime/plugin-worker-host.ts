@@ -12,7 +12,7 @@
  * same host methods (and therefore the same gates) as the in-process runtime.
  */
 import { Worker } from 'worker_threads';
-import type { PluginManifest } from '../types';
+import type { PluginManifest } from '../types.js';
 
 interface PendingRequest {
 	resolve: (value: any) => void;

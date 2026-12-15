@@ -3,12 +3,6 @@
 	"version": "1.95.4",
 	"private": true,
 	"type": "module",
-	"workspaces": [
-		"catalyst-backend",
-		"catalyst-frontend",
-		"catalyst-plugins/*",
-		"packages/*"
-	],
 	"scripts": {
 		"dev": "pnpm run dev:infra && pnpm -r --parallel --filter catalyst-backend --filter catalyst-frontend run dev --host",
 		"dev:run": "./dev_run.sh",
@@ -48,6 +42,7 @@
 		"test:e2e": "pnpm --filter catalyst-frontend run test:e2e",
 		"i18n:check": "node scripts/i18n-check.mjs",
 		"i18n:hardcoded": "node scripts/i18n-hardcoded-check.mjs",
+		"audit:ignores": "node scripts/audit-ignores-check.mjs",
 		"i18n:extract": "pnpm --filter catalyst-frontend run i18n:extract",
 		"i18n:status": "pnpm --filter catalyst-frontend run i18n:status",
 		"clean": "rm -rf catalyst-backend/dist catalyst-backend/node_modules catalyst-frontend/dist catalyst-frontend/node_modules node_modules",
@@ -56,9 +51,7 @@
 	"devDependencies": {
 		"@commitlint/cli": "^21.3.0",
 		"@commitlint/config-conventional": "^21.3.0",
-		"@typescript/native": "npm:typescript@~7.0.2",
 		"autocannon": "^9.0.0",
-		"husky": "^9.1.7",
-		"typescript": "npm:@typescript/typescript6@~6.0.2"
+		"husky": "^9.1.7"
 	}
 }

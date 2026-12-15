@@ -5,7 +5,7 @@ import {
 	requestedCgroupMemoryMb,
 	serverCgroupMemoryMb,
 	sumCgroupMemoryMb,
-} from "../utils/java-memory";
+} from "../utils/java-memory.js";
 
 describe("javaCgroupOverheadMb", () => {
 	it("matches the agent: 2GB heap → 640MB overhead", () => {

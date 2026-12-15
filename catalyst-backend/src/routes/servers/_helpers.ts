@@ -1,21 +1,21 @@
 import { prisma } from '../../db.js';
 import type { FastifyReply } from "fastify";
 import { describeError } from '../../utils/describe-error.js';
-import { decryptBackupConfig, redactBackupConfig } from "../../services/backup-credentials";
+import { decryptBackupConfig, redactBackupConfig } from "../../services/backup-credentials.js";
 import { normalizeRequestPath } from "../../lib/path-validation.js";
 // SECURITY NOTE: decryptBackupConfig MUST always be followed by redactBackupConfig
 // when used in API response paths. Never expose decrypted credentials to clients.
 import { promises as fs } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { captureSystemError } from "../../services/error-logger";
-import { normalizeHostIp } from "../../utils/ipam";
-import { hasGrant, hasNodeAccess } from "../../lib/permissions";
+import { captureSystemError } from "../../services/error-logger.js";
+import { normalizeHostIp } from "../../utils/ipam.js";
+import { hasGrant, hasNodeAccess } from "../../lib/permissions.js";
 import { READ_PERMISSIONS, expandPermissionAliases } from "../../lib/permission-vocabulary.js";
-import { decideServerAccess } from "../../lib/server-access";
-import { getSecuritySettings } from "../../services/mailer";
-import { apiError } from "../../lib/http-error";
-import { ErrorCodes } from "../../shared-types";
+import { decideServerAccess } from "../../lib/server-access.js";
+import { getSecuritySettings } from "../../services/mailer.js";
+import { apiError } from "../../lib/http-error.js";
+import { ErrorCodes } from "../../shared-types.js";
 
 
 export const INVITE_EXPIRY_DAYS = 7;
@@ -301,8 +301,8 @@ export const maxBufferErrorResponse = () => {
 
 
 // Re-export pure access decision helper for unit tests / callers.
-export { decideServerAccess } from "../../lib/server-access";
-export type { ServerAccessDecision } from "../../lib/server-access";
+export { decideServerAccess } from "../../lib/server-access.js";
+export type { ServerAccessDecision } from "../../lib/server-access.js";
 
 /**
  * Whether the user may manage subusers/invites on this server: the owner,

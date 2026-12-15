@@ -7,22 +7,22 @@ import { watch } from 'chokidar';
 import type { PrismaClient } from '@prisma/client';
 import type { Logger } from 'pino';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import type { WebSocketGateway } from '../websocket/gateway';
-import type { PluginManifest, LoadedPlugin, PluginStatus } from './types';
-import { validateManifest, isVersionCompatible, validateDependencies, isValidPluginName } from './validator';
-import { getInstallId } from '../lib/install-id';
-import { createPluginContext, runMiddleware } from './context';
-import { captureSystemError } from '../services/error-logger';
-import { PluginRegistry } from './registry';
-import { createGatedHandler, DEFAULT_GATE_CONFIG, setPluginGateEnabled } from './runtime/request-gate';
-import { PluginWorkerHost } from './runtime/plugin-worker-host';
-import { createIsolatedDispatcher } from './runtime/isolated-context';
+import type { WebSocketGateway } from '../websocket/gateway.js';
+import type { PluginManifest, LoadedPlugin, PluginStatus } from './types.js';
+import { validateManifest, isVersionCompatible, validateDependencies, isValidPluginName } from './validator.js';
+import { getInstallId } from '../lib/install-id.js';
+import { createPluginContext, runMiddleware } from './context.js';
+import { captureSystemError } from '../services/error-logger.js';
+import { PluginRegistry } from './registry.js';
+import { createGatedHandler, DEFAULT_GATE_CONFIG, setPluginGateEnabled } from './runtime/request-gate.js';
+import { PluginWorkerHost } from './runtime/plugin-worker-host.js';
+import { createIsolatedDispatcher } from './runtime/isolated-context.js';
 import { fileURLToPath } from 'url';
-import { PluginRouteTable, registerPluginRouteDispatcher } from './route-table';
-import { normalizePermissionList, consentStateFor, PluginConsentRequiredError } from './safety';
+import { PluginRouteTable, registerPluginRouteDispatcher } from './route-table.js';
+import { normalizePermissionList, consentStateFor, PluginConsentRequiredError } from './safety.js';
 import EventEmitter from 'events';
-import { buildRuntimeConfig, isStoredSchemaPollution, getDeclaredFieldType } from './config-utils';
-import { getCurrentVersion } from '../lib/panel-version';
+import { buildRuntimeConfig, isStoredSchemaPollution, getDeclaredFieldType } from './config-utils.js';
+import { getCurrentVersion } from '../lib/panel-version.js';
 
 // Real panel version (package.json) — hardcoded values rejected every plugin
 // whose manifest declared a realistic minimum catalystVersion.
@@ -120,7 +120,7 @@ export class PluginLoader {
     if (this.dispatcherRegistered) return;
     // Lazy import: session-user pulls in better-auth, whose module-load checks
     // (BETTER_AUTH_SECRET) must not run for tools that only import the loader.
-    const { resolveSessionUser } = await import('../lib/session-user');
+    const { resolveSessionUser } = await import('../lib/session-user.js');
     registerPluginRouteDispatcher(this.fastify, this.routeTable, {
       authenticate: (this.fastify as any).authenticate,
       // Non-replying session resolution for config.auth:'optional' routes.

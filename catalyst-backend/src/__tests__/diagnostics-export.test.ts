@@ -2,9 +2,11 @@ import "dotenv/config";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Fastify from "fastify";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import os from "node:os";
 import path from "node:path";
-import extract from "extract-zip";
+import yauzl from "yauzl";
 import { nanoid } from "nanoid";
 import { prisma } from "../db.js";
 import { adminRoutes } from "../routes/admin.js";
@@ -12,6 +14,45 @@ import { collectDiagnostics } from "../services/diagnostics/collect.js";
 import type { CommandRunner } from "../services/diagnostics/panel-logs.js";
 
 const SERVER_UUID = "11111111-1111-1111-1111-111111111111";
+
+async function unzipFile(zipPath: string, outDir: string): Promise<void> {
+	await new Promise<void>((resolve, reject) => {
+		yauzl.open(zipPath, { lazyEntries: true }, (openErr, zip) => {
+			if (openErr || !zip) {
+				reject(openErr ?? new Error("could not open zip"));
+				return;
+			}
+			zip.on("error", reject);
+			zip.on("end", () => resolve());
+			zip.on("entry", (entry) => {
+				void (async () => {
+					try {
+						const target = path.join(outDir, entry.fileName);
+						if (entry.fileName.endsWith("/")) {
+							await mkdir(target, { recursive: true });
+						} else {
+							await mkdir(path.dirname(target), { recursive: true });
+							await new Promise<void>((res, rej) => {
+								zip.openReadStream(entry, (streamErr, stream) => {
+									if (streamErr || !stream) {
+										rej(streamErr ?? new Error("could not read zip entry"));
+										return;
+									}
+									pipeline(stream, createWriteStream(target)).then(() => res(), rej);
+								});
+							});
+						}
+						zip.readEntry();
+					} catch (err) {
+						reject(err);
+					}
+				})();
+			});
+			zip.readEntry();
+		});
+	});
+}
+
 
 function fakeDeps(overrides: {
 	nodeOnline?: boolean;
@@ -375,7 +416,7 @@ describe("GET /api/admin/diagnostics/export", () => {
 			await writeFile(zipPath, res.rawPayload);
 			const outDir = path.join(tmp, "out");
 			await mkdir(outDir);
-			await extract(zipPath, { dir: outDir });
+			await unzipFile(zipPath, outDir);
 
 			const manifest = JSON.parse(await readFile(path.join(outDir, "manifest.json"), "utf8"));
 			expect(manifest.sections.systemErrors.count).toBeGreaterThanOrEqual(1);

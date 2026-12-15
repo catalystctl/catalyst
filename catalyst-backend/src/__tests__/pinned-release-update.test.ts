@@ -17,8 +17,8 @@ import {
 	releaseManifestUrl,
 	releaseTag,
 	resolveReleaseImagePins,
-} from "../services/release-images";
-import { buildComposeHelperArgs, resolveComposeContext } from "../services/auto-updater";
+} from "../services/release-images.js";
+import { buildComposeHelperArgs, resolveComposeContext } from "../services/auto-updater.js";
 
 /**
  * Issue #423: the installer pins the panel images by digest in `.env`, and

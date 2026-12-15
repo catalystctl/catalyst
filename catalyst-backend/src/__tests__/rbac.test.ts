@@ -7,10 +7,10 @@
 
 import 'dotenv/config';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { flushPermissionsCache } from '../lib/permissions-catalog';
+import { flushPermissionsCache } from '../lib/permissions-catalog.js';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { hasPermission, hasAnyPermission, hasAllPermissions, getUserPermissions, getUserRoles, parseScopedPermission } from '../lib/permissions';
+import { hasPermission, hasAnyPermission, hasAllPermissions, getUserPermissions, getUserRoles, parseScopedPermission } from '../lib/permissions.js';
 
 // Prisma v7: pass config directly to avoid instanceof mismatch in hoisted pnpm layouts
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
@@ -493,7 +493,7 @@ describe('RBAC - Permission Categories and Presets', () => {
   it('PERMISSION_CATEGORIES should have all required categories', async () => {
     // Canonical catalog (the stale duplicate in lib/permissions.ts was
     // removed in wave 1).
-    const { PERMISSION_CATEGORIES } = await import('../lib/permissions-catalog');
+    const { PERMISSION_CATEGORIES } = await import('../lib/permissions-catalog.js');
 
     const categoryLabels = PERMISSION_CATEGORIES.map((cat) => cat.label);
     expect(categoryLabels).toContain('Servers');
@@ -513,7 +513,7 @@ describe('RBAC - Permission Categories and Presets', () => {
   });
 
   it('PERMISSION_CATEGORIES should have valid permissions for each category', async () => {
-    const { PERMISSION_CATEGORIES } = await import('../lib/permissions-catalog');
+    const { PERMISSION_CATEGORIES } = await import('../lib/permissions-catalog.js');
 
     const nodeCat = PERMISSION_CATEGORIES.find((cat) => cat.id === 'nodes');
     expect(nodeCat?.permissions.map((p) => p.value)).toEqual([
@@ -534,7 +534,7 @@ describe('RBAC - Permission Categories and Presets', () => {
   });
 
   it('PERMISSION_PRESETS should have all required presets', async () => {
-    const { PERMISSION_PRESETS } = await import('../lib/permissions');
+    const { PERMISSION_PRESETS } = await import('../lib/permissions.js');
 
     expect(PERMISSION_PRESETS).toHaveProperty('administrator');
     expect(PERMISSION_PRESETS).toHaveProperty('moderator');
@@ -747,7 +747,7 @@ describe('RBAC - Full Permission Coverage', () => {
   ];
 
   it('all expected permissions should be defined in permission enum', async () => {
-    const { Permission } = await import('../shared-types');
+    const { Permission } = await import('../shared-types.js');
 
     const permissionValues = Object.values(Permission);
 
@@ -757,7 +757,7 @@ describe('RBAC - Full Permission Coverage', () => {
   });
 
   it('permission enum should have no extra unexpected permissions', async () => {
-    const { Permission } = await import('../shared-types');
+    const { Permission } = await import('../shared-types.js');
 
     const permissionValues = Object.values(Permission);
     const expectedSet = new Set(allExpectedPermissions);

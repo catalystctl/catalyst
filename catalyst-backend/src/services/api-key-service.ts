@@ -11,11 +11,11 @@
  *   - An API key can NEVER have more permissions than its creator had at creation time
  */
 
-import { prisma } from "../db";
+import { prisma } from "../db.js";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
-import { invalidateAgentApiKeyCache } from "../lib/agent-auth";
-import { SimpleCache, registerCacheStats } from "../lib/cache";
-import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus";
+import { invalidateAgentApiKeyCache } from "../lib/agent-auth.js";
+import { SimpleCache, registerCacheStats } from "../lib/cache.js";
+import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus.js";
 import { config } from "../config.js";
 
 const DEFAULT_PREFIX = "catalyst";

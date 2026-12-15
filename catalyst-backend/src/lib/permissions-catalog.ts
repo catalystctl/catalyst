@@ -289,11 +289,11 @@ export function hasAnyPermission(request: any, permissions: string[]): boolean {
   return permissions.some((p) => hasGrant(perms, p));
 }
 
-import { prisma } from '../db';
-import { SimpleCache } from './cache';
-import { registerCacheStats } from './cache';
-import { broadcastCacheInvalidate, onCacheInvalidate } from './cache-bus';
-import { hasGrant } from './permissions';
+import { prisma } from '../db.js';
+import { SimpleCache } from './cache.js';
+import { registerCacheStats } from './cache.js';
+import { broadcastCacheInvalidate, onCacheInvalidate } from './cache-bus.js';
+import { hasGrant } from './permissions.js';
 
 /**
  * The canonical server-scoped permission set — the "subuser permission list".

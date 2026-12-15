@@ -2,6 +2,7 @@ packages:
   - catalyst-backend
   - catalyst-frontend
   - packages/*
+  - packages/plugin-sdk/cli
 allowBuilds:
   '@prisma/engines': true
   # i18next-cli's native parser. Its postinstall only verifies that the platform
@@ -16,6 +17,10 @@ allowBuilds:
 # Packages like vitest are frequently updated and the policy blocks
 # fresh releases, causing CI to fail on newly-generated lockfiles.
 minimumReleaseAge: 0
+catalog:
+  '@types/node': ~22.20.8
+  '@typescript/native': npm:typescript@~7.0.2
+  typescript: npm:@typescript/typescript6@~6.0.2
 peerDependencyRules:
   # vitest 5 is current and this repo's suites pass on it (verified); better-auth
   # and @testing-library/jest-dom still declare <5 peers and lag behind.
@@ -31,51 +36,49 @@ overrides:
   # Replacement values are capped at the next major so a forced upgrade can
   # never cross a breaking boundary (an uncapped ">=x" floats to the newest
   # version overall, e.g. vitest 5 / js-yaml 5 / nodemailer 10).
-  '@babel/core': 7.29.19
-  '@radix-ui/react-compose-refs': 1.1.7
-  '@radix-ui/react-slot': 1.5.3
+  # Each selector is capped to the major line it patches so the rule has one
+  # unambiguous match instead of overlapping subset ranges.
+  '@babel/core@<8': '>=7.29.19 <8'
+  '@radix-ui/react-compose-refs@<2': '>=1.1.7 <2'
+  '@radix-ui/react-slot@<2': '>=1.5.3 <2'
   '@simplewebauthn/server@<=13.3.1': '>=13.3.2 <14'
   '@vitest/mocker@>=2.1.0 <4.1.11': '>=4.1.11 <5'
-  'brace-expansion@5': 5.1.4
+  'brace-expansion@5': '>=5.1.4 <6'
   deepmerge-ts@<8.0.0: '>=8.0.0 <9'
   # dompurify: SAFE_FOR_TEMPLATES bypass + IN_PLACE hook advisories (critical /
   # high, GHSA-cg2g-xh64-v4q7, GHSA-mrv2-3pqr-j5jr); patched in 3.4.17.
-  dompurify: 3.5.1
+  'dompurify@<3.4.17': '>=3.5.1 <4'
   # fast-uri: URI-confusion + host-confusion advisories; patched in 3.1.9 (v3)
   # and 4.2.3 (v4).
-  'fast-uri@3': 3.1.9
-  'fast-uri@4': 4.2.4
-  fastify@<5.12.1: '>=5.12.1 <6'
-  fastify@>=5.8.3 <5.12.1: '>=5.12.1 <6'
-  find-my-way: 9.10.2
+  'fast-uri@3': '>=3.1.9 <4'
+  'fast-uri@4': '>=4.2.4 <5'
+  'fastify@>=5.0.0 <6': '>=5.12.1 <6'
+  'find-my-way@<10': '>=9.10.2 <10'
   # lodash: Code Injection via _.template + prototype pollution via _.unset/_.omit;
   # patched in 4.18.1 (transitive via prisma -> @prisma/studio-core -> @visx).
-  'lodash@4': 4.18.1
-  'js-yaml@4': 4.3.3
-  js-yaml@>=4.0.0 <4.3.2: '>=4.3.2 <5'
-  # minimatch: GHSA-g3hv-75wg-m249 (moderate), patched in 11.0.1. No 10.x fix
-  # exists, so the 10.x tree used by eslint's config-array and archiver's
-  # readdir-glob is forced onto 11 — both are ESM and call the same
+  'lodash@4': '>=4.18.1 <5'
+  'js-yaml@>=4.0.0 <5': '>=4.3.3 <5'
+  # minimatch: GHSA-g3hv-75wg-m249 (moderate), patched in 11.0.1, and
+  # GHSA-3924-r96c-gp9w (low, vulnerable 11.0.6-11.0.9), patched in 11.0.10.
+  # No 10.x fix exists, so the 10.x tree used by eslint's config-array and
+  # archiver's readdir-glob is forced onto 11 — both are ESM and call the same
   # `minimatch(path, pattern, options)` API, and the whole suite (lint,
   # backend archiver tests, frontend tests) runs against the forced version.
-  minimatch@<11.0.1: '>=11.0.1 <12'
-  mysql2@<3.22.0: '>=3.22.0 <4'
-  mysql2@<=3.23.0: '>=3.23.1 <4'
-  nodemailer@<9.1.1: '>=9.1.1 <10'
-  nodemailer@>=6.9.16 <9.1.1: '>=9.1.1 <10'
+  'minimatch@<11.0.10': '>=11.0.10 <12'
+  'mysql2@<4': '>=3.23.1 <4'
+  'nodemailer@<10': '>=9.1.1 <10'
   # source-map-js: ReDoS (GHSA-68fv-2mgg-jv7q), patched in 1.2.2; transitive
   # via postcss/css-tree (build + test tooling only).
-  'source-map-js@<1.2.2': '>=1.2.2 <2'
-  vitest@>=2.1.0 <4.1.11: '>=4.1.11 <5'
+  'source-map-js@<2': '>=1.2.2 <2'
+  'vitest@>=2.1.0 <4.1.11': '>=4.1.11 <5'
   # ws: GHSA-37g9-w4hg-h9qr (high) — unbounded automatic pong replies let an
   # established peer exhaust memory; patched in 8.23.0. The panel registers
   # @fastify/websocket with default auto-pong handling, and its max incoming
   # payload does not bound queued replies. Keep the 8.x line.
-  ws: 8.23.2
-# extract-zip 2.0.1 is the newest release and has no patched version; both
-# advisories cover symlink entries in archives. packaging.ts rejects
-# non-regular entries before extraction writes them, and a .catpkg never
-# legitimately contains links. Drop these when upstream ships a fix.
+  'ws@>=8.0.0 <8.23.2': '>=8.23.2 <9'
+# Ignored advisory registry. Every entry must carry `expires: YYYY-MM-DD` so a
+# blind spot cannot outlive its review date; scripts/audit-ignores-check.mjs
+# fails when an entry is missing an expiry or has passed it.
 #
 # effect: ReDoS in Schema.TemplateLiteral (GHSA-7589-6fvf-x4pw), patched in
 # 3.22.1. @prisma/config pins effect 3.20.0 exactly and no Prisma 7 release
@@ -83,9 +86,7 @@ overrides:
 # support matrix. It is a devDependency reached only when the Prisma CLI loads
 # its own static config schema — panel input never compiles an effect schema.
 # Drop this when Prisma bumps effect to >=3.22.1.
+# expires: 2027-03-31
 auditConfig:
   ignoreGhsas:
-    - GHSA-jmr9-qjv8-65gv
-    - GHSA-7pqw-9j4j-h8q3
     - GHSA-7589-6fvf-x4pw
-shamefullyHoist: true
