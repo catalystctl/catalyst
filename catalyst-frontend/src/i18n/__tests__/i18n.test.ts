@@ -1,4 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import i18n from '../index';
 import { matchLocaleTag, isSupportedLocale, LOCALE_STORAGE_KEY, detectDeviceLocale } from '../config';
@@ -60,6 +62,30 @@ describe('api error translation', () => {
     expect(getApiErrorCode(error)).toBe('SERVER_NOT_FOUND');
   });
 
+  it('reads RFC 9457 problem details, including the type fallback', async () => {
+    const problem = {
+      response: {
+        data: {
+          type: 'https://catalyst.dev/problems/SERVER_NOT_FOUND',
+          title: 'Server not found',
+          status: 404,
+          detail: 'Server not found',
+          instance: '/api/servers/missing',
+          code: 'SERVER_NOT_FOUND',
+          error: 'Server not found',
+        },
+      },
+    };
+    expect(getApiErrorCode(problem)).toBe('SERVER_NOT_FOUND');
+    await i18n.changeLanguage('fr');
+    expect(getLocalizedErrorMessage(problem)).toBe('Le serveur demandé est introuvable.');
+    await i18n.changeLanguage('en');
+
+    // Transitional client: a body that only carries the problem type still maps.
+    const typeOnly = { response: { data: { type: 'https://catalyst.dev/problems/SERVER_NOT_FOUND', detail: 'Serveur absent' } } };
+    expect(getApiErrorCode(typeOnly)).toBe('SERVER_NOT_FOUND');
+  });
+
   it('keeps the specific server message for English readers', () => {
     // One code covers many messages (VALIDATION_ERROR alone spans over a
     // hundred), so English keeps the server's wording rather than the generic
@@ -119,6 +145,38 @@ describe('api error translation', () => {
     expect(getLocalizedErrorMessage(error)).toBe('上传大小超过 512MB 的上限。');
     await i18n.changeLanguage('fr');
     expect(getLocalizedErrorMessage(error)).toBe('Le téléversement dépasse la taille maximale de 512 MB.');
+  });
+
+  it('never lets backend params override i18next reserved options', async () => {
+    const error = {
+      response: {
+        data: {
+          code: 'FILE_TOO_LARGE',
+          params: {
+            maxMb: 512,
+            ns: 'common',
+            lng: 'ru',
+            count: 2,
+            context: 'other',
+            defaultValue: 'HIJACKED',
+          },
+        },
+      },
+    };
+    await i18n.changeLanguage('fr');
+    expect(getLocalizedErrorMessage(error)).toBe('Le téléversement dépasse la taille maximale de 512 MB.');
+    expect(getLocalizedErrorMessage(error)).not.toContain('HIJACKED');
+    await i18n.changeLanguage('zh-CN');
+    const field = getLocalizedFieldErrors({
+      response: {
+        data: {
+          code: 'VALIDATION_ERROR',
+          details: [{ field: 'x', code: 'VALIDATION_TOO_LONG', params: { max: 10, ns: 'common', lng: 'ru', count: 3 } }],
+        },
+      },
+    });
+    expect(field).toEqual([{ field: 'x', message: '最多允许 10 个字符' }]);
+    await i18n.changeLanguage('en');
   });
 
   it('reads params attached directly to the thrown error', () => {
@@ -318,5 +376,26 @@ describe('date and time formatting', () => {
     expect(formatTime(value, { timeZone: 'UTC' })).toBe(
       new Intl.DateTimeFormat('en', { timeStyle: 'short', timeZone: 'UTC' }).format(value),
     );
+  });
+});
+
+describe('zh-CN tone policy', () => {
+  it('uses the formal 您 form everywhere in the Chinese catalogs', () => {
+    const localeDir = resolve(process.cwd(), 'src/i18n/locales/zh-CN');
+    const offenders: string[] = [];
+    const walk = (value: unknown, file: string, key: string) => {
+      if (typeof value === 'string') {
+        if (value.includes('你')) offenders.push(`${file}:${key}`);
+      } else if (value && typeof value === 'object') {
+        for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+          walk(child, file, key ? `${key}.${childKey}` : childKey);
+        }
+      }
+    };
+    for (const file of readdirSync(localeDir)) {
+      if (!file.endsWith('.json')) continue;
+      walk(JSON.parse(readFileSync(resolve(localeDir, file), 'utf8')), file, '');
+    }
+    expect(offenders).toEqual([]);
   });
 });

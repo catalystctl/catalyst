@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // The renderers read panel settings from the DB; only that lookup is stubbed.
 vi.mock('../../db.js', () => ({
@@ -153,5 +156,46 @@ describe('localized account emails', () => {
     });
     expect(rendered.html).not.toContain('<script>');
     expect(rendered.html).toContain('&lt;script&gt;');
+  });
+});
+
+describe('backend email catalog parity', () => {
+  const here = fileURLToPath(new URL('.', import.meta.url));
+  const localesDir = resolve(here, '../locales');
+  const locales = ['en', 'fr', 'ru', 'zh-CN'] as const;
+  const flatten = (value: unknown, prefix = ''): Record<string, string> => {
+    if (typeof value === 'string') return { [prefix]: value };
+    if (!value || typeof value !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      Object.assign(out, flatten(child, prefix ? `${prefix}.${key}` : key));
+    }
+    return out;
+  };
+  const catalogs = Object.fromEntries(
+    locales.map((locale) => [
+      locale,
+      flatten(JSON.parse(readFileSync(resolve(localesDir, locale, 'email.json'), 'utf8'))),
+    ]),
+  ) as Record<(typeof locales)[number], Record<string, string>>;
+
+  it('keeps every locale key set identical to English and non-empty', () => {
+    const enKeys = Object.keys(catalogs.en).sort();
+    expect(enKeys.length).toBeGreaterThan(0);
+    for (const locale of locales.slice(1)) {
+      expect(Object.keys(catalogs[locale]).sort(), locale).toEqual(enKeys);
+      for (const key of enKeys) {
+        expect(catalogs[locale][key]?.trim().length, `${locale}:${key}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('keeps placeholder sets identical across locales', () => {
+    const placeholders = (value: string) => [...value.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).sort();
+    for (const key of Object.keys(catalogs.en)) {
+      for (const locale of locales.slice(1)) {
+        expect(placeholders(catalogs[locale][key]), `${locale}:${key}`).toEqual(placeholders(catalogs.en[key]));
+      }
+    }
   });
 });

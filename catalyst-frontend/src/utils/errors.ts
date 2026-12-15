@@ -7,6 +7,8 @@ interface ApiErrorLike {
   response?: {
     data?: {
       error?: string | { message?: string; error?: string };
+      detail?: string;
+      title?: string;
       message?: string;
     };
     status?: number;
@@ -28,6 +30,8 @@ export function getErrorMessage(error: unknown, fallback = 'An error occurred'):
     if (dataError && typeof dataError === 'object') {
       return dataError.message || dataError.error || fallback;
     }
+    if (typeof data.detail === 'string') return data.detail;
+    if (typeof data.title === 'string') return data.title;
     if (typeof data.message === 'string') return data.message;
   }
   if (typeof err.message === 'string') return err.message;
