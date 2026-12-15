@@ -40,6 +40,28 @@ import {
  */
 const ADMIN_EQUIVALENT_PERMS = ['*', 'admin.write', 'admin.read'];
 
+/** Permission changes must end open SFTP sessions for affected role members. */
+async function revokeSftpForRoleMembers(roleId: string): Promise<void> {
+  try {
+    const members = await prisma.user.findMany({
+      where: { roles: { some: { id: roleId } } },
+      select: { id: true },
+    });
+    if (members.length === 0) return;
+    const { revokeSftpTokensForUser } = await import('../services/sftp-token-manager.js');
+    for (const member of members) {
+      await revokeSftpTokensForUser(member.id);
+    }
+  } catch { /* best-effort */ }
+}
+
+async function revokeSftpForUser(userId: string): Promise<void> {
+  try {
+    const { revokeSftpTokensForUser } = await import('../services/sftp-token-manager.js');
+    await revokeSftpTokensForUser(userId);
+  } catch { /* best-effort */ }
+}
+
 function isAdminEquivalentRole(permissions: string[]): boolean {
   return permissions.some((p) => ADMIN_EQUIVALENT_PERMS.includes(p));
 }
@@ -688,6 +710,7 @@ export async function roleRoutes(
       if (permissions !== undefined || scopeChanged) {
         flushAllPermissionCaches();
         void emitRoleMembersPermissionsUpdated(app, roleId);
+        await revokeSftpForRoleMembers(roleId);
       }
 
       await createAuditLog(userId, {
@@ -763,7 +786,10 @@ export async function roleRoutes(
 
       // Grants cascade with the role; members may lose scoped access
       flushAllPermissionCaches();
-      for (const member of memberIds) emitPermissionsUpdated(app, member.id);
+      for (const member of memberIds) {
+        emitPermissionsUpdated(app, member.id);
+        await revokeSftpForUser(member.id);
+      }
 
       await createAuditLog(userId, {
         request,
@@ -850,6 +876,7 @@ export async function roleRoutes(
       // Permission set changed for all users with this role
       flushAllPermissionCaches();
       void emitRoleMembersPermissionsUpdated(app, roleId);
+      await revokeSftpForRoleMembers(roleId);
 
       await createAuditLog(userId, {
         request,
@@ -955,6 +982,7 @@ export async function roleRoutes(
 
       flushAllPermissionCaches();
       void emitRoleMembersPermissionsUpdated(app, roleId);
+      await revokeSftpForRoleMembers(roleId);
 
       await createAuditLog(userId, {
         request,
@@ -1085,6 +1113,7 @@ export async function roleRoutes(
       invalidateAdminUserCache(userId);
       invalidateNodeAccessCache(userId);
       emitPermissionsUpdated(app, userId);
+      await revokeSftpForUser(userId);
       // Keep the derived better-auth User.role column in sync (TARGET §2.10b).
       await syncUserAdminRoleColumn(userId);
 
@@ -1173,6 +1202,7 @@ export async function roleRoutes(
       invalidateAdminUserCache(userId);
       invalidateNodeAccessCache(userId);
       emitPermissionsUpdated(app, userId);
+      await revokeSftpForUser(userId);
       // Keep the derived better-auth User.role column in sync (TARGET §2.10b).
       await syncUserAdminRoleColumn(userId);
 

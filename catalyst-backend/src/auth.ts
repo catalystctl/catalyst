@@ -6,6 +6,44 @@ import { prisma } from "./db.js";
 import { captureSystemError } from "./services/error-logger.js";
 import { describeError } from "./utils/describe-error.js";
 import { config } from "./config.js";
+import { isInternalSignIn } from "./lib/auth-call-context.js";
+import {
+  AUTH_CLIENT_IP_HEADER,
+  readAuthHookHeader,
+} from "./lib/auth-forward-headers.js";
+import { passwordSchema, formatZodIssues } from "./lib/validation.js";
+
+/**
+ * Short-circuit a Better Auth before-hook with a real HTTP status. Returning
+ * `{ response: { error, code }, status }` is serialized as body with HTTP 200
+ * in this Better Auth version, so wrap the body in a Response object.
+ */
+function authHookResponse(status: number, body: Record<string, unknown>) {
+  return {
+    response: new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    }),
+  } as any;
+}
+
+/** Request-like object for brute-force helpers from a Better Auth hook context. */
+function authHookRequestLike(ctx: any): {
+  ip: string;
+  headers: Record<string, string>;
+  socket: Record<string, unknown>;
+  userForLockout?: any;
+} {
+  const ip =
+    readAuthHookHeader(ctx?.headers, AUTH_CLIENT_IP_HEADER) ??
+    readAuthHookHeader(ctx?.request?.headers, AUTH_CLIENT_IP_HEADER) ??
+    "unknown";
+  const userAgent =
+    readAuthHookHeader(ctx?.headers, "user-agent") ??
+    readAuthHookHeader(ctx?.request?.headers, "user-agent") ??
+    "";
+  return { ip: ip.split(",")[0].trim() || "unknown", headers: { "user-agent": userAgent }, socket: {} };
+}
 
 const baseUrl = config.auth.betterAuthUrl || config.backend.publicUrl || config.backend.externalAddress;
 const authSecret = config.auth.betterAuthSecret;
@@ -235,12 +273,13 @@ export function initAuth() {
     database: prismaAdapter(prisma, { provider: "postgresql" }),
     rateLimit: (() => {
       const fairMode =
-        process.env.DISABLE_RATE_LIMIT === "1" ||
-        process.env.DISABLE_RATE_LIMIT === "true" ||
-        process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
-        process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
-        process.env.BENCHMARK_FAIR === "1" ||
-        process.env.BENCHMARK_FAIR === "true";
+        process.env.NODE_ENV !== "production" &&
+        (process.env.DISABLE_RATE_LIMIT === "1" ||
+          process.env.DISABLE_RATE_LIMIT === "true" ||
+          process.env.BENCHMARK_DISABLE_RATE_LIMIT === "1" ||
+          process.env.BENCHMARK_DISABLE_RATE_LIMIT === "true" ||
+          process.env.BENCHMARK_FAIR === "1" ||
+          process.env.BENCHMARK_FAIR === "true");
       if (fairMode) {
         return { enabled: false, window: 60, max: 1_000_000 };
       }
@@ -402,6 +441,16 @@ export function initAuth() {
         // and any direct better-auth sign-up path. Custom /register also
         // checks this independently before calling signUpEmail.
         if (path === '/sign-up/email') {
+          // Password policy applies to the Better Auth catch-all too, not
+          // only custom /register / invite registration.
+          const passwordCheck = passwordSchema.safeParse(ctx.body?.password);
+          if (!passwordCheck.success) {
+            return authHookResponse(400, {
+              error: passwordCheck.error.issues[0]?.message || 'Password does not meet the security policy',
+              code: 'VALIDATION_ERROR',
+              details: formatZodIssues(passwordCheck.error.issues),
+            });
+          }
           try {
             // Always allow the very first account (panel setup) even if registration
             // was pre-disabled via env — otherwise first-run setup cannot complete.
@@ -437,6 +486,49 @@ export function initAuth() {
               status: 503,
               headers: null,
             } as any;
+          }
+        }
+
+        // ── Before email sign-in: banned/locked/IP-limit policy ──────
+        // The Better Auth catch-all (/api/auth/sign-in/email) is a second
+        // password sign-in entry point; it must enforce the same account
+        // lockout and IP brute-force limits as custom /login. Internal
+        // callers (custom /login, setup recovery) already enforce it and
+        // flag themselves via runInternalSignIn().
+        if (path === '/sign-in/email' && !isInternalSignIn()) {
+          const signInEmail = typeof ctx.body?.email === 'string' ? ctx.body.email : '';
+          let accountRecord: { banned: boolean; lockedUntil: Date | null } | null = null;
+          try {
+            accountRecord = signInEmail
+              ? await prisma.user.findFirst({
+                  where: { email: { equals: signInEmail, mode: 'insensitive' } },
+                  select: { banned: true, lockedUntil: true },
+                })
+              : null;
+          } catch {
+            // Fail closed: if the account status cannot be read, refuse sign-in.
+            return authHookResponse(503, {
+              error: 'Unable to verify account status. Please try again later.',
+              code: 'ACCOUNT_STATUS_CHECK_FAILED',
+            });
+          }
+          if (accountRecord?.banned) {
+            return authHookResponse(403, { error: 'Account is banned', code: 'ACCOUNT_BANNED' });
+          }
+          if (accountRecord?.lockedUntil && new Date(accountRecord.lockedUntil) > new Date()) {
+            return authHookResponse(403, {
+              error: 'Account is temporarily locked due to too many failed login attempts',
+              code: 'ACCOUNT_LOCKED',
+            });
+          }
+          try {
+            const { checkIpRateLimit } = await import('./middleware/brute-force.js');
+            await checkIpRateLimit(prisma, authHookRequestLike(ctx) as any);
+          } catch {
+            return authHookResponse(429, {
+              error: 'Too many login attempts. Try again later.',
+              code: 'RATE_LIMITED',
+            });
           }
         }
 
@@ -572,9 +664,29 @@ export function initAuth() {
           }
         }
 
-        // ── After sign-in (email): audit log + reset failed attempts ──
-        if (path === '/sign-in/email') {
-          const user = ctx.returned?.user ?? ctx.response?.user;
+        // ── After sign-in (email): audit log, reset attempts / count failures ──
+        if (path === '/sign-in/email' && !isInternalSignIn()) {
+          const returned = (ctx as any).context?.returned ?? (ctx as any).returned;
+          const isErrorResult =
+            returned instanceof Error ||
+            (returned && typeof returned === 'object' && 'statusCode' in returned && !('user' in returned));
+          let user =
+            returned && typeof returned === 'object' && !isErrorResult
+              ? (returned as any).user
+              : undefined;
+          if (!user && returned && typeof returned === 'object' && (returned as any).twoFactorRedirect) {
+            // Password verified; 2FA is the next step and has its own checks.
+            const email = typeof ctx.body?.email === 'string' ? ctx.body.email : '';
+            if (email) {
+              try {
+                const account = await prisma.user.findFirst({
+                  where: { email: { equals: email, mode: 'insensitive' } },
+                  select: { id: true, email: true, username: true },
+                });
+                if (account) user = account;
+              } catch { /* non-critical */ }
+            }
+          }
           if (user) {
             // Successful sign-in — reset failed login attempts
             try {
@@ -594,6 +706,21 @@ export function initAuth() {
                 details: { email: user.email, username: user.username, method: 'email', outcome: 'success' },
               });
             } catch { /* non-critical */ }
+          } else {
+            // Failed password attempt via the catch-all: count it with the
+            // same lockout/IP machinery as custom /login.
+            const email = typeof ctx.body?.email === 'string' ? ctx.body.email : '';
+            if (email) {
+              try {
+                const requestLike = authHookRequestLike(ctx);
+                const account = await prisma.user.findFirst({
+                  where: { email: { equals: email, mode: 'insensitive' } },
+                });
+                if (account) requestLike.userForLockout = account;
+                const { handleFailedLogin } = await import('./middleware/brute-force.js');
+                await handleFailedLogin(prisma, requestLike as any);
+              } catch { /* non-critical */ }
+            }
           }
         }
 
@@ -765,7 +892,10 @@ export function initAuth() {
     advanced: {
       ipAddress: {
         disableIpTracking: false,
-        ipAddressHeaders: ['x-forwarded-for', 'x-real-ip'],
+        // Only the header our proxy/route helpers set from Fastify's
+        // trustProxy-aware request.ip. Client-supplied X-Forwarded-For /
+        // X-Real-IP are never trusted for Better Auth rate-limit bucketing.
+        ipAddressHeaders: [AUTH_CLIENT_IP_HEADER],
       },
       crossSubDomainCookies: { enabled: false },
       useSecureCookies: process.env.NODE_ENV === 'production',

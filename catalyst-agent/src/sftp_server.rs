@@ -339,11 +339,53 @@ fn dir_read_state_lock() -> std::sync::MutexGuard<'static, HashMap<String, bool>
     })
 }
 
+/// Shared, live-updated permissions + revocation flag for one SFTP session.
+/// The heartbeat task updates these from the backend validate-token response;
+/// every handler operation reads them so permission reductions take effect
+/// immediately and a revoked session is denied further operations.
+#[derive(Clone)]
+struct SessionGuard {
+    permissions: Arc<std::sync::Mutex<Vec<String>>>,
+    valid: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SessionGuard {
+    fn new(permissions: Vec<String>) -> Self {
+        Self {
+            permissions: Arc::new(std::sync::Mutex::new(permissions)),
+            valid: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        self.valid.load(Ordering::Relaxed)
+    }
+
+    fn mark_invalid(&self) {
+        self.valid.store(false, Ordering::Relaxed);
+    }
+
+    fn update_permissions(&self, next: Vec<String>) {
+        let mut guard = self.permissions.lock().unwrap_or_else(|p| p.into_inner());
+        *guard = next;
+    }
+
+    fn has(&self, perm: &str) -> bool {
+        if !self.is_valid() {
+            return false;
+        }
+        let perms = self.permissions.lock().unwrap_or_else(|p| p.into_inner());
+        perms
+            .iter()
+            .any(|p| p == "*" || p == "admin.write" || p == perm)
+    }
+}
+
 /// SFTP handler backed by FileManager.
 struct CatalystSftpHandler {
     file_manager: Arc<FileManager>,
     server_id: String,
-    permissions: Vec<String>,
+    session: SessionGuard,
     /// Directory handles opened by this session; cleared on Drop so
     /// DIR_READ_STATE does not leak if the client disconnects without close.
     open_dir_handles: Arc<std::sync::Mutex<HashSet<String>>>,
@@ -390,17 +432,13 @@ fn reject_password() -> Auth {
 }
 
 impl CatalystSftpHandler {
-    fn new(file_manager: Arc<FileManager>, server_id: String, permissions: Vec<String>) -> Self {
+    fn new(file_manager: Arc<FileManager>, server_id: String, session: SessionGuard) -> Self {
         Self {
             file_manager,
             server_id,
-            permissions,
+            session,
             open_dir_handles: Arc::new(std::sync::Mutex::new(HashSet::new())),
         }
-    }
-
-    fn has_permission(permissions: &[String], perm: &str) -> bool {
-        permissions.contains(&"*".to_string()) || permissions.contains(&perm.to_string())
     }
 
     /// Create a file handle encoding the path.
@@ -477,7 +515,7 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Handle, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
             let is_write = pflags.contains(OpenFlags::WRITE)
@@ -486,10 +524,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
 
             tracing::info!("SFTP open: {} (write={})", filename, is_write);
 
-            if is_write && !Self::has_permission(&permissions, "file.write") {
+            if is_write && !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
-            if !is_write && !Self::has_permission(&permissions, "file.read") {
+            if !is_write && !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -573,13 +611,13 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
             // SECURITY: reads were previously unguarded — a write-only sub-user
             // could fabricate a handle string and read in-jail files without
             // the file.read scope.
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             // Stream: resolve path (permission check), then seek+read exactly
@@ -640,11 +678,11 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
 
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -730,10 +768,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<russh_sftp::protocol::Attrs, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             let full_path = fm
@@ -759,10 +797,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             let full_path = fm
@@ -788,10 +826,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -812,9 +850,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         _handle: String,
         _attrs: FileAttributes,
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             Ok(Self::status_ok(id))
@@ -828,13 +866,13 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Handle, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
         let open_dirs = self.open_dir_handles.clone();
 
         async move {
             tracing::info!("SFTP opendir: path='{}', server_id='{}'", path, server_id);
 
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
 
@@ -875,12 +913,12 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
         let path = Self::path_from_handle(&handle).unwrap_or_default();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
             // SECURITY: dir handles are forgeable strings — without this gate
             // a write-only subuser could enumerate directory metadata.
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             tracing::info!("SFTP readdir: {}", path);
@@ -956,9 +994,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             fm.delete_file(&server_id, &filename)
@@ -977,9 +1015,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             fm.mkdir(&server_id, &path)
@@ -997,9 +1035,9 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Status, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
         async move {
-            if !Self::has_permission(&permissions, "file.write") {
+            if !session.has("file.write") {
                 return Err(SftpError("Permission denied".into()));
             }
             fm.delete_file(&server_id, &path)
@@ -1017,10 +1055,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<Name, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             tracing::info!("SFTP realpath: path='{}', server_id='{}'", path, server_id);
@@ -1060,10 +1098,10 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
     ) -> impl Future<Output = Result<russh_sftp::protocol::Attrs, Self::Error>> + Send {
         let fm = self.file_manager.clone();
         let server_id = self.server_id.clone();
-        let permissions = self.permissions.clone();
+        let session = self.session.clone();
 
         async move {
-            if !Self::has_permission(&permissions, "file.read") {
+            if !session.has("file.read") {
                 return Err(SftpError("Permission denied".into()));
             }
             tracing::info!("SFTP stat: path='{}', server_id='{}'", path, server_id);
@@ -1094,7 +1132,7 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
         oldpath: String,
         newpath: String,
     ) -> Result<Status, Self::Error> {
-        if !Self::has_permission(&self.permissions, "file.write") {
+        if !self.session.has("file.write") {
             return Err(SftpError("Permission denied".into()));
         }
         self.file_manager
@@ -1163,6 +1201,8 @@ impl Server for CatalystSshServer {
             user_id: None,
             server_id: None,
             permissions: Vec::new(),
+            auth_token: None,
+            auth_server_id: None,
             clients: self.clients.clone(),
             channels: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
@@ -1176,6 +1216,11 @@ struct SshSession {
     user_id: Option<String>,
     server_id: Option<String>,
     permissions: Vec<String>,
+    /// The SFTP token (SSH password) used for auth — replayed on the
+    /// periodic backend revalidation heartbeat.
+    auth_token: Option<String>,
+    /// The backend server id (SSH username) the token was validated for.
+    auth_server_id: Option<String>,
     clients: Arc<AtomicUsize>,
     /// Channels stored when `channel_open_session` fires, retrieved in
     /// `subsystem_request` so we can convert them to an async stream
@@ -1235,6 +1280,8 @@ impl russh::server::Handler for SshSession {
                 self.user_id = Some(user_id);
                 self.server_id = Some(server_uuid);
                 self.permissions = permissions;
+                self.auth_token = Some(password.to_string());
+                self.auth_server_id = Some(server_id.to_string());
                 Ok(Auth::Accept)
             }
             Ok(None) => {
@@ -1301,18 +1348,75 @@ impl russh::server::Handler for SshSession {
         session.channel_success(channel_id)?;
 
         let server_id = self.server_id.clone().unwrap_or_default();
+        let backend_server_id = self.auth_server_id.clone().unwrap_or_default();
+        let auth_token = self.auth_token.clone();
+        let initial_permissions = self.permissions.clone();
         let file_manager = self.file_manager.clone();
-        let permissions = self.permissions.clone();
+        let config = self.config.clone();
+        let guard = SessionGuard::new(initial_permissions);
         tracing::info!("SFTP subsystem started for server {}", server_id);
 
         let stream = channel.into_stream();
-        let handler = CatalystSftpHandler::new(file_manager, server_id.clone(), permissions);
+        let handler = CatalystSftpHandler::new(file_manager, server_id.clone(), guard.clone());
+
+        // Periodic revalidation: every interval re-check the token + effective
+        // permissions against the backend. A revoked/expired token, ban, lock,
+        // suspension, or permission reduction ends the session; surviving
+        // sessions pick up the current permission set.
+        let revalidate_interval_ms = std::env::var("SFTP_REVALIDATE_INTERVAL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v >= 1000)
+            .unwrap_or(60_000);
+        let (revoked_tx, revoked_rx) = tokio::sync::oneshot::channel::<()>();
+        let revalidate_task = auth_token.map(|token| {
+            let config = config.clone();
+            let guard = guard.clone();
+            let server_id_for_task = backend_server_id.clone();
+            tokio::spawn(async move {
+                let interval = std::time::Duration::from_millis(revalidate_interval_ms);
+                loop {
+                    tokio::time::sleep(interval).await;
+                    match validate_sftp_token(&config, &token, &server_id_for_task).await {
+                        Ok(Some((_user_id, _server_uuid, permissions))) => {
+                            guard.update_permissions(permissions);
+                        }
+                        _ => {
+                            tracing::info!(
+                                "SFTP session revalidation failed for server {} — revoking session",
+                                server_id_for_task
+                            );
+                            guard.mark_invalid();
+                            let _ = revoked_tx.send(());
+                            break;
+                        }
+                    }
+                }
+            })
+        });
 
         tracing::info!(
             "SFTP: calling russh_sftp::server::run for server {}",
             server_id
         );
-        russh_sftp::server::run(stream, handler).await;
+        let run_future = russh_sftp::server::run(stream, handler);
+        match revalidate_task {
+            Some(task) => {
+                tokio::select! {
+                    _ = run_future => {}
+                    _ = revoked_rx => {
+                        tracing::info!(
+                            "SFTP session closed after backend revalidation failure for server {}",
+                            server_id
+                        );
+                    }
+                }
+                task.abort();
+            }
+            None => {
+                run_future.await;
+            }
+        }
         tracing::info!(
             "SFTP: russh_sftp::server::run returned for server {}",
             server_id
@@ -1640,6 +1744,18 @@ mod file_change_notification_tests {
         }
     }
 
+    #[test]
+    fn session_guard_tracks_permission_changes_and_revocation() {
+        let guard = SessionGuard::new(vec!["file.read".to_string()]);
+        assert!(guard.has("file.read"));
+        assert!(!guard.has("file.write"));
+        guard.update_permissions(vec!["file.write".to_string()]);
+        assert!(!guard.has("file.read"));
+        assert!(guard.has("file.write"));
+        guard.mark_invalid();
+        assert!(!guard.has("file.write"));
+    }
+
     #[tokio::test]
     async fn oversized_read_requests_return_bounded_byte_exact_chunks() {
         use russh_sftp::server::Handler;
@@ -1655,7 +1771,7 @@ mod file_change_notification_tests {
         let mut handler = CatalystSftpHandler::new(
             Arc::new(FileManager::new(dir.path().to_path_buf())),
             "read-server".to_string(),
-            vec!["file.read".to_string()],
+            SessionGuard::new(vec!["file.read".to_string()]),
         );
         let handle = CatalystSftpHandler::make_file_handle("binary.dat");
         let mut received = Vec::new();

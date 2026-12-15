@@ -3,6 +3,7 @@ import { prisma } from '../db.js';
 import { cachedConfig, invalidateConfig } from '../lib/config-cache.js';
 import { translatorFor } from '../i18n/translate.js';
 import { DEFAULT_LOCALE, type SupportedLocale } from '../i18n/locales.js';
+import { decryptAtRest, encryptAtRest, SECRET_MASK } from '../lib/secrets-at-rest.js';
 import {
   EMAIL_LOGO_DISPLAY_PX,
   clampEmailText,
@@ -190,6 +191,7 @@ export const getSmtpSettings = async (): Promise<SmtpSettings> => {
 };
 
 export const upsertSmtpSettings = async (payload: SmtpSettings) => {
+  const encryptedPassword = encryptAtRest(payload.password) ?? null;
   const result = await prisma.systemSetting.upsert({
     where: { id: SMTP_SETTING_ID },
     create: {
@@ -197,7 +199,7 @@ export const upsertSmtpSettings = async (payload: SmtpSettings) => {
       smtpHost: payload.host ?? null,
       smtpPort: payload.port ?? null,
       smtpUsername: payload.username ?? null,
-      smtpPassword: payload.password ?? null,
+      smtpPassword: encryptedPassword,
       smtpFrom: payload.from ?? null,
       smtpReplyTo: payload.replyTo ?? null,
       smtpSecure: payload.secure ?? false,
@@ -210,7 +212,7 @@ export const upsertSmtpSettings = async (payload: SmtpSettings) => {
       smtpHost: payload.host ?? null,
       smtpPort: payload.port ?? null,
       smtpUsername: payload.username ?? null,
-      smtpPassword: payload.password ?? null,
+      smtpPassword: encryptedPassword,
       smtpFrom: payload.from ?? null,
       smtpReplyTo: payload.replyTo ?? null,
       smtpSecure: payload.secure ?? false,
@@ -425,7 +427,7 @@ const createTransporter = async (settings: SmtpSettings) => {
   // SMTP credentials live only in Postgres and the transport, not in any
   // process-local or Redis cache.
   const row = await prisma.systemSetting.findUnique({ where: { id: SMTP_SETTING_ID }, select: { smtpPassword: true } });
-  const password = row?.smtpPassword ?? null;
+  const password = decryptAtRest(row?.smtpPassword ?? null) ?? null;
   return nodemailer.createTransport({
     host: settings.host,
     port: settings.port,

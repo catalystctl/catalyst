@@ -1,5 +1,5 @@
 import { createFrontendPlugin } from '@catalyst/plugin-sdk/frontend';
-import { AdminTab, ServerTab } from './components';
+import { AdminTab, ServerTab } from './components.js';
 
 export default createFrontendPlugin({
   manifest: {

@@ -114,7 +114,11 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
         ({ unsubscribe, touch } = wsGateway.addSseSubscriber(serverId, (event, data) => {
           // data may already be a JSON string from the gateway
           sse.write(formatSseMessage(event, data));
-        }, userId));
+        }, userId, () => {
+          try {
+            request.raw.destroy();
+          } catch { /* socket already gone */ }
+        }));
       } catch {
         // Cap TOCTOU: the registry filled between the pre-check and here.
         // Notify and destroy the socket so the browser doesn't sit on a

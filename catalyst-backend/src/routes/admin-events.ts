@@ -20,10 +20,9 @@
  */
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';
-import { auth } from '../auth.js';
+import { resolveSessionUserFromHeaders } from '../lib/session-user.js';
 import { fromNodeHeaders } from 'better-auth/node';
-import { prisma } from '../db.js';
-import { hasPermission } from '../lib/permissions.js';
+import { hasGrant } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
 import { openSseStream } from '../utils/sse.js';
@@ -111,22 +110,24 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
     '/',
     { schema: { summary: 'Subscribe to admin events', tags: ['Admin events'], produces: ['text/event-stream'], security: [{ bearerAuth: [], cookieAuth: [] }], response: { 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } } }, config: { rateLimit: false } },
     async (request, reply) => {
-      // Authenticate
-      let userId: string | null = null;
-      try {
-        const session = await auth.api.getSession({
-          headers: fromNodeHeaders(request.headers as ReqHeaders),
-        });
-        if (!session) {
-          return apiError(reply, 401, ErrorCodes.AUTH_EXPIRED, 'Unauthorized');
+      // Authenticate (session policy: banned/locked accounts are rejected,
+      // fail-closed on DB error — same contract as REST authenticate).
+      const resolution = await resolveSessionUserFromHeaders(
+        fromNodeHeaders(request.headers as ReqHeaders),
+      );
+      if (!resolution.ok) {
+        if (resolution.reason === 'ACCOUNT_BANNED') {
+          return apiError(reply, 403, ErrorCodes.ACCOUNT_BANNED, 'Account is banned');
         }
-        userId = session.user.id;
-      } catch {
+        if (resolution.reason === 'ACCOUNT_LOCKED') {
+          return apiError(reply, 403, ErrorCodes.ACCOUNT_LOCKED, 'Account is locked');
+        }
         return apiError(reply, 401, ErrorCodes.AUTH_EXPIRED, 'Unauthorized');
       }
+      const userId = resolution.user.userId;
 
       // Authorize: require admin.read permission
-      if (userId && !(await hasPermission(prisma, userId, 'admin.read'))) {
+      if (!hasGrant(resolution.user.permissions, 'admin.read')) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
 

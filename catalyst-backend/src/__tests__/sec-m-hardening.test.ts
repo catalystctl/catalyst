@@ -228,7 +228,11 @@ describe("SEC-M contracts (static)", () => {
     expect(indexSrc).toContain("defaults FALSE");
     expect(indexSrc).toContain("perMessageDeflate");
     expect(indexSrc).toContain("idleTimeout");
-    expect(indexSrc).toContain("sock:");
+    // Rate-limit buckets are keyed by identity / client IP, never the
+    // ephemeral TCP source port (audit 01-backend-security #3).
+    expect(indexSrc).toContain("buildRateLimitKey");
+    const rateLimitKeySrc = await readSrc("lib/rate-limit-key.ts");
+    expect(rateLimitKeySrc).not.toContain("remotePort");
     const gwSrc = await readSrc("websocket/gateway.ts");
     expect(gwSrc).toContain("?token= is deprecated");
   });

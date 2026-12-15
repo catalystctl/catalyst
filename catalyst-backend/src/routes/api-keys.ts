@@ -2,12 +2,13 @@ import { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { createApiKey, deleteApiKey as deleteApiKeyService, updateApiKey as updateApiKeyService } from "../services/api-key-service.js";
-import { PERMISSION_CATEGORIES, hasPermission, isAdmin } from "../lib/permissions-catalog.js";
+import { PERMISSION_CATEGORIES, hasPermission, isAdmin, isValidPermission, resolveUserPermissionsLive } from "../lib/permissions-catalog.js";
 import { hasGrant } from "../lib/permissions.js";
 import { serialize } from '../utils/serialize.js';
 import { captureSystemError } from "../services/error-logger.js";
 import { createAuditLog } from "../middleware/audit.js";
 import { ErrorCodes } from "../shared-types.js";
+import { formatZodIssues } from "../lib/validation.js";
 
 const createApiKeySchema = z.object({
   name: z.string().min(1).max(100),
@@ -77,19 +78,58 @@ export async function apiKeyRoutes(app: FastifyInstance) {
   // ── POST / ──
   // Create a new API key with optional permission scoping.
   app.post("/api/admin/api-keys", {
-     schema: { summary: "Create an API key", tags: ["API keys"], body: {}, response: { 200: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 500: { type: "object", additionalProperties: true } } },
+     schema: { summary: "Create an API key", tags: ["API keys"], body: {}, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 500: { type: "object", additionalProperties: true } } },
     preHandler: [authenticate, requireApiKeyWrite],
   }, async (request: any, reply) => {
     try {
-      const body = createApiKeySchema.parse(request.body);
+      const parsed = createApiKeySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          error: "Invalid request body",
+          code: ErrorCodes.VALIDATION_ERROR,
+          details: formatZodIssues(parsed.error.issues),
+        });
+      }
+      const body = parsed.data;
       const userId = request.user.userId;
 
-      // If allPermissions is requested, no need to validate specific permissions.
-      // If specific permissions are requested, validate they don't exceed
-      // creator's authority — hasGrant semantics so an admin.write-only
-      // creator can scope keys to any concrete permission, and legacy
-      // apikey.manage holders can grant the split values via aliases.
-      if (!body.allPermissions) {
+      if (body.allPermissions) {
+        // An allPermissions key resolves to the owner's LIVE role permissions.
+        // A scoped API key must never widen beyond its own scope: it may mint
+        // one only when its scope already covers every permission the owner
+        // currently holds. A session-authenticated creator is unrestricted.
+        if (request.user.apiKeyId) {
+          const creatorPerms: string[] = request.user.permissions ?? [];
+          const ownerPerms = await resolveUserPermissionsLive(userId);
+          const creatorHasWildcard = creatorPerms.includes("*");
+          const ownerHasWildcard = ownerPerms.includes("*");
+          const uncovered =
+            !creatorHasWildcard && ownerHasWildcard
+              ? ["*"]
+              : ownerPerms.filter((p) => !hasGrant(creatorPerms, p));
+          if (uncovered.length > 0) {
+            return reply.status(403).send({
+              success: false,
+              error: "Cannot grant an all-permissions key from a scoped API key",
+              code: ErrorCodes.PERMISSION_DENIED,
+            });
+          }
+        }
+      } else {
+        // Specific permissions: catalog-valid and not exceeding creator's
+        // authority — hasGrant semantics so an admin.write-only creator can
+        // scope keys to any concrete permission, and legacy apikey.manage
+        // holders can grant the split values via aliases.
+        const unknownPerms = body.permissions.filter((p) => !isValidPermission(p));
+        if (unknownPerms.length > 0) {
+          return reply.status(400).send({
+            success: false,
+            error: `Invalid permissions: ${unknownPerms.join(', ')}`,
+            code: ErrorCodes.VALIDATION_ERROR,
+            params: { permissions: unknownPerms.join(', ') },
+          });
+        }
         const creatorPerms: string[] = request.user.permissions ?? [];
         const invalidPerms = body.permissions.filter(
           (p) => !hasGrant(creatorPerms, p),

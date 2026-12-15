@@ -6,4 +6,6 @@ useDefault = true
   paths = [
     '''docs/.*\.md$''',
     '''\.gitleaksignore$''',
+    # Self-signed certificate fixture for the migration-client TLS pin test.
+    '''catalyst-backend/src/__tests__/migration-target-validation\.test\.ts$''',
   ]

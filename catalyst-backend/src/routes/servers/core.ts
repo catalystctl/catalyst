@@ -1533,6 +1533,30 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       if (!clone) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Clone server not found');
       }
+      // Authorize the TARGET clone too: a global server.clone role must not
+      // let a caller copy one tenant's files over another tenant's clone. The
+      // caller must own the clone, have an explicit ServerAccess row on it, be
+      // an administrator, or manage its node (node.server_manage + assignment).
+      {
+        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
+        const [cloneRolePerms, cloneAccess, cloneNodeAccess] = await Promise.all([
+          resolveServerPermissions(userId, clone.id, clone.nodeId),
+          prisma.serverAccess.findFirst({
+            where: { serverId: clone.id, userId },
+            select: { userId: true },
+          }),
+          hasNodeAccess(prisma, userId, clone.nodeId),
+        ]);
+        const cloneDecision = decideServerAccess({
+          isOwner: clone.ownerId === userId,
+          hasExplicitServerAccess: Boolean(cloneAccess),
+          rolePermissions: cloneRolePerms,
+          hasNodeAccess: cloneNodeAccess,
+        });
+        if (!cloneDecision.allowed) {
+          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access clone server');
+        }
+      }
 
       if (String(source.status) !== 'stopped' && String(source.status) !== 'crashed') {
         return apiError(

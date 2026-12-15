@@ -371,6 +371,7 @@ export const ensureServerAccess = async (
   // Mandatory actor: the key-scope ceiling below must never be silently
   // skipped. System/cron callers pass SYSTEM_ACTOR.
   actor: Actor,
+  options?: { allowSuspended?: boolean },
 ) => {
   const server = await prisma.server.findUnique({
     where: { id: serverId },
@@ -380,7 +381,7 @@ export const ensureServerAccess = async (
     apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
     return null;
   }
-  if (!ensureNotSuspended(server, reply)) {
+  if (!options?.allowSuspended && !ensureNotSuspended(server, reply)) {
     return null;
   }
 

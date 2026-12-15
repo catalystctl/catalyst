@@ -25,8 +25,8 @@ import {
   checksumTransform,
   fileChecksumMatches,
   parseBackupChecksum,
-} from '../lib/backup-checksum';
-import { backupRowFailed } from '../lib/backup-progress';
+} from '../lib/backup-checksum.js';
+import { backupRowFailed } from '../lib/backup-progress.js';
 import {
   getBackupSecondarySettings,
   resolveSecondaryBackupFile,

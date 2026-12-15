@@ -15,6 +15,7 @@ import { ErrorCodes } from "../shared-types.js";
 import { captureSystemError } from "../services/error-logger.js";
 import { describeError } from "../utils/describe-error.js";
 import { SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../utils/java-memory.js";
+import { assertMigrationTargetUrl, MigrationTargetError } from "../lib/migration-url.js";
 
 // Singleton migration service
 let migrationService: MigrationService | null = null;
@@ -124,9 +125,19 @@ export async function migrationRoutes(app: FastifyInstance) {
 
     }
 
+    let validatedUrl: string;
+    try {
+      validatedUrl = (await assertMigrationTargetUrl(url)).toString();
+    } catch (err: any) {
+      if (err instanceof MigrationTargetError) {
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+      }
+      throw err;
+    }
+
     try {
       const service = getMigrationService(logger);
-      const result = await service.testConnection(url, key, clientApiKey);
+      const result = await service.testConnection(validatedUrl, key, clientApiKey);
       return reply.send(serialize(result));
     } catch (err: any) {
       captureSystemError({
@@ -163,6 +174,16 @@ export async function migrationRoutes(app: FastifyInstance) {
     if (!url || !key) {
       return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Panel URL and API key are required");
 
+    }
+
+    let validatedUrl: string;
+    try {
+      validatedUrl = (await assertMigrationTargetUrl(url)).toString();
+    } catch (err: any) {
+      if (err instanceof MigrationTargetError) {
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, err.message);
+      }
+      throw err;
     }
 
     const migrationScope = scope || "full";
@@ -259,7 +280,7 @@ export async function migrationRoutes(app: FastifyInstance) {
         : null;
       const job = await prisma.migrationJob.create({
         data: {
-          sourceUrl: url,
+          sourceUrl: validatedUrl,
           sourceKey: storedSourceKey,
           bypassToken,
           config: {

@@ -4,8 +4,8 @@
  * On an empty database the setup wizard is reachable by anyone who can reach
  * the panel. The first administrator may only be created when the caller
  * presents the out-of-band SETUP_TOKEN. The partial-setup recovery branch
- * (users exist, no admin) keeps its existing account-password proof and must
- * not require the token.
+ * (users exist, no admin) requires the same token — an existing account's
+ * password alone is not operator proof (audit 01-backend-security #6).
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -140,7 +140,7 @@ async function loadSetup(options: HarnessOptions = {}) {
   const validBody = {
     email: "admin@example.com",
     username: "admin",
-    password: "correct-horse-battery-staple",
+    password: "StrongPassword!123",
     panelName: "Catalyst",
   };
 
@@ -248,29 +248,47 @@ describe("POST /api/setup/complete — empty-database setup token", () => {
 });
 
 describe("POST /api/setup/complete — recovery path", () => {
-  it("does not require the setup token when users exist but no admin", async () => {
-    const existingUser = {
-      id: "existing",
-      email: "admin@example.com",
-      username: "admin",
-      name: "admin",
-      firstName: null,
-      lastName: null,
-      image: null,
-      role: "user",
-      emailVerified: true,
-      createdAt: new Date("2026-01-01T00:00:00Z"),
-      updatedAt: new Date("2026-01-01T00:00:00Z"),
-      roles: [
-        { id: "role-user", name: "User", permissions: ["server.read"] },
-      ],
-    };
+  const existingUser = {
+    id: "existing",
+    email: "admin@example.com",
+    username: "admin",
+    name: "admin",
+    firstName: null,
+    lastName: null,
+    image: null,
+    role: "user",
+    emailVerified: true,
+    createdAt: new Date("2026-01-01T00:00:00Z"),
+    updatedAt: new Date("2026-01-01T00:00:00Z"),
+    roles: [
+      { id: "role-user", name: "User", permissions: ["server.read"] },
+    ],
+  };
+
+  it("requires the setup token when users exist but no admin", async () => {
     const h = await loadSetup({
       userCount: 1,
       adminCount: 0,
       existingUser,
     });
     const reply = await h.complete(h.validBody);
+
+    expect(reply.statusCode).toBe(503);
+    expect(reply.body.code).toBe("SETUP_TOKEN_NOT_CONFIGURED");
+    expect(h.signInEmail).not.toHaveBeenCalled();
+  });
+
+  it("completes recovery when the setup token is valid", async () => {
+    const h = await loadSetup({
+      serverToken: "test-setup-token",
+      userCount: 1,
+      adminCount: 0,
+      existingUser,
+    });
+    const reply = await h.complete({
+      ...h.validBody,
+      setupToken: "test-setup-token",
+    });
 
     expect(reply.statusCode).toBe(200);
     expect(reply.body.success).toBe(true);

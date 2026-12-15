@@ -243,7 +243,7 @@ describe('invite-based registration', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/servers/invites/register',
-      payload: { token: existingAccountInviteToken, username: `someone${suffix}`, password: 'password123' },
+      payload: { token: existingAccountInviteToken, username: `someone${suffix}`, password: 'StrongPassword!123' },
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe('INVITE_EMAIL_HAS_ACCOUNT');
@@ -255,7 +255,7 @@ describe('invite-based registration', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/servers/invites/register',
-      payload: { token: freshInviteToken, username: `inviteowner${suffix}`, password: 'password123' },
+      payload: { token: freshInviteToken, username: `inviteowner${suffix}`, password: 'StrongPassword!123' },
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe('CONFLICT');
@@ -278,7 +278,7 @@ describe('invite-based registration', () => {
       payload: {
         token: freshInviteToken,
         username: `invitereg${suffix}`,
-        password: 'password123',
+        password: 'StrongPassword!123',
       },
     });
     expect(res.statusCode).toBe(200);

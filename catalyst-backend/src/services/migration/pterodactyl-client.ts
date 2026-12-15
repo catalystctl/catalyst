@@ -6,6 +6,8 @@
 import * as http2 from "node:http2";
 import * as http from "node:http";
 import * as https from "node:https";
+import * as tls from "node:tls";
+import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import type { URL as URLType } from "node:url";
 import { EventEmitter } from "node:events";
@@ -242,6 +244,8 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
   private closed = false;
   /** Whether to reject unauthorized TLS certificates (default: true for security) */
   private readonly rejectUnauthorized: boolean;
+  /** Optional SHA-256 leaf-certificate pin (enables self-signed panels safely) */
+  private readonly pinnedCertificateSha256: string | null;
   private useHttp1 = false; // Fallback when server doesn't support HTTP/2
   private http1Agent: http.Agent | https.Agent | null = null;
   private reconnectAttempt = 0;
@@ -256,7 +260,14 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
   }>();
   private requestIdCounter = 0;
 
-  constructor(panelUrl: string, apiKey: string, logger?: any, clientApiKey?: string, rejectUnauthorized?: boolean) {
+  constructor(
+    panelUrl: string,
+    apiKey: string,
+    logger?: any,
+    clientApiKey?: string,
+    rejectUnauthorized?: boolean,
+    pinnedCertificateSha256?: string,
+  ) {
     super();
     // Normalize URL — strip trailing slash
     const cleanUrl = panelUrl.replace(/\/+$/, "");
@@ -264,8 +275,37 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
     this.apiKey = apiKey;
     this.clientApiKey = clientApiKey || null;
     this.logger = logger || console;
-    // Default to true for security; allow override for self-signed certs in migration scenarios
-    this.rejectUnauthorized = rejectUnauthorized !== false;
+    this.pinnedCertificateSha256 = pinnedCertificateSha256
+      ? pinnedCertificateSha256.replace(/[:\s-]/g, "").toLowerCase()
+      : null;
+    // A pinned certificate replaces CA-chain verification with an exact
+    // SHA-256 match in checkServerIdentity; otherwise default to true.
+    this.rejectUnauthorized = this.pinnedCertificateSha256
+      ? false
+      : rejectUnauthorized !== false;
+  }
+
+  /** Whether a leaf certificate's SHA-256 matches the configured pin. */
+  private certificateMatchesPin(cert: { raw?: Buffer } | null | undefined): boolean {
+    if (!this.pinnedCertificateSha256) return true;
+    return this.certificateMatchesPinForPin(cert, this.pinnedCertificateSha256);
+  }
+
+  private certificateMatchesPinForPin(
+    cert: { raw?: Buffer } | null | undefined,
+    pin: string,
+  ): boolean {
+    const digest = cert?.raw
+      ? crypto.createHash("sha256").update(cert.raw).digest("hex")
+      : "";
+    return digest === pin;
+  }
+
+  private get tlsOptions(): { rejectUnauthorized: boolean } {
+    // Certificate pinning is enforced after the TLS handshake (Node skips
+    // checkServerIdentity when rejectUnauthorized is false): HTTP/2 via the
+    // session socket's peer certificate and HTTP/1.1 via the pinned agent.
+    return { rejectUnauthorized: this.rejectUnauthorized };
   }
 
   /**
@@ -339,9 +379,7 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
       // For HTTPS, try HTTP/2 with ALPN negotiation
       let session: http2.ClientHttp2Session;
       try {
-        session = http2.connect(`https://${host}:${port}`, {
-          rejectUnauthorized: this.rejectUnauthorized,
-        });
+        session = http2.connect(`https://${host}:${port}`, this.tlsOptions);
       } catch (err: any) {
         // Synchronous error from http2.connect — fall back to HTTP/1.1
         this.logger?.info?.({ err: err.message }, "HTTP/2 connect failed, falling back to HTTP/1.1");
@@ -352,6 +390,26 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
       }
 
       session.on("connect", () => {
+        // Verify the pinned leaf certificate BEFORE any request (and its
+        // Authorization header) is sent on this session.
+        if (this.pinnedCertificateSha256) {
+          const socket = session.socket as unknown as {
+            getPeerCertificate?: () => { raw?: Buffer } | null;
+          };
+          const cert = socket?.getPeerCertificate?.();
+          if (!this.certificateMatchesPin(cert)) {
+            try {
+              session.destroy();
+            } catch { /* already dead */ }
+            reject(
+              new PterodactylClientError(
+                "TLS_PIN_MISMATCH",
+                "TLS certificate fingerprint does not match the pinned SHA-256",
+              ),
+            );
+            return;
+          }
+        }
         this.logger?.debug?.("Pterodactyl HTTP/2 session established");
         this.reconnectAttempt = 0;
         resolve();
@@ -486,12 +544,45 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
     if (!this.http1Agent) {
       const isHttps = this.baseUrl.protocol === "https:";
       if (isHttps) {
-        this.http1Agent = new https.Agent({
-          keepAlive: true,
-          maxSockets: 4,
-          rejectUnauthorized: this.rejectUnauthorized,
-          ALPNProtocols: ["http/1.1"],
-        });
+        if (this.pinnedCertificateSha256) {
+          // Verify the exact leaf fingerprint on every new TLS socket before
+          // the request (and its API key header) is written.
+          const pin = this.pinnedCertificateSha256;
+          const agent = new https.Agent({
+            keepAlive: true,
+            maxSockets: 4,
+            ALPNProtocols: ["http/1.1"],
+            rejectUnauthorized: false,
+          });
+          (agent as any).createConnection = (options: any, callback: any) => {
+            const socket = tls.connect(
+              { ...options, rejectUnauthorized: false },
+              () => {
+                const cert = socket.getPeerCertificate();
+                if (!this.certificateMatchesPinForPin(cert, pin)) {
+                  socket.destroy();
+                  callback(
+                    new Error(
+                      "TLS certificate fingerprint does not match the pinned SHA-256",
+                    ),
+                  );
+                  return;
+                }
+                callback(null, socket);
+              },
+            );
+            socket.once("error", (err) => callback(err));
+            return undefined;
+          };
+          this.http1Agent = agent;
+        } else {
+          this.http1Agent = new https.Agent({
+            keepAlive: true,
+            maxSockets: 4,
+            ALPNProtocols: ["http/1.1"],
+            ...this.tlsOptions,
+          });
+        }
       } else {
         this.http1Agent = new http.Agent({
           keepAlive: true,
@@ -653,7 +744,7 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
           method: opts.method || "GET",
           headers: reqHeaders,
           agent: this.http1Agent || undefined,
-          rejectUnauthorized: isHttps ? this.rejectUnauthorized : undefined,
+          ...(isHttps ? this.tlsOptions : {}),
         },
         (res) => {
           const status = res.statusCode || 0;

@@ -22,6 +22,11 @@ import { PluginRouteTable, registerPluginRouteDispatcher } from './route-table.j
 import { normalizePermissionList, consentStateFor, PluginConsentRequiredError } from './safety.js';
 import EventEmitter from 'events';
 import { buildRuntimeConfig, isStoredSchemaPollution, getDeclaredFieldType } from './config-utils.js';
+import {
+  decryptPluginConfigSecrets,
+  encryptPluginConfigSecrets,
+  pluginConfigHasPlaintextSecret,
+} from '../lib/secrets-at-rest.js';
 import { getCurrentVersion } from '../lib/panel-version.js';
 
 // Real panel version (package.json) — hardcoded values rejected every plugin
@@ -450,7 +455,10 @@ export class PluginLoader {
           name: manifest.name,
           version: manifest.version,
           enabled: false,
-          config: manifest.config || {},
+          config: encryptPluginConfigSecrets(
+            originalConfig,
+            buildRuntimeConfig(originalConfig as Record<string, unknown> | undefined, undefined),
+          ) as any,
         },
         update: {
           version: manifest.version,
@@ -459,8 +467,12 @@ export class PluginLoader {
 
       // Rehydrate: merge DB-persisted plain values over schema defaults so
       // getConfig() returns runtime values (and admin-set values survive restart).
-      const storedConfig =
+      // Password-typed fields are decrypted for the runtime manifest only.
+      const storedConfigRaw =
         (existingRow?.config as Record<string, unknown> | null) ||
+        undefined;
+      const storedConfig =
+        decryptPluginConfigSecrets(originalConfig, storedConfigRaw) ||
         undefined;
       const runtimeConfig = buildRuntimeConfig(
         originalConfig as Record<string, unknown> | undefined,
@@ -472,8 +484,10 @@ export class PluginLoader {
       // rewrite it to plain runtime values so subsequent restarts stay clean.
       // Use the same narrow schema detector as buildRuntimeConfig so legitimate
       // object values like { type: 'incident', description: 'Sev1' } are not "normalized" away.
+      // Legacy plaintext plugin secrets are encrypted during the same rewrite.
       const needsNormalize =
         !existingRow ||
+        pluginConfigHasPlaintextSecret(originalConfig, storedConfigRaw) ||
         Object.entries((existingRow.config as Record<string, unknown>) || {}).some(([key, v]) => {
           const declared = getDeclaredFieldType(
             (originalConfig as Record<string, unknown> | undefined)?.[key],
@@ -483,7 +497,9 @@ export class PluginLoader {
       if (needsNormalize) {
         await this.prisma.plugin.update({
           where: { name: manifest.name },
-          data: { config: runtimeConfig as any },
+          data: {
+            config: encryptPluginConfigSecrets(originalConfig, runtimeConfig) as any,
+          },
         }).catch(() => {});
       }
 

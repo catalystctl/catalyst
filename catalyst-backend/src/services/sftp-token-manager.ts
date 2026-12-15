@@ -329,8 +329,10 @@ async function refreshUserStatusSnapshots(userId: string): Promise<void> {
 
 /**
  * Heartbeat revalidation for live SFTP sessions: returns false when the
- * holder was banned/locked or the server grant vanished since mint.
- * Agents call this on session heartbeat; a false return must kill the session.
+ * holder was banned/locked, the server is gone/suspended, or the effective
+ * permission set (explicit ServerAccess + role grants + node-manage path) no
+ * longer includes any file capability. Agents call this on session heartbeat
+ * (directly or via validate-token); a false return must kill the session.
  */
 export async function revalidateSftpSession(
   userId: string,
@@ -347,29 +349,53 @@ export async function revalidateSftpSession(
       return false;
     }
     if (account.lockedUntil && new Date(account.lockedUntil).getTime() > Date.now()) {
+      await revokeSftpTokensForUser(userId, serverId);
       return false;
     }
     const server = await prisma.server.findUnique({
       where: { id: serverId },
-      select: { id: true, ownerId: true, suspendedAt: true },
+      select: { id: true, ownerId: true, nodeId: true, suspendedAt: true },
     });
     if (!server) {
       await revokeSftpTokensForUser(userId, serverId);
       return false;
     }
-    if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) return false;
+    if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
+      return false;
+    }
     if (server.ownerId === userId) return true;
-    const grant = await prisma.serverAccess.findFirst({
-      where: { serverId, userId },
-      select: { userId: true },
-    });
-    if (!grant) {
+
+    const { hasGrant, hasNodeAccess } = await import("../lib/permissions.js");
+    const { resolveServerPermissions } = await import("../lib/permissions-catalog.js");
+    const { decideServerAccess } = await import("../lib/server-access.js");
+    const [access, rolePerms, nodeAccess] = await Promise.all([
+      prisma.serverAccess.findFirst({
+        where: { serverId, userId },
+        select: { permissions: true },
+      }),
+      resolveServerPermissions(userId, serverId, server.nodeId),
+      hasNodeAccess(prisma, userId, server.nodeId),
+    ]);
+    const explicitHasFile = access
+      ? hasGrant(access.permissions, "file.read") || hasGrant(access.permissions, "file.write")
+      : false;
+    const decisionFor = (permission: string) =>
+      decideServerAccess({
+        isOwner: false,
+        hasExplicitServerAccess: explicitHasFile,
+        rolePermissions: rolePerms,
+        hasNodeAccess: nodeAccess,
+        requiredPermission: permission,
+      }).allowed;
+    const hasFileAccess = decisionFor("file.read") || decisionFor("file.write");
+    if (!hasFileAccess) {
       await revokeSftpTokensForUser(userId, serverId);
       return false;
     }
     return true;
   } catch {
-    return true;
+    // Fail closed: a DB outage must not extend a live SFTP session.
+    return false;
   }
 }
 

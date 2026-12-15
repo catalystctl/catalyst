@@ -4,6 +4,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from 'zod';
 
 import { getAuth } from '../auth.js';
+import { runInternalSignIn } from '../lib/auth-call-context.js';
+import { authHeadersFromRequest } from '../lib/auth-forward-headers.js';
 import { captureSystemError } from "../services/error-logger.js";
 import { fromNodeHeaders } from "better-auth/node";
 import { logAuthAttempt } from "../middleware/audit.js";
@@ -88,8 +90,9 @@ export async function authRoutes(app: FastifyInstance) {
   };
 
   // Helper to get the request headers in the format better-auth expects
+  // (attaches Fastify's trustProxy-aware client IP under the trusted header).
   const getHeaders = (request: FastifyRequest) =>
-    fromNodeHeaders(request.headers as Record<string, string | string[] | undefined>);
+    authHeadersFromRequest(request);
 
   // ── Register ─────────────────────────────────────────────────────────
   // Per-route cap so enumeration/creation abuse is bounded even though the
@@ -263,15 +266,17 @@ export async function authRoutes(app: FastifyInstance) {
 
       try {
 
-        const response = await getAuth().api.signInEmail({
-          headers: getHeaders(request),
-          body: {
-            email: userRecord.email,
-            password,
-            rememberMe: loginValidation.data.rememberMe,
-          },
-          returnHeaders: true,
-        });
+        const response = await runInternalSignIn(() =>
+          getAuth().api.signInEmail({
+            headers: getHeaders(request),
+            body: {
+              email: userRecord.email,
+              password,
+              rememberMe: loginValidation.data.rememberMe,
+            },
+            returnHeaders: true,
+          }),
+        );
 
         const data = extractResponseData(response);
 
@@ -839,11 +844,14 @@ export async function authRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Current password is required');
       }
 
-      // Verify current password
+      // Verify current password with the non-sign-in helper. signInEmail
+      // resolves with `{ twoFactorRedirect: true }` for 2FA accounts (no error)
+      // and would create a partial sign-in / mint cookies; verifyPassword
+      // only checks the credential against the calling session.
       try {
-        await getAuth().api.signInEmail({
+        await (getAuth().api as any).verifyPassword({
           headers: getHeaders(request),
-          body: { email: request.user.email || '', password: currentPassword },
+          body: { password: currentPassword },
         });
       } catch {
         return apiError(reply, 401, ErrorCodes.AUTH_INVALID_CREDENTIALS, 'Invalid password');

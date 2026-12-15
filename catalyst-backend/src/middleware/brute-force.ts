@@ -431,6 +431,16 @@ export const handleFailedLogin = async (
       const { invalidateAgentApiKeyCache } = await import('../lib/agent-auth.js');
       invalidateAgentApiKeyCache();
     } catch { /* best-effort */ }
+    // Flush the warm session cache and drop live WS/SSE streams so a locked
+    // account cannot keep operating on an already-authenticated connection.
+    try {
+      const { invalidateAuthSessionCache } = await import('../lib/auth-session-cache.js');
+      invalidateAuthSessionCache(user.id);
+    } catch { /* best-effort */ }
+    try {
+      const wsGateway = getWsGateway();
+      wsGateway?.disconnectUser?.(user.id);
+    } catch { /* best-effort */ }
   }
 };
 

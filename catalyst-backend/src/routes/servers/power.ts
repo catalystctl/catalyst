@@ -3,7 +3,7 @@ import { prisma } from "../../db.js";
 import { describeError } from "../../utils/describe-error.js";
 import { createAuditLog, buildServerAuditDetails } from "../../middleware/audit.js";
 import { hasGrant } from "../../lib/permissions.js";
-import { ServerState, ServerStateMachine, checkIsAdmin, ensureNotSuspended, ensureServerAccess, ensureSuspendPermission, enforceKeyScope, isCpuAffinityUnavailableAgentError, isHostNetworkDisabledAgentError, isInvalidCpuAffinityAgentError, parseStoredPortBindings, patchTemplateForRuntime } from './_helpers.js';
+import { ServerState, ServerStateMachine, checkIsAdmin, ensureNotSuspended, ensureServerAccess, enforceKeyScope, isCpuAffinityUnavailableAgentError, isHostNetworkDisabledAgentError, isInvalidCpuAffinityAgentError, parseStoredPortBindings, patchTemplateForRuntime } from './_helpers.js';
 import { emitServerOperationProgress } from "../../lib/server-operation-progress.js";
 import { buildInstallCommand, InstallPayloadError } from "../../services/server-install.js";
 import { buildServerStartMessage } from "../../services/start-message.js";
@@ -1360,7 +1360,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
       const { reason, stopServer } = request.body as { reason?: string; stopServer?: boolean };
 
-      if (!(ensureSuspendPermission(request, reply))) {
+      if (!(await ensureServerAccess(serverId, userId, 'server.suspend', reply, request.user))) {
         return reply;
       }
 
@@ -1535,7 +1535,7 @@ export async function serverPowerRoutes(app: FastifyInstance) {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
 
-      if (!(ensureSuspendPermission(request, reply))) {
+      if (!(await ensureServerAccess(serverId, userId, 'server.suspend', reply, request.user, { allowSuspended: true }))) {
         return reply;
       }
 

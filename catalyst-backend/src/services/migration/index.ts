@@ -12,6 +12,8 @@ import { MIGRATION_PHASES } from "./types.js";
 import crypto from "node:crypto";
 import { captureSystemError } from "../../services/error-logger.js";
 import { validatePathSegment } from "../../lib/path-validation.js";
+import { assertMigrationTargetUrl, resolveMigrationTlsConfig } from "../../lib/migration-url.js";
+import { encryptAtRest } from "../../lib/secrets-at-rest.js";
 
 /** Never expose sourceKey / clientApiKey in admin API responses. */
 export function redactMigrationJobSecrets<
@@ -97,8 +99,18 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
     serversList?: import("./pterodactyl-client.js").MigrationPreviewServer[];
     error?: string;
   }> {
-    // Migration often targets panels with self-signed certs — explicitly opt out of strict validation
-    const client = new PterodactylClient(url, key, this.logger, clientApiKey, false);
+    // Certificate verification is on by default; self-signed panels require
+    // an explicit SHA-256 pin (MIGRATION_TLS_PINNED_FINGERPRINT).
+    const targetUrl = (await assertMigrationTargetUrl(url)).toString();
+    const tls = resolveMigrationTlsConfig();
+    const client = new PterodactylClient(
+      targetUrl,
+      key,
+      this.logger,
+      clientApiKey,
+      tls.rejectUnauthorized,
+      tls.pinnedCertificateSha256 ?? undefined,
+    );
 
     try {
       const connResult = await client.testConnection();
@@ -154,7 +166,16 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
       const clientApiKeyRaw = config.clientApiKey
         ? (decryptSecretValue(config.clientApiKey) as string) || config.clientApiKey
         : undefined;
-      const client = new PterodactylClient(job.sourceUrl, sourceKey, this.logger, clientApiKeyRaw, false);
+      const targetUrl = (await assertMigrationTargetUrl(job.sourceUrl)).toString();
+      const tls = resolveMigrationTlsConfig();
+      const client = new PterodactylClient(
+        targetUrl,
+        sourceKey,
+        this.logger,
+        clientApiKeyRaw,
+        tls.rejectUnauthorized,
+        tls.pinnedCertificateSha256 ?? undefined,
+      );
 
       try {
         await this.runMigration(jobId, client, config, state, activeFlag, job.bypassToken);
@@ -198,7 +219,16 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
       const clientApiKeyRaw = config.clientApiKey
         ? (decryptSecretValue(config.clientApiKey) as string) || config.clientApiKey
         : undefined;
-      const client = new PterodactylClient(job.sourceUrl, sourceKey, this.logger, clientApiKeyRaw, false);
+      const targetUrl = (await assertMigrationTargetUrl(job.sourceUrl)).toString();
+      const tls = resolveMigrationTlsConfig();
+      const client = new PterodactylClient(
+        targetUrl,
+        sourceKey,
+        this.logger,
+        clientApiKeyRaw,
+        tls.rejectUnauthorized,
+        tls.pinnedCertificateSha256 ?? undefined,
+      );
       try {
         await this.runMigration(jobId, client, config, state, activeFlag, job.bypassToken);
       } finally {
@@ -1187,7 +1217,13 @@ export class MigrationService extends EventEmitter<MigrationEvents> {
           targetId = existingHost.id;
         } else {
           const created = await this.prisma.databaseHost.create({
-            data: mapped.data,
+            data: {
+              ...mapped.data,
+              password:
+                mapped.data.password
+                  ? (encryptAtRest(mapped.data.password) as string)
+                  : mapped.data.password,
+            },
           });
           targetId = created.id;
         }

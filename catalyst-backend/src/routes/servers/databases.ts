@@ -162,6 +162,38 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         return apiError(reply, 403, ErrorCodes.DATABASE_HOST_NOT_AUTHORIZED, "Database host not authorized for this server");
       }
 
+      const host = await prisma.databaseHost.findUnique({
+        where: { id: hostId },
+      });
+
+      if (!host) {
+        return apiError(reply, 404, ErrorCodes.DATABASE_HOST_NOT_FOUND, "Database host not found");
+      }
+
+      // Authorize the SELECTED host, not just the server. Admins may choose
+      // any host; everyone else may only target a host already established
+      // for the server's node (referenced by another database on a server on
+      // the same node). This closes the hostId IDOR where a server owner
+      // could provision onto any panel-wide DatabaseHost by id.
+      {
+        const requestPerms: string[] = request.user?.permissions ?? [];
+        const isHostAdmin = requestPerms.includes("*") || requestPerms.includes("admin.write");
+        if (!isHostAdmin) {
+          const hostInNode = await prisma.serverDatabase.findFirst({
+            where: { hostId, server: { nodeId: scopeServer.nodeId } },
+            select: { id: true },
+          });
+          if (!hostInNode) {
+            return apiError(
+              reply,
+              403,
+              ErrorCodes.DATABASE_HOST_NOT_AUTHORIZED,
+              "Database host not authorized for this server's node",
+            );
+          }
+        }
+      }
+
        const server = await prisma.server.findUnique({
          where: { id: serverId },
          select: { databaseAllocation: true },
@@ -179,14 +211,6 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
        const existingCount = await prisma.serverDatabase.count({ where: { serverId } });
        if (existingCount >= allocationLimit) {
          return apiError(reply, 409, ErrorCodes.DATABASE_LIMIT_REACHED, "Database allocation limit reached");
-       }
-
-       const host = await prisma.databaseHost.findUnique({
-         where: { id: hostId },
-       });
-
-       if (!host) {
-         return apiError(reply, 404, ErrorCodes.DATABASE_HOST_NOT_FOUND, "Database host not found");
        }
 
       const normalizedName = name ? toDatabaseIdentifier(name.trim()) : "";
