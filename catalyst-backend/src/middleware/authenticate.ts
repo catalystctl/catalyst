@@ -106,16 +106,17 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 
 					}
 
-					// Reject banned or locked accounts before accepting API key auth
-					const account = await prisma.user.findUnique({
-						where: { id: verification.user.id },
-						select: { banned: true, lockedUntil: true },
-					});
-					if (account?.banned) {
+					// Reject banned or locked accounts before accepting API key auth.
+					// The banned/locked state travels with the cached key payload
+					// (invalidated on ban/lock/revoke) instead of a per-request query.
+					if (verification.user.banned) {
 						return reply.status(403).send({ error: "Account is banned", code: "ACCOUNT_BANNED" });
 
 					}
-					if (account?.lockedUntil && new Date(account.lockedUntil) > new Date()) {
+					if (
+						verification.user.lockedUntil &&
+						new Date(verification.user.lockedUntil) > new Date()
+					) {
 						return reply.status(403).send({ error: "Account is locked", code: "ACCOUNT_LOCKED" });
 
 					}

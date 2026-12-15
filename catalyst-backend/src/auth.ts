@@ -633,6 +633,10 @@ export function initAuth() {
               invalidateAgentApiKeyCache();
             } catch { /* non-critical */ }
             try {
+              const { invalidateVerifiedApiKeyCache } = await import('./services/api-key-service');
+              invalidateVerifiedApiKeyCache();
+            } catch { /* non-critical */ }
+            try {
               const { invalidateUserPermissions } = await import('./lib/permissions-catalog');
               const { invalidateAdminUserCache, invalidateNodeAccessCache } = await import('./lib/permissions');
               invalidateUserPermissions(userId);
@@ -702,6 +706,10 @@ export function initAuth() {
         if (path === '/admin/unban-user') {
           const userId = ctx.body?.userId ?? ctx.returned?.user?.id;
           if (userId) {
+            try {
+              const { invalidateVerifiedApiKeyCache } = await import('./services/api-key-service');
+              invalidateVerifiedApiKeyCache();
+            } catch { /* non-critical */ }
             // Audit log
             try {
               const adminUserId = ctx.context?.session?.user?.id;

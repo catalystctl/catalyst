@@ -1082,6 +1082,10 @@ export async function adminRoutes(app: FastifyInstance) {
       // Agent API keys cascade-delete with the user, but success cache lives
       // up to 30s: flush it now so a deleted user's node key stops working.
       invalidateAgentApiKeyCache();
+      try {
+        const { invalidateVerifiedApiKeyCache } = await import('../services/api-key-service.js');
+        invalidateVerifiedApiKeyCache();
+      } catch { /* non-critical */ }
       invalidateUserPermissions(userId);
       invalidateAdminUserCache(userId);
       invalidateNodeAccessCache(userId);
@@ -1203,6 +1207,10 @@ export async function adminRoutes(app: FastifyInstance) {
             const { invalidateAuthSessionCache } = await import('../lib/auth-session-cache.js');
             invalidateAuthSessionCache(userId);
           } catch { /* non-critical */ }
+          try {
+            const { invalidateVerifiedApiKeyCache } = await import('../services/api-key-service.js');
+            invalidateVerifiedApiKeyCache();
+          } catch { /* non-critical */ }
         } else {
           throw err;
         }
@@ -1261,6 +1269,10 @@ export async function adminRoutes(app: FastifyInstance) {
           });
           // Same fallback gap as ban: auth.ts's unban after-hook never runs.
           pushUserUpdated(userId, 'unbanned', { banned: false });
+          try {
+            const { invalidateVerifiedApiKeyCache } = await import('../services/api-key-service.js');
+            invalidateVerifiedApiKeyCache();
+          } catch { /* non-critical */ }
         } else {
           throw err;
         }
