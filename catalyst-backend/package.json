@@ -14,6 +14,8 @@
 		"start": "node dist/start.js --host",
 		"db:push": "prisma db push --config prisma/prisma.config.ts",
 		"db:migrate": "prisma migrate dev --config prisma/prisma.config.ts",
+		"db:migrate:deploy": "prisma migrate deploy --config prisma/prisma.config.ts",
+		"db:migrate:diff": "prisma migrate diff --config prisma/prisma.config.ts --from-migrations prisma/migrations --to-schema prisma/schema.prisma --exit-code",
 		"db:studio": "prisma studio --config prisma/prisma.config.ts",
 		"db:generate": "prisma generate --config prisma/prisma.config.ts",
 		"db:seed": "tsx prisma/seed.ts",
