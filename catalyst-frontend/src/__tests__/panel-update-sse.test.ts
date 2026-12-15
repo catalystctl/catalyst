@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const hookSource = readFileSync(
-  resolve(__dirname, '../../hooks/useSseAdminEvents.ts'),
+  resolve(__dirname, '../hooks/useSseAdminEvents.ts'),
   'utf8',
 );
 

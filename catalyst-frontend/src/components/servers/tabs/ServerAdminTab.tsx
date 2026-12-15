@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQueryClient, useMutation, useQuery } from '@/csync';
+import { useQueryClient, useMutation, useQuery } from '@tanstack/react-query';
 import { qk } from '../../../lib/queryKeys';
 import {
  buildEnvironmentPayload,

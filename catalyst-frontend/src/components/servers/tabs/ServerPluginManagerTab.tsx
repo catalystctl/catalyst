@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import type { TFunction } from 'i18next';
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
  ArrowLeftRight,
  ArrowUpCircle,

@@ -38,7 +38,7 @@ vi.mock('react-i18next', () => ({
 
 // Unlike the enrollment suite, `isPending` must follow the real request
 // here: the regression only shows while the verification promise is open.
-vi.mock('@/csync', async () => {
+vi.mock('@tanstack/react-query', async () => {
   const { useState } = await import('react');
   return {
     useQuery: () => ({ data: [], isLoading: false, refetch: vi.fn() }),

@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Copy, CheckCircle2, AlertTriangle, Key, Shield, ShieldCheck, ChevronDown, ChevronRight, Loader2, Search } from 'lucide-react';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { useCreateApiKey, usePermissionsCatalog, useMyPermissions } from '../../hooks/useApiKeys';
 import { rolesApi } from '../../services/api/roles';

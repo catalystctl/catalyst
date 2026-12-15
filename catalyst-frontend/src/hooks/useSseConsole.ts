@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { serversApi } from '../services/api/servers';
 import { consoleSseClient, type ConsoleStreamEvent, type StreamStatus } from '../services/api/console';

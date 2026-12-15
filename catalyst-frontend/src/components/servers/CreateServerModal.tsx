@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useNavigate } from 'react-router-dom';
-import { useMutation, useQueryClient } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { FormSection } from '@/components/ui/form-section';
 import { serversApi } from '../../services/api/servers';
@@ -23,7 +23,7 @@ import { getLocalizedErrorMessage, getLocalizedFieldErrors } from '../../i18n/ap
 import { nodesApi } from '../../services/api/nodes';
 import { useAuthStore } from '../../stores/authStore';
 import { adminApi } from '../../services/api/admin';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import type { AdminUser } from '../../types/admin';
 import Combobox from '@/components/ui/combobox';
 import { cn } from '@/lib/utils';

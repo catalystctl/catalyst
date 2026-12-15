@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { useQuery, useMutation } from '@/csync';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
 import { queryClient } from '@/lib/queryClient';

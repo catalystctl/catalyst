@@ -3,7 +3,7 @@
  * into a non-array. useServers select() then returns [] until a hard refresh.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { QueryClient } from '../../csync';
+import { QueryClient } from '@/lib/queryClient';
 import {
   isServerListQueryKey,
   optimisticInvalidate,

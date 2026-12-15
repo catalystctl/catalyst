@@ -39,10 +39,6 @@ function seed(ageMs: number) {
     status: 'success',
     dataUpdatedAt: Date.now() - ageMs,
   });
-  queryClient.getQueryCache().notify({
-    type: 'updated',
-    query: query as unknown as import('../../../csync/types').Query<unknown, unknown>,
-  });
 }
 
 beforeEach(() => {

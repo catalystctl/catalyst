@@ -8,9 +8,12 @@
  * only a page reload showed new data.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../services/api/systemErrors', () => ({ reportSystemError: vi.fn() }));
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider, useQuery, setFallbackQueryClient } from '../index';
+import { createElement, ReactNode } from 'react';
+import { QueryClient } from '@/lib/queryClient';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useStreamAwareInterval } from '../../hooks/useStreamAwareInterval';
 import {
   __resetSharedEventSources,
@@ -28,7 +31,6 @@ function makeClient() {
   return new QueryClient({
     // Mirrors app defaults: 60s staleTime, no per-query staleTime override.
     defaultOptions: { queries: { retry: false, staleTime: 60_000, gcTime: 5000 } } as never,
-    mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as never,
   });
 }
 
@@ -37,12 +39,10 @@ describe('refetchInterval ignores staleTime', () => {
 
   beforeEach(() => {
     client = makeClient();
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
     vi.useRealTimers();
   });
 

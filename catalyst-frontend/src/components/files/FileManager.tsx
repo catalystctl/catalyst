@@ -9,7 +9,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useSearchParams } from 'react-router-dom';
-import { useMutation, useQueryClient, useVirtualizer } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 
 import { motion, AnimatePresence, type Variants } from 'framer-motion';

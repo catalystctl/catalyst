@@ -38,7 +38,7 @@ import { useServerDatabases, useAvailableDatabaseHosts } from '../../hooks/useSe
 import { useAuthStore } from '../../stores/authStore';
 import { useServerPermissionOptions } from '../../lib/serverPermissions';
 import { useConsole } from '../../hooks/useConsole';
-import { useMutation, useQuery, useQueryClient } from '@/csync';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import { serversApi } from '../../services/api/servers';
 import { nodesApi } from '../../services/api/nodes';

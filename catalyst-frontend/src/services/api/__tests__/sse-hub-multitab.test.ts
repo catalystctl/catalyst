@@ -22,7 +22,7 @@ import {
   __sharedEventSourceStats,
   __resetSharedEventSources,
   __getSseHubTabId,
-} from '../../services/api/sse-hub';
+} from '../sse-hub';
 
 class FakeEventSource {
   static CONNECTING = 0;

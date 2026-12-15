@@ -11,7 +11,12 @@
  * scheduled at the first insert, so unrelated ticks are never deduped.
  * Predicate-only invalidations carry no key hash — pass `dedupeKey` to opt in.
  */
-import { hashQueryKey, type QueryFilters, type QueryKey } from '@/csync';
+import {
+  type InvalidateQueryFilters,
+  type QueryFilters,
+  type QueryKey,
+} from '@tanstack/react-query';
+import { hashQueryKey } from '@/lib/queryClient';
 
 export type InvalidateOnceOptions = {
   queryKey?: QueryKey;
@@ -25,8 +30,8 @@ export type InvalidateOnceOptions = {
 /** Structural slice of QueryClient we depend on — keeps this file test-free of React. */
 export type InvalidateTarget = {
   invalidateQueries(
-    filters?: QueryFilters,
-    opts?: { refetchType?: 'active' | 'all' | 'none' },
+    filters?: InvalidateQueryFilters,
+    options?: { throwOnError?: boolean; cancelRefetch?: boolean },
   ): Promise<void>;
 };
 
@@ -79,12 +84,10 @@ export function invalidateOnce(
     scheduleClear();
   }
 
-  const filters: QueryFilters = {};
+  const filters: InvalidateQueryFilters = {};
   if (queryKey !== undefined) filters.queryKey = queryKey;
   if (predicate) filters.predicate = predicate;
   if (exact !== undefined) filters.exact = exact;
-  return target.invalidateQueries(
-    filters,
-    refetchType !== undefined ? { refetchType } : undefined,
-  );
+  if (refetchType !== undefined) filters.refetchType = refetchType;
+  return target.invalidateQueries(filters);
 }

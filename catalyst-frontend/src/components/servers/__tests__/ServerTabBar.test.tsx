@@ -8,7 +8,7 @@ import type { ServerNavTab } from '../ServerTabBar';
 let queryResult: { data: unknown } = { data: undefined };
 let queryKeys: unknown[][] = [];
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
     queryKeys.push([...options.queryKey]);
     return { data: options.enabled === false ? queryResult.data : undefined };

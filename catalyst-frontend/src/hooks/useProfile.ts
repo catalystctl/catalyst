@@ -1,4 +1,4 @@
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { profileApi } from '../services/api/profile';
 import { qk } from '../lib/queryKeys';
 import { useStreamAwareInterval } from './useStreamAwareInterval';

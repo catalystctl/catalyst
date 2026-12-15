@@ -28,9 +28,28 @@ vi.mock('../../../components/shared/ConfirmDialog', () => ({
     open ? <div role="dialog"><button onClick={onConfirm}>Confirm removal</button></div> : null,
 }));
 vi.mock('../../../utils/notify', () => ({ notifySuccess: h.success, notifyError: h.error }));
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({
+    count,
+    getItemKey = (index: number) => index,
+  }: {
+    count: number;
+    getItemKey?: (index: number) => unknown;
+  }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: count }, (_, index) => ({
+        index,
+        key: getItemKey(index),
+        start: index * 50,
+        size: 50,
+      })),
+    getTotalSize: () => count * 50,
+    measureElement: vi.fn(),
+  }),
+}));
 
 import { queryClient } from '../../../lib/queryClient';
-import { QueryClientProvider } from '../../../csync';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../../../stores/authStore';
 import AdminNodesPage from '../NodesPage';
 

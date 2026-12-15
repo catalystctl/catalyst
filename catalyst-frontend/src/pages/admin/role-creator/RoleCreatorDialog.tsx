@@ -16,7 +16,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { BracketLabel } from '@/components/deck/primitives';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { rolesApi } from '@/services/api/roles';
 import { serversApi } from '@/services/api/servers';
 import { useNodes } from '@/hooks/useNodes';

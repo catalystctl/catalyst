@@ -22,7 +22,7 @@ vi.mock('react-i18next', () => ({
     opts ? `${key}|${JSON.stringify(opts)}` : key }),
 }));
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     const key = String(queryKey?.[0] ?? '');
     if (key === 'nodes') {

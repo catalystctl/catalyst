@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { adminApi } from '../services/api/admin';
 import { useStreamAwareInterval } from './useStreamAwareInterval';

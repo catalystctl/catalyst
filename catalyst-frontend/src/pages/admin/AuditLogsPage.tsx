@@ -36,7 +36,7 @@ import {
  SelectTrigger,
  SelectValue,
 } from '../../components/ui/select';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import LastUpdated from '../../components/shared/LastUpdated';
 import { createAdminEventsStream, type StreamStatus } from '../../services/api/admin-events';

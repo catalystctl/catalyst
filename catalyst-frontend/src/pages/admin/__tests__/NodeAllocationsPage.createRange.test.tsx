@@ -24,28 +24,31 @@ const h = vi.hoisted(() => ({
   deleteAllocation: vi.fn(),
 }));
 
-vi.mock('@/csync', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/csync')>()),
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQuery: ({ queryKey }: any) => ({
+      data: String(queryKey).includes('ip-pools') ? h.pools : h.allocations,
+      isLoading: false,
+    }),
+    useMutation: (options: any) => ({
+      mutate: (vars: any, opts?: any) => {
+        const result = options.mutationFn ? options.mutationFn(vars) : undefined;
+        options.onSuccess?.(result);
+        opts?.onSuccess?.(result);
+        options.onSettled?.();
+      },
+      isPending: false,
+    }),
+  };
+})
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 42 })),
     getTotalSize: () => count * 42,
     measureElement: vi.fn(),
-  }),
-  useQuery: ({ queryKey }: any) => ({
-    data: String(queryKey).includes('ip-pools') ? h.pools : h.allocations,
-    isLoading: false,
-  }),
-  useMutation: (options: any) => ({
-    mutate: (vars: any, opts?: any) => {
-      // Route the mutation through the caller's hooks so the test can assert
-      // side effects (invalidation) instead of mocking each one separately.
-      const result = options.mutationFn ? options.mutationFn(vars) : undefined;
-      options.onSuccess?.(result);
-      opts?.onSuccess?.(result);
-      options.onSettled?.();
-    },
-    isPending: false,
   }),
 }));
 

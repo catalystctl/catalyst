@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QRCodeSVG } from 'qrcode.react';
-import { useMutation, useQuery, useQueryClient } from '@/csync';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { Link } from 'react-router-dom';
 import {

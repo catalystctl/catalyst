@@ -57,7 +57,8 @@ const auditLog = (id: string, action: string, resource = 'server') => ({
 });
 
 import AuditLogsPage from '../AuditLogsPage';
-import { QueryClient, QueryClientProvider } from '@/csync';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient } from '@/lib/queryClient';
 
 // Each test gets its own client: the module singleton caches by query key, and
 // a stale page from a previous test would silently substitute for the fixture.

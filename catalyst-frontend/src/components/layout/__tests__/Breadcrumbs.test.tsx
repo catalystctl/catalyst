@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { QueryClient } from '@/csync';
+import { QueryClient } from '@/lib/queryClient';
 
 const location = { current: '/servers/srv_abc12345/backups' };
 const queryClientRef: { current: QueryClient | null } = { current: null };
@@ -27,8 +27,8 @@ vi.mock('react-i18next', () => ({
     })[key] ?? key,
   }),
 }));
-vi.mock('@/csync', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/csync')>();
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
     useQueryClient: () => queryClientRef.current,

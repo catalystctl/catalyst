@@ -32,7 +32,7 @@ vi.mock('../../../utils/notify', () => ({
 }));
 
 import { queryClient } from '../../../lib/queryClient';
-import { QueryClientProvider } from '../../../csync';
+import { QueryClientProvider } from '@tanstack/react-query';
 import NodeCreateModal from '../NodeCreateModal';
 import i18n from '../../../i18n';
 

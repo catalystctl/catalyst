@@ -38,7 +38,7 @@ export type ServerEventType =
   // Dead entry on THIS stream: console_output is only ever delivered on the
   // dedicated console stream (/api/servers/:id/console), never on /events.
   // Kept so the console fallback path can reuse this type union; exempted in
-  // csync/__tests__/sse-event-contract.test.ts from the FE⊆BE check.
+  // __tests__/sse-event-contract.test.ts from the FE⊆BE check.
   | 'console_output'
   | 'task_progress'
   | 'task_complete'

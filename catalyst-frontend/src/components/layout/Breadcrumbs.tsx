@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { ChevronRight } from 'lucide-react';
-import { partialMatchKey, useQueryClient, type QueryKey } from '@/csync';
+import { partialMatchKey, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

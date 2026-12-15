@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useVirtualizer } from '@/csync';
+import { useVirtualizer } from '@tanstack/react-virtual';
 
 const ROW_HEIGHT = 44;
 const OVERSCAN = 20;

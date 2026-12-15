@@ -7,7 +7,7 @@
  * Use this in AppLayout to handle state updates for all servers globally.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { useQueryClient, type Query } from '@/csync';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { createServerEventsStream, type ServerEventType } from '../services/api/server-events';
 import { invalidateOnce, type InvalidateTarget } from '../lib/invalidateOnce';
 import { setPendingEula } from './useEulaStore';

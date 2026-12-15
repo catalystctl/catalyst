@@ -33,7 +33,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     const key = String(queryKey?.[0] ?? '');
     if (key === 'admin-roles') return { data: h.list(), isLoading: false };
@@ -55,6 +55,8 @@ vi.mock('@/csync', () => ({
       }
     },
   }),
+}))
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 58,
     getVirtualItems: () =>

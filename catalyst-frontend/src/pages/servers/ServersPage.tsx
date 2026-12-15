@@ -27,7 +27,7 @@ import {
   SelectValue,
 } from '../../components/ui/select';
 import { cn } from '@/lib/utils';
-import { useVirtualizer } from '@/csync';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { serverStatusLabel } from '../../utils/constants';
 import { cpuPercentOfAllocation, formatCpuCores, resolveCpuCores } from '../../utils/cpu';
 import { useCpuFormat } from '../../hooks/useCpuFormat';

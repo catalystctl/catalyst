@@ -14,11 +14,25 @@ const h = vi.hoisted(() => ({
   list: vi.fn(),
 }));
 
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count, getItemKey = (index: number) => index }: { count: number; getItemKey?: (index: number) => unknown }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: count }, (_, index) => ({
+        index,
+        key: getItemKey(index),
+        start: index * 50,
+        size: 50,
+      })),
+    getTotalSize: () => count * 50,
+    measureElement: vi.fn(),
+  }),
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/csync', async (importOriginal) => {
+vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,

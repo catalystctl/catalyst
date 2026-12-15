@@ -12,6 +12,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({
   retryStep: vi.fn(),
@@ -76,10 +77,13 @@ const failedStep = () => ({
 
 /** Opens the active-job view through the History tab (the job row link). */
 const openActiveJob = async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter>
-      <MigrationPage />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <MigrationPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   fireEvent.click(await screen.findByText('migration.tabs.history'));
   const row = await screen.findByText('https://pt.example.com');

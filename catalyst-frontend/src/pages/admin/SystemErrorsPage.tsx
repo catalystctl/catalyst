@@ -30,7 +30,7 @@ import {
  SelectValue,
 } from '../../components/ui/select';
 import { useResolveSystemError, useResolveAllSystemErrors } from '../../hooks/useAdmin';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import LastUpdated from '../../components/shared/LastUpdated';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';

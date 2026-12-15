@@ -44,8 +44,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/csync', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/csync')>();
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
     useQuery: ({ queryKey }: any) => {

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { filesApi } from '../services/api/files';
 import type { FileEntry } from '../types/file';

@@ -5,7 +5,7 @@ const navigate = vi.fn();
 const scrollToIndex = vi.fn();
 const state = { data: [] as any[], isLoading: false, isError: false, refetch: vi.fn() };
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (index: number) => unknown }) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 56 })),
     getTotalSize: () => count * 56,

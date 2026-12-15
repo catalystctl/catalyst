@@ -30,7 +30,7 @@ vi.mock('react-i18next', () => ({
   Trans: ({ children }: { children?: unknown }) => children,
 }));
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
   useMutation: ({ mutationFn, onSuccess, onSettled, onError }: any) => ({
     isPending: false,
@@ -45,6 +45,8 @@ vi.mock('@/csync', () => ({
       }
     },
   }),
+}))
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 58,
     getVirtualItems: () =>

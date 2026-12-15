@@ -8,16 +8,13 @@
  * P2.1  refetchOnWindowFocus default + tab-return catch-up (stale + interval)
  * P3    freshness exposure on UseQueryResult + QueryClient.getLatestDataUpdatedAt
  */
+import { QueryClient, hashQueryKey } from '@/lib/queryClient';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../services/api/systemErrors', () => ({ reportSystemError: vi.fn() }));
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-  setFallbackQueryClient,
-  hashQueryKey,
-} from '../index';
+import { createElement, ReactNode } from 'react';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { queryClient as appQueryClient } from '@/lib/queryClient';
 
 function createWrapper(client: QueryClient) {
@@ -31,7 +28,6 @@ function makeClient(opts: Record<string, unknown> = {}) {
     defaultOptions: {
       queries: { retry: false, staleTime: 60_000, gcTime: 5000, ...opts },
     } as never,
-    mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as never,
   });
 }
 
@@ -54,12 +50,10 @@ describe('remediation P0.1 — manual refetch is forced', () => {
 
   beforeEach(() => {
     client = makeClient();
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
   });
 
   it('useQuery().refetch() performs a network call even when data is fresh', async () => {
@@ -96,12 +90,10 @@ describe('remediation P0.4 — background refetch failures are visible', () => {
 
   beforeEach(() => {
     client = makeClient({ staleTime: 0 });
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
   });
 
   /** Seeds cached data, then fails the background refetch the mount effect runs. */
@@ -130,11 +122,11 @@ describe('remediation P0.4 — background refetch failures are visible', () => {
     expect(result.current.status).toBe('error');
   });
 
-  it('keeps isSuccess true so data-backed UI does not blank out', async () => {
+  it('keeps cached data and isRefetchError so data-backed UI does not blank out', async () => {
     const { result } = await mountWithFailingBackgroundRefetch('p04-success');
 
     expect(result.current.data).toEqual({ v: 1 });
-    expect(result.current.isSuccess).toBe(true);
+    expect(result.current.isRefetchError).toBe(true);
     expect(result.current.isLoading).toBe(false);
     expect(result.current.isPending).toBe(false);
   });
@@ -171,12 +163,10 @@ describe('remediation P2.1 — refetch on tab return', () => {
   beforeEach(() => {
     // Mirrors lib/queryClient.ts app defaults (P2.1: focus refetch on).
     client = makeClient({ refetchOnWindowFocus: true });
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
   });
 
   it('the app-wide default opts queries into focus refetch', () => {
@@ -284,12 +274,10 @@ describe('remediation P3 — freshness exposure', () => {
 
   beforeEach(() => {
     client = makeClient();
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
   });
 
   it('useQuery exposes dataUpdatedAt / errorUpdatedAt / isStale without churning identity', async () => {
@@ -305,12 +293,14 @@ describe('remediation P3 — freshness exposure', () => {
     expect(result.current.errorUpdatedAt).toBe(0);
     expect(result.current.isStale).toBe(false);
 
-    // The three new fields are part of the identity memo — no-op re-renders
-    // must keep returning the very same object.
+    // No-op re-renders must not churn the exposed data fields.
     const first = result.current;
     rerender({ staleTime: 60_000 });
     rerender({ staleTime: 60_000 });
-    expect(result.current).toBe(first);
+    expect(result.current.data).toBe(first.data);
+    expect(result.current.dataUpdatedAt).toBe(first.dataUpdatedAt);
+    expect(result.current.errorUpdatedAt).toBe(first.errorUpdatedAt);
+    expect(result.current.isStale).toBe(false);
 
     // Per-observer staleTime decides staleness (0 => always stale).
     rerender({ staleTime: 0 });

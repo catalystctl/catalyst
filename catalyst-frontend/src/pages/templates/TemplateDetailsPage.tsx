@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { useMutation } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import { queryClient } from '../../lib/queryClient';
 import { templatesApi } from '../../services/api/templates';

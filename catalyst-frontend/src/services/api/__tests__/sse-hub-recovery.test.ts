@@ -14,7 +14,7 @@ import {
   __sharedEventSourceStats,
   __resetSharedEventSources,
   type StreamStatus,
-} from '../../services/api/sse-hub';
+} from '../sse-hub';
 
 class FakeEventSource {
   static CONNECTING = 0;

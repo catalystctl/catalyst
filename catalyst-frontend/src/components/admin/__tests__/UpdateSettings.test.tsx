@@ -42,7 +42,7 @@ vi.mock('../../../services/api/nodes', () => ({
 
 // The real csync hooks need a provider; drive them off the hoisted store and
 // record mutate() calls so the test can assert the request payload.
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) => {
     const key = String(queryKey[0]);
     if (key === 'admin-update-status') return { data: mocks.store.status, isLoading: false };

@@ -1,16 +1,18 @@
 /**
  * P0-D — removeQueries must not detach mounted observers.
  *
- * QueryCache.remove now REPLACES the entry with a fresh, empty, invalidated
- * query while observers are mounted; react's maybeResubscribe migrates the
- * observer onto the replacement, which then refetches and stays reachable by
- * cache-wide passes (invalidateQueries, focus/reconnect). These tests cover
- * the mounted-observer contract end to end through useQuery.
+ * Inactive cache entries are evicted; entries with mounted observers are reset
+ * in place to an empty, invalidated state and refetched so observers keep
+ * receiving updates and cache-wide passes (invalidateQueries, focus/reconnect)
+ * still reach them.
  */
+// @vitest-environment jsdom
+import { hashQueryKey } from '@/lib/queryClient';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider, useQuery, hashQueryKey } from '../index';
+import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient } from '@/lib/queryClient';
 
 function createWrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -24,7 +26,6 @@ describe('removeQueries with mounted observers (P0-D)', () => {
   beforeEach(() => {
     client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 60_000, gcTime: 60_000 } },
-      mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as any,
     });
   });
 
@@ -32,7 +33,7 @@ describe('removeQueries with mounted observers (P0-D)', () => {
     client.clear();
   });
 
-  it('replaces the cache entry and refetches for the mounted observer', async () => {
+  it('resets the active cache entry and refetches for the mounted observer', async () => {
     let n = 0;
     const queryFn = vi.fn(async () => ({ n: ++n }));
     const { result } = renderHook(() => useQuery({ queryKey: ['p0d'], queryFn }), {
@@ -47,17 +48,16 @@ describe('removeQueries with mounted observers (P0-D)', () => {
       client.removeQueries({ queryKey: ['p0d'] });
     });
 
-    // Replaced, not deleted — and the observer migrated onto the replacement.
-    const replacement = client.getQueryCache().get(hash)!;
-    expect(replacement).toBeDefined();
-    expect(replacement).not.toBe(original);
-    expect(replacement.observers).toBe(1);
-    expect(original.observers).toBe(0);
+    // Still cached, still observed, and reset (not evicted).
+    const current = client.getQueryCache().get(hash)!;
+    expect(current).toBeDefined();
+    expect(current.getObserversCount()).toBe(1);
 
-    // The replacement refetches even though staleTime has not elapsed.
+    // The observer stays attached and fetches fresh data despite staleTime.
     await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.data).toEqual({ n: 2 }));
     expect(result.current.isSuccess).toBe(true);
+    expect(original).toBe(current);
   });
 
   it('subsequent invalidateQueries reaches the mounted observer', async () => {
@@ -72,6 +72,7 @@ describe('removeQueries with mounted observers (P0-D)', () => {
       client.removeQueries({ queryKey: ['p0d-inv'] });
     });
     await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.data).toEqual({ n: 2 }));
 
     // Cache-wide invalidation still finds and refetches the observed query.
     await act(async () => {
@@ -88,7 +89,6 @@ describe('removeQueries with mounted observers (P0-D)', () => {
       wrapper: createWrapper(client),
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
     act(() => {
       client.removeQueries({ queryKey: ['p0d-twice'] });
     });
@@ -99,11 +99,11 @@ describe('removeQueries with mounted observers (P0-D)', () => {
     await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(result.current.data).toEqual({ n: 3 }));
 
-    const replacement = client.getQueryCache().get(hashQueryKey(['p0d-twice']))!;
-    expect(replacement.observers).toBe(1);
+    const current = client.getQueryCache().get(hashQueryKey(['p0d-twice']))!;
+    expect(current.getObserversCount()).toBe(1);
   });
 
-  it('keeps the poll timer alive on the replacement and detaches on unmount', async () => {
+  it('keeps polling after removeQueries and detaches on unmount', async () => {
     let n = 0;
     const queryFn = vi.fn(async () => ({ n: ++n }));
     const { unmount } = renderHook(
@@ -115,16 +115,16 @@ describe('removeQueries with mounted observers (P0-D)', () => {
     act(() => {
       client.removeQueries({ queryKey: ['p0d-poll'] });
     });
-    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
-
-    const replacement = client.getQueryCache().get(hashQueryKey(['p0d-poll']))!;
-    // The interval was re-armed on the replacement and keeps polling.
-    expect(replacement.refetchTimer).not.toBeNull();
+    await waitFor(() => expect(queryFn.mock.calls.length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(queryFn.mock.calls.length).toBeGreaterThan(2), { timeout: 2_000 });
 
-    // Unmount detaches the migrated observer: no zombie polling, GC armed.
     unmount();
-    expect(replacement.observers).toBe(0);
-    expect(replacement.refetchTimer).toBeNull();
+    const current = client.getQueryCache().get(hashQueryKey(['p0d-poll']))!;
+    expect(current.getObserversCount()).toBe(0);
+    const callsAfterUnmount = queryFn.mock.calls.length;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    expect(queryFn.mock.calls.length).toBe(callsAfterUnmount);
   });
 });

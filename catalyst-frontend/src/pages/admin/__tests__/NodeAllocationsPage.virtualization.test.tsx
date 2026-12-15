@@ -3,15 +3,20 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({ allocations: [] as any[], pools: [] as any[], bulkDelete: vi.fn() }));
-vi.mock('@/csync', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/csync')>()),
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQuery: ({ queryKey }: any) => ({ data: String(queryKey).includes('allocations') ? h.allocations : h.pools, isLoading: false }),
+    useMutation: () => ({ mutate: h.bulkDelete, isPending: false }),
+  };
+})
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 42 })),
     getTotalSize: () => count * 42,
     measureElement: vi.fn(),
   }),
-  useQuery: ({ queryKey }: any) => ({ data: String(queryKey).includes('allocations') ? h.allocations : h.pools, isLoading: false }),
-  useMutation: () => ({ mutate: h.bulkDelete, isPending: false }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, values?: any) => values?.value ? `${key}:${values.value}` : key }), Trans: ({ children }: any) => children }));
 vi.mock('../../../hooks/useNodes', () => ({ useNodes: () => ({ data: [{ id: 'node-1', name: 'Node 1' }] }) }));

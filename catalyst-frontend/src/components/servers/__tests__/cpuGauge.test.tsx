@@ -9,6 +9,20 @@ import { useAuthStore } from '../../../stores/authStore';
  * Minimal interpolation so assertions read the rendered numbers, e.g.
  * `2.6 / 3 cores` and `2.6 / 3 cores · 87% of allocated cores`.
  */
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQueryClient: () => ({
+      invalidateQueries: vi.fn(),
+      cancelQueries: vi.fn(),
+      setQueryData: vi.fn(),
+      getQueryData: () => undefined,
+    }),
+    useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }),
+  };
+});
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => {

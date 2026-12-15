@@ -2,16 +2,12 @@
  * Catalyst Sync React hook tests (useQuery / useMutation / provider).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../services/api/systemErrors', () => ({ reportSystemError: vi.fn() }));
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-  useMutation,
-  useQueryClient,
-  setFallbackQueryClient,
-} from '../index';
+import { createElement, ReactNode } from 'react';
+import { QueryClient } from '@/lib/queryClient';
+import { QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
 function createWrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -25,17 +21,11 @@ describe('csync react hooks', () => {
   beforeEach(() => {
     client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: 0 } },
-      mutationCache: {
-        notifyError: vi.fn(),
-        subscribe: () => () => {},
-      } as any,
     });
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
   });
 
   it('useQuery loads data and exposes success state', async () => {
@@ -120,8 +110,8 @@ describe('csync react hooks', () => {
       value = await result.current.mutateAsync(21);
     });
     expect(value).toBe(42);
-    expect(onSuccess).toHaveBeenCalled();
-    expect(result.current.isSuccess).toBe(true);
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
   it('useMutation surfaces errors and calls onError', async () => {
@@ -140,26 +130,25 @@ describe('csync react hooks', () => {
     await act(async () => {
       await result.current.mutateAsync().catch(() => undefined);
     });
-    expect(result.current.isError).toBe(true);
+    await waitFor(() => expect(result.current.isError).toBe(true));
     expect(onError).toHaveBeenCalled();
   });
 
-  it('keyless mutations get an auto-generated mutationKey for error reporting', async () => {
-    const notifyError = vi.fn();
+  it('keyless mutation failures still produce a readable system-error component', async () => {
+    const { reportSystemError } = await import('../../services/api/systemErrors');
     const autoClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
-      mutationCache: {
-        notifyError,
-        subscribe: () => () => {},
-      } as any,
     });
-    setFallbackQueryClient(autoClient);
+    const apiError = Object.assign(new Error('auto-key-boom'), {
+      method: 'POST',
+      path: '/api/servers',
+    });
 
     const { result } = renderHook(
       () =>
         useMutation({
           mutationFn: async () => {
-            throw new Error('auto-key-boom');
+            throw apiError;
           },
         }),
       { wrapper: createWrapper(autoClient) },
@@ -169,13 +158,14 @@ describe('csync react hooks', () => {
       await result.current.mutateAsync().catch(() => undefined);
     });
 
-    expect(notifyError).toHaveBeenCalledTimes(1);
-    const reported = notifyError.mock.calls[0][0] as { mutation: { options: { mutationKey?: unknown } } };
-    const key = reported.mutation.options.mutationKey;
-    expect(Array.isArray(key) ? key.join(':') : key).toMatch(/^(TestComponent|useMutation|[a-z]+-mutation-\d+)$/i);
-    expect(String(Array.isArray(key) ? key.join(':') : key)).not.toBe('unknown');
+    expect(reportSystemError).toHaveBeenCalledTimes(1);
+    const reported = (reportSystemError as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      component: string;
+      message: string;
+    };
+    expect(reported.component).toBe('Mutation:POST /api/servers');
+    expect(reported.message).toContain('auto-key-boom');
     autoClient.clear();
-    setFallbackQueryClient(client);
   });
 
   it('useQuery select normalizes data on every read (including setQueryData)', async () => {
@@ -280,7 +270,11 @@ describe('csync react hooks', () => {
     const first = result.current;
     rerender();
     rerender();
-    expect(result.current).toBe(first);
+    // TanStack returns a stable result snapshot while nothing changed.
+    expect(result.current.data).toBe(first.data);
+    expect(result.current.refetch).toBe(first.refetch);
+    expect(result.current.dataUpdatedAt).toBe(first.dataUpdatedAt);
+    expect(result.current.status).toBe('success');
   });
 
   it('setQueryData triggers useQuery observers', async () => {

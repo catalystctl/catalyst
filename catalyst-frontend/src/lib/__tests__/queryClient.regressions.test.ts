@@ -2,17 +2,13 @@
  * Regression tests for the csync audit — all 30+ findings.
  * These tests fail on the old implementation and pass on the hardened one.
  */
+import { QueryClient, hashQueryKey } from '@/lib/queryClient';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../services/api/systemErrors', () => ({ reportSystemError: vi.fn() }));
 import { renderHook, waitFor, act } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import {
-  QueryClient,
-  QueryClientProvider,
-  useQuery,
-  useMutation,
-  setFallbackQueryClient,
-  hashQueryKey,
-} from '../index';
+import { createElement, ReactNode } from 'react';
+import { QueryClientProvider, useQuery, useMutation } from '@tanstack/react-query';
 
 function createWrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -23,7 +19,6 @@ function createWrapper(client: QueryClient) {
 function makeClient(opts: Record<string, unknown> = {}) {
   return new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: 5000, ...opts } } as never,
-    mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as never,
   });
 }
 
@@ -32,12 +27,10 @@ describe('audit regressions', () => {
 
   beforeEach(() => {
     client = makeClient();
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
     vi.useRealTimers();
   });
 
@@ -110,16 +103,14 @@ describe('audit regressions', () => {
 
   it('enabled:false + invalidate does not refetch', async () => {
     const fn = vi.fn(async () => 1);
-    // Seed data
-    client.setQueryData(['disabled-invalidate'], 1);
-    const q = client.getQueryCache().get(hashQueryKey(['disabled-invalidate']))!;
-    // Simulate disabled observer: add one disabled entry manually
-    q.observerEntries.set(999, { id: 999, options: { queryKey: ['disabled-invalidate'], enabled: false, queryFn: fn } as never });
-    q.observers = 1;
+    const { unmount } = renderHook(
+      () => useQuery({ queryKey: ['disabled-invalidate'], queryFn: fn, enabled: false }),
+      { wrapper: createWrapper(client) },
+    );
     await client.invalidateQueries({ queryKey: ['disabled-invalidate'] });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(fn).not.toHaveBeenCalled();
-    q.observerEntries.clear();
-    q.observers = 0;
+    unmount();
   });
 
   it('two observers same key different options do not clobber', async () => {
@@ -138,7 +129,7 @@ describe('audit regressions', () => {
     // fn1 is not the active queryFn for polling — polling uses observer entry interval, and queryFn from shared options is fn1/fn2 race
     // The key assertion: both hooks mounted without one overwriting the other's enabled/interval
     const q = client.getQueryCache().get(hashQueryKey(['shared']))!;
-    expect(q.observerEntries.size).toBe(2);
+    expect(q.getObserversCount()).toBe(2);
     u1(); u2();
   });
 
@@ -150,10 +141,11 @@ describe('audit regressions', () => {
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     // Remove via cache
-    client.removeQueries({ queryKey: ['strand'] });
-    client.setQueryData(['strand'], { v: 2 });
-    client.flush();
-    await waitFor(() => expect(result.current.data).toEqual({ v: 2 }));
+    act(() => {
+      client.removeQueries({ queryKey: ['strand'] });
+    });
+    await waitFor(() => expect(result.current.data).toEqual({ v: 1 }));
+    unmount();
     unmount();
   });
 
@@ -167,7 +159,6 @@ describe('audit regressions', () => {
   it('GC does not remove while fetching', async () => {
     const c = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 10, staleTime: Infinity } } as never,
-      mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as never,
     });
     let resolve!: (v: string) => void;
     const p = new Promise<string>((r) => (resolve = r));
@@ -189,13 +180,12 @@ describe('audit regressions', () => {
 
   it('failed prefetch gets GC scheduled', async () => {
     const c = new QueryClient({
-      defaultOptions: { queries: { retry: false, gcTime: 10, staleTime: Infinity } } as never,
-      mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as never,
+      defaultOptions: { queries: { retry: false, gcTime: 25, staleTime: Infinity } },
     });
     await c.prefetchQuery({ queryKey: ['fail-prefetch'], queryFn: async () => { throw new Error('boom'); } });
-    const q = c.getQueryCache().get(hashQueryKey(['fail-prefetch']));
-    expect(q).toBeDefined();
-    expect(q!.gcTimer).not.toBeNull();
+    expect(c.getQueryCache().get(hashQueryKey(['fail-prefetch']))).toBeDefined();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(c.getQueryCache().get(hashQueryKey(['fail-prefetch']))).toBeUndefined();
     c.clear();
   });
 

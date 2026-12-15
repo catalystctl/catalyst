@@ -36,7 +36,7 @@ vi.mock('react-router-dom', () => ({
   useLocation: () => ({ pathname: '/invites/tok123', search: '' }),
   useParams: () => ({ token: 'tok123' }),
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: () => queryState.current,
   useMutation: (options: unknown) => {
     mutationOptions.push(options);

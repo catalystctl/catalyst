@@ -9,7 +9,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@/csync';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient } from '@/lib/queryClient';
 
 const apiMocks = vi.hoisted(() => ({
   fetchPluginDetails: vi.fn(),

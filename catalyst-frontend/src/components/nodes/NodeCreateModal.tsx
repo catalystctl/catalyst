@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '@/i18n/format';
-import { useMutation, useQuery } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { MapPin, CheckCircle, Loader2, Copy, ChevronDown, ChevronRight } from 'lucide-react';
 import { nodesApi } from '../../services/api/nodes';
 import { locationsApi } from '../../services/api/locations';

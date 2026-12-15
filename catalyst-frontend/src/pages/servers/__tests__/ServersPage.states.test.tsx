@@ -19,21 +19,31 @@ vi.mock('../../../stores/authStore', () => ({
 vi.mock('../../../components/servers/CreateServerModal', () => ({ default: () => null }));
 vi.mock('../../../components/servers/ServerControls', () => ({ default: () => null }));
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ServersPage from '../ServersPage';
+
+const renderPage = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ServersPage />
+    </QueryClientProvider>,
+  );
+};
 
 describe('ServersPage load states', () => {
   afterEach(() => { cleanup(); refetch.mockReset(); });
 
   it('shows a retryable error instead of an empty fleet when the request fails', () => {
     serversState.current = { data: undefined, isLoading: false, isError: true, refetch };
-    render(<ServersPage />);
+    renderPage();
     expect(screen.getByRole('button', { name: 'common:actions.retry' })).toBeInTheDocument();
     expect(screen.queryByText('list.emptyTitle')).not.toBeInTheDocument();
   });
 
   it('shows the empty state only when the request succeeded with no servers', () => {
     serversState.current = { data: [], isLoading: false, isError: false, refetch };
-    render(<ServersPage />);
+    renderPage();
     expect(screen.getByText('list.emptyTitle')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'common:actions.retry' })).not.toBeInTheDocument();
   });

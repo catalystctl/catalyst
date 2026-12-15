@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({
   createRule: vi.fn(),
@@ -34,8 +35,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/csync', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/csync')>()),
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 96 })),
@@ -77,12 +77,16 @@ vi.mock('../../../utils/notify', () => ({
 
 import AlertsPage from '../AlertsPage';
 
-const renderPage = () =>
-  render(
-    <MemoryRouter>
-      <AlertsPage scope="all" showAdminTargets />
-    </MemoryRouter>,
+const renderPage = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AlertsPage scope="all" showAdminTargets />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+};
 
 async function openCreateModal() {
   fireEvent.click(await screen.findByRole('button', { name: /page\.createRule/ }));

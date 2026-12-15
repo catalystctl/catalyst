@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { queryClient } from '@/lib/queryClient';
-import { partialMatchKey, type QueryKey } from '@/csync';
+import { partialMatchKey, type QueryCacheNotifyEvent, type QueryKey } from '@tanstack/react-query';
 import {
   getSharedStreamSnapshot,
   subscribeSharedStatus,
@@ -78,17 +78,18 @@ export function useQueryFreshness(queryKey?: QueryKey): QueryFreshness {
   const [state, setState] = useState(read);
 
   useEffect(() => {
-    const sync = (event?: { query?: { queryKey?: QueryKey } }) => {
-      if (queryKey && event?.query?.queryKey && !partialMatchKey(event.query.queryKey, queryKey)) return;
+    const sync = (event?: QueryCacheNotifyEvent) => {
+      const changedKey = event && 'query' in event ? (event.query?.queryKey as QueryKey | undefined) : undefined;
+      if (queryKey && changedKey && !partialMatchKey(changedKey, queryKey)) return;
       setState((previous) => {
         const next = read();
         return previous.updatedAt === next.updatedAt && previous.isFetching === next.isFetching ? previous : next;
       });
     };
     sync();
-    return queryClient.getQueryCache().subscribe(sync as (event: import('@/csync/types').QueryCacheNotifyEvent) => void);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read() is stable via queryKey identity
-  }, [queryKey]);
+    return queryClient.getQueryCache().subscribe(sync);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the hashed key (F9), not array identity
+  }, [queryKey ? JSON.stringify(queryKey) : '']);
 
   const now = useAdaptiveNow(state.updatedAt);
   return { ...state, now };

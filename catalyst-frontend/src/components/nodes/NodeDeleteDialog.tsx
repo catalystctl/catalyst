@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
 import { nodesApi } from '../../services/api/nodes';
 import { qk } from '../../lib/queryKeys';
 import { queryClient } from '../../lib/queryClient';

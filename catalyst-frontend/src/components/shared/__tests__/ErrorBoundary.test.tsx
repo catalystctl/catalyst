@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { QueryClientProvider } from '@/csync';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../../../lib/queryClient';
 import ErrorBoundary from '../ErrorBoundary';
 
@@ -45,7 +45,7 @@ describe('ErrorBoundary', () => {
       </QueryClientProvider>,
     );
     screen.getByRole('button', { name: 'errorBoundary.retry' }).click();
-    expect(invalidate).toHaveBeenCalledWith({}, { refetchType: 'all' });
+    expect(invalidate).toHaveBeenCalledWith({ refetchType: 'all' });
     invalidate.mockRestore();
     vi.restoreAllMocks();
   });

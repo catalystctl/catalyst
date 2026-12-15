@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@/csync';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../services/api/client';
 import i18n from '@/i18n';
 import { getLocalizedErrorMessage } from '../i18n/api-errors';

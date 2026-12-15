@@ -10,9 +10,12 @@
  * (C2 `dashboard-resources`).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('../../services/api/systemErrors', () => ({ reportSystemError: vi.fn() }));
 import { renderHook, act } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@/csync';
+import { createElement, ReactNode } from 'react';
+import { QueryClient } from '@/lib/queryClient';
+import { QueryClientProvider } from '@tanstack/react-query';
 
 /** Captured admin-stream handler (installed by createAdminEventsStream). */
 let adminHandler: ((type: string, data: Record<string, unknown>) => void) | null = null;
@@ -45,7 +48,6 @@ const { useServerStateUpdates } = await import('../../hooks/useServerStateUpdate
 function makeClient(): QueryClient {
   return new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 60_000, gcTime: 5000 } } as never,
-    mutationCache: { notifyError: vi.fn(), subscribe: () => () => {} } as never,
   });
 }
 

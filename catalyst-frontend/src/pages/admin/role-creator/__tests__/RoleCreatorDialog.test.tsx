@@ -26,7 +26,7 @@ vi.mock('react-i18next', () => ({
   // Keys render as-is: assertions then pin the key a string comes from.
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     const key = String(queryKey?.[0] ?? '');
     if (key === 'role-permissions-catalog') return { data: catalog };

@@ -6,7 +6,7 @@
  * via SSE to trigger query invalidation without polling.
  */
 import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@/csync';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { invalidateOnce } from '../lib/invalidateOnce';
 import { backupsApi } from '../services/api/backups';

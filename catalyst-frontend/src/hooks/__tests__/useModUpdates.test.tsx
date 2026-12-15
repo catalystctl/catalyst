@@ -9,7 +9,8 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@/csync';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient } from '@/lib/queryClient';
 import type { ReactNode } from 'react';
 
 const checkUpdates = vi.fn();

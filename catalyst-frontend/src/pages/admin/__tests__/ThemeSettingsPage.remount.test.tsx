@@ -29,7 +29,7 @@ vi.mock('../../../services/api/admin', () => ({
 }));
 
 import { queryClient } from '../../../lib/queryClient';
-import { QueryClientProvider } from '../../../csync';
+import { QueryClientProvider } from '@tanstack/react-query';
 import ThemeSettingsPage from '../ThemeSettingsPage';
 import { defaultThemeColors } from '../../../stores/themeStore';
 

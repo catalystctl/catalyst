@@ -14,7 +14,7 @@
  *     transient 401 cannot wipe the whole session via AuthStore:refresh.
  */
 import { useEffect, useRef } from 'react';
-import { useQueryClient } from '@/csync';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../stores/authStore';
 import { authApi } from '../services/api/auth';
 

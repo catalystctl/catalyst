@@ -8,11 +8,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
-import {
-  QueryClient,
-  QueryClientProvider,
-  setFallbackQueryClient,
-} from '../../csync';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient } from '@/lib/queryClient';
 
 const getMock = vi.fn();
 
@@ -40,12 +37,10 @@ describe('useSetupStatus', () => {
       // Hook supplies its own retry policy — keep client defaults out of the way.
       defaultOptions: { queries: { retry: false, staleTime: 0 } },
     });
-    setFallbackQueryClient(client);
   });
 
   afterEach(() => {
     client.clear();
-    setFallbackQueryClient(null);
     vi.useRealTimers();
   });
 

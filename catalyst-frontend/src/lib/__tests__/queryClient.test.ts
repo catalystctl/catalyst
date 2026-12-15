@@ -1,8 +1,11 @@
 /**
  * Catalyst Sync unit tests — core cache, prefix invalidation, patch fan-out, mutations.
  */
+import { QueryClient, hashQueryKey } from '@/lib/queryClient';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { QueryClient, hashQueryKey, partialMatchKey, matchQuery } from '../index';
+
+vi.mock('../../services/api/systemErrors', () => ({ reportSystemError: vi.fn() }));
+import { partialMatchKey, matchQuery, type Query } from '@tanstack/react-query';
 
 describe('csync core', () => {
   let client: QueryClient;
@@ -91,15 +94,20 @@ describe('csync core', () => {
     client.setQueryData(['noop'], () => next);
     expect(q.state.dataUpdatedAt).toBeGreaterThan(stamp);
     expect(q.state.isInvalidated).toBe(false);
-    expect(client.getQueryData(['noop'])).toBe(next);
+    expect(client.getQueryData(['noop'])).toEqual(next);
   });
 
-  it('setQueryData on an unobserved query schedules GC', () => {
-    client.setQueryData(['orphan-sse'], { v: 1 });
-    const query = client.getQueryCache().get(hashQueryKey(['orphan-sse']));
+  it('setQueryData on an unobserved query schedules GC', async () => {
+    const c = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 25 } },
+    });
+    c.setQueryData(['orphan-sse'], { v: 1 });
+    const query = c.getQueryCache().get(hashQueryKey(['orphan-sse']));
     expect(query).toBeDefined();
-    expect(query!.observers).toBe(0);
-    expect(query!.gcTimer).not.toBeNull();
+    expect(query!.getObserversCount()).toBe(0);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(c.getQueryCache().get(hashQueryKey(['orphan-sse']))).toBeUndefined();
+    c.clear();
   });
 
   it('setQueriesData patches all list views by predicate (SSE fan-out)', () => {
@@ -159,7 +167,7 @@ describe('csync core', () => {
     expect(fn).toHaveBeenCalledTimes(1);
 
     // force all
-    await client.invalidateQueries({ queryKey: ['n'] }, { refetchType: 'all' });
+    await client.invalidateQueries({ queryKey: ['n'], refetchType: 'all' });
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
@@ -169,7 +177,7 @@ describe('csync core', () => {
     await client.fetchQuery({ queryKey: ['servers'], queryFn: listFn });
     await client.fetchQuery({ queryKey: ['servers', '1'], queryFn: detailFn });
 
-    await client.invalidateQueries({ queryKey: ['servers'] }, { refetchType: 'all' });
+    await client.invalidateQueries({ queryKey: ['servers'], refetchType: 'all' });
     expect(listFn).toHaveBeenCalledTimes(2);
     expect(detailFn).toHaveBeenCalledTimes(2);
   });
@@ -217,8 +225,8 @@ describe('csync core', () => {
     expect(exact.length).toBe(1);
     expect(
       matchQuery(
-        { predicate: (q: import('../types').Query<unknown, unknown>) => q.queryKey[0] === 'servers' },
-        client.getQueryCache().getAll()[0] as unknown as import('../types').Query<unknown, unknown>,
+        { predicate: (q: Query) => q.queryKey[0] === 'servers' },
+        client.getQueryCache().getAll()[0],
       ),
     ).toBe(true);
   });
@@ -245,7 +253,6 @@ describe('csync patch-first server state simulation', () => {
   it('updates list + detail without requiring refetch', () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
-      mutationCache: { notifyError: () => {}, subscribe: () => () => {} } as any,
     });
 
     client.setQueryData(['servers'], [
