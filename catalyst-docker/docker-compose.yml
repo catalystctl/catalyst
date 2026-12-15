@@ -42,6 +42,53 @@ services:
       retries: 5
 
   # ===========================================================================
+  # Panel database logical backups (pg_dump sidecar)
+  # ===========================================================================
+  # The per-server Backup rows cover game data on nodes; this protects the
+  # panel's own PostgreSQL database. See the admin Backups page in the docs
+  # (catalyst-doc: admin/backups) for restore and off-host copies.
+  postgres-backup:
+    image: postgres:16-alpine
+    container_name: catalyst-postgres-backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-catalyst}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      PGDATABASE: ${POSTGRES_DB:-catalyst_db}
+      PANEL_DB_BACKUP_DIR: /var/backups/catalyst-panel
+      PANEL_DB_BACKUP_INTERVAL_SECONDS: ${PANEL_DB_BACKUP_INTERVAL_SECONDS:-86400}
+      PANEL_DB_BACKUP_RETENTION_DAYS: ${PANEL_DB_BACKUP_RETENTION_DAYS:-7}
+    volumes:
+      - catalyst-panel-db-backups:/var/backups/catalyst-panel
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        mkdir -p "$${PANEL_DB_BACKUP_DIR}"
+        umask 077
+        while true; do
+          ts="$$(date -u +%Y%m%dT%H%M%SZ)"
+          out="$${PANEL_DB_BACKUP_DIR}/catalyst-panel-$${ts}.dump"
+          tmp="$${out}.tmp"
+          if pg_dump --format=custom --no-owner --no-privileges --file="$${tmp}" && mv "$${tmp}" "$${out}"; then
+            (cd "$${PANEL_DB_BACKUP_DIR}" && sha256sum "$$(basename "$${out}")" > "$$(basename "$${out}").sha256")
+            find "$${PANEL_DB_BACKUP_DIR}" -maxdepth 1 -type f \
+              \( -name 'catalyst-panel-*.dump' -o -name 'catalyst-panel-*.dump.sha256' \) \
+              -mtime +"$${PANEL_DB_BACKUP_RETENTION_DAYS}" -delete 2>/dev/null || true
+            echo "[panel-db-backup] wrote $${out}"
+          else
+            echo "[panel-db-backup] backup FAILED" >&2
+            rm -f "$${tmp}"
+          fi
+          sleep "$${PANEL_DB_BACKUP_INTERVAL_SECONDS}"
+        done
+
+  # ===========================================================================
   # Redis
   # ===========================================================================
   redis:
@@ -343,6 +390,8 @@ services:
 
 volumes:
   catalyst-postgres-data:
+    driver: local
+  catalyst-panel-db-backups:
     driver: local
   catalyst-server-data:
     driver: local
