@@ -133,7 +133,6 @@ export default function CpuAffinityField({
         <p role="alert" className="text-micro text-danger">
           {t('cpuAffinity.belowAllocation', {
             cores: allocatedCpuCores,
-            cpus: selectedCpus,
           })}
         </p>
       ) : null}

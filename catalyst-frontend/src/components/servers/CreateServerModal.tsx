@@ -590,7 +590,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
     !Number.isFinite(parsedPort) || parsedPort < 1 || parsedPort > 65535 ? t('createServer.validation.portRange') : null,
     networkMode === 'macvlan' && !macvlanInterface ? t('createServer.validation.required', { field: t('createServer.network.interface') }) : null,
     !affinity.ok ? t('cpuAffinity.invalid') : null,
-    affinityBelowCores ? t('cpuAffinity.belowAllocation', { cores: parsedCpu, cpus: affinityCpus }) : null,
+    affinityBelowCores ? t('cpuAffinity.belowAllocation', { cores: parsedCpu }) : null,
     ...templateVariables.filter((variable) => variable.required && !String(environment[variable.name] ?? '').trim())
       .map((variable) => t('createServer.validation.required', { field: variable.name })),
   ].filter((reason): reason is string => Boolean(reason));

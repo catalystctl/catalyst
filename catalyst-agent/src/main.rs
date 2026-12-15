@@ -469,8 +469,9 @@ async fn main() -> AgentResult<()> {
     // Install the rustls crypto provider before any TLS connection is made.
     // Both tokio-tungstenite and reqwest pull in rustls, and with multiple
     // backends available (ring + aws-lc-rs), rustls cannot auto-select one.
-    // We choose ring for consistency with the WebSocket handler.
-    if let Err(e) = rustls::crypto::ring::default_provider().install_default() {
+    // aws-lc-rs: rustls deprecated the ring provider (no post-quantum key
+    // exchange), and russh already links aws-lc-rs.
+    if let Err(e) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
         warn!("rustls crypto provider already installed: {:?}", e);
     }
 

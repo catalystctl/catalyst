@@ -514,7 +514,7 @@ export default function ServerConfigurationTab({
  onChange={(event) =>
  onStartupCommandChange(event.target.value)
  }
- placeholder={t('tabs.configuration.startupCommandPlaceholder')}
+ placeholder={t('tabs.configuration.startupCommandPlaceholder', { MEMORY: '{{MEMORY}}', PORT: '{{PORT}}' })}
  disabled={isSuspended}
  />
  <button

@@ -31,27 +31,27 @@ overrides:
   # Replacement values are capped at the next major so a forced upgrade can
   # never cross a breaking boundary (an uncapped ">=x" floats to the newest
   # version overall, e.g. vitest 5 / js-yaml 5 / nodemailer 10).
-  '@babel/core': 7.29.7
-  '@radix-ui/react-compose-refs': 1.1.5
-  '@radix-ui/react-slot': 1.5.0
+  '@babel/core': 7.29.19
+  '@radix-ui/react-compose-refs': 1.1.7
+  '@radix-ui/react-slot': 1.5.3
   '@simplewebauthn/server@<=13.3.1': '>=13.3.2 <14'
   '@vitest/mocker@>=2.1.0 <4.1.11': '>=4.1.11 <5'
-  'brace-expansion@5': 5.0.12
+  'brace-expansion@5': 5.1.4
   deepmerge-ts@<8.0.0: '>=8.0.0 <9'
   # dompurify: SAFE_FOR_TEMPLATES bypass + IN_PLACE hook advisories (critical /
   # high, GHSA-cg2g-xh64-v4q7, GHSA-mrv2-3pqr-j5jr); patched in 3.4.17.
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   # fast-uri: URI-confusion + host-confusion advisories; patched in 3.1.9 (v3)
   # and 4.2.3 (v4).
   'fast-uri@3': 3.1.9
-  'fast-uri@4': 4.2.3
+  'fast-uri@4': 4.2.4
   fastify@<5.12.1: '>=5.12.1 <6'
   fastify@>=5.8.3 <5.12.1: '>=5.12.1 <6'
-  find-my-way: 9.9.0
+  find-my-way: 9.10.2
   # lodash: Code Injection via _.template + prototype pollution via _.unset/_.omit;
   # patched in 4.18.1 (transitive via prisma -> @prisma/studio-core -> @visx).
   'lodash@4': 4.18.1
-  'js-yaml@4': 4.3.2
+  'js-yaml@4': 4.3.3
   js-yaml@>=4.0.0 <4.3.2: '>=4.3.2 <5'
   # minimatch: GHSA-g3hv-75wg-m249 (moderate), patched in 11.0.1. No 10.x fix
   # exists, so the 10.x tree used by eslint's config-array and archiver's
@@ -71,7 +71,7 @@ overrides:
   # established peer exhaust memory; patched in 8.23.0. The panel registers
   # @fastify/websocket with default auto-pong handling, and its max incoming
   # payload does not bound queued replies. Keep the 8.x line.
-  ws: 8.23.1
+  ws: 8.23.2
 # extract-zip 2.0.1 is the newest release and has no patched version; both
 # advisories cover symlink entries in archives. packaging.ts rejects
 # non-regular entries before extraction writes them, and a .catpkg never
