@@ -73,7 +73,7 @@ function CreateBackupModal({
       setPin(false);
       setSecondaryDrive(false);
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {
@@ -88,7 +88,7 @@ function CreateBackupModal({
     onSuccess: () => {
       notifySuccess(t('backups.create.success'));
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {

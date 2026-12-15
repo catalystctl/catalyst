@@ -313,9 +313,9 @@ export default function ServerConfigurationTab({
  queryClient.invalidateQueries({ queryKey: qk.files(serverId, '/') });
  }
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  const message =
- error?.message ||
+ (error as { message?: string } | null | undefined)?.message ||
  t('tabs.configuration.saveFailed');
  notifyError(message);
  },

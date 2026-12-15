@@ -78,7 +78,7 @@ function HostDialog({
  onSubmit();
  }}
  >
- <DialogHeader icon={<Database className="h-4 w-4" />}>
+ <DialogHeader>
  <DialogTitle>{title}</DialogTitle>
  <DialogDescription>{subtitle}</DialogDescription>
  </DialogHeader>
@@ -312,7 +312,7 @@ function DatabasePage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminDatabaseHosts() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const updateMutation = useMutation({
@@ -335,7 +335,7 @@ function DatabasePage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminDatabaseHosts() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const deleteMutation = useMutation({
@@ -348,7 +348,7 @@ function DatabasePage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminDatabaseHosts() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const startEdit = (host: any) => {

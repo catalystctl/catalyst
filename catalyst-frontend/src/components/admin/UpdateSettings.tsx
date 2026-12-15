@@ -126,7 +126,7 @@ export default function UpdateSettings() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.adminUpdateStatus() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
   });

@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
+import { useDeferredValue, useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation, Trans } from 'react-i18next';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -274,6 +274,8 @@ function NodeRow({
 function AdminNodesPage() {
   const { t } = useTranslation('admin-infra');
   const [search, setSearch] = useState('');
+  // F19: defer the filter/sort pass over the fleet while the input stays live.
+  const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [sort, setSort] = useState('name-asc');
@@ -285,7 +287,7 @@ function AdminNodesPage() {
   const [locationsModalOpen, setLocationsModalOpen] = useState(false);
 
   const { data, isLoading, isError, refetch } = useAdminNodes({
-    search: search.trim() || undefined,
+    search: deferredSearch.trim() || undefined,
   });
   const { data: updateData } = useUpdateCheck();
   const user = useAuthStore((s) => s.user);
@@ -477,7 +479,7 @@ function AdminNodesPage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.adminNodes() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
   });

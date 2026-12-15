@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { AlertTriangle } from 'lucide-react';
+import { } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -55,8 +55,8 @@ export default function EulaModal({ eulaText, onAccept, onDecline, onDismiss, is
     >
       <DialogContent size="lg">
         <DialogHeader
-          icon={<AlertTriangle className="h-4 w-4" />}
-          iconClassName="border-warning/30 bg-warning/10 text-warning"
+         
+         
         >
           <DialogTitle>{t('eula.title')}</DialogTitle>
           <DialogDescription>

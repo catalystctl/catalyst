@@ -56,8 +56,8 @@ export default function UpdateConfirmModal({
     >
       <DialogContent size="md">
         <DialogHeader
-          icon={<ArrowUpCircle className="h-4 w-4" />}
-          iconClassName="border-warning/30 bg-warning/10 text-warning"
+         
+         
         >
           <DialogTitle>
             {items.length > 1

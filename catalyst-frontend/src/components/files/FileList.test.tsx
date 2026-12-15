@@ -28,15 +28,7 @@ import FileList from './FileList';
 const entry = (name: string, isDirectory = false): FileEntry =>
   ({ name, path: `/${name}`, isDirectory, size: 10, mode: 0o644 } as FileEntry);
 
-const baseProps = {
-  files: [entry('server.properties'), entry('configs', true)],
-  selectedPaths: new Set<string>(),
-  isLoading: false,
-  isError: false,
-  allSelected: false,
-  sortField: 'name' as const,
-  sortDirection: 'asc' as const,
-  renamingEntry: null,
+const actions = {
   onSort: vi.fn(),
   onSelectAll: vi.fn(),
   onOpen: vi.fn(),
@@ -51,6 +43,18 @@ const baseProps = {
   onCompress: vi.fn(),
   onDecompress: vi.fn(),
   onPermissions: vi.fn(),
+};
+
+const baseProps = {
+  files: [entry('server.properties'), entry('configs', true)],
+  selectedPaths: new Set<string>(),
+  isLoading: false,
+  isError: false,
+  allSelected: false,
+  sortField: 'name' as const,
+  sortDirection: 'asc' as const,
+  renamingEntry: null,
+  actions,
 };
 
 const rowFor = (name: string) => {
@@ -72,13 +76,13 @@ describe('FileList keyboard shortcuts on a focused row', () => {
     const row = rowFor('server.properties');
 
     fireEvent.keyDown(row, { key: 'Enter' });
-    expect(baseProps.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
+    expect(actions.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
 
     fireEvent.keyDown(row, { key: 'F2' });
-    expect(baseProps.onRename).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
+    expect(actions.onRename).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
 
     fireEvent.keyDown(row, { key: 'Delete' });
-    expect(baseProps.onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
+    expect(actions.onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
   });
 
   it('leaves keystrokes from the inline inputs alone', () => {
@@ -87,8 +91,8 @@ describe('FileList keyboard shortcuts on a focused row', () => {
     // Typing "Delete" inside the rename box must not delete the file.
     fireEvent.keyDown(input, { key: 'Delete' });
     fireEvent.keyDown(input, { key: 'F2' });
-    expect(baseProps.onDelete).not.toHaveBeenCalled();
-    expect(baseProps.onRename).not.toHaveBeenCalled();
+    expect(actions.onDelete).not.toHaveBeenCalled();
+    expect(actions.onRename).not.toHaveBeenCalled();
   });
 
   it('makes the row focusable and marks it while focused', () => {
@@ -121,7 +125,7 @@ describe('FileList inline rename pending state', () => {
       />,
     );
     fireEvent.blur(screen.getByRole('textbox'));
-    expect(baseProps.onRenameSubmit).not.toHaveBeenCalled();
+    expect(actions.onRenameSubmit).not.toHaveBeenCalled();
   });
 });
 

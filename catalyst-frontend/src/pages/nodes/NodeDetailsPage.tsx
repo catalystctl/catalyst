@@ -54,7 +54,6 @@ function ModalShell({
   title,
   description,
   children,
-  variant,
 }: {
   open: boolean;
   onClose: () => void;
@@ -73,18 +72,8 @@ function ModalShell({
     >
       <DialogContent size="lg">
         <DialogHeader
-          icon={
-            variant === 'danger' ? (
-              <AlertTriangle className="h-4 w-4" />
-            ) : (
-              <Key className="h-4 w-4" />
-            )
-          }
-          iconClassName={
-            variant === 'danger'
-              ? 'border-destructive/20 bg-destructive/10 text-destructive'
-              : 'border-primary/20 bg-primary/10 text-primary'
-          }
+         
+         
         >
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

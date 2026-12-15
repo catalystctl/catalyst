@@ -156,7 +156,7 @@ export default function MarketplacePage() {
           ? t('pluginsAdmin.toastMarketplaceRefreshed', { count: updates })
           : t('pluginsAdmin.toastMarketplaceUpToDate'),
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (!opts.silent) notifyError(error);
     } finally {
       setRefreshing(false);
@@ -173,7 +173,7 @@ export default function MarketplacePage() {
       void refreshMarketplace();
     },
     onSettled: () => { setPendingSourceId(null); setPendingKind(null); },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const toggleSourceMutation = useMutation({
@@ -182,7 +182,7 @@ export default function MarketplacePage() {
     onMutate: ({ id }) => { setPendingSourceId(id); setPendingKind('toggle'); },
     onSuccess: () => refreshMarketplace(),
     onSettled: () => { setPendingSourceId(null); setPendingKind(null); },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const deleteSourceMutation = useMutation({
@@ -193,7 +193,7 @@ export default function MarketplacePage() {
       void refreshMarketplace();
     },
     onSettled: () => { setPendingSourceId(null); setPendingKind(null); },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const installMutation = useMutation({
@@ -223,7 +223,7 @@ export default function MarketplacePage() {
       void refreshMarketplace({ silent: true });
     },
     onSettled: () => setInstallingName(null),
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const entries = useMemo<AnnotatedEntry[]>(() => {
@@ -315,7 +315,7 @@ export default function MarketplacePage() {
         const result = await installPlugin(entry.downloadUrl, entry.sha256);
         updated += 1;
         if (result.execution?.fullProcessTrust) backendUpdates += 1;
-      } catch (error: any) {
+      } catch (error: unknown) {
         notifyError(error);
       }
     }

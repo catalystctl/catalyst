@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, } from 'lucide-react';
 
 import {
   Dialog,
@@ -82,7 +82,7 @@ export function SafetyConsentDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg" data-testid="plugin-safety-consent">
-        <DialogHeader icon={<ShieldAlert className="h-4 w-4 text-warning" />}>
+        <DialogHeader>
           <DialogTitle>{t('pluginsAdmin.consentTitle', { name: displayName })}</DialogTitle>
           <DialogDescription>
             {t('pluginsAdmin.consentIntro')}

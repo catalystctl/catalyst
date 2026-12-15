@@ -86,11 +86,11 @@ export default function ServerStartupVariablesSection({
  queryClient.invalidateQueries({ queryKey: qk.serverVariables(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  // Resolve through the shared helper so a coded backend error is translated
  // and any field details are named, instead of showing a bare sentence.
  const message = getLocalizedErrorMessage(error, t('tabs.startup.saveFailed'));
- const fields = error?.response?.data?.fields as Record<string, string> | undefined;
+ const fields = (error as { response?: { data?: { fields?: Record<string, string> } } } | null | undefined)?.response?.data?.fields;
  if (fields) {
  setLocalErrors(fields);
  }

@@ -190,7 +190,7 @@ export default function ScheduleTaskModal({
       notifySuccess(isEdit ? t('tasks.edit.success') : t('tasks.create.success'));
       setOpen(false);
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {

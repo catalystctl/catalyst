@@ -183,7 +183,7 @@ function NodeAllocationsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId!) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -198,7 +198,7 @@ function NodeAllocationsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId!) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -222,7 +222,7 @@ function NodeAllocationsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId!) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -254,7 +254,7 @@ function NodeAllocationsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodes() });
  queryClient.invalidateQueries({ queryKey: qk.nodes() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -270,7 +270,7 @@ function NodeAllocationsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodes() });
  queryClient.invalidateQueries({ queryKey: qk.nodes() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -913,7 +913,7 @@ function NodeAllocationsPage() {
       {/* Create Port Allocations Modal */}
       <Dialog open={showCreatePortModal} onOpenChange={setShowCreatePortModal}>
         <DialogContent size="lg">
-          <DialogHeader icon={<Plug className="h-4 w-4" />}>
+          <DialogHeader>
             <DialogTitle>{t('allocations.createPort.title')}</DialogTitle>
             <DialogDescription>{t('allocations.createPort.description')}</DialogDescription>
           </DialogHeader>
@@ -1003,7 +1003,7 @@ function NodeAllocationsPage() {
       {/* Create IP Pool Modal */}
       <Dialog open={showCreatePoolModal} onOpenChange={setShowCreatePoolModal}>
         <DialogContent size="xl">
-          <DialogHeader icon={<Globe className="h-4 w-4" />}>
+          <DialogHeader>
             <DialogTitle>{t('allocations.createPool.title')}</DialogTitle>
             <DialogDescription>{t('allocations.createPool.description')}</DialogDescription>
           </DialogHeader>

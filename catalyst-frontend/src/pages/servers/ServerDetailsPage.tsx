@@ -456,7 +456,7 @@ function ServerDetailsPage() {
  if (server?.id)
  queryClient.invalidateQueries({ queryKey: qk.tasks(server.id) });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -473,7 +473,7 @@ function ServerDetailsPage() {
  if (server?.id)
  queryClient.invalidateQueries({ queryKey: qk.tasks(server.id) });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -503,7 +503,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverDatabases(server.id),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -525,7 +525,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverDatabases(server.id),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -544,7 +544,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverDatabases(server.id),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -564,7 +564,7 @@ function ServerDetailsPage() {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -581,7 +581,7 @@ function ServerDetailsPage() {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -598,7 +598,7 @@ function ServerDetailsPage() {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -615,7 +615,7 @@ function ServerDetailsPage() {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -654,7 +654,7 @@ function ServerDetailsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeIdForAllocations) });
  }
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -676,7 +676,7 @@ function ServerDetailsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeIdForAllocations) });
  }
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -695,7 +695,7 @@ function ServerDetailsPage() {
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  }
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -729,7 +729,7 @@ function ServerDetailsPage() {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -746,7 +746,7 @@ function ServerDetailsPage() {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -776,7 +776,7 @@ function ServerDetailsPage() {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -796,7 +796,7 @@ function ServerDetailsPage() {
  onSettled: () => {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -830,7 +830,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverInvites(serverId),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -856,7 +856,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverInvites(serverId),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -875,7 +875,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverInvites(serverId),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -898,7 +898,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverPermissions(serverId),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 
@@ -917,7 +917,7 @@ function ServerDetailsPage() {
  queryKey: qk.serverPermissions(serverId),
  });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  notifyError(error),
  });
 

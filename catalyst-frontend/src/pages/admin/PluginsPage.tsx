@@ -335,7 +335,7 @@ export function PluginSettingsModal({
       queryClient.invalidateQueries({ queryKey: qk.adminPlugins() });
       queryClient.invalidateQueries({ queryKey: qk.adminPlugin(pluginName) });
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   type ConfigSchemaEntry = {
@@ -387,7 +387,7 @@ export function PluginSettingsModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
-        <DialogHeader icon={<Settings className="h-4 w-4" />}>
+        <DialogHeader>
           <DialogTitle>{t('pluginsAdmin.settingsTitle')}</DialogTitle>
           <DialogDescription>
             {t('pluginsAdmin.configure', { name: pluginDetails?.displayName || pluginName })}
@@ -603,7 +603,7 @@ export default function PluginsPage() {
       if (detailsPlugin === plugin.name) {
         queryClient.invalidateQueries({ queryKey: qk.adminPlugin(plugin.name) });
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       notifyError(error);
     } finally {
       setUpdatingPlugin(null);
@@ -637,8 +637,8 @@ export default function PluginsPage() {
         toast.success(plugin.enabled ? t('pluginsAdmin.toastPluginDisabled') : t('pluginsAdmin.toastPluginEnabled'));
       }
       invalidate();
-    } catch (error: any) {
-      if (error?.code === 'SAFETY_CONSENT_REQUIRED') {
+    } catch (error: unknown) {
+      if ((error as { code?: string } | null | undefined)?.code === 'SAFETY_CONSENT_REQUIRED') {
         const err = error as SafetyConsentRequiredError;
         setConsentRequest({
           name: plugin.name,
@@ -686,7 +686,7 @@ export default function PluginsPage() {
       }
       invalidate();
       setConsentRequest(null);
-    } catch (error: any) {
+    } catch (error: unknown) {
       notifyError(error);
     } finally {
       setConsentBusy(false);
@@ -704,7 +704,7 @@ export default function PluginsPage() {
       queryClient.invalidateQueries({ queryKey: qk.adminPlugins() });
       setProcessingPlugin(null);
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const confirmUninstall = async (purgeData: boolean) => {
@@ -723,7 +723,7 @@ export default function PluginsPage() {
       reloadPlugins();
       queryClient.invalidateQueries({ queryKey: qk.adminPlugins() });
       queryClient.invalidateQueries({ queryKey: ['plugins', 'marketplace'] });
-    } catch (error: any) {
+    } catch (error: unknown) {
       notifyError(error);
     } finally {
       setUninstallBusy(false);

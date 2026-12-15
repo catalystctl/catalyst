@@ -114,7 +114,7 @@ export default function SftpConnectionInfo({ serverId, isOwner }: SftpConnection
  queryClient.invalidateQueries({ queryKey: qk.sftpConnectionInfo(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.sftpTokens(serverId) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -132,7 +132,7 @@ export default function SftpConnectionInfo({ serverId, isOwner }: SftpConnection
  queryClient.invalidateQueries({ queryKey: qk.sftpTokens(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.sftpConnectionInfo(serverId) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -148,7 +148,7 @@ export default function SftpConnectionInfo({ serverId, isOwner }: SftpConnection
  queryClient.invalidateQueries({ queryKey: qk.sftpTokens(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.sftpConnectionInfo(serverId) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -165,7 +165,7 @@ export default function SftpConnectionInfo({ serverId, isOwner }: SftpConnection
  queryClient.invalidateQueries({ queryKey: qk.sftpTokens(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.sftpConnectionInfo(serverId) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });

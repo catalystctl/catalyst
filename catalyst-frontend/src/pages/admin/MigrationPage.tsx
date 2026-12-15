@@ -890,7 +890,7 @@ export default function MigrationPage() {
  notifyError(data.error || t('migration.toast.connectionFailed'));
  }
  },
- onError: (err: any) => {
+ onError: (err: unknown) => {
  setTestResult({ success: false, error: getLocalizedErrorMessage(err) });
  notifyError(t('migration.toast.connectionTestFailed'));
  },
@@ -913,7 +913,7 @@ export default function MigrationPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => {
+ onError: (err: unknown) => {
  notifyError(err);
  },
  });
@@ -927,7 +927,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const resumeMutation = useMutation({
@@ -939,7 +939,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const cancelMutation = useMutation({
@@ -951,7 +951,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const retryMutation = useMutation({
@@ -963,7 +963,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationSteps(activeJobId!) });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const handleRetryStep = useCallback((stepId: string) => {

@@ -187,7 +187,7 @@ export function useSseAdminEvents() {
     const disconnect = createAdminEventsStream(
       (type: AdminEventType, data: Record<string, unknown>) => {
         schedule(() => {
-        const q = queryClient as any;
+        const q = queryClient;
 
         // ── User Events ─────────────────────────────────────────────
         if (type === 'user_created') {

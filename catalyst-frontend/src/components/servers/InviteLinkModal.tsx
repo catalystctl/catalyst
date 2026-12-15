@@ -3,7 +3,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { Check, Copy, MailWarning, RefreshCw } from 'lucide-react';
+import { Check, Copy, RefreshCw } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -60,8 +60,8 @@ export default function InviteLinkModal({
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent size="lg">
         <DialogHeader
-          icon={<MailWarning className="h-4 w-4" />}
-          iconClassName="border-warning/30 bg-warning/10 text-warning"
+         
+         
         >
           <DialogTitle>{regenerated ? t('inviteLink.regeneratedTitle') : t('inviteLink.title')}</DialogTitle>
           <DialogDescription>

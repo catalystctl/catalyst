@@ -32,6 +32,11 @@ type Props = {
  onCreateNameChange?: (next: string) => void;
  onCreateSubmit?: () => void;
  onCreateCancel?: () => void;
+ /** F24: one action map instead of 16 drilled callbacks. */
+ actions: FileListActions;
+};
+
+export type FileListActions = {
  onSort: (field: SortField) => void;
  onSelectAll: () => void;
  onOpen: (entry: FileEntry) => void;
@@ -228,6 +233,9 @@ function FileList({
  onCreateNameChange,
  onCreateSubmit,
  onCreateCancel,
+ actions,
+}: Props) {
+ const {
  onSort,
  onSelectAll,
  onOpen,
@@ -242,7 +250,7 @@ function FileList({
  onCompress,
  onDecompress,
  onPermissions,
-}: Props) {
+ } = actions;
  const { t } = useTranslation('server-tabs');
  const parentRef = useRef<HTMLDivElement>(null);
  const [contextMenuEntry, setContextMenuEntry] = useState<FileEntry | null>(null);

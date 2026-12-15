@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import apiClient from './client';
 import { reportSystemError } from './systemErrors';
 import { authClient } from '../authClient';
@@ -81,10 +82,37 @@ export interface ApiKeySummary {
 
 // ── Service ──
 
+/** F30: runtime schema for the profile payload (drift fails loudly). */
+const profileSummarySchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  username: z.string(),
+  name: z.string().optional().default(''),
+  firstName: z.string().nullable().optional().default(null),
+  lastName: z.string().nullable().optional().default(null),
+  image: z.string().nullable().optional().default(null),
+  emailVerified: z.boolean().optional().default(false),
+  twoFactorEnabled: z.boolean().optional().default(false),
+  hasPassword: z.boolean().optional().default(false),
+  createdAt: z.string().optional().default(''),
+  failedLoginAttempts: z.number().optional().default(0),
+  lastFailedLogin: z.string().nullable().optional().default(null),
+  lastSuccessfulLogin: z.string().nullable().optional().default(null),
+  preferences: z.record(z.string(), z.unknown()).optional().default({}),
+  accounts: z.array(z.unknown()).optional().default([]),
+}).passthrough();
+
+const profileEnvelopeSchema = z.object({
+  success: z.boolean(),
+  data: profileSummarySchema,
+});
+
 export const profileApi = {
   // ── Profile ──
   async getProfile(): Promise<ProfileSummary> {
-    const data = await apiClient.get<{ success: boolean; data: ProfileSummary }>('/api/auth/profile');
+    const data = await apiClient.get<{ success: boolean; data: ProfileSummary }>('/api/auth/profile', {
+      schema: profileEnvelopeSchema as unknown as z.ZodType<{ success: boolean; data: ProfileSummary }>,
+    });
     if (!data?.success) {
       reportSystemError({
         level: 'error',

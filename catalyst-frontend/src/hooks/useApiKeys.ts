@@ -82,7 +82,7 @@ export function useCreateApiKey() {
     onSuccess: () => {
       toast.success(i18n.t('apiKeys.created', { ns: 'common' }));
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {
@@ -103,10 +103,10 @@ export function useUpdateApiKey() {
     onSuccess: () => {
       toast.success(i18n.t('apiKeys.updated', { ns: 'common' }));
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
-    onSettled: (_, variables) => {
+    onSettled: (_, _err, variables) => {
       queryClient.invalidateQueries({ queryKey: qk.apiKeys() });
       if (variables) {
         queryClient.invalidateQueries({ queryKey: qk.apiKeyVariable(variables.id) });

@@ -504,7 +504,7 @@ export default function ServerPluginManagerTab({
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.pluginManagerInstalled(serverId ?? '') });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  // Pass the error object so the backend code and field details survive.
  notifyError(error, t('tabs.plugins.removeFailed'));
  },
@@ -531,7 +531,7 @@ export default function ServerPluginManagerTab({
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.pluginManagerInstalled(serverId ?? '') });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error, t('tabs.plugins.installFailed'));
  },
  });

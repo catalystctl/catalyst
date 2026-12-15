@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useCallback, type FormEvent } from 'react';
+import { useDeferredValue, useMemo, useRef, useState, useCallback, type FormEvent } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useMutation } from '@tanstack/react-query';
@@ -345,6 +345,9 @@ function UsersPage() {
 
  const [page, setPage] = useState(1);
  const [search, setSearch] = useState('');
+ // F19: the input stays live; the server query follows the deferred value so
+ // fast typing does not fire a request per keystroke.
+ const deferredSearch = useDeferredValue(search);
  const [sort, setSort] = useState('username-asc');
  const [roleFilter, setRoleFilter] = useState('');
  const [statusFilter, setStatusFilter] = useState('');
@@ -397,7 +400,7 @@ function UsersPage() {
  const { data, isLoading, isError, refetch } = useAdminUsers({
  page,
  limit: pageSize,
- search: search.trim() || undefined,
+ search: deferredSearch.trim() || undefined,
  });
  const { data: roles = [] } = useAdminRoles();
  const { data: serversResponse } = useAdminServers({ page: 1, limit: 200 });
@@ -585,7 +588,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -607,7 +610,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -631,7 +634,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -645,7 +648,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -670,7 +673,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -690,7 +693,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -706,7 +709,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -722,7 +725,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -739,7 +742,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -756,7 +759,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -769,7 +772,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -789,7 +792,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -932,7 +935,7 @@ function UsersPage() {
  notifySuccess(t('users.toasts.emailsVerified', { count: unverifiedIds.length }));
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  })
- .catch((err: any) => {
+ .catch((err: unknown) => {
  notifyError(err);
  });
  };
@@ -1950,10 +1953,8 @@ function UsersPage() {
 >
  <DialogContent size="xl">
  <DialogHeader
- icon={<User className="h-4 w-4" />}
- iconClassName={viewingUser?.banned
- ? 'border-destructive/20 bg-destructive/10 text-destructive'
- : 'border-primary/20 bg-primary/10 text-primary'}
+
+
  >
  <DialogTitle>{viewingUser?.username ?? t('users.viewTitle')}</DialogTitle>
  <DialogDescription>{viewingUser?.email ?? t('users.viewDescription')}</DialogDescription>

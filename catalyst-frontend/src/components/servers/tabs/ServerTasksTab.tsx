@@ -55,7 +55,7 @@ export default function ServerTasksTab({
      const name = tasks.find((task) => task.id === taskId)?.name;
      notifySuccess(name ? t('tasks.runNow.successNamed', { name }) : t('tasks.runNow.success'));
    },
-   onError: (error: any) => {
+   onError: (error: unknown) => {
      notifyError(error);
    },
    onSettled: () => {

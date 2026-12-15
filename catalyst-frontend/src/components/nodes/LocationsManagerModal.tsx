@@ -210,7 +210,7 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  <>
  <Dialog open={open} onOpenChange={onOpenChange}>
  <DialogContent size="xl">
- <DialogHeader icon={<MapPin className="h-4 w-4" />} iconClassName="border-border/50 bg-surface-2 text-muted-foreground">
+ <DialogHeader>
  <DialogTitle>{t('locations.title')}</DialogTitle>
  <DialogDescription>{t('locations.description')}</DialogDescription>
  </DialogHeader>

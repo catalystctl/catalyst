@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -406,6 +406,9 @@ function TemplatesPage({ hideHeader }: Props) {
   });
 
   const [search, setSearch] = useState('');
+  // F19: keep the input controlled directly, defer the expensive filter/sort
+  // pass so typing over a large catalog stays responsive.
+  const deferredSearch = useDeferredValue(search);
   const [authorFilter, setAuthorFilter] = useState('');
   const [sort, setSort] = useState('name-asc');
   const [selectedNestId, setSelectedNestId] = useState<string | null>(null);
@@ -460,8 +463,8 @@ function TemplatesPage({ hideHeader }: Props) {
 
   const filteredTemplates = useMemo(() => {
     let filtered = templates;
-    if (search.trim()) {
-      const query = search.trim().toLowerCase();
+    if (deferredSearch.trim()) {
+      const query = deferredSearch.trim().toLowerCase();
       filtered = filtered.filter(
         (t) =>
           t.name.toLowerCase().includes(query) ||
@@ -495,7 +498,7 @@ function TemplatesPage({ hideHeader }: Props) {
       }
     });
     return sorted;
-  }, [templates, search, authorFilter, sort, selectedNestId]);
+  }, [templates, deferredSearch, authorFilter, sort, selectedNestId]);
 
   const groupedByNest = useMemo(() => {
     const groups = new Map<string | null, Template[]>();

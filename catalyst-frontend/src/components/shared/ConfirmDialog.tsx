@@ -8,7 +8,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { AlertTriangle, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { buttonVariants } from '@/components/ui/button';
 
@@ -26,21 +25,15 @@ interface ConfirmDialogProps {
 
 const variantConfig = {
   default: {
-    icon: <Info className="h-4 w-4" />,
-    iconClassName: 'border-primary/20 bg-primary/10 text-primary',
     buttonClass: buttonVariants({ size: 'sm' }),
   },
   danger: {
-    icon: <AlertTriangle className="h-4 w-4" />,
-    iconClassName: 'border-danger/20 bg-danger/10 text-danger',
     buttonClass: buttonVariants({ variant: 'destructive', size: 'sm' }),
   },
   warning: {
-    icon: <AlertTriangle className="h-4 w-4" />,
-    iconClassName: 'border-warning/20 bg-warning/10 text-warning',
-    buttonClass: buttonVariants({ size: 'sm', className: 'bg-warning text-warning-foreground hover:bg-warning/90' }),
+    buttonClass: buttonVariants({ variant: 'outline', size: 'sm', className: 'border-warning/40 text-warning hover:bg-warning/10' }),
   },
-};
+} as const;
 
 export function ConfirmDialog({
   open,
@@ -59,7 +52,7 @@ export function ConfirmDialog({
   return (
     <AlertDialog open={open} onOpenChange={(isOpen) => !isOpen && onCancel()}>
       <AlertDialogContent size="sm">
-        <AlertDialogHeader icon={config.icon} iconClassName={config.iconClassName}>
+        <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {typeof message === 'string' ? (
             <AlertDialogDescription>{message}</AlertDialogDescription>

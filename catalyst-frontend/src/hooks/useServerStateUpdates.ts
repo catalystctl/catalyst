@@ -7,7 +7,7 @@
  * Use this in AppLayout to handle state updates for all servers globally.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { useQueryClient, type Query } from '@tanstack/react-query';
+import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
 import { createServerEventsStream, type ServerEventType } from '../services/api/server-events';
 import { invalidateOnce, type InvalidateTarget } from '../lib/invalidateOnce';
 import { setPendingEula } from './useEulaStore';
@@ -68,6 +68,34 @@ function transitionalStage(state: string): string | undefined {
 
 const METRICS_FLUSH_MS = 400;
 
+/** Loose row shape shared by the list/detail patches (F30: no `any`). */
+type Row = Record<string, unknown> & {
+  id?: string;
+  uuid?: string;
+  status?: string;
+  allocatedMemoryMb?: number;
+  lastExitCode?: number;
+  portBindings?: unknown;
+  operationStage?: string;
+  operationProgress?: number;
+  servers?: Row[];
+  cpuPercent?: number;
+  memoryPercent?: number;
+  memoryUsageMb?: number;
+  diskUsageMb?: number;
+  diskTotalMb?: number;
+  diskIoMb?: number;
+  networkRxBytes?: number;
+  networkTxBytes?: number;
+  cpu?: number;
+  memory?: number;
+};
+
+type RowPatch = Record<string, unknown>;
+
+const asRow = (value: unknown): Row | null =>
+  value && typeof value === 'object' ? (value as Row) : null;
+
 /** Any list-shaped servers cache: ['servers'], ['servers', null] or ['servers', filters]. */
 function isServerListKey(queryKey: unknown): boolean {
   if (!Array.isArray(queryKey) || queryKey[0] !== 'servers') return false;
@@ -81,7 +109,7 @@ function isServerListKey(queryKey: unknown): boolean {
  * `cpu`/`memory` aliases and may send memory as a percentage, so both are
  * accepted (mirrors useServerMetrics).
  */
-function metricPatch(row: Record<string, any>, d: Record<string, any>): Record<string, any> {
+function metricPatch(row: Row, d: Record<string, unknown>): RowPatch {
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const cpu = num(d.cpuPercent) ?? num(d.cpu);
   const memoryUsageMb = num(d.memoryUsageMb);
@@ -89,7 +117,7 @@ function metricPatch(row: Record<string, any>, d: Record<string, any>): Record<s
   const diskUsageMb = num(d.diskUsageMb);
   const diskTotalMb = num(d.diskTotalMb);
   const diskIoMb = num(d.diskIoMb);
-  const patch: Record<string, any> = {};
+  const patch: RowPatch = {};
   if (cpu !== undefined) patch.cpuPercent = cpu;
   if (memoryUsageMb !== undefined) patch.memoryUsageMb = memoryUsageMb;
   if (memoryPercent !== undefined) patch.memoryPercent = memoryPercent;
@@ -99,8 +127,9 @@ function metricPatch(row: Record<string, any>, d: Record<string, any>): Record<s
   if (diskUsageMb !== undefined) patch.diskUsageMb = diskUsageMb;
   if (diskTotalMb !== undefined) patch.diskTotalMb = diskTotalMb;
   if (diskIoMb !== undefined) patch.diskIoMb = diskIoMb;
-  if (d.networkRxBytes !== undefined) patch.networkRxBytes = Number(d.networkRxBytes);
-  if (d.networkTxBytes !== undefined) patch.networkTxBytes = Number(d.networkTxBytes);
+  const numOrUndef = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  if (d.networkRxBytes !== undefined) patch.networkRxBytes = numOrUndef(Number(d.networkRxBytes));
+  if (d.networkTxBytes !== undefined) patch.networkTxBytes = numOrUndef(Number(d.networkTxBytes));
   return patch;
 }
 
@@ -122,7 +151,7 @@ function metricPatch(row: Record<string, any>, d: Record<string, any>): Record<s
  * from a cumulative counter, so only utilization moves here and the next poll
  * corrects the throughput reading.
  */
-function patchDashboardResources(q: any, prev: Record<string, any>): Record<string, any> {
+function patchDashboardResources(q: QueryClient, prev: Row): Row {
   type Row = {
     cpuPercent?: number;
     memoryUsageMb?: number;
@@ -229,22 +258,23 @@ export function useServerStateUpdates() {
     if (isProcessing.current || !pendingUpdates.current?.size) return;
     isProcessing.current = true;
 
-    const q = queryClient as any;
+    const q = queryClient;
     const updates = pendingUpdates.current;
     pendingUpdates.current = new Map();
 
     // Batch all updates into single queryClient operations
     for (const [serverId, update] of updates) {
-      const matchesId = (srv: any) =>
+      const matchesId = (srv: Row | null) =>
         srv?.id === serverId || srv?.uuid === serverId;
 
       // Update single server query
       q.setQueriesData(
         { predicate: (query: Query) =>
           Array.isArray(query.queryKey) && query.queryKey[0] === 'servers' && query.queryKey.length >= 2 && typeof query.queryKey[1] === 'string' },
-        (prev: any) => {
-          if (!prev || typeof prev !== 'object') return prev;
-          if (!matchesId(prev)) return prev;
+        (raw: unknown) => {
+          const prev = asRow(raw);
+          if (!prev) return raw;
+          if (!matchesId(prev)) return raw;
           const stage =
             typeof update.data.stage === 'string'
               ? update.data.stage
@@ -303,17 +333,18 @@ export function useServerStateUpdates() {
           return false;
         },
       },
-      (prev: any) => {
-        const patchRow = (srv: any) => {
-          const update = updates.get(srv.id) || updates.get(srv.uuid);
+      (raw: unknown) => {
+        const patchRow = (srv: Row) => {
+          const update = updates.get(srv.id ?? '') || updates.get(srv.uuid ?? '');
             return update && srv.status !== update.state ? { ...srv, status: update.state } : srv;
         };
-        if (Array.isArray(prev)) return prev.map(patchRow);
+        const prev = asRow(raw);
+        if (Array.isArray(raw)) return (raw as Row[]).map(patchRow);
         // admin-servers caches { servers, pagination }
-        if (prev && typeof prev === 'object' && Array.isArray(prev.servers)) {
+        if (prev && Array.isArray(prev.servers)) {
           return { ...prev, servers: prev.servers.map(patchRow) };
         }
-        return prev;
+        return raw;
       },
     );
 
@@ -329,7 +360,7 @@ export function useServerStateUpdates() {
     if (!pending.size) return;
     const updates = new Map(pending);
     pendingMetrics.current = new Map();
-    const q = queryClient as any;
+    const q = queryClient;
 
     // List rows (the fleet table) …
     q.setQueriesData(
@@ -339,16 +370,16 @@ export function useServerStateUpdates() {
           query.queryKey[0] === 'servers' &&
           isServerListKey(query.queryKey),
       },
-      (prev: any) => {
-        if (!Array.isArray(prev)) return prev;
+      (raw: unknown) => {
+        if (!Array.isArray(raw)) return raw;
         let changed = false;
-        const next = prev.map((row: any) => {
-          const d = updates.get(row?.id) ?? updates.get(row?.uuid);
+        const next = (raw as Row[]).map((row) => {
+          const d = updates.get(row?.id ?? '') ?? updates.get(row?.uuid ?? '');
           if (!d) return row;
           changed = true;
           return { ...row, ...metricPatch(row, d) };
         });
-        return changed ? next : prev;
+        return changed ? next : raw;
       },
     );
 
@@ -361,14 +392,15 @@ export function useServerStateUpdates() {
           query.queryKey.length >= 2 &&
           typeof query.queryKey[1] === 'string',
       },
-      (prev: any) => {
-        if (!prev || typeof prev !== 'object' || Array.isArray(prev)) return prev;
-        const d = updates.get(prev.id) ?? updates.get(prev.uuid);
-        if (!d) return prev;
+      (raw: unknown) => {
+        const prev = asRow(raw);
+        if (!prev || Array.isArray(raw)) return raw;
+        const d = updates.get(prev.id ?? '') ?? updates.get(prev.uuid ?? '');
+        if (!d) return raw;
         const patch = metricPatch(prev, d);
         return Object.keys(patch).some((key) => prev[key] !== patch[key])
           ? { ...prev, ...patch }
-          : prev;
+          : raw;
       },
     );
 
@@ -381,8 +413,9 @@ export function useServerStateUpdates() {
     // Rows outside the reported set keep their previous reading (unknown ≠ 0).
     q.setQueriesData(
       { predicate: (query: Query) => Array.isArray(query.queryKey) && query.queryKey[0] === 'dashboard-resources' },
-      (prev: any) => {
-        if (!prev || typeof prev !== 'object') return prev;
+      (raw: unknown) => {
+        const prev = asRow(raw);
+        if (!prev) return raw;
         return patchDashboardResources(q, prev);
       },
     );
@@ -405,7 +438,7 @@ export function useServerStateUpdates() {
     const disconnect = createServerEventsStream(
       'all-servers',
       (type: ServerEventType, data: Record<string, unknown>) => {
-        const q = queryClient as any;
+        const q = queryClient;
 
         // ── Server-agnostic events (P0-B) ────────────────────────────
         // Handled BEFORE the serverId guard: these payloads are user- or
@@ -464,20 +497,20 @@ export function useServerStateUpdates() {
           // data the status patch cannot express (lastExitCode, crash count,
           // restart policy state) — reconcile the detail cache once.
           if (state === 'crashed' || data.exitCode != null) {
-            invalidateOnce(queryClient as any, { queryKey: qk.server(serverId) });
+            invalidateOnce(queryClient, { queryKey: qk.server(serverId) });
           }
           // Invalidate file queries when server starts/stops (new files may be generated)
           if (state === 'running' || state === 'stopped' || state === 'offline') {
-            invalidateOnce(queryClient as any, { queryKey: qk.files(serverId) });
+            invalidateOnce(queryClient, { queryKey: qk.files(serverId) });
           }
           // Activity log records power transitions
-          invalidateOnce(queryClient as any, { queryKey: qk.serverActivity(serverId) });
+          invalidateOnce(queryClient, { queryKey: qk.serverActivity(serverId) });
           // F4: online/total counts on the dashboard (and the admin dashboard)
           // must move on every power transition — not only on the next 60s
           // poll. Only this branch invalidates them; `resource_stats` ticks
           // above must never do so (they fire per second per server).
-          invalidateOnce(queryClient as any, { queryKey: qk.dashboardStats() });
-          invalidateOnce(queryClient as any, { queryKey: qk.adminStats() });
+          invalidateOnce(queryClient, { queryKey: qk.dashboardStats() });
+          invalidateOnce(queryClient, { queryKey: qk.adminStats() });
           return;
         }
 
@@ -486,9 +519,9 @@ export function useServerStateUpdates() {
           q.setQueriesData(
             { predicate: (query: Query) =>
               Array.isArray(query.queryKey) && query.queryKey[0] === 'servers' },
-            (prev: any) => {
-              if (!Array.isArray(prev)) return prev;
-              return prev.filter((srv: any) => srv?.id !== serverId && srv?.uuid !== serverId);
+            (raw: unknown) => {
+              if (!Array.isArray(raw)) return raw;
+              return (raw as Row[]).filter((srv) => srv?.id !== serverId && srv?.uuid !== serverId);
             },
           );
           // Remove all detail queries for the deleted server
@@ -577,12 +610,13 @@ export function useServerStateUpdates() {
                 query.queryKey.length >= 2 &&
                 typeof query.queryKey[1] === 'string' &&
                 (query.queryKey[1] === serverId ||
-                  (query.state.data as any)?.id === serverId ||
-                  (query.state.data as any)?.uuid === serverId),
+                  (query.state.data as Row | undefined)?.id === serverId ||
+                  (query.state.data as Row | undefined)?.uuid === serverId),
             },
-            (prev: any) => {
-              if (!prev || typeof prev !== 'object' || Array.isArray(prev)) return prev;
-              if (prev.id !== serverId && prev.uuid !== serverId) return prev;
+            (raw: unknown) => {
+              const prev = asRow(raw);
+              if (!prev || Array.isArray(raw)) return raw;
+              if (prev.id !== serverId && prev.uuid !== serverId) return raw;
               return {
                 ...prev,
                 ...(state ? { status: state } : {}),
@@ -602,9 +636,9 @@ export function useServerStateUpdates() {
                 return false;
               },
             },
-            (prev: any) => {
-              if (!Array.isArray(prev)) return prev;
-              return prev.map((srv: any) =>
+            (raw: unknown) => {
+              if (!Array.isArray(raw)) return raw;
+              return (raw as Row[]).map((srv) =>
                 srv?.id === serverId || srv?.uuid === serverId
                   ? {
                       ...srv,
@@ -642,7 +676,7 @@ export function useServerStateUpdates() {
           type === 'backup_restore_complete' ||
           type === 'backup_delete_complete'
         ) {
-          invalidateOnce(queryClient as any, { queryKey: qk.backups(serverId) });
+          invalidateOnce(queryClient, { queryKey: qk.backups(serverId) });
         }
 
         if (type === 'server_files_changed') {
@@ -671,13 +705,13 @@ export function useServerStateUpdates() {
         if (type === 'task_progress' || type === 'task_complete') {
           const serverId = String(data.serverId ?? '');
           if (serverId) {
-            invalidateOnce(queryClient as any, { queryKey: qk.tasks(serverId) });
+            invalidateOnce(queryClient, { queryKey: qk.tasks(serverId) });
           }
         }
 
         // P0-A: task CRUD changes the list even without an execution event.
         if (type === 'task_created' || type === 'task_updated' || type === 'task_deleted') {
-          invalidateOnce(queryClient as any, { queryKey: qk.tasks(serverId) });
+          invalidateOnce(queryClient, { queryKey: qk.tasks(serverId) });
           return;
         }
 
@@ -687,13 +721,13 @@ export function useServerStateUpdates() {
           type === 'database_deleted' ||
           type === 'database_password_rotated'
         ) {
-          invalidateOnce(queryClient as any, { queryKey: qk.serverDatabases(serverId) });
+          invalidateOnce(queryClient, { queryKey: qk.serverDatabases(serverId) });
           return;
         }
 
         // F16: backup list/detail changes outside the start/complete lifecycle.
         if (type === 'backup_updated' || type === 'backup_deleted') {
-          invalidateOnce(queryClient as any, { queryKey: qk.backups(serverId) });
+          invalidateOnce(queryClient, { queryKey: qk.backups(serverId) });
           return;
         }
 
@@ -701,7 +735,7 @@ export function useServerStateUpdates() {
         if (type === 'mod_install_complete' || type === 'mod_uninstall_complete' || type === 'mod_update_complete') {
           const serverId = String(data.serverId ?? '');
           if (serverId) {
-            invalidateOnce(queryClient as any, { queryKey: qk.modManagerInstalled(serverId) });
+            invalidateOnce(queryClient, { queryKey: qk.modManagerInstalled(serverId) });
           }
         }
 
@@ -709,7 +743,7 @@ export function useServerStateUpdates() {
         if (type === 'plugin_install_complete' || type === 'plugin_uninstall_complete' || type === 'plugin_update_complete') {
           const serverId = String(data.serverId ?? '');
           if (serverId) {
-            invalidateOnce(queryClient as any, { queryKey: qk.pluginManagerInstalled(serverId) });
+            invalidateOnce(queryClient, { queryKey: qk.pluginManagerInstalled(serverId) });
           }
         }
 

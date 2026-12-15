@@ -104,7 +104,7 @@ function InvitesPage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.servers() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       if (getApiErrorCode(error) === 'INVITE_NOT_VALID_FOR_ACCOUNT') {
         setAccountMismatch(true);
         queryClient.invalidateQueries({ queryKey: qk.invitePreview(token ?? '') });
@@ -154,7 +154,7 @@ function InvitesPage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.servers() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       if (getApiErrorCode(error) === 'INVITE_EMAIL_HAS_ACCOUNT') {
         // The preview said "no account" but one exists now (or the preview
         // came from an older backend): offer sign-in instead of a dead end.

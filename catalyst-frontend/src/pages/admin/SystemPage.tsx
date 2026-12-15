@@ -109,7 +109,7 @@ function SystemPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminSmtp() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const updateModManagerMutation = useMutation({
@@ -122,7 +122,7 @@ function SystemPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminModManager() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const updateLocalizationMutation = useMutation({
@@ -131,7 +131,7 @@ function SystemPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminLocalizationSettings() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const updateBackupSecondaryMutation = useMutation({
@@ -148,7 +148,7 @@ function SystemPage() {
  // refresh the availability of every server's modal too.
  queryClient.invalidateQueries({ queryKey: qk.allBackupSecondaryDrives() });
  },
- onError: (error: any) => notifyError(error),
+ onError: (error: unknown) => notifyError(error),
  });
 
  const [prevSmtpSettings, setPrevSmtpSettings] = useState(smtpSettings);

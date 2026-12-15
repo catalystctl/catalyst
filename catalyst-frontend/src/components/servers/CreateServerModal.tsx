@@ -310,7 +310,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
         if (!active) return;
         setAvailableIps(ips);
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableIps([]);
         setIpLoadError(getLocalizedErrorMessage(error));
@@ -368,7 +368,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
             })),
         );
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableAllocations([]);
         setAllocLoadError(getLocalizedErrorMessage(error));
@@ -524,13 +524,13 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
         queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId) });
       }
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       if (error instanceof InstallStartError) {
         setCreatedServerId(error.serverId);
         setInstallError(getLocalizedErrorMessage(error.reason));
         return;
       }
-      console.error('Server creation error:', error?.response?.data || error);
+      console.error('Server creation error:', (error as { response?: { data?: unknown } } | null | undefined)?.response?.data || error);
       // Field-level details are translated through their validation rule codes;
       // otherwise the error's own code drives the message.
       const fieldErrors = getLocalizedFieldErrors(error);

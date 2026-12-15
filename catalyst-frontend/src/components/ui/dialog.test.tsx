@@ -228,21 +228,4 @@ describe('Dialog component', () => {
     expect(overlay).toBeInTheDocument();
   });
 
-  it('ignores deprecated icon props in DialogHeader', () => {
-    render(
-      <DialogWrapper>
-        <Dialog>
-          <DialogTrigger>Open</DialogTrigger>
-          <DialogContent>
-            <DialogHeader icon={<div>Icon</div>} iconClassName="icon-class">
-              <DialogTitle>Dialog with deprecated props</DialogTitle>
-            </DialogHeader>
-          </DialogContent>
-        </Dialog>
-      </DialogWrapper>
-    );
-
-    fireEvent.click(screen.getByText('Open'));
-    expect(screen.queryByText('Icon')).not.toBeInTheDocument();
-  });
 });

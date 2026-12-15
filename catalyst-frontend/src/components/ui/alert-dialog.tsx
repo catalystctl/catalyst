@@ -77,26 +77,13 @@ const AlertDialogContent = ({ ref, className, children, size = 'sm', ...props }:
 AlertDialogContent.displayName = AlertPrimitive.Content.displayName;
 
 export interface AlertDialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
-  /**
-   * Deprecated no-op. Dialog headers no longer render an icon tile — the
-   * pattern is reserved for state only, and titles carry the identity. The
-   * prop is still accepted so existing call sites keep compiling.
-   */
-  icon?: React.ReactNode;
-  /** Deprecated no-op, see `icon`. */
-  iconClassName?: string;
 }
 
 const AlertDialogHeader = ({
   className,
-  icon,
-  iconClassName,
   children,
   ...props
 }: AlertDialogHeaderProps) => {
-  // Deprecated props: consumed so they are not spread onto the DOM node.
-  void icon;
-  void iconClassName;
   return (
     <div className={cn('flex items-start gap-3 px-5 pt-4 pb-4', className)} {...props}>
       <div className="min-w-0 flex-1 space-y-1.5">{children}</div>

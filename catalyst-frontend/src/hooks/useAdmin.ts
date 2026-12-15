@@ -248,7 +248,7 @@ export function useResolveSystemError() {
           if ('errors' in prev && Array.isArray(prev.errors)) {
             return {
               ...prev,
-              errors: prev.errors.map((e: any) =>
+              errors: (prev.errors as Array<{ id?: string; resolved?: boolean }>).map((e) =>
                 e.id === id ? { ...e, resolved: true } : e,
               ),
             };

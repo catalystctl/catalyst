@@ -94,26 +94,13 @@ const DialogContent = ({ ref, className, children, size = 'md', showClose = true
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 export interface DialogHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
-  /**
-   * Deprecated no-op. Dialog headers no longer render an icon tile — the
-   * pattern is reserved for state only, and titles carry the identity. The
-   * prop is still accepted so existing call sites keep compiling.
-   */
-  icon?: React.ReactNode;
-  /** Deprecated no-op, see `icon`. */
-  iconClassName?: string;
 }
 
 const DialogHeader = ({
   className,
-  icon,
-  iconClassName,
   children,
   ...props
 }: DialogHeaderProps) => {
-  // Deprecated props: consumed so they are not spread onto the DOM node.
-  void icon;
-  void iconClassName;
   return (
     <div
       className={cn('flex shrink-0 items-start gap-3 px-5 pb-4 pt-4 pr-12', className)}

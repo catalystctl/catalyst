@@ -1,3 +1,4 @@
+import type { ZodType } from 'zod';
 import { useAuthStore } from '../../stores/authStore';
 import { queryClient } from '../../lib/queryClient';
 import { reportSystemError } from './systemErrors';
@@ -108,6 +109,12 @@ class ApiClient {
       timeoutMs?: number;
       cache?: RequestCache;
       onDownloadProgress?: (event: { loaded: number; total?: number }) => void;
+      /**
+       * F30: optional runtime schema for the JSON body. A mismatched payload
+       * rejects with an ApiError naming the field instead of crashing a
+       * component on undefined data.
+       */
+      schema?: ZodType<T>;
     },
   ): Promise<T> {
     const {
@@ -119,6 +126,7 @@ class ApiClient {
       responseType = 'json',
       timeoutMs,
       cache,
+      schema,
     } = options ?? {};
     const effectiveTimeoutMs = timeoutMs ?? (responseType === 'blob' ? BLOB_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
 
@@ -343,28 +351,51 @@ class ApiClient {
       }
       case 'text':
         return response.text() as Promise<T>;
-      default:
-        return response.json() as Promise<T>;
+      default: {
+        const payload: unknown = await response.json();
+        if (schema) {
+          const parsed = schema.safeParse(payload);
+          if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            const where = issue?.path?.length ? issue.path.join('.') : 'response';
+            const error = new ApiError({
+              message: `Unexpected response shape for ${method} ${path} at ${where}: ${issue?.message ?? 'invalid'}`,
+              status: response.status,
+              method,
+              path,
+            });
+            reportSystemError({
+              level: 'error',
+              component: 'ApiClient',
+              message: error.message,
+              metadata: { path, method, issues: parsed.error.issues.slice(0, 5) },
+            });
+            throw error;
+          }
+          return parsed.data as T;
+        }
+        return payload as T;
+      }
     }
   }
 
-  get<T>(path: string, options?: { params?: Record<string, string | number | boolean | undefined | null>; headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; responseType?: 'json' | 'blob' | 'text'; timeoutMs?: number; cache?: RequestCache; onDownloadProgress?: (event: { loaded: number; total?: number }) => void }): Promise<T> {
+  get<T>(path: string, options?: { params?: Record<string, string | number | boolean | undefined | null>; headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; responseType?: 'json' | 'blob' | 'text'; timeoutMs?: number; cache?: RequestCache; onDownloadProgress?: (event: { loaded: number; total?: number }) => void; schema?: ZodType<T> }): Promise<T> {
     return this.request<T>('GET', path, options);
   }
 
-  post<T>(path: string, body?: unknown, options?: { params?: Record<string, string | number | boolean | undefined | null>; headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  post<T>(path: string, body?: unknown, options?: { params?: Record<string, string | number | boolean | undefined | null>; headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number; schema?: ZodType<T> }): Promise<T> {
     return this.request<T>('POST', path, { ...options, body });
   }
 
-  put<T>(path: string, body?: unknown, options?: { headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  put<T>(path: string, body?: unknown, options?: { headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number; schema?: ZodType<T> }): Promise<T> {
     return this.request<T>('PUT', path, { ...options, body });
   }
 
-  patch<T>(path: string, body?: unknown, options?: { headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  patch<T>(path: string, body?: unknown, options?: { headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number; schema?: ZodType<T> }): Promise<T> {
     return this.request<T>('PATCH', path, { ...options, body });
   }
 
-  delete<T>(path: string, options?: { params?: Record<string, string | number | boolean | undefined | null>; headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+  delete<T>(path: string, options?: { params?: Record<string, string | number | boolean | undefined | null>; headers?: Record<string, string>; credentials?: RequestCredentials; signal?: AbortSignal; timeoutMs?: number; schema?: ZodType<T> }): Promise<T> {
     return this.request<T>('DELETE', path, options);
   }
 }

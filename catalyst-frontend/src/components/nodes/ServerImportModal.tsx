@@ -175,8 +175,8 @@ export default function ServerImportModal({
  <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
  <DialogContent size="xl">
  <DialogHeader
- icon={<Download className="h-4 w-4" />}
- iconClassName="border-warning/30 bg-warning/10 text-warning"
+
+
  >
  <DialogTitle>{t('import.title')}</DialogTitle>
  <DialogDescription>

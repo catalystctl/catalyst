@@ -212,7 +212,7 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
         size={createdKey ? 'lg' : 'full'}
         className={createdKey ? undefined : 'sm:h-[min(90dvh,54rem)]'}
       >
-        <DialogHeader icon={<Key className="h-4 w-4" />}>
+        <DialogHeader>
           <DialogTitle>{createdKey ? t('apiKeys.createDialog.createdTitle') : t('apiKeys.createDialog.title')}</DialogTitle>
           <DialogDescription>
             {createdKey

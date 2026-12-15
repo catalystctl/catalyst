@@ -315,7 +315,7 @@ function SetupPage() {
  // so this cannot loop.
  navigate('/login', { replace: true, state: { fromSetup: true } });
  }
- } catch (err: any) {
+ } catch (err: unknown) {
  reportSystemError({
  level: 'error',
  component: 'SetupPage',

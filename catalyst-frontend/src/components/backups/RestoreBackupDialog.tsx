@@ -87,7 +87,7 @@ function RestoreBackupDialog({
       notifySuccess(t('backups.restore.success'));
       close();
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       // The dialog stays open on a failed stop: the user can retry instead of
       // hunting the row down again.
       setStep('idle');

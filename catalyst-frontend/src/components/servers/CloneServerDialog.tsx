@@ -179,7 +179,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
             })),
         );
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableAllocations([]);
         setAllocLoadError(getLocalizedErrorMessage(error));
@@ -258,7 +258,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
       setPlanSignature(preflightSignatureRef.current);
       setAcknowledgedWarnings([]);
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
   });
@@ -286,7 +286,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
         navigate(`/servers/${newServer.id}`);
       }
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       const code = getApiErrorCode(error);
       if (code === 'CLONE_PREFLIGHT_STALE' || code === 'CLONE_PREFLIGHT_EXPIRED') {
         // The reviewed plan is no longer valid — re-run the preflight so the
@@ -341,7 +341,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
     try {
       await serversApi.stop(server.id);
       runPreflight();
-    } catch (error: any) {
+    } catch (error: unknown) {
       notifyError(error);
     } finally {
       setStopPending(false);

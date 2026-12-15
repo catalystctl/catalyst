@@ -106,7 +106,7 @@ function EnvRow({
           if (entry.secret) setDraft('');
           onSaved();
         },
-        onError: (error: any) => notifyError(error),
+        onError: (error: unknown) => notifyError(error),
       },
     );
   };
@@ -124,7 +124,7 @@ function EnvRow({
         notifySuccess(t('toast.reset', { key: entry.key }));
         onSaved();
       },
-      onError: (error: any) => notifyError(error),
+      onError: (error: unknown) => notifyError(error),
     });
   };
 
@@ -272,7 +272,7 @@ function RestartCta() {
         setRestarting(true);
         notifySuccess(t('restart.started'));
       },
-      onError: (error: any) => notifyError(error),
+      onError: (error: unknown) => notifyError(error),
     });
   };
 
@@ -371,7 +371,7 @@ function EnvironmentPage() {
         notifySuccess(t('toast.savedAll', { count: Object.keys(values).length }));
         refetch();
       },
-      onError: (error: any) => notifyError(error),
+      onError: (error: unknown) => notifyError(error),
     });
   };
 

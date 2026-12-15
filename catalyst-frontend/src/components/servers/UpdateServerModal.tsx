@@ -277,7 +277,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
         if (!active) return;
         setAvailableIps(ips);
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableIps([]);
         setIpLoadError(getLocalizedErrorMessage(error));
@@ -334,7 +334,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
         const current = allocations.find((allocation) => allocation.serverId === server.id);
         setAllocationId(current?.id ?? '');
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableAllocations([]);
         setAllocLoadError(getLocalizedErrorMessage(error));

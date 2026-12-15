@@ -73,7 +73,7 @@ function BackupList({
        variables.pinned ? t('backups.pin.pinned') : t('backups.pin.unpinned'),
      );
    },
-   onError: (error: any) => notifyError(error),
+   onError: (error: unknown) => notifyError(error),
    onSettled: () => {
      queryClient.invalidateQueries({ queryKey: qk.backups(serverId) });
    },

@@ -335,7 +335,7 @@ function OidcProviderSection() {
  // refetched the page's settings and wiped unsaved theme edits (audit F20).
  queryClient.invalidateQueries({ queryKey: qk.adminOidcConfig() });
  },
- onError: (err: any) => {
+ onError: (err: unknown) => {
  notifyError(err);
  },
  });
@@ -933,7 +933,7 @@ function ThemeSettingsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminThemeSettings() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });

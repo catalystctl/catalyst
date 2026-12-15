@@ -27,7 +27,7 @@ function DeleteBackupDialog({
       notifySuccess(t('backups.delete.success'));
       setOpen(false);
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {

@@ -394,7 +394,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  // Pass the error object so the backend code and field details survive.
  notifyError(error, t('tabs.admin.envUpdateFailed')),
  });

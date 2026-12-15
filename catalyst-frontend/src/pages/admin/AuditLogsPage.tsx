@@ -281,8 +281,8 @@ return (
  <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
  <DialogContent size="xl">
  <DialogHeader
- icon={<ResourceIcon resource={log.resource} className="h-4 w-4" />}
- iconClassName={`${ts.bg} ${ts.text} ${ts.border}`}
+
+
  >
  <DialogTitle>{auditActionLabel(t, log.action)}</DialogTitle>
  <DialogDescription>

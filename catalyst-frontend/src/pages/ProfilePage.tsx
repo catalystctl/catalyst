@@ -77,7 +77,7 @@ function DangerZone() {
  const deleteMutation = useMutation({
  mutationFn: () => profileApi.deleteAccount(),
  onSuccess: () => { notifySuccess(t('dangerZone.deleted')); useAuthStore.getState().logout(); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
 
  return (
@@ -217,7 +217,7 @@ export default function ProfilePage() {
  mutationFn: (file: File) => profileApi.uploadAvatar(file),
  onSuccess: () => { notifySuccess(t('toasts.avatarUpdated')); useAuthStore.getState().refresh().catch(() => {}); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
 
  // The otpauth URI contains the reusable TOTP secret. Never send it to a
@@ -229,19 +229,19 @@ export default function ProfilePage() {
  mutationFn: () => profileApi.updateProfile({ username: editUsername, firstName: editFirstName, lastName: editLastName }),
  onSuccess: () => { notifySuccess(t('toasts.profileUpdated')); setEditingProfile(false); useAuthStore.getState().refresh().catch(() => {}); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const changePwMutation = useMutation({
  mutationFn: () => profileApi.changePassword({ currentPassword: curPw, newPassword: newPw, revokeOtherSessions: revokeOthers }),
  onSuccess: () => { notifySuccess(t('toasts.passwordUpdated')); setCurPw(''); setNewPw(''); setRevokeOthers(false); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); queryClient.invalidateQueries({ queryKey: qk.profileSessions() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const setPwMutation = useMutation({
  mutationFn: () => profileApi.setPassword({ newPassword: setPwVal }),
  onSuccess: () => { notifySuccess(t('toasts.passwordSet')); setSetPwVal(''); useAuthStore.getState().refresh().catch(() => {}); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const enableTfaMutation = useMutation({
  mutationFn: () => profileApi.enableTwoFactor({ password: tfaPw }),
@@ -253,7 +253,7 @@ export default function ProfilePage() {
  setTfaCode(''); setTfaVerifyError(null); setTfaRecoveryCodes(null);
  setTfaModalOpen(true); setTfaPw('');
  },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const verifyTfaMutation = useMutation({
  mutationFn: () => profileApi.verifyTwoFactorSetup({ code: tfaCode }),
@@ -280,7 +280,7 @@ export default function ProfilePage() {
  mutationFn: () => profileApi.disableTwoFactor({ password: tfaPw }),
  onSuccess: () => { notifySuccess(t('toasts.twoFactorDisabled')); setTfaPw(''); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const genCodesMutation = useMutation({
  mutationFn: () => profileApi.generateBackupCodes({ password: tfaPw }),
@@ -295,43 +295,43 @@ export default function ProfilePage() {
  setTfaPw('');
  },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const addPkMutation = useMutation({
  mutationFn: () => profileApi.createPasskey({ name: pkName || undefined }),
  onSuccess: async () => { notifySuccess(t('toasts.passkeyAdded')); setPkName(''); await refetchPasskeys(); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const delPkMutation = useMutation({
  mutationFn: (id: string) => profileApi.deletePasskey(id),
  onSuccess: async () => { notifySuccess(t('toasts.passkeyRemoved')); await refetchPasskeys(); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const updPkMutation = useMutation({
  mutationFn: async () => { if (!editPkId) return; return profileApi.updatePasskey(editPkId, editPkName); },
  onSuccess: async () => { notifySuccess(t('toasts.passkeyUpdated')); setEditPkId(null); setEditPkName(''); await refetchPasskeys(); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const revokeSessionMutation = useMutation({
  mutationFn: (id: string) => profileApi.revokeSession(id),
  onSuccess: () => { notifySuccess(t('toasts.sessionRevoked')); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileSessions() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const revokeAllMutation = useMutation({
  mutationFn: () => profileApi.revokeAllSessions(),
  onSuccess: () => { notifySuccess(t('sessions.revoked', { count: sessions?.length ?? 0 })); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileSessions() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const resendVerifyMutation = useMutation({
  mutationFn: () => profileApi.resendVerification(profile?.email ?? ''),
  onSuccess: () => { notifySuccess(t('toasts.verificationSent')); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: any) => notifyError(e),
+ onError: (e: unknown) => notifyError(e),
  });
  const removeAvatarMutation = useMutation({
  mutationFn: () => profileApi.removeAvatar(),
@@ -740,7 +740,7 @@ export default function ProfilePage() {
  }}
  >
  <DialogContent size="md">
- <DialogHeader icon={<ShieldCheck className="h-4 w-4" />} iconClassName="border-success/20 bg-success/10 text-success">
+ <DialogHeader>
  <DialogTitle>
  {tfaRecoveryCodes
  ? (tfaRecoveryCodes.regenerated ? t('twoFactor.recoveryCodesTitle') : t('twoFactor.enrolledTitle'))

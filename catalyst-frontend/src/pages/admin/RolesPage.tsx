@@ -560,7 +560,7 @@ function RolesPage() {
     onSettled: () => {
       invalidateRoleDerived();
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const updateMutation = useMutation({
@@ -573,7 +573,7 @@ function RolesPage() {
     onSettled: () => {
       invalidateRoleDerived();
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const deleteMutation = useMutation({
@@ -585,7 +585,7 @@ function RolesPage() {
     onSettled: () => {
       invalidateRoleDerived();
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   // ── Members ──────────────────────────────────────────────────────────
@@ -601,7 +601,7 @@ function RolesPage() {
       queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
       queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const removeMemberMutation = useMutation({
@@ -616,7 +616,7 @@ function RolesPage() {
       queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
       queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   /**
@@ -895,10 +895,8 @@ function RolesPage() {
       >
         <DialogContent size="xl">
           <DialogHeader
-            icon={viewingRole?.permissions?.includes('*') ? <KeyRound className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-            iconClassName={viewingRole?.permissions?.includes('*')
-              ? 'border-warning/20 bg-warning/10 text-warning'
-              : 'border-primary/20 bg-primary/10 text-primary'}
+           
+           
           >
             <DialogTitle>{viewingRole ? roleLabel(t, viewingRole.name) : t('roles.viewTitleFallback')}</DialogTitle>
             <DialogDescription>
