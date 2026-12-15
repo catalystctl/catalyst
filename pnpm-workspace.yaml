@@ -12,10 +12,23 @@ allowBuilds:
   esbuild: true
   prisma: true
   ssh2: true
-# Disable pnpm's default 24-hour minimum release age policy.
-# Packages like vitest are frequently updated and the policy blocks
-# fresh releases, causing CI to fail on newly-generated lockfiles.
-minimumReleaseAge: 0
+# Keep pnpm's release-age protection on (1 day). Freshly published test/build
+# tooling needed for lockfile updates is explicitly exempted below; everything
+# else waits for the age window before it can enter the tree.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - vitest
+  - '@vitest/*'
+  - vite
+  - '@vitejs/*'
+  - tsx
+  - '@typescript-eslint/*'
+  - '@typescript/native'
+  - '@types/node'
+  - eslint
+  - '@eslint/js'
+  - globals
+  - typescript
 peerDependencyRules:
   # vitest 5 is current and this repo's suites pass on it (verified); better-auth
   # and @testing-library/jest-dom still declare <5 peers and lag behind.

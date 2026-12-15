@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Husky pre-commit entry point: run the shared repository pre-commit gate.
+set -euo pipefail
+exec "$(git rev-parse --show-toplevel)/.githooks/pre-commit" "$@"

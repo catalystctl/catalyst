@@ -13,12 +13,10 @@ NC='\033[0m' # No Color
 # Test configuration
 BACKEND_URL="${BACKEND_URL:-http://localhost:3000}"
 FRONTEND_URL="${FRONTEND_URL:-http://localhost:5173}"
-ADMIN_EMAIL="${ADMIN_EMAIL:-admin@example.com}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin123}"
 
-# Test user credentials
-TEST_USER_EMAIL="security-test@example.com"
-TEST_USER_PASSWORD="SecurePassword123!"
+# Per-run test credentials (never committed).
+TEST_USER_EMAIL="${TEST_USER_EMAIL:-security-test-$(date +%s)-$RANDOM@example.com}"
+TEST_USER_PASSWORD="${TEST_USER_PASSWORD:-$(head -c 18 /dev/urandom | base64 | tr -d '/+=\n')Aa1!}"
 
 # Helper functions
 log_test() {

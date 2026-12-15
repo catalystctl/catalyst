@@ -4,9 +4,16 @@
 # This prevents pushing code that would fail CI/CD.
 #
 # Covers:
-#   backend-ci:   lint, build
-#   agent-ci:     cargo fmt, cargo check, cargo clippy, cargo test
+#   backend:      lint, typecheck, tests, build
+#   frontend:     lint, tsc, vitest
+#   gates:        i18n check/verify/hardcoded, openapi:check, validation contract
+#   packages:     mcp-server + plugin-sdk lint/typecheck/tests
+#   tooling:      bash -n, shellcheck, tooling regression tests
+#   agent:        cargo fmt, check, clippy, test
 #   security:     gitleaks detect (if installed)
+#
+# Installed automatically by husky: `pnpm install` sets core.hooksPath to
+# .husky/_ and .husky/pre-push execs this script.
 #
 # Each check is scoped to the files changed vs the remote branch,
 # so unrelated changes don't trigger unnecessary runs.
@@ -115,12 +122,86 @@ if has_changes '^catalyst-backend/' || has_changes '^pnpm-lock\.yaml' || has_cha
 
         run_check "Backend: lint" pnpm --filter catalyst-backend run lint
 
+        run_check "Backend: typecheck" pnpm --filter catalyst-backend run typecheck
+
+        run_check "Backend: tests" pnpm --filter catalyst-backend run test
+
         run_check "Backend: build" pnpm run build:backend
     else
         skip_check "Backend (no catalyst-backend directory)"
     fi
 else
     skip_check "Backend lint & build"
+fi
+
+# ══════════════════════════════════════════════════════════════════
+# 2b. FRONTEND — lint, types, tests
+# ══════════════════════════════════════════════════════════════════
+separator "Frontend (catalyst-frontend)"
+
+if has_changes '^catalyst-frontend/' || has_changes '^pnpm-lock\.yaml' || has_changes '^package\.json$'; then
+    if [ -d "catalyst-frontend" ]; then
+        run_check "Frontend: lint" pnpm --filter catalyst-frontend run lint
+
+        run_check "Frontend: typecheck" pnpm --filter catalyst-frontend run typecheck
+
+        run_check "Frontend: tests" pnpm --filter catalyst-frontend run test
+    else
+        skip_check "Frontend (no catalyst-frontend directory)"
+    fi
+else
+    skip_check "Frontend lint, typecheck & tests"
+fi
+
+# ══════════════════════════════════════════════════════════════════
+# 2c. GATES — i18n, OpenAPI contract, validation contract
+# ══════════════════════════════════════════════════════════════════
+separator "Repository gates"
+
+if has_changes '^(catalyst-frontend|catalyst-backend|scripts|api)/' || has_changes '^package\.json$'; then
+    run_check "i18n: check catalogs" pnpm i18n:check
+    run_check "i18n: verify extraction" pnpm --filter catalyst-frontend run i18n:verify
+    run_check "i18n: hardcoded strings" pnpm i18n:hardcoded
+    run_check "OpenAPI contract" pnpm --filter catalyst-backend run openapi:check
+    if [ -f "catalyst-backend/scripts/audit-validation-contract.mjs" ]; then
+        run_check "Validation contract" bash -c "cd catalyst-backend && node scripts/audit-validation-contract.mjs"
+    fi
+else
+    skip_check "i18n, OpenAPI and validation gates"
+fi
+
+# ══════════════════════════════════════════════════════════════════
+# 2d. PACKAGES — mcp-server + plugin-sdk
+# ══════════════════════════════════════════════════════════════════
+separator "Workspace packages"
+
+if has_changes '^packages/' || has_changes '^pnpm-lock\.yaml$' || has_changes '^pnpm-workspace\.yaml$'; then
+    run_check "MCP server: lint" pnpm --filter @catalyst/mcp-server run lint
+    run_check "MCP server: typecheck" pnpm --filter @catalyst/mcp-server run typecheck
+    run_check "MCP server: tests" pnpm --filter @catalyst/mcp-server run test
+    run_check "Plugin SDK: lint" pnpm --filter @catalyst/plugin-sdk run lint
+    run_check "Plugin SDK: typecheck" pnpm --filter @catalyst/plugin-sdk run typecheck
+    run_check "Plugin SDK: tests" pnpm --filter @catalyst/plugin-sdk run test
+else
+    skip_check "Workspace package gates"
+fi
+
+# ══════════════════════════════════════════════════════════════════
+# 2e. TOOLING — shell lint + tooling regression tests
+# ══════════════════════════════════════════════════════════════════
+separator "Shell & tooling"
+
+if has_changes '\.sh$' || has_changes '^scripts/' || has_changes '^\.github/' || has_changes '^\.husky/' || has_changes '^\.githooks/'; then
+    run_check "Tooling: regression tests" pnpm test:tooling
+    run_check "Shell: syntax" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); for f in $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; do bash -n "$f" || exit 1; done'
+    if command -v shellcheck >/dev/null 2>&1; then
+        run_check "Shell: shellcheck" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); shellcheck -S warning -x $files install.sh fix-containerd-events.sh dev.sh dev_run.sh'
+    else
+        echo -e "${YELLOW}  ⚠ shellcheck not installed — skipping${NC}"
+        SKIP=$((SKIP + 1))
+    fi
+else
+    skip_check "Shell & tooling gates"
 fi
 
 # ══════════════════════════════════════════════════════════════════

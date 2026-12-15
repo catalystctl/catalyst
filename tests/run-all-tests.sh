@@ -93,7 +93,7 @@ done
 
 # --suite may name a suite outside the default list (e.g. an adopted
 # stack/agent suite); run just that file.
-if [ -n "$RUN_SPECIFIC" ] && [[ ! " ${TEST_SUITES[*]} " =~ " ${RUN_SPECIFIC} " ]]; then
+if [ -n "$RUN_SPECIFIC" ] && [[ " ${TEST_SUITES[*]} " != *" ${RUN_SPECIFIC} "* ]]; then
     TEST_SUITES=("$RUN_SPECIFIC")
 fi
 TOTAL_SUITES=${#TEST_SUITES[@]}
