@@ -6,6 +6,7 @@
 import * as http2 from "node:http2";
 import * as http from "node:http";
 import * as https from "node:https";
+import * as tls from "node:tls";
 import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import type { URL as URLType } from "node:url";
@@ -284,31 +285,27 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
       : rejectUnauthorized !== false;
   }
 
-  /** checkServerIdentity hook: enforce the pinned leaf fingerprint when set. */
-  private readonly checkPinnedCertificate = (
-    _hostname: string,
-    cert: { raw?: Buffer },
-  ): Error | undefined => {
-    if (!this.pinnedCertificateSha256) return undefined;
+  /** Whether a leaf certificate's SHA-256 matches the configured pin. */
+  private certificateMatchesPin(cert: { raw?: Buffer } | null | undefined): boolean {
+    if (!this.pinnedCertificateSha256) return true;
+    return this.certificateMatchesPinForPin(cert, this.pinnedCertificateSha256);
+  }
+
+  private certificateMatchesPinForPin(
+    cert: { raw?: Buffer } | null | undefined,
+    pin: string,
+  ): boolean {
     const digest = cert?.raw
       ? crypto.createHash("sha256").update(cert.raw).digest("hex")
       : "";
-    if (digest !== this.pinnedCertificateSha256) {
-      return new Error("TLS certificate fingerprint does not match the pinned SHA-256");
-    }
-    return undefined;
-  };
+    return digest === pin;
+  }
 
-  private get tlsOptions(): {
-    rejectUnauthorized: boolean;
-    checkServerIdentity?: (hostname: string, cert: any) => Error | undefined;
-  } {
-    return {
-      rejectUnauthorized: this.rejectUnauthorized,
-      ...(this.pinnedCertificateSha256
-        ? { checkServerIdentity: this.checkPinnedCertificate }
-        : {}),
-    };
+  private get tlsOptions(): { rejectUnauthorized: boolean } {
+    // Certificate pinning is enforced after the TLS handshake (Node skips
+    // checkServerIdentity when rejectUnauthorized is false): HTTP/2 via the
+    // session socket's peer certificate and HTTP/1.1 via the pinned agent.
+    return { rejectUnauthorized: this.rejectUnauthorized };
   }
 
   /**
@@ -393,6 +390,26 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
       }
 
       session.on("connect", () => {
+        // Verify the pinned leaf certificate BEFORE any request (and its
+        // Authorization header) is sent on this session.
+        if (this.pinnedCertificateSha256) {
+          const socket = session.socket as unknown as {
+            getPeerCertificate?: () => { raw?: Buffer } | null;
+          };
+          const cert = socket?.getPeerCertificate?.();
+          if (!this.certificateMatchesPin(cert)) {
+            try {
+              session.destroy();
+            } catch { /* already dead */ }
+            reject(
+              new PterodactylClientError(
+                "TLS_PIN_MISMATCH",
+                "TLS certificate fingerprint does not match the pinned SHA-256",
+              ),
+            );
+            return;
+          }
+        }
         this.logger?.debug?.("Pterodactyl HTTP/2 session established");
         this.reconnectAttempt = 0;
         resolve();
@@ -527,12 +544,45 @@ export class PterodactylClient extends EventEmitter<ClientEvents> {
     if (!this.http1Agent) {
       const isHttps = this.baseUrl.protocol === "https:";
       if (isHttps) {
-        this.http1Agent = new https.Agent({
-          keepAlive: true,
-          maxSockets: 4,
-          ALPNProtocols: ["http/1.1"],
-          ...this.tlsOptions,
-        });
+        if (this.pinnedCertificateSha256) {
+          // Verify the exact leaf fingerprint on every new TLS socket before
+          // the request (and its API key header) is written.
+          const pin = this.pinnedCertificateSha256;
+          const agent = new https.Agent({
+            keepAlive: true,
+            maxSockets: 4,
+            ALPNProtocols: ["http/1.1"],
+            rejectUnauthorized: false,
+          });
+          (agent as any).createConnection = (options: any, callback: any) => {
+            const socket = tls.connect(
+              { ...options, rejectUnauthorized: false },
+              () => {
+                const cert = socket.getPeerCertificate();
+                if (!this.certificateMatchesPinForPin(cert, pin)) {
+                  socket.destroy();
+                  callback(
+                    new Error(
+                      "TLS certificate fingerprint does not match the pinned SHA-256",
+                    ),
+                  );
+                  return;
+                }
+                callback(null, socket);
+              },
+            );
+            socket.once("error", (err) => callback(err));
+            return undefined;
+          };
+          this.http1Agent = agent;
+        } else {
+          this.http1Agent = new https.Agent({
+            keepAlive: true,
+            maxSockets: 4,
+            ALPNProtocols: ["http/1.1"],
+            ...this.tlsOptions,
+          });
+        }
       } else {
         this.http1Agent = new http.Agent({
           keepAlive: true,
