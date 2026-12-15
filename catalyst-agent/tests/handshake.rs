@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use catalyst_agent::config::{
-    AgentConfig, AgentPathsConfig, ContainerdConfig, LoggingConfig, NetworkingConfig,
-    ServerConfig, SftpConfigSection,
+    AgentConfig, AgentPathsConfig, ContainerdConfig, LoggingConfig, NetworkingConfig, ServerConfig,
+    SftpConfigSection,
 };
 use catalyst_agent::websocket_handler::compute_handshake_tag;
 use catalyst_agent::{
@@ -168,7 +168,7 @@ async fn failed_handshake_disconnects_and_returns_error() {
 
     // The agent must close the socket promptly instead of staying connected
     // until the 45s idle timeout.
-    let mut closed = tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return true,
@@ -181,9 +181,6 @@ async fn failed_handshake_disconnects_and_returns_error() {
     })
     .await
     .expect("agent did not close the connection after a failed handshake");
-    assert!(closed);
-    closed = true;
-    let _ = closed;
 
     let result = tokio::time::timeout(Duration::from_secs(3), client)
         .await
@@ -201,6 +198,63 @@ async fn failed_handshake_disconnects_and_returns_error() {
         !handler.has_live_writer().await,
         "no live writer after failed handshake"
     );
+}
+
+#[tokio::test]
+async fn pre_handshake_command_frame_disconnects_without_streaming() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (handler, storage) =
+        build_handler(format!("ws://{}/ws", addr), dir.path().to_path_buf()).await;
+    storage
+        .append_buffered_event(r#"{"type":"buffered_should_not_send"}"#)
+        .await
+        .unwrap();
+
+    let client = tokio::spawn({
+        let handler = handler.clone();
+        async move { handler.establish_connection_for_test().await }
+    });
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let _handshake = read_handshake(&mut ws).await;
+
+    // A panel command before the nonce proof is a security violation and must
+    // close the socket instead of being ignored or answered.
+    ws.send(Message::Text(
+        json!({"type": "start_server", "serverId": "srv1"})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return true,
+                Some(Ok(Message::Text(text))) => {
+                    panic!(
+                        "agent streamed a frame after a pre-auth violation: {}",
+                        text
+                    )
+                }
+                Some(Ok(_)) => continue,
+            }
+        }
+    })
+    .await
+    .expect("agent did not close the connection after a pre-handshake frame");
+
+    let result = tokio::time::timeout(Duration::from_secs(3), client)
+        .await
+        .expect("connection task did not return")
+        .expect("join");
+    assert!(matches!(
+        result,
+        Err(catalyst_agent::AgentError::SecurityViolation(_))
+    ));
 }
 
 #[tokio::test]
@@ -273,12 +327,10 @@ async fn streams_and_console_are_gated_until_handshake_verified() {
         .unwrap());
     let console = wait_for_type(&mut ws, "console_output").await;
     assert_eq!(console["serverId"], json!("srv1"));
-    assert!(
-        console["data"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("hello-console")
-    );
+    assert!(console["data"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("hello-console"));
 
     // Close from the server; the agent connection attempt finishes cleanly.
     let _ = ws.close(None).await;

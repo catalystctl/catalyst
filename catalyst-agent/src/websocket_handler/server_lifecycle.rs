@@ -1438,7 +1438,11 @@ impl WebSocketHandler {
             // If a known EULA file exists but is not accepted, pause here and wait for
             // the user to accept/decline via the frontend modal.
             // Jail-aware resolve (same rationale as the console-exit EULA check).
-            let eula_file = self.file_manager.resolve_path(server_uuid, "eula.txt").ok();
+            let eula_file = self
+                .file_manager
+                .resolve_path_async(server_uuid, "eula.txt")
+                .await
+                .ok();
             if let Some(eula_file) = eula_file.filter(|p| p.exists()) {
                 let eula_content = tokio::fs::read_to_string(&eula_file)
                     .await
@@ -1826,7 +1830,19 @@ impl WebSocketHandler {
                 // directories outside the server dir as root. Explicit paths
                 // outside /data are preserved but never prepared.
                 for (label, path) in plan.effective_paths() {
-                    match crate::runtime_policy::ensure_container_dir(&server_dir_path, path) {
+                    let jail = server_dir_path.clone();
+                    let path_owned = path.to_string();
+                    let ensure = tokio::task::spawn_blocking(move || {
+                        crate::runtime_policy::ensure_container_dir(&jail, &path_owned)
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        Err(AgentError::InternalError(format!(
+                            "Directory task failed: {}",
+                            e
+                        )))
+                    });
+                    match ensure {
                         Ok(Some(p)) => {
                             if let Err(e) = chown_to_container_user(&p).await {
                                 warn!("Failed to chown {} dir {}: {}", label, p.display(), e);
@@ -3627,7 +3643,8 @@ mod startup_command_log_tests {
         env.insert("RCON_PASS".to_string(), "rc0n-secret".to_string());
         env.insert("SRV_PW".to_string(), "srv-pw-secret".to_string());
         env.insert("SERVER_PORT".to_string(), "25565".to_string());
-        let template = "./server -port {{SERVER_PORT}} -pass {{PASSWORD}} -rcon {{RCON_PASS}} {{SRV_PW}}";
+        let template =
+            "./server -port {{SERVER_PORT}} -pass {{PASSWORD}} -rcon {{RCON_PASS}} {{SRV_PW}}";
 
         let buffer = Arc::new(Mutex::new(Vec::new()));
         let writer = SharedWriter(buffer.clone());
@@ -3661,10 +3678,7 @@ mod startup_command_log_tests {
         env.insert("SERVER_MEMORY".to_string(), "2048".to_string());
         let template = "-Xmx{{SERVER_MEMORY}}M -port {{SERVER_PORT}} -pass {{PASSWORD}}";
         let redacted = redacted_startup_command(template, &env);
-        assert_eq!(
-            redacted,
-            "-Xmx2048M -port 25565 -pass [REDACTED]"
-        );
+        assert_eq!(redacted, "-Xmx2048M -port 25565 -pass [REDACTED]");
         assert!(!redacted.contains("hunter2-secret"));
     }
 

@@ -117,6 +117,10 @@ pub(crate) const BACKUP_UPLOAD_INACTIVITY_TIMEOUT: Duration = Duration::from_sec
 pub(crate) const MAX_EVENT_REPLAY: usize = 200;
 pub(crate) const MAX_CONSOLE_BATCH_BYTES: usize = 32768; // Max bytes to batch into a single console_output message
 pub(crate) const MAX_EVENT_SUBSCRIBE_FAILURES: u32 = 10; // Give up on event monitor after this many consecutive failures
+/// SEC-C-01: maximum wall time for the whole pre-auth handshake phase. A peer
+/// that never proves the key cannot keep the socket open indefinitely by
+/// drip-feeding Pings under the per-frame read-idle timeout.
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// TCP connect + TLS + WS handshake. A hung DNS/NAT must not stall the reconnect loop.
 pub(crate) const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Individual WS frame send. A half-open TCP write can block until this fires.
@@ -1956,8 +1960,8 @@ impl WebSocketHandler {
             &nonce,
         );
 
-        if let Err(e) = send_ws_with_timeout(&write, Message::Text(handshake.to_string().into()))
-            .await
+        if let Err(e) =
+            send_ws_with_timeout(&write, Message::Text(handshake.to_string().into())).await
         {
             let mut guard = self.write.write().await;
             *guard = None;
@@ -2359,8 +2363,18 @@ impl WebSocketHandler {
         read: &mut futures::stream::SplitStream<WsStream>,
         write: &Arc<tokio::sync::Mutex<WsWrite>>,
     ) -> AgentResult<()> {
+        let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
         loop {
-            let msg = match tokio::time::timeout(WS_READ_IDLE_TIMEOUT, read.next()).await {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(AgentError::NetworkError(format!(
+                    "handshake timed out after {}s",
+                    HANDSHAKE_TIMEOUT.as_secs()
+                )));
+            }
+            let msg = match tokio::time::timeout(remaining.min(WS_READ_IDLE_TIMEOUT), read.next())
+                .await
+            {
                 Ok(Some(msg)) => msg,
                 Ok(None) => {
                     return Err(AgentError::NetworkError(
@@ -2370,7 +2384,7 @@ impl WebSocketHandler {
                 Err(_) => {
                     return Err(AgentError::NetworkError(format!(
                         "handshake timed out after {}s",
-                        WS_READ_IDLE_TIMEOUT.as_secs()
+                        HANDSHAKE_TIMEOUT.as_secs()
                     )))
                 }
             };
@@ -2392,9 +2406,7 @@ impl WebSocketHandler {
                                 .or_else(|| msg.get("auth_tag"))
                                 .or_else(|| msg.get("hmac"))
                                 .and_then(|v| v.as_str());
-                            if !verify_handshake_response(
-                                &api_key, &nonce, &node_id, echoed, tag,
-                            ) {
+                            if !verify_handshake_response(&api_key, &nonce, &node_id, echoed, tag) {
                                 warn!(
                                     "Handshake response failed nonce/tag verification; closing connection"
                                 );
@@ -2604,7 +2616,28 @@ impl WebSocketHandler {
                 )
                 .await;
             }
-            Some("server_control") => self.handle_server_control(&msg).await?,
+            Some("server_control") => {
+                // Spawned: start/stop/kill/restart can block for up to 30s
+                // (restart waits for the container to stop), and running it
+                // inline stalled every other server's inbound control traffic.
+                let handler = self.clone();
+                let msg = msg.clone();
+                self.connection_tasks.lock().await.spawn(async move {
+                    let _inflight_slot = _slot;
+                    if let Err(e) = handler.handle_server_control(&msg).await {
+                        error!("Error in server_control handler: {}", e);
+                        handler
+                            .report_error(
+                                ErrorLevel::Error,
+                                "agent:server_control",
+                                &format!("{}", e),
+                                None,
+                                None,
+                            )
+                            .await;
+                    }
+                });
+            }
             Some("install_server") => {
                 self.dispatch_install_operation(
                     msg.clone(),
@@ -3409,10 +3442,8 @@ impl WebSocketHandler {
             Some("agent_status") => {
                 let config_path = self.config.agent.config_path.clone();
                 let sftp_port = self.config.sftp.port;
-                // SFTP is enabled unless SFTP_ENABLED=0/false explicitly
-                let sftp_enabled = std::env::var("SFTP_ENABLED")
-                    .map(|v| v != "false" && v != "0")
-                    .unwrap_or(true);
+                // SFTP enabled state: config `[sftp] enabled` with SFTP_ENABLED override.
+                let sftp_enabled = crate::sftp_server::sftp_enabled_effective(&self.config);
                 let msg_clone = msg.clone();
                 let write = Arc::clone(write);
                 self.connection_tasks.lock().await.spawn(async move {
@@ -4104,7 +4135,10 @@ impl WebSocketHandler {
         server_uuid: &str,
         path: &str,
     ) -> AgentResult<Vec<u8>> {
-        let full = self.file_manager.resolve_path(server_uuid, path)?;
+        let full = self
+            .file_manager
+            .resolve_path_async(server_uuid, path)
+            .await?;
         let meta = tokio::fs::metadata(&full)
             .await
             .map_err(|e| AgentError::FileSystemError(format!("Cannot access file: {}", e)))?;
@@ -4142,7 +4176,10 @@ impl WebSocketHandler {
         offset: u64,
         length: u64,
     ) -> AgentResult<(Vec<u8>, u64)> {
-        let full = self.file_manager.resolve_path(server_uuid, path)?;
+        let full = self
+            .file_manager
+            .resolve_path_async(server_uuid, path)
+            .await?;
         let meta = tokio::fs::metadata(&full)
             .await
             .map_err(|e| AgentError::FileSystemError(format!("Cannot access file: {}", e)))?;
@@ -4975,7 +5012,10 @@ impl WebSocketHandler {
                 .write_file(server_uuid, "eula.txt", "eula=true\n")
                 .await
                 .map_err(|e| AgentError::IoError(format!("Failed to write eula.txt: {}", e)))?;
-            let eula_file = self.file_manager.resolve_path(server_uuid, "eula.txt")?;
+            let eula_file = self
+                .file_manager
+                .resolve_path_async(server_uuid, "eula.txt")
+                .await?;
             // The container process owns eula.txt at runtime — hand it over (#237).
             crate::ownership::ensure_container_owned(&self.config.server.data_dir, &eula_file)
                 .await;
@@ -6169,7 +6209,10 @@ mod read_tail_tests {
             assert_eq!(*line, expected);
         }
         // Old code reversed every byte inside each chunk, mangling UTF-8.
-        assert!(!tail.contains('\u{FFFD}'), "tail was not valid UTF-8: {tail}");
+        assert!(
+            !tail.contains('\u{FFFD}'),
+            "tail was not valid UTF-8: {tail}"
+        );
     }
 
     #[tokio::test]

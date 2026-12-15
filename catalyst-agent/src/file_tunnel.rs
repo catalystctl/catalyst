@@ -518,7 +518,7 @@ async fn handle_download(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelRequ
     // Snapshot length preserves the panel limit even if a game keeps appending
     // to the file.
     let file_result = async {
-        let path = fm.resolve_path(&req.server_uuid, &req.path)?;
+        let path = fm.resolve_path_async(&req.server_uuid, &req.path).await?;
         let jail = fm.jail_base(&req.server_uuid)?;
         let (file, len) = tokio::task::spawn_blocking(move || {
             let file = open_download_file(&jail, &path)?;
@@ -617,7 +617,7 @@ async fn handle_upload(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelReques
             // The destination was resolved (and its parents created) by the
             // write above; re-resolve so a concurrent plant is re-checked, then
             // renameat(2) the temp onto it inside the pinned directory.
-            match fm.resolve_path(&req.server_uuid, &req.path) {
+            match fm.resolve_path_async(&req.server_uuid, &req.path).await {
                 Ok(dest) => {
                     // The upload temp is 0600 and rename(2) carries that mode
                     // onto the destination, so capture what to apply first:
