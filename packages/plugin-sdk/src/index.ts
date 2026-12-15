@@ -47,6 +47,14 @@ export type { TypedCollection } from './storage.js';
 export { defineRoutes, PluginRouteBuilder } from './routes.js';
 export type { RouteDefinition } from './routes.js';
 
+// Manifest validation + platform version requirement
+export {
+  validatePluginManifest,
+  collectManifestErrors,
+  CATALYST_MIN_VERSION,
+} from './manifest.js';
+export type { PluginHttpRequest, PluginHttpReply } from './types.js';
+
 // Typed context (was previously unexported dead code)
 export { createTypedContext, defineTypedContext } from './context.js';
 

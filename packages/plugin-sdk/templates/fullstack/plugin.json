@@ -4,7 +4,7 @@
   "displayName": "{{PluginName}}",
   "description": "{{description}}",
   "author": "{{author}}",
-  "catalystVersion": ">=1.0.0",
+  "catalystVersion": "{{catalystVersion}}",
   "permissions": [
     "server.read",
     "{{pluginName}}.sample"
@@ -13,7 +13,7 @@
     "{{pluginName}}.sample": "Example custom capability. Describe what this scope actually lets the plugin do — this copy is shown verbatim to admins in the safety-consent dialog."
   },
   "backend": {
-    "entry": "dist/src/index.js"
+    "entry": "backend/index.js"
   },
   "frontend": {
     "entry": "frontend/index.ts",

@@ -3,26 +3,50 @@
 	"version": "1.95.4",
 	"description": "MCP server for the Catalyst game-server panel. Exposes nodes, servers, users, roles, and more as MCP tools using a panel URL and API key.",
 	"type": "module",
+	"private": true,
+	"license": "MIT",
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
+	"files": [
+		"dist"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		},
+		"./catalog": {
+			"types": "./dist/catalog.d.ts",
+			"import": "./dist/catalog.js",
+			"default": "./dist/catalog.js"
+		},
+		"./client": {
+			"types": "./dist/client.d.ts",
+			"import": "./dist/client.js",
+			"default": "./dist/client.js"
+		}
+	},
 	"bin": {
-		"catalyst-mcp": "dist/index.js"
+		"catalyst-mcp": "dist/cli.js"
 	},
 	"scripts": {
-		"build": "tsc",
+		"build": "tsc -p tsconfig.build.json",
 		"build:bundle": "node scripts/build-bundle.mjs",
-		"dev": "tsx src/index.ts",
-		"start": "node dist/index.js",
+		"dev": "tsx src/cli.ts",
+		"start": "node dist/cli.js",
 		"typecheck": "tsc --noEmit",
 		"lint": "eslint src",
-		"test": "vitest run"
+		"test": "vitest run",
+		"catalog:export": "node --import tsx scripts/export-backend-catalog.mts"
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "^1.32.2",
+		"@modelcontextprotocol/server": "^2.5.0",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@eslint/js": "~10.0.1",
+		"@modelcontextprotocol/client": "^2.5.0",
 		"@types/node": "catalog:",
 		"@typescript-eslint/eslint-plugin": "~8.76.0",
 		"@typescript-eslint/parser": "~8.76.0",

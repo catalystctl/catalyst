@@ -170,3 +170,4 @@ __pycache__/
 # (Per-package .gitignore files cover the plain `.env` case.)
 .env.*
 !.env.*.example
+packages/plugin-sdk/cli/dist/

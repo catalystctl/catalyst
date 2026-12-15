@@ -39,22 +39,34 @@ Peer dependencies (both optional): `fastify` ^5, `react` ^19.
 
 ## Quick start (backend)
 
+Backend plugin code receives its `context` from the host and needs **no SDK
+import at runtime** (the panel stages plugins without `node_modules`). Build
+route objects inline, exactly like the scaffolded templates
+(`packages/plugin-sdk/templates/`):
+
 ```typescript
-import { defineRoutes } from '@catalyst/plugin-sdk';
+interface PluginContext {
+  logger: { info(...args: unknown[]): void };
+  registerRoute(route: { method: string; url: string; handler: (request: any, reply: any) => any }): void;
+  getConfig<T = unknown>(key: string): T | undefined;
+  on(event: string, handler: (data: any) => void | Promise<void>): void;
+  scheduleTask(cron: string, handler: () => void | Promise<void>): void;
+}
 
 export default {
-  async onLoad(context) {
-    const routes = defineRoutes((router) => {
-      router.get('/hello', async () => {
+  async onLoad(context: PluginContext) {
+    context.registerRoute({
+      method: 'GET',
+      url: '/hello',
+      handler: async () => {
         // getConfig returns resolved VALUES (defaults), not schema objects
-        const greeting = context.getConfig('greeting') ?? 'Hello!';
+        const greeting = context.getConfig<string>('greeting') ?? 'Hello!';
         return { success: true, message: greeting };
-      });
+      },
     });
-    for (const route of routes) context.registerRoute(route);
   },
 
-  async onEnable(context) {
+  async onEnable(context: PluginContext) {
     // Host emits server:started / server:stopped from power routes
     context.on('server:started', async ({ serverId }) => {
       context.logger.info({ serverId }, 'server up');
@@ -67,6 +79,11 @@ export default {
   },
 };
 ```
+
+The SDK's `defineRoutes`, `createConfigSchema`, `createTypedContext` and
+testing helpers are authoring/build-time tools (`@catalyst/plugin-sdk`,
+`@catalyst/plugin-sdk/testing`). Bundle them into your bootstrap if you use
+them at runtime, or keep handlers self-contained like the templates.
 
 ### Auth + permissions helpers
 
@@ -125,10 +142,49 @@ const events = { 'task-done': z.object({ id: z.string() }) };
 export default {
   async onLoad(raw) {
     const ctx = createTypedContext(raw, configSchema, events);
-    ctx.getConfig('greeting'); // string
+    ctx.getConfig('greeting'); // 'Hi' when unset — defaults are parsed once at load
+    // Every host capability is preserved: ctx.getUserId, ctx.requirePermission,
+    // ctx.fileTunnel, ctx.auth, ctx.installId, plugin RPC, typed events.
   },
 };
 ```
+
+## Config schema helpers
+
+`createConfigSchema({ ... })` converts `plugin.json`-style field definitions
+into a Zod object. Bounds (`min`/`max`) apply to `string`, `text`, `password`
+and `number` fields and are applied before `.default()`/`.optional()`;
+`select` accepts the declared `options` values (string or numeric) or `enum`
+values. See the `ConfigFieldDef` type for the full shape.
+
+## Licensing
+
+`@catalyst/plugin-sdk/licensing` exports `activateLicense`,
+`loadLicensedModule`, `defineLicensing` and `LicensingError`. Activation
+requires an `https://` license server (plain `http://` is accepted only for
+loopback hosts), refuses redirects (`redirect: 'error'`, `credentials: 'omit'`),
+caps the cached activation at `manifest.licensing.cacheTtlHours` (default 168h)
+and throws typed errors with stable `code`s (`NO_LICENSE_KEY`,
+`INSECURE_URL`, `REDIRECT_BLOCKED`, `REJECTED`, `BAD_WRAP`, `BAD_RESPONSE`,
+`UNREACHABLE`, …). See `LicensingErrorCode`.
+
+## Manifest validation
+
+`validatePluginManifest(data)` (also used by the CLI's `pack` command) checks
+the same rules as the panel validator: name/version shapes, semver
+`catalystVersion` ranges, `permissions`/`permissionDescriptions` pairing,
+`userPermissions` limits (id regex, 64-char labels, 200-char descriptions,
+at most 32 entries, no duplicates), entry blocks, licensing URLs and TTL.
+`CATALYST_MIN_VERSION` is the minimum panel version requirement written into
+scaffolded templates.
+
+## Frontend error boundary
+
+`PluginErrorBoundary` reports render errors to `POST
+/api/system-errors/report` (the panel's real route), logs a non-ok response
+instead of swallowing it, and accepts `messages?: { title, genericMessage,
+retry }` so hosts can localize the fallback copy, plus `reportUrl` /
+`reportErrors` to retarget or disable reporting.
 
 ## Config fields and secrets
 
@@ -191,8 +247,17 @@ node packages/plugin-sdk/cli/dist/index.js create my-plugin --template fullstack
 # templates: backend-only (default) | fullstack | minimal
 node packages/plugin-sdk/cli/dist/index.js build
 node packages/plugin-sdk/cli/dist/index.js test
-node packages/plugin-sdk/cli/dist/index.js pack      # → <name>-<version>.catpkg.zip + .sha256
+node packages/plugin-sdk/cli/dist/index.js pack --out dist  # → <name>-<version>.catpkg.zip + .sha256
 ```
+
+`create` only accepts the three templates above (`--template ../..` is
+rejected), writes `catalystVersion` from `CATALYST_MIN_VERSION`, and scaffolds
+a build that emits `backend/index.js` (the entry in `plugin.json`). `pack`
+validates `plugin.json` with `validatePluginManifest` and refuses to produce an
+archive whose `backend.entry`/`frontend.entry` is missing, outside
+`backend/`/`frontend/`, or unbuilt — run `build` first. `test` propagates
+`vitest`'s exit code and only treats "no runner"/"no test files" as a skip;
+unknown flags are rejected.
 
 Drop the plugin directory into `catalyst-plugins/` and restart the panel to load
 it.

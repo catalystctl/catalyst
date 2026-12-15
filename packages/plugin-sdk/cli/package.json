@@ -3,19 +3,45 @@
 	"version": "1.95.4",
 	"description": "CLI for scaffolding, building, and testing Catalyst plugins",
 	"type": "module",
+	"private": true,
+	"license": "MIT",
+	"files": [
+		"dist"
+	],
+	"main": "dist/index.js",
+	"types": "dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		}
+	},
 	"bin": {
 		"catalyst-plugin": "./dist/index.js"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.json",
-		"dev": "tsc -p tsconfig.json --watch"
+		"build": "tsc -p tsconfig.build.json",
+		"dev": "tsc -p tsconfig.build.json --watch",
+		"typecheck": "tsc -p tsconfig.test.json",
+		"test": "vitest run",
+		"lint": "eslint src"
 	},
 	"dependencies": {
-		"@catalyst/plugin-sdk": "workspace:*"
+		"@catalyst/plugin-sdk": "workspace:*",
+		"archiver": "^8.0.0"
 	},
 	"devDependencies": {
+		"@eslint/js": "~10.0.1",
+		"@types/node": "catalog:",
+		"@typescript-eslint/eslint-plugin": "~8.76.0",
+		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "catalog:",
-		"@types/node": "catalog:"
+		"eslint": "~10.17.0",
+		"extract-zip": "^2.0.1",
+		"globals": "~17.15.0",
+		"typescript": "catalog:",
+		"vitest": "~5.1.2"
 	},
 	"engines": {
 		"node": ">=22 <23 || >=24"

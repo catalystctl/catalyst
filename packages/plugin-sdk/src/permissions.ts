@@ -50,6 +50,16 @@ export interface UserPermissionsManifestFragment {
 }
 
 /**
+ * Panel manifest validation limits for `userPermissions`. Kept in step with
+ * `catalyst-backend/src/plugins/validator.ts`; the SDK helper rejects values
+ * the panel would refuse at discovery so authors see the error at build time.
+ */
+export const USER_PERMISSION_ID_REGEX = /^[a-zA-Z0-9_.-]{1,64}$/;
+export const USER_PERMISSION_LABEL_MAX = 64;
+export const USER_PERMISSION_DESCRIPTION_MAX = 200;
+export const MAX_USER_PERMISSIONS = 32;
+
+/**
  * Expose permissions panel roles can be granted.
  *
  * ```ts
@@ -62,20 +72,54 @@ export interface UserPermissionsManifestFragment {
  *
  * The panel lists these under **Plugins** in the role editor. Ids that are
  * also built-in permissions are ignored there — use the built-in directly.
+ *
+ * Throws with an actionable message when an entry would be rejected by the
+ * panel manifest validator (bad id shape, wildcard, over-long label or
+ * description, duplicate id, more than 32 entries).
  */
 export function defineUserPermissions(
   ...defs: UserPermissionDefinition[]
 ): UserPermissionsManifestFragment {
+  if (defs.length > MAX_USER_PERMISSIONS) {
+    throw new Error(
+      `defineUserPermissions: a plugin may declare at most ${MAX_USER_PERMISSIONS} user permissions (got ${defs.length})`,
+    );
+  }
   const userPermissions: UserPermissionDefinition[] = [];
   const seen = new Set<string>();
 
   for (const def of defs) {
-    if (!def?.id || def.id === '*' || seen.has(def.id)) continue;
+    if (!def?.id) {
+      throw new Error('defineUserPermissions: every permission needs an "id"');
+    }
+    if (!USER_PERMISSION_ID_REGEX.test(def.id)) {
+      throw new Error(
+        `defineUserPermissions: invalid permission id "${def.id}" — use 1-64 characters of letters, digits, "_", "." or "-"`,
+      );
+    }
+    if (seen.has(def.id)) {
+      throw new Error(`defineUserPermissions: duplicate permission id "${def.id}"`);
+    }
+    if (typeof def.label !== 'string' || def.label.length < 1 || def.label.length > USER_PERMISSION_LABEL_MAX) {
+      throw new Error(
+        `defineUserPermissions: permission "${def.id}" needs a label of 1-${USER_PERMISSION_LABEL_MAX} characters`,
+      );
+    }
+    if (
+      def.description !== undefined &&
+      (typeof def.description !== 'string' ||
+        def.description.length < 1 ||
+        def.description.length > USER_PERMISSION_DESCRIPTION_MAX)
+    ) {
+      throw new Error(
+        `defineUserPermissions: permission "${def.id}" description must be 1-${USER_PERMISSION_DESCRIPTION_MAX} characters`,
+      );
+    }
     seen.add(def.id);
     userPermissions.push({
       id: def.id,
-      label: def.label || def.id,
-      ...(def.description ? { description: def.description.slice(0, 200) } : {}),
+      label: def.label,
+      ...(def.description ? { description: def.description } : {}),
     });
   }
 

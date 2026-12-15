@@ -124,6 +124,8 @@ export interface PluginManifest {
   };
   frontend?: {
     entry: string;
+    hasTabs?: boolean;
+    hasComponents?: boolean;
   };
   dependencies?: Record<string, string>;
   config?: Record<string, any>;

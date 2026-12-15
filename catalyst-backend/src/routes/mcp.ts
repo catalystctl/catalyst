@@ -185,6 +185,10 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         toolRateLimitMax: settings.toolRateLimitMax,
         keyHash: identity.keyHash,
         callUpstream: (plan, toolName) => callUpstream(identity, plan, toolName),
+        protocolVersion:
+          typeof request.headers["mcp-protocol-version"] === "string"
+            ? request.headers["mcp-protocol-version"]
+            : undefined,
       };
       const response = await handleMcpMessage(body, ctx);
       if (response === null) {
