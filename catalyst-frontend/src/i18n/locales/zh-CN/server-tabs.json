@@ -412,6 +412,7 @@
     "status": "状态",
     "updateConfirm": {
       "description_other": "将更新 {{count}} 个{{itemType}}",
+      "progress": "正在更新 {{processed}}/{{total}}…",
       "titlePlural": "确认更新多个{{itemType}}",
       "titleSingular": "确认更新{{itemType}}",
       "updateAll": "全部更新",

@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { formatBytes, formatRelativeTime } from '../../../utils/formatters';
 import { formatDate, formatNumber } from '@/i18n/format';
 import { pluginManagerApi } from '../../../services/api/pluginManager';
+import { waitForPackageUpdateJob } from '../../../services/api/packageUpdates';
 import { providerKeysApi, providerKeyConfigured } from '../../../services/api/providerKeys';
 import { qk } from '../../../lib/queryKeys';
 import { useStreamAwareInterval } from '../../../hooks/useStreamAwareInterval';
@@ -144,6 +145,7 @@ export default function ServerPluginManagerTab({
  const [pluginInstalledFilter, setPluginInstalledFilter] = useState<
  'all' | 'updates' | 'tracked' | 'untracked'
  >('all');
+ const [updateProgressPlugins, setUpdateProgressPlugins] = useState<{ processed: number; total: number } | null>(null);
  const [updateConfirmPlugins, setUpdateConfirmPlugins] = useState<
  UpdateItem[]
  >([]);
@@ -485,11 +487,18 @@ export default function ServerPluginManagerTab({
  const handleUpdatePlugins = async () => {
  if (!serverId) return;
  setIsUpdatingPlugins(true);
+ setUpdateProgressPlugins({ processed: 0, total: updateConfirmPlugins.length });
  try {
  const filenames = updateConfirmPlugins.map((p) => p.name);
- const results = await pluginManagerApi.update(serverId, filenames);
- const succeeded = results.filter((r) => r.success).length;
- const failed = results.filter((r) => !r.success).length;
+ const job = await pluginManagerApi.startUpdate(serverId, filenames);
+ setUpdateProgressPlugins({ processed: 0, total: job.total });
+ const finalJob = await waitForPackageUpdateJob(
+ (jobId) => pluginManagerApi.getUpdate(serverId, jobId),
+ job.jobId,
+ (current) => setUpdateProgressPlugins({ processed: current.processed, total: current.total }),
+ );
+ const succeeded = finalJob.results.filter((r) => r.success).length;
+ const failed = finalJob.results.filter((r) => !r.success).length;
  if (failed > 0)
  notifyError(
  t('tabs.plugins.updateSomeFailed', { count: failed }),
@@ -504,6 +513,7 @@ export default function ServerPluginManagerTab({
  notifyError(t('tabs.plugins.updateFailed'));
  } finally {
  setIsUpdatingPlugins(false);
+ setUpdateProgressPlugins(null);
  }
  };
 
@@ -1425,6 +1435,7 @@ export default function ServerPluginManagerTab({
  itemKind="plugin"
  items={updateConfirmPlugins}
  isUpdating={isUpdatingPlugins}
+ progress={updateProgressPlugins}
  warningMessage={t('tabs.plugins.updateWarning')}
  onCancel={() => setUpdateConfirmPlugins([])}
  onConfirm={handleUpdatePlugins}

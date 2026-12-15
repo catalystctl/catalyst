@@ -374,6 +374,7 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
     payload: {"filename": "x.jar"},},
   { op: 'POST /api/servers/{serverId}/mod-manager/update', method: 'POST', path: '/api/servers/{serverId}/mod-manager/update', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     payload: {"filenames": ["x.jar"]},},
+  { op: 'GET /api/servers/{serverId}/mod-manager/update/{jobId}', method: 'GET', path: '/api/servers/{serverId}/mod-manager/update/{jobId}', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'POST /api/servers/{serverId}/modpack-manager/install', method: 'POST', path: '/api/servers/{serverId}/modpack-manager/install', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     // Empty body: the gate opens, then validation rejects it (400), so an
     // allow-side run never stages or downloads a real archive.
@@ -395,6 +396,7 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
     payload: {"filename": "x.jar"},},
   { op: 'POST /api/servers/{serverId}/plugin-manager/update', method: 'POST', path: '/api/servers/{serverId}/plugin-manager/update', klass: 'write', ar: 'deny', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     payload: {"filenames": ["x.jar"]},},
+  { op: 'GET /api/servers/{serverId}/plugin-manager/update/{jobId}', method: 'GET', path: '/api/servers/{serverId}/plugin-manager/update/{jobId}', klass: 'read', ar: 'allow', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },
   { op: 'GET /api/servers/{serverId}/plugin-manager/versions', method: 'GET', path: '/api/servers/{serverId}/plugin-manager/versions', klass: 'read', ar: 'allow', aw: 'allow', pu: 'deny', star: 'allow', tier: 'T1', keyScope: '-',
     query: {"provider": "modrinth", "projectId": "none"},},
   { op: 'POST /api/servers/{serverId}/rebuild', method: 'POST', path: '/api/servers/{serverId}/rebuild', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: '-' },

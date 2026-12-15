@@ -8,6 +8,12 @@ import { buildModrinthSearchParams, CURSEFORGE_SORT_FIELDS, normalizeModSort, pa
 import { fetchModrinthCategories } from "../../services/modrinth-categories.js";
 import { fetchWithTimeout } from "../../lib/http-fetch.js";
 import type { ModPluginsContext } from './mod-plugins-shared.js';
+import {
+  getUpdateJob,
+  startUpdateJob,
+  updateJobProgressResponseSchema,
+  updateJobStartResponseSchema,
+} from '../../services/mod-update-jobs.js';
 
 export async function modManagerRoutes(app: FastifyInstance, ctx: ModPluginsContext) {
   const { tunnelFileOp, listInstalledItems } = ctx;
@@ -712,10 +718,10 @@ export async function modManagerRoutes(app: FastifyInstance, ctx: ModPluginsCont
     }
   );
 
-  // Update a specific mod to its latest version
+  // Start a background update of specific mods to their latest versions.
   app.post(
     "/:serverId/mod-manager/update",
-    { schema: { summary: "Update an installed mod to its latest version", description: "Update an installed mod to its latest version.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },
+    { schema: { summary: "Update installed mods to their latest version", description: "Start a background job that updates the selected mods to their latest versions.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 202: updateJobStartResponseSchema } },
       onRequest: [app.authenticate],
       config: { rateLimit: { max: fileRateLimitMax, timeWindow: fileRateLimitWindowMs }, requiredPermission: "mods.manage" },
     },
@@ -740,118 +746,136 @@ export async function modManagerRoutes(app: FastifyInstance, ctx: ModPluginsCont
         return apiError(reply, 409, ErrorCodes.MOD_PROVIDER_API_KEY_MISSING, error?.message || "Missing provider API key");
       }
 
-      const results: { filename: string; success: boolean; error?: string }[] = [];
-
-      for (const filename of filenames) {
-        try {
-          const record = await prisma.installedMod.findFirst({
-            where: { serverId, filename, type: { in: ["mod", "datapack", "modpack"] } },
-          });
-          if (!record || !record.latestVersionId) {
-            results.push({ filename, success: false, error: "No update info available" });
-            continue;
-          }
-
-          const providerConfig = await loadProviderConfig(record.provider);
-          if (!providerConfig) {
-            results.push({ filename, success: false, error: "Provider not found" });
-            continue;
-          }
-          const headers = buildProviderHeaders(providerConfig, settings);
-          const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
-
-          let downloadUrl = "";
-          let newFilename = "";
-
-          if (record.provider === "modrinth") {
-            const versionEndpoint = providerConfig.endpoints.version || "/v2/version/{versionId}";
-            const vUrl = `${baseUrl}${versionEndpoint.replace("{versionId}", encodeURIComponent(record.latestVersionId))}`;
-            const vRes = await fetchWithTimeout(vUrl, { headers });
-            if (!vRes.ok) throw new Error("Failed to fetch version info");
-            const vData = (await vRes.json()) as any;
-            const file = vData.files?.[0];
-            if (file) {
-              downloadUrl = file.url;
-              newFilename = file.filename;
-            }
-          } else if (record.provider === "curseforge") {
-            const fileEndpoint = providerConfig.endpoints.file || "/v1/mods/{projectId}/files/{fileId}";
-            const fUrl = `${baseUrl}${fileEndpoint.replace("{projectId}", encodeURIComponent(record.projectId)).replace("{fileId}", encodeURIComponent(record.latestVersionId))}`;
-            const fRes = await fetchWithTimeout(fUrl, { headers });
-            if (!fRes.ok) throw new Error("Failed to fetch file info");
-            const fData = (await fRes.json()) as any;
-            downloadUrl = fData.data?.downloadUrl ?? "";
-            newFilename = fData.data?.fileName ?? "";
-          } else if (record.provider === "paper") {
-            const resolved = await resolvePaperDownload(baseUrl, headers, record.projectId, record.latestVersionId);
-            downloadUrl = resolved.downloadUrl;
-            newFilename = resolved.filename;
-          } else if (record.provider === "spigot") {
-            const resolved = await resolveSpigotDownload(baseUrl, headers, record.projectId, record.latestVersionId);
-            downloadUrl = resolved.downloadUrl;
-            newFilename = resolved.filename;
-          }
-
-          if (!downloadUrl || !newFilename) {
-            results.push({ filename, success: false, error: "Could not resolve download" });
-            continue;
-          }
-
-          // Determine target directory from type
-          const targetValue = record.type === "datapack" ? "datapacks" : record.type === "modpack" ? "modpacks" : "mods";
-          const normalizedBase = resolveTemplatePath(modManager.paths?.[targetValue], targetValue);
-
-          // Delete old file via tunnel
-          try {
-            const oldFile = validateAndNormalizePath(path.posix.join(normalizedBase, record.filename), server.uuid);
-            await tunnelFileOp(server.nodeId, "delete", server.uuid, oldFile);
-          } catch {
-            // Best-effort cleanup before writing the new file.
-          }
-
-          // Download new file via tunnel
-          const normalizedFile = validateAndNormalizePath(path.posix.join(normalizedBase, newFilename), server.uuid);
-          const installResult = await tunnelFileOp(server.nodeId, "install-url", server.uuid, normalizedFile, { url: downloadUrl });
-          if (!installResult.success) throw new Error(installResult.error || "Download failed");
-
-          // Update DB record
-          await prisma.installedMod.update({
-            where: { id: record.id },
-            data: {
-              filename: newFilename,
-              versionId: record.latestVersionId,
-              hasUpdate: false,
-              latestVersionId: null,
-              latestVersionName: null,
-            },
-          });
-
-          results.push({ filename, success: true });
-        } catch (error: any) {
-          results.push({ filename, success: false, error: error?.message || "Update failed" });
-        }
-      }
-
-      reply.send({ success: true, data: results });
-
-      // Emit SSE event for mod update completion
       const gateway = (app as any).wsGateway;
-      if (gateway?.pushToAdminSubscribers) {
-        gateway.pushToAdminSubscribers('mod_update_complete', {
-          serverId,
-          results: results.map((r: { filename: string; success: boolean }) => ({ filename: r.filename, success: r.success })),
-          timestamp: Date.now(),
-        });
-      }
-      if (gateway?.pushToGlobalSubscribers) {
-        gateway.pushToGlobalSubscribers('mod_update_complete', {
-          serverId,
-          results: results.map((r: { filename: string; success: boolean }) => ({ filename: r.filename, success: r.success })),
-          timestamp: Date.now(),
-        });
-      }
+      const job = startUpdateJob({
+        kind: 'mod',
+        serverId,
+        filenames,
+        runOne: async (filename) => {
+          try {
+            const record = await prisma.installedMod.findFirst({
+              where: { serverId, filename, type: { in: ["mod", "datapack", "modpack"] } },
+            });
+            if (!record || !record.latestVersionId) {
+              return { filename, success: false, error: "No update info available" };
+            }
 
-      return reply;
+            const providerConfig = await loadProviderConfig(record.provider);
+            if (!providerConfig) {
+              return { filename, success: false, error: "Provider not found" };
+            }
+            const headers = buildProviderHeaders(providerConfig, settings);
+            const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
+
+            let downloadUrl = "";
+            let newFilename = "";
+
+            if (record.provider === "modrinth") {
+              const versionEndpoint = providerConfig.endpoints.version || "/v2/version/{versionId}";
+              const vUrl = `${baseUrl}${versionEndpoint.replace("{versionId}", encodeURIComponent(record.latestVersionId))}`;
+              const vRes = await fetchWithTimeout(vUrl, { headers });
+              if (!vRes.ok) throw new Error("Failed to fetch version info");
+              const vData = (await vRes.json()) as any;
+              const file = vData.files?.[0];
+              if (file) {
+                downloadUrl = file.url;
+                newFilename = file.filename;
+              }
+            } else if (record.provider === "curseforge") {
+              const fileEndpoint = providerConfig.endpoints.file || "/v1/mods/{projectId}/files/{fileId}";
+              const fUrl = `${baseUrl}${fileEndpoint.replace("{projectId}", encodeURIComponent(record.projectId)).replace("{fileId}", encodeURIComponent(record.latestVersionId))}`;
+              const fRes = await fetchWithTimeout(fUrl, { headers });
+              if (!fRes.ok) throw new Error("Failed to fetch file info");
+              const fData = (await fRes.json()) as any;
+              downloadUrl = fData.data?.downloadUrl ?? "";
+              newFilename = fData.data?.fileName ?? "";
+            } else if (record.provider === "paper") {
+              const resolved = await resolvePaperDownload(baseUrl, headers, record.projectId, record.latestVersionId);
+              downloadUrl = resolved.downloadUrl;
+              newFilename = resolved.filename;
+            } else if (record.provider === "spigot") {
+              const resolved = await resolveSpigotDownload(baseUrl, headers, record.projectId, record.latestVersionId);
+              downloadUrl = resolved.downloadUrl;
+              newFilename = resolved.filename;
+            }
+
+            if (!downloadUrl || !newFilename) {
+              return { filename, success: false, error: "Could not resolve download" };
+            }
+
+            // Determine target directory from type
+            const targetValue = record.type === "datapack" ? "datapacks" : record.type === "modpack" ? "modpacks" : "mods";
+            const normalizedBase = resolveTemplatePath(modManager.paths?.[targetValue], targetValue);
+
+            // Delete old file via tunnel
+            try {
+              const oldFile = validateAndNormalizePath(path.posix.join(normalizedBase, record.filename), server.uuid);
+              await tunnelFileOp(server.nodeId, "delete", server.uuid, oldFile);
+            } catch {
+              // Best-effort cleanup before writing the new file.
+            }
+
+            // Download new file via tunnel
+            const normalizedFile = validateAndNormalizePath(path.posix.join(normalizedBase, newFilename), server.uuid);
+            const installResult = await tunnelFileOp(server.nodeId, "install-url", server.uuid, normalizedFile, { url: downloadUrl });
+            if (!installResult.success) throw new Error(installResult.error || "Download failed");
+
+            // Update DB record
+            await prisma.installedMod.update({
+              where: { id: record.id },
+              data: {
+                filename: newFilename,
+                versionId: record.latestVersionId,
+                hasUpdate: false,
+                latestVersionId: null,
+                latestVersionName: null,
+              },
+            });
+
+            return { filename, success: true };
+          } catch (error: any) {
+            return { filename, success: false, error: error?.message || "Update failed" };
+          }
+        },
+        onComplete: (finished) => {
+          const results = finished.results.map((r) => ({ filename: r.filename, success: r.success }));
+          if (gateway?.pushToAdminSubscribers) {
+            gateway.pushToAdminSubscribers('mod_update_complete', {
+              serverId,
+              results,
+              timestamp: Date.now(),
+            });
+          }
+          if (gateway?.pushToGlobalSubscribers) {
+            gateway.pushToGlobalSubscribers('mod_update_complete', {
+              serverId,
+              results,
+              timestamp: Date.now(),
+            });
+          }
+        },
+      });
+
+      return reply.status(202).send({ success: true, data: { jobId: job.id, status: job.status, total: job.total } });
+    }
+  );
+
+  // Poll progress of a background mod update job.
+  app.get(
+    "/:serverId/mod-manager/update/:jobId",
+    { schema: { summary: "Get mod update job progress", description: "Status of a background mod update job.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId', 'jobId'], properties: { serverId: { type: "string" }, jobId: { type: "string" } } }, response: { 200: updateJobProgressResponseSchema } },
+      onRequest: [app.authenticate],
+      config: { requiredPermission: "server.read" },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { serverId, jobId } = request.params as { serverId: string; jobId: string };
+      const server = await ensureServerAccess(serverId, request.user.userId, "server.read", reply, request.user);
+      if (!server) return reply;
+      const job = getUpdateJob('mod', serverId, jobId);
+      if (!job) {
+        return apiError(reply, 404, ErrorCodes.NOT_FOUND, "Update job not found");
+      }
+      return reply.send({ success: true, data: job });
     }
   );
 }

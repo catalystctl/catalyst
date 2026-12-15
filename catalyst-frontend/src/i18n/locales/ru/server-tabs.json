@@ -460,6 +460,7 @@
       "description_few": "{{count}} {{itemType}} будет обновлено",
       "description_many": "{{count}} {{itemType}} будет обновлено",
       "description_other": "{{count}} {{itemType}} будет обновлено",
+      "progress": "Обновление {{processed}} из {{total}}…",
       "titlePlural": "Подтвердите обновления {{itemType}}",
       "titleSingular": "Подтвердите обновление {{itemType}}",
       "updateAll": "Обновить все",

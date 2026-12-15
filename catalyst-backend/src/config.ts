@@ -31,6 +31,13 @@ const serverSchema = z.object({
         ? false
         : ['1', 'true', 'yes', 'on'].includes(val.toLowerCase()),
     ),
+  // Maximum time to receive a complete request; a stalled handler/socket no
+  // longer holds a connection indefinitely. 0 disables the timeout.
+  requestTimeoutMs: z
+    .preprocess(
+      (val) => (val === undefined || val === '' ? undefined : val),
+      z.coerce.number().int().nonnegative().default(120_000),
+    ),
 });
 
 const databaseSchema = z.object({
@@ -166,6 +173,7 @@ function loadConfig() {
       nodeEnv: process.env.NODE_ENV,
       workers: process.env.WORKERS,
       trustProxy: process.env.TRUST_PROXY,
+      requestTimeoutMs: process.env.REQUEST_TIMEOUT_MS,
     },
     database: {
       url: process.env.DATABASE_URL,
@@ -265,7 +273,7 @@ export const config = (() => {
   if (process.env.NODE_ENV === 'test' && !process.env.BETTER_AUTH_SECRET) {
     // Return a mock config for tests that don't need full validation
     return {
-      server: { port: 3000, host: '0.0.0.0', nodeEnv: 'test' as const, workers: 0, trustProxy: false },
+      server: { port: 3000, host: '0.0.0.0', nodeEnv: 'test' as const, workers: 0, trustProxy: false, requestTimeoutMs: 120_000 },
       database: { url: process.env.DATABASE_URL || '' },
       redis: { url: undefined, enabled: false },
       auth: { 

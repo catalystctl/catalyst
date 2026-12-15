@@ -22,6 +22,8 @@ interface UpdateConfirmModalProps {
   itemKind: 'mod' | 'plugin';
   items: UpdateItem[];
   isUpdating: boolean;
+  /** Background job progress while the update runs. */
+  progress?: { processed: number; total: number } | null;
   warningMessage: string;
   onCancel: () => void;
   onConfirm: () => void;
@@ -35,6 +37,7 @@ export default function UpdateConfirmModal({
   itemKind,
   items,
   isUpdating,
+  progress = null,
   warningMessage,
   onCancel,
   onConfirm,
@@ -75,6 +78,15 @@ export default function UpdateConfirmModal({
           <div className="mb-4 rounded-sm border border-warning/30 bg-warning-muted px-3 py-2.5">
             <p className="text-mini text-warning">{warningMessage}</p>
           </div>
+        {isUpdating && progress && (
+          <p role="status" className="mb-3 text-mini tabular-nums text-muted-foreground">
+            {t('shared.updateConfirm.progress', {
+              processed: progress.processed,
+              total: progress.total,
+              defaultValue: 'Updating {{processed}} of {{total}}…',
+            })}
+          </p>
+        )}
           <div>
             {items.map((item) => (
               <div

@@ -201,6 +201,11 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		default: "0.0.0.0",
 		description: "HTTP listen address. Set in .env / the container environment.",
 	}),
+	base("REQUEST_TIMEOUT_MS", "server", "number", {
+		default: "120000",
+		min: 0,
+		description: "Maximum time in milliseconds Fastify waits to receive a complete request (0 disables).",
+	}),
 
 	// ── Database ──────────────────────────────────────────────────────────
 	base("DATABASE_URL", "database", "secret", {

@@ -428,6 +428,7 @@
     "updateConfirm": {
       "description_one": "{{count}} {{itemType}} will be updated",
       "description_other": "{{count}} {{itemType}} will be updated",
+      "progress": "Updating {{processed}} of {{total}}…",
       "titlePlural": "Confirm {{itemType}} updates",
       "titleSingular": "Confirm {{itemType}} update",
       "updateAll": "Update All",

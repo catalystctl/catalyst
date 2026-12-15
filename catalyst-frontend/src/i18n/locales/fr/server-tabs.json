@@ -444,6 +444,7 @@
       "description_one": "{{count}} {{itemType}} sera mis à jour",
       "description_many": "{{count}} {{itemType}} seront mis à jour",
       "description_other": "{{count}} {{itemType}} seront mis à jour",
+      "progress": "Mise à jour de {{processed}} sur {{total}}…",
       "titlePlural": "Confirmer les mises à jour du {{itemType}}",
       "titleSingular": "Confirmer la mise à jour du {{itemType}}",
       "updateAll": "Tout mettre à jour",

@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { formatBytes } from '../../../utils/formatters';
 import { formatDate, formatNumber } from '@/i18n/format';
 import { modManagerApi } from '../../../services/api/modManager';
+import { waitForPackageUpdateJob } from '../../../services/api/packageUpdates';
 import { providerKeysApi, providerKeyConfigured } from '../../../services/api/providerKeys';
 import { qk } from '../../../lib/queryKeys';
 import { useStreamAwareInterval } from '../../../hooks/useStreamAwareInterval';
@@ -179,6 +180,7 @@ export default function ServerModManagerTab({
  'all' | 'updates' | 'tracked' | 'untracked'
  >('all');
  const [updateConfirmMods, setUpdateConfirmMods] = useState<UpdateItem[]>([]);
+ const [updateProgressMods, setUpdateProgressMods] = useState<{ processed: number; total: number } | null>(null);
  const [pendingRemoveMods, setPendingRemoveMods] = useState<string[] | null>(null);
  const [isCheckingModUpdates, setIsCheckingModUpdates] = useState(false);
  const [isUpdatingMods, setIsUpdatingMods] = useState(false);
@@ -545,11 +547,18 @@ export default function ServerModManagerTab({
  const handleUpdateMods = async () => {
  if (!serverId) return;
  setIsUpdatingMods(true);
+ setUpdateProgressMods({ processed: 0, total: updateConfirmMods.length });
  try {
  const filenames = updateConfirmMods.map((m) => m.name);
- const results = await modManagerApi.update(serverId, filenames);
- const succeeded = results.filter((r) => r.success).length;
- const failed = results.filter((r) => !r.success).length;
+ const job = await modManagerApi.startUpdate(serverId, filenames);
+ setUpdateProgressMods({ processed: 0, total: job.total });
+ const finalJob = await waitForPackageUpdateJob(
+ (jobId) => modManagerApi.getUpdate(serverId, jobId),
+ job.jobId,
+ (current) => setUpdateProgressMods({ processed: current.processed, total: current.total }),
+ );
+ const succeeded = finalJob.results.filter((r) => r.success).length;
+ const failed = finalJob.results.filter((r) => !r.success).length;
  if (failed > 0)
  notifyError(
  t('tabs.mods.updateSomeFailed', { count: failed }),
@@ -564,6 +573,7 @@ export default function ServerModManagerTab({
  notifyError(t('tabs.mods.updateFailed'));
  } finally {
  setIsUpdatingMods(false);
+ setUpdateProgressMods(null);
  }
  };
 
@@ -1536,6 +1546,7 @@ export default function ServerModManagerTab({
  itemKind="mod"
  items={updateConfirmMods}
  isUpdating={isUpdatingMods}
+ progress={updateProgressMods}
  warningMessage={t('tabs.mods.updateWarning')}
  onCancel={() => setUpdateConfirmMods([])}
  onConfirm={handleUpdateMods}

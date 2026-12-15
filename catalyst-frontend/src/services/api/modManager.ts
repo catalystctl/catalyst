@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { PackageUpdateJob, PackageUpdateJobResponse, PackageUpdateJobStart } from './packageUpdates';
 
 export type ModManagerSearchResponse = {
   hits?: any[];
@@ -108,11 +109,17 @@ export const modManagerApi = {
     }>(`/api/servers/${serverId}/mod-manager/check-updates`);
     return data.data;
   },
-  update: async (serverId: string, filenames: string[]) => {
+  startUpdate: async (serverId: string, filenames: string[]) => {
     const data = await apiClient.post<{
       success: boolean;
-      data: { filename: string; success: boolean; error?: string }[];
+      data: PackageUpdateJobStart;
     }>(`/api/servers/${serverId}/mod-manager/update`, { filenames });
     return data.data;
+  },
+  getUpdate: async (serverId: string, jobId: string) => {
+    const data = await apiClient.get<PackageUpdateJobResponse>(
+      `/api/servers/${serverId}/mod-manager/update/${jobId}`,
+    );
+    return data.data as PackageUpdateJob;
   },
 };

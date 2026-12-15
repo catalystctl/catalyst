@@ -7,6 +7,12 @@ import { ErrorCodes } from "../../shared-types.js";
 import { fetchWithTimeout } from "../../lib/http-fetch.js";
 import { PLUGIN_SORT_OPTIONS, MODRINTH_SORT_INDEX, SPIGOT_SORT_PARAM, HANGAR_SORT_PARAM } from './mod-plugins-shared.js';
 import type { ModPluginsContext } from './mod-plugins-shared.js';
+import {
+  getUpdateJob,
+  startUpdateJob,
+  updateJobProgressResponseSchema,
+  updateJobStartResponseSchema,
+} from '../../services/mod-update-jobs.js';
 
 export async function pluginManagerRoutes(app: FastifyInstance, ctx: ModPluginsContext) {
   const { tunnelFileOp, listInstalledItems } = ctx;
@@ -650,10 +656,10 @@ export async function pluginManagerRoutes(app: FastifyInstance, ctx: ModPluginsC
     }
   );
 
-  // Update a specific plugin to its latest version
+  // Start a background update of specific plugins to their latest versions.
   app.post(
     "/:serverId/plugin-manager/update",
-    { schema: { summary: "Update an installed plugin to its latest version", description: "Update an installed plugin to its latest version.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },
+    { schema: { summary: "Update installed plugins to their latest version", description: "Start a background job that updates the selected plugins to their latest versions.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 202: updateJobStartResponseSchema } },
       onRequest: [app.authenticate],
       config: { rateLimit: { max: fileRateLimitMax, timeWindow: fileRateLimitWindowMs }, requiredPermission: "plugins.manage" },
     },
@@ -679,108 +685,123 @@ export async function pluginManagerRoutes(app: FastifyInstance, ctx: ModPluginsC
       }
 
       const normalizedBase = resolveTemplatePath(pluginManager.paths?.plugins, "plugins");
-      const results: { filename: string; success: boolean; error?: string }[] = [];
-
-      for (const filename of filenames) {
-        try {
-          const record = await prisma.installedMod.findFirst({
-            where: { serverId, filename, type: "plugin" },
-          });
-          if (!record || !record.latestVersionId) {
-            results.push({ filename, success: false, error: "No update info available" });
-            continue;
-          }
-
-          const providerConfig = await loadPluginProviderConfig(record.provider);
-          if (!providerConfig) {
-            results.push({ filename, success: false, error: "Provider not found" });
-            continue;
-          }
-          const headers = buildProviderHeaders(providerConfig, settings);
-          const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
-
-          let downloadUrl = "";
-          let newFilename = "";
-
-          if (record.provider === "modrinth") {
-            const versionEndpoint = providerConfig.endpoints.version || "/v2/version/{versionId}";
-            const vUrl = `${baseUrl}${versionEndpoint.replace("{versionId}", encodeURIComponent(record.latestVersionId))}`;
-            const vRes = await fetchWithTimeout(vUrl, { headers });
-            if (!vRes.ok) throw new Error("Failed to fetch version info");
-            const vData = (await vRes.json()) as any;
-            const file = vData.files?.[0];
-            if (file) {
-              downloadUrl = file.url;
-              newFilename = file.filename;
-            }
-          } else if (record.provider === "paper") {
-            const resolved = await resolvePaperDownload(baseUrl, headers, record.projectId, record.latestVersionId);
-            downloadUrl = resolved.downloadUrl;
-            newFilename = resolved.filename;
-          } else if (record.provider === "spigot") {
-            const resolved = await resolveSpigotDownload(baseUrl, headers, record.projectId, record.latestVersionId);
-            downloadUrl = resolved.downloadUrl;
-            newFilename = resolved.filename;
-          }
-
-          if (!downloadUrl || !newFilename) {
-            results.push({ filename, success: false, error: "Could not resolve download" });
-            continue;
-          }
-
-          // Delete old file via tunnel
+      const gateway = (app as any).wsGateway;
+      const job = startUpdateJob({
+        kind: 'plugin',
+        serverId,
+        filenames,
+        runOne: async (filename) => {
           try {
-            const oldFile = validateAndNormalizePath(path.posix.join(normalizedBase, record.filename), server.uuid);
-            await tunnelFileOp(server.nodeId, "delete", server.uuid, oldFile);
-          } catch {
-            // Best-effort cleanup before writing the new file.
+            const record = await prisma.installedMod.findFirst({
+              where: { serverId, filename, type: "plugin" },
+            });
+            if (!record || !record.latestVersionId) {
+              return { filename, success: false, error: "No update info available" };
+            }
+
+            const providerConfig = await loadPluginProviderConfig(record.provider);
+            if (!providerConfig) {
+              return { filename, success: false, error: "Provider not found" };
+            }
+            const headers = buildProviderHeaders(providerConfig, settings);
+            const baseUrl = providerConfig.baseUrl.replace(/\/$/, "");
+
+            let downloadUrl = "";
+            let newFilename = "";
+
+            if (record.provider === "modrinth") {
+              const versionEndpoint = providerConfig.endpoints.version || "/v2/version/{versionId}";
+              const vUrl = `${baseUrl}${versionEndpoint.replace("{versionId}", encodeURIComponent(record.latestVersionId))}`;
+              const vRes = await fetchWithTimeout(vUrl, { headers });
+              if (!vRes.ok) throw new Error("Failed to fetch version info");
+              const vData = (await vRes.json()) as any;
+              const file = vData.files?.[0];
+              if (file) {
+                downloadUrl = file.url;
+                newFilename = file.filename;
+              }
+            } else if (record.provider === "paper") {
+              const resolved = await resolvePaperDownload(baseUrl, headers, record.projectId, record.latestVersionId);
+              downloadUrl = resolved.downloadUrl;
+              newFilename = resolved.filename;
+            } else if (record.provider === "spigot") {
+              const resolved = await resolveSpigotDownload(baseUrl, headers, record.projectId, record.latestVersionId);
+              downloadUrl = resolved.downloadUrl;
+              newFilename = resolved.filename;
+            }
+
+            if (!downloadUrl || !newFilename) {
+              return { filename, success: false, error: "Could not resolve download" };
+            }
+
+            // Delete old file via tunnel
+            try {
+              const oldFile = validateAndNormalizePath(path.posix.join(normalizedBase, record.filename), server.uuid);
+              await tunnelFileOp(server.nodeId, "delete", server.uuid, oldFile);
+            } catch {
+              // Best-effort cleanup before writing the new file.
+            }
+
+            // Download new file via tunnel
+            const normalizedFile = validateAndNormalizePath(path.posix.join(normalizedBase, newFilename), server.uuid);
+            const installResult = await tunnelFileOp(server.nodeId, "install-url", server.uuid, normalizedFile, { url: downloadUrl });
+            if (!installResult.success) throw new Error(installResult.error || "Download failed");
+
+            // Update DB record
+            await prisma.installedMod.update({
+              where: { id: record.id },
+              data: {
+                filename: newFilename,
+                versionId: record.latestVersionId,
+                hasUpdate: false,
+                latestVersionId: null,
+                latestVersionName: null,
+              },
+            });
+
+            return { filename, success: true };
+          } catch (error: any) {
+            return { filename, success: false, error: error?.message || "Update failed" };
           }
+        },
+        onComplete: (finished) => {
+          const updatedBy = userId;
+          const event = {
+            type: 'plugin_update_complete',
+            serverId,
+            updatedBy,
+            timestamp: new Date().toISOString(),
+          };
+          if (gateway?.pushToAdminSubscribers) {
+            gateway.pushToAdminSubscribers('plugin_update_complete', event);
+          }
+          if (gateway?.pushToGlobalSubscribers) {
+            gateway.pushToGlobalSubscribers('plugin_update_complete', event);
+          }
+          void finished;
+        },
+      });
 
-          // Download new file via tunnel
-          const normalizedFile = validateAndNormalizePath(path.posix.join(normalizedBase, newFilename), server.uuid);
-          const installResult = await tunnelFileOp(server.nodeId, "install-url", server.uuid, normalizedFile, { url: downloadUrl });
-          if (!installResult.success) throw new Error(installResult.error || "Download failed");
-
-          // Update DB record
-          await prisma.installedMod.update({
-            where: { id: record.id },
-            data: {
-              filename: newFilename,
-              versionId: record.latestVersionId,
-              hasUpdate: false,
-              latestVersionId: null,
-              latestVersionName: null,
-            },
-          });
-
-          results.push({ filename, success: true });
-        } catch (error: any) {
-          results.push({ filename, success: false, error: error?.message || "Update failed" });
-        }
-      }
-
-      // Broadcast plugin_update_complete event
-      const wsGatewayPluginUpdate = (app as any).wsGateway;
-      if (wsGatewayPluginUpdate?.pushToAdminSubscribers) {
-        wsGatewayPluginUpdate.pushToAdminSubscribers('plugin_update_complete', {
-          type: 'plugin_update_complete',
-          serverId,
-          updatedBy: userId,
-          timestamp: new Date().toISOString(),
-        });
-      }
-      if (wsGatewayPluginUpdate?.pushToGlobalSubscribers) {
-        wsGatewayPluginUpdate.pushToGlobalSubscribers('plugin_update_complete', {
-          type: 'plugin_update_complete',
-          serverId,
-          updatedBy: userId,
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      return reply.send({ success: true, data: results });
+      return reply.status(202).send({ success: true, data: { jobId: job.id, status: job.status, total: job.total } });
     }
   );
 
-  // Download server file
+  // Poll progress of a background plugin update job.
+  app.get(
+    "/:serverId/plugin-manager/update/:jobId",
+    { schema: { summary: "Get plugin update job progress", description: "Status of a background plugin update job.", tags: ["Mod Plugins"], params: { type: "object", required: ['serverId', 'jobId'], properties: { serverId: { type: "string" }, jobId: { type: "string" } } }, response: { 200: updateJobProgressResponseSchema } },
+      onRequest: [app.authenticate],
+      config: { requiredPermission: "server.read" },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { serverId, jobId } = request.params as { serverId: string; jobId: string };
+      const server = await ensureServerAccess(serverId, request.user.userId, "server.read", reply, request.user);
+      if (!server) return reply;
+      const job = getUpdateJob('plugin', serverId, jobId);
+      if (!job) {
+        return apiError(reply, 404, ErrorCodes.NOT_FOUND, "Update job not found");
+      }
+      return reply.send({ success: true, data: job });
+    }
+  );
 }

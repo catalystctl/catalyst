@@ -183,6 +183,9 @@ const app = Fastify({
 	// not churn TCP handshakes; aligned above the typical nginx 60s upstream
 	// idle timeout.
 	keepAliveTimeout: 61_000,
+	// Bound request upload/read time so a stalled client cannot hold a socket
+	// and its handler open indefinitely. Overridable via REQUEST_TIMEOUT_MS.
+	requestTimeout: config.server.requestTimeoutMs,
 	// Canonical API surface is /api/v1; legacy /api paths remain aliases.
 	rewriteUrl: (req) => rewriteVersionedApiUrl(req.url ?? ""),
 });
