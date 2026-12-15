@@ -150,7 +150,7 @@ jobs:
           key: prisma-client-${{ hashFiles('catalyst-backend/prisma/schema.prisma') }}
 
       - name: Install pnpm dependencies
-        run: pnpm install --frozen-lockfile --config.minimumReleaseAge=0
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
         working-directory: catalyst-backend
@@ -183,6 +183,16 @@ jobs:
 
       - name: Run ESLint (frontend)
         run: pnpm --filter catalyst-frontend run lint
+
+      - name: Lint and typecheck MCP server
+        run: |
+          pnpm --filter @catalyst/mcp-server run lint
+          pnpm --filter @catalyst/mcp-server run typecheck
+
+      - name: Lint and typecheck plugin SDK
+        run: |
+          pnpm --filter @catalyst/plugin-sdk run lint
+          pnpm --filter @catalyst/plugin-sdk run typecheck
 
       - name: Typecheck backend (includes tests)
         run: pnpm --filter catalyst-backend run typecheck
@@ -368,7 +378,7 @@ jobs:
           key: prisma-client-${{ hashFiles('catalyst-backend/prisma/schema.prisma') }}
 
       - name: Install pnpm dependencies
-        run: pnpm install --frozen-lockfile --config.minimumReleaseAge=0
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
         working-directory: catalyst-backend
@@ -417,6 +427,12 @@ jobs:
 
       - name: Run frontend Vitest
         run: pnpm --filter catalyst-frontend exec vitest run
+
+      - name: Run MCP server tests
+        run: pnpm --filter @catalyst/mcp-server run test
+
+      - name: Run plugin SDK tests
+        run: pnpm --filter @catalyst/plugin-sdk run test
 
       - name: Run Cargo tests
         run: cargo test --manifest-path catalyst-agent/Cargo.toml
@@ -514,7 +530,7 @@ jobs:
           key: prisma-client-${{ hashFiles('catalyst-backend/prisma/schema.prisma') }}
 
       - name: Install pnpm dependencies
-        run: pnpm install --frozen-lockfile --config.minimumReleaseAge=0
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
         working-directory: catalyst-backend
@@ -605,6 +621,77 @@ jobs:
             bash "tests/$suite"
             echo "::endgroup::"
           done
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job: Browser E2E (Playwright) — boots Postgres, backend API and frontend
+  # ──────────────────────────────────────────────────────────────────────────────
+  playwright:
+    name: Browser E2E (Playwright)
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DATABASE_URL: postgresql://catalyst:catalyst_dev_password@localhost:5432/catalyst_db
+      API_KEY_SECRET: ci-test-api-key-secret-do-not-use-in-production
+      BETTER_AUTH_SECRET: ci-test-better-auth-secret-do-not-use-in-production
+      SETUP_TOKEN: ci-playwright-setup-token-do-not-use-in-production
+      E2E_ADMIN_EMAIL: e2e-admin@ci.local
+      E2E_ADMIN_USERNAME: e2eadmin
+      E2E_ADMIN_PASSWORD: ${{ github.run_id }}-CiE2ePass1!
+      BACKEND_URL: http://localhost:3000
+      FRONTEND_URL: http://localhost:5173
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout plugins repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: catalystctl/catalyst-plugins
+          ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
+          path: catalyst-plugins
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: latest
+
+      - name: Install pnpm dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        working-directory: catalyst-backend
+        run: npx prisma generate
+
+      - name: Start Postgres (ephemeral per-job cluster)
+        run: bash scripts/ci/ci-postgres.sh
+
+      - name: Apply committed database migrations
+        run: pnpm --filter catalyst-backend run db:migrate:deploy
+
+      - name: Build frontend for preview server
+        run: pnpm --filter catalyst-frontend run build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter catalyst-frontend exec playwright install --with-deps chromium
+
+      - name: Run Playwright browser E2E
+        run: pnpm --filter catalyst-frontend exec playwright test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            catalyst-frontend/playwright-report
+            catalyst-frontend/screenshots
+          retention-days: 14
 
   # ──────────────────────────────────────────────────────────────────────────
   # Job 4 was: Agent Release Build (v* tags only)
