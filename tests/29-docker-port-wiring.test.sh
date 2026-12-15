@@ -64,10 +64,10 @@ else
     echo "  SKIP: shellcheck not installed"
 fi
 
-# --- nginx configs: every upstream is templated -----------------------------
-# The image template resolves the backend at request time through the
-# $backend_upstream variable (runtime DNS); the compose template keeps a static
-# proxy_pass, which libc resolves at startup. Neither may hardcode a port.
+# --- nginx configs: single source of truth, every upstream is templated ------
+# catalyst-frontend/nginx.conf is the ONLY nginx config: the image bakes it and
+# catalyst-docker/nginx/default.conf.template is a symlink to it (audit C5 —
+# the two files had drifted 272 lines apart and compose mounted the stale one).
 for cfg in "$NGINX_IMAGE" "$NGINX_COMPOSE"; do
     name="${cfg#"$REPO_ROOT"/}"
     if grep -qF 'http://backend:3000' "$cfg"; then
@@ -77,10 +77,20 @@ for cfg in "$NGINX_IMAGE" "$NGINX_COMPOSE"; do
     fi
     expect "$cfg" 'listen ${PORT};' "$name: nginx listen port templated"
 done
+if [[ -L "$NGINX_COMPOSE" ]] && [[ "$(readlink "$NGINX_COMPOSE")" == "../../catalyst-frontend/nginx.conf" ]]; then
+    pass "catalyst-docker/nginx/default.conf.template is a symlink to catalyst-frontend/nginx.conf"
+else
+    fail "catalyst-docker/nginx/default.conf.template is not a symlink to the single nginx config"
+fi
+if grep -qF './nginx/default.conf.template' "$COMPOSE"; then
+    fail "base compose still bind-mounts the stale nginx template"
+else
+    pass "base compose relies on the baked nginx config only"
+fi
 
-# Image template: resolver and upstream both come from the container's own DNS.
-proxies=$(grep -cF 'proxy_pass' "$NGINX_IMAGE" || true)
-via_var=$(grep -cF 'proxy_pass http://$backend_upstream;' "$NGINX_IMAGE" || true)
+# Every upstream uses the runtime-resolved variable (comments excluded).
+proxies=$(grep -v '^[[:space:]]*#' "$NGINX_IMAGE" | grep -cF 'proxy_pass' || true)
+via_var=$(grep -v '^[[:space:]]*#' "$NGINX_IMAGE" | grep -cF 'proxy_pass http://$backend_upstream;' || true)
 if [ "$proxies" -gt 0 ] && [ "$proxies" -eq "$via_var" ]; then
     pass "catalyst-frontend/nginx.conf: $via_var/$proxies proxy_pass targets use the upstream variable"
 else
@@ -93,25 +103,20 @@ expect "$NGINX_IMAGE" 'set $backend_upstream "${BACKEND_HOST}:${BACKEND_UPSTREAM
 # 127.0.0.11 only answers inside a Docker user-defined network (issue #294).
 expect_absent "$NGINX_IMAGE" 'resolver 127\.0\.0\.11' \
     "image nginx.conf: no hardcoded Docker DNS resolver"
-
-# Compose template: every upstream is the templated static target.
-proxies=$(grep -cF 'proxy_pass' "$NGINX_COMPOSE" || true)
-templated=$(grep -cF 'proxy_pass http://backend:${BACKEND_UPSTREAM_PORT};' "$NGINX_COMPOSE" || true)
-if [ "$proxies" -gt 0 ] && [ "$proxies" -eq "$templated" ]; then
-    pass "catalyst-docker/nginx/default.conf.template: $templated/$proxies proxy_pass targets templated"
-else
-    fail "catalyst-docker/nginx/default.conf.template: only $templated/$proxies proxy_pass targets templated"
-fi
+expect "$NGINX_IMAGE" 'location = /api/mcp' "unified nginx.conf proxies the panel MCP endpoint"
+expect "$NGINX_IMAGE" 'location /api/deploy/' "unified nginx.conf proxies the deploy endpoint"
+expect "$NGINX_IMAGE" 'location = /health' "unified nginx.conf proxies /health (update dialog, issue #393)"
 
 # --- rendered config is fully substituted -----------------------------------
 # Mirrors the nginx image entrypoint: envsubst with a SHELL-FORMAT listing the
 # vars it knows about. envsubst has no ${VAR:-default} support, so a reference
 # whose variable is undefined stays literal and nginx refuses to start — hence
 # the residual check below, which ignores comments.
-RENDER_VARS='${PORT} ${BACKEND_UPSTREAM_PORT} ${BACKEND_HOST} ${NGINX_LOCAL_RESOLVERS}'
+RENDER_VARS='${PORT} ${BACKEND_UPSTREAM_PORT} ${BACKEND_HOST} ${NGINX_LOCAL_RESOLVERS} ${REAL_IP_FROM}'
 render() { # render <template>
     PORT=8080 BACKEND_UPSTREAM_PORT=3001 BACKEND_HOST=backend.example \
-        NGINX_LOCAL_RESOLVERS=10.0.0.53 envsubst "$RENDER_VARS" < "$1"
+        NGINX_LOCAL_RESOLVERS=10.0.0.53 REAL_IP_FROM=172.28.0.0/24 \
+        envsubst "$RENDER_VARS" < "$1"
 }
 if command -v envsubst >/dev/null 2>&1; then
     for cfg in "$NGINX_IMAGE" "$NGINX_COMPOSE"; do
@@ -138,15 +143,13 @@ if command -v envsubst >/dev/null 2>&1; then
     else
         fail "catalyst-frontend/nginx.conf: upstream host/port or resolver did not render"
     fi
-
-    # Compose template: the upstream port lands in every proxy_pass.
-    rendered="$(render "$NGINX_COMPOSE")"
-    rendered_upstreams=$(grep -cF 'proxy_pass http://backend:3001;' <<< "$rendered" || true)
-    expected_upstreams=$(grep -cF 'proxy_pass' <<< "$rendered" || true)
-    if [ "$expected_upstreams" -gt 0 ] && [ "$rendered_upstreams" -eq "$expected_upstreams" ]; then
-        pass "catalyst-docker/nginx/default.conf.template: BACKEND_UPSTREAM_PORT renders into every upstream"
+    # Every proxy_pass target must be the variable after rendering.
+    rendered_proxies=$(grep -v '^[[:space:]]*#' <<< "$rendered" | grep -cF 'proxy_pass' || true)
+    rendered_via_var=$(grep -v '^[[:space:]]*#' <<< "$rendered" | grep -cF 'proxy_pass http://$backend_upstream;' || true)
+    if [ "$rendered_proxies" -gt 0 ] && [ "$rendered_proxies" -eq "$rendered_via_var" ]; then
+        pass "catalyst-frontend/nginx.conf: every rendered proxy_pass uses the upstream variable"
     else
-        fail "catalyst-docker/nginx/default.conf.template: only $rendered_upstreams/$expected_upstreams upstreams rendered"
+        fail "catalyst-frontend/nginx.conf: only $rendered_via_var/$rendered_proxies rendered upstreams"
     fi
 else
     echo "  SKIP: envsubst not installed"
@@ -167,9 +170,12 @@ expect_absent "$COMPOSE_TEST" '^[[:space:]]+BACKEND_UPSTREAM_PORT:[[:space:]]*\$
 
 # --- image defaults keep standalone `docker run` working --------------------
 expect "$FE_DOCKERFILE" 'ENV BACKEND_UPSTREAM_PORT=3000' "frontend image sets an upstream default"
-expect "$FE_DOCKERFILE" 'ENV PORT=80' "frontend image sets a listen-port default"
+expect "$FE_DOCKERFILE" 'ENV PORT=8080' "frontend image sets a listen-port default (unprivileged nginx)"
 expect "$FE_DOCKERFILE" 'ENV BACKEND_HOST=backend' "frontend image sets a backend host default"
 expect "$FE_DOCKERFILE" 'ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1' "frontend image derives its resolver from resolv.conf"
+expect "$FE_DOCKERFILE" 'ENV REAL_IP_FROM=127.0.0.1' "frontend image trusts no proxy by default standalone"
+expect "$FE_DOCKERFILE" 'FROM nginxinc/nginx-unprivileged:alpine@sha256:' "frontend image uses the non-root nginx base"
+expect "$FE_DOCKERFILE" 'USER nginx' "frontend image runs as the nginx user"
 expect "$BE_DOCKERFILE" 'ENV PORT=3000' "backend image sets a listen-port default"
 
 # --- defaults agree across files --------------------------------------------
@@ -324,6 +330,9 @@ else
             export PUBLIC_URL=https://panel.example.com
             export POSTGRES_PASSWORD=render-check REDIS_PASSWORD=render-check
             export BETTER_AUTH_SECRET=render-check FRONTEND_PORT=0.0.0.0:8080
+            if [[ "${RENDER_LOOPBACK_ONLY:-0}" == "1" ]]; then
+                unset FRONTEND_PORT
+            fi
             file_args=()
             for f in "$@"; do file_args+=(-f "$f"); done
             "${COMPOSE_ARGS[@]}" "${file_args[@]}" config
@@ -337,16 +346,30 @@ else
         '
     }
 
-    # Control: without an overlay the frontend must still publish on 0.0.0.0,
-    # otherwise the overlay assertions below would pass for the wrong reason.
+    # Control: without an overlay the frontend publishes the operator-provided
+    # FRONTEND_PORT (here 0.0.0.0), otherwise the overlay assertions below
+    # would pass for the wrong reason.
     if base_rendered="$(render_config docker-compose.yml 2>/dev/null)"; then
         if printf '%s\n' "$base_rendered" | frontend_block | grep -q '0\.0\.0\.0'; then
-            pass "base compose alone still publishes the frontend on 0.0.0.0 (control)"
+            pass "base compose alone publishes the explicit FRONTEND_PORT (control)"
         else
-            fail "base compose alone does not publish the frontend on 0.0.0.0 — render/control broken"
+            fail "base compose alone ignores the explicit FRONTEND_PORT — render/control broken"
         fi
     else
         fail "base compose config failed to render with ${COMPOSE_ARGS[*]}"
+    fi
+
+    # Bare compose (no FRONTEND_PORT / .env) defaults to loopback only (C7).
+    if loopback_rendered="$(RENDER_LOOPBACK_ONLY=1 render_config docker-compose.yml 2>/dev/null)"; then
+        loopback_block="$(printf '%s\n' "$loopback_rendered" | frontend_block)"
+        if printf '%s\n' "$loopback_block" | grep -q '127\.0\.0\.1:8080' \
+            && ! printf '%s\n' "$loopback_block" | grep -q '0\.0\.0\.0'; then
+            pass "base compose defaults the frontend publish to loopback 127.0.0.1:8080"
+        else
+            fail "base compose frontend default is not loopback-only"
+        fi
+    else
+        fail "base compose config failed to render without FRONTEND_PORT"
     fi
 
     for overlay in docker-compose.caddy.yml docker-compose.traefik.yml; do

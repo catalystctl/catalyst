@@ -14,10 +14,12 @@
 # The build context is the repo root: catalyst-backend and catalyst-frontend
 # are pnpm workspace members and share the root lockfile.
 # =============================================================================
-FROM node:22-alpine
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 
 # Pinned to the version the production images use (catalyst-backend/Dockerfile,
-# catalyst-frontend/Dockerfile) so a dev install matches CI and the releases.
+# catalyst-frontend/Dockerfile) so a dev install matches releases. CI uses the
+# separately pinned pnpm@12.29.0 (workflows), which cannot run `pnpm deploy
+# --legacy` in the production backend image.
 RUN corepack enable && corepack prepare pnpm@10.34.5 --activate
 
 # python3/make/g++: native addons (ssh2, cpu-features) built during install.

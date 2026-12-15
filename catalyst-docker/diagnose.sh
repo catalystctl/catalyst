@@ -97,10 +97,14 @@ redact() {
 }
 
 # Redact KEY=VALUE lines for known-secret keys, preserving the key name.
+# Keep this list in sync with catalyst-backend/src/lib/secret-redaction.ts:
+# every key that is a secret there (and any *_KEY / *_DSN / *_CREDENTIAL(S)
+# suffix) must be redacted here too, so BACKUP_ENCRYPTION_KEY — which decrypts
+# every encrypted backup archive — never lands in a shareable bundle (P4).
 redact_env_file() {
     sed -E \
-        -e 's/^([[:space:]]*(POSTGRES_PASSWORD|REDIS_PASSWORD|BETTER_AUTH_SECRET|API_KEY_SECRET|BACKUP_CREDENTIALS_ENCRYPTION_KEY|BACKUP_S3_SECRET_KEY|BACKUP_S3_ACCESS_KEY|WEBHOOK_SECRET|WHMCS_OIDC_CLIENT_SECRET|PAYMENTER_OIDC_CLIENT_SECRET|SENTRY_DSN)[[:space:]]*=[[:space:]]*).*/\1[REDACTED]/' \
-        -e 's/^([[:space:]]*[A-Za-z0-9_]*(_PASSWORD|_SECRET|_TOKEN|_PRIVATE_KEY)([A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*).*/\1[REDACTED]/' \
+        -e 's/^([[:space:]]*(POSTGRES_PASSWORD|REDIS_PASSWORD|BETTER_AUTH_SECRET|API_KEY_SECRET|BACKUP_ENCRYPTION_KEY|BACKUP_CREDENTIALS_ENCRYPTION_KEY|BACKUP_S3_SECRET_KEY|BACKUP_S3_ACCESS_KEY|ENCRYPTION_KEY|JWT_SECRET|SESSION_SECRET|LICENSE_KEY|PANEL_LICENSE_KEY|CATALYST_LICENSE_KEY|WEBHOOK_SECRET|WHMCS_OIDC_CLIENT_SECRET|PAYMENTER_OIDC_CLIENT_SECRET|SENTRY_DSN|DATABASE_URL|REDIS_URL)[[:space:]]*=[[:space:]]*).*/\1[REDACTED]/' \
+        -e 's/^([[:space:]]*[A-Za-z0-9_]*(_PASSWORD|_PASSWD|_PWD|_SECRET|_TOKEN|_PRIVATE_KEY|_ACCESS_KEY|_API_KEY|_ENCRYPTION_KEY|_LICENSE_KEY|_KEY|_CREDENTIAL|_CREDENTIALS|_DSN)([A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*).*/\1[REDACTED]/' \
     | redact
 }
 
@@ -200,8 +204,9 @@ info "Log lines per service: $LINES"
     echo "Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ) (UTC) on $(hostname 2>/dev/null || echo unknown-host)"
     echo "Script: catalyst-docker/diagnose.sh | lines=$LINES mask_hosts=$MASK_HOSTS full=$FULL"
     echo ""
-    echo "REDACTION: secret values, URL credentials, Bearer tokens, AWS keys,"
-    echo "  JWTs, and private keys are replaced with [REDACTED]. Hostnames and"
+    echo "REDACTION: secret values (including *_KEY/*_DSN/*_CREDENTIAL), URL"
+    echo "  credentials, Bearer tokens, AWS keys, JWTs, and private keys are"
+    echo "  replaced with [REDACTED]. Hostnames and"
     echo "  ports are KEPT (needed for routing/CORS/passkey debugging) unless"
     echo "  you passed --mask-hosts. Review the file before sharing anyway."
 } >> "$BUNDLE"

@@ -63,6 +63,8 @@ PINNED_BACKEND_IMAGE=""
 PINNED_FRONTEND_IMAGE=""
 RELEASE_MANIFEST_FILE=""
 RELEASE_MANIFEST_NAME="install-manifest.json"
+STACK_COMMIT=""
+STACK_ARCHIVE_VERIFIED=false
 
 # ── Parse arguments ──────────────────────────────────────────────────────────
 usage() {
@@ -89,6 +91,8 @@ usage() {
     echo "                    install.sh; a tag like v1.60.1 pins both)"
     echo "  INSTALL_SHA256=   Expected SHA-256 of install.sh itself — the script"
     echo "                    verifies its own checksum and aborts on mismatch"
+    echo "  CATALYST_VERIFY_ATTESTATION=1  Require gh attestation verify for release artifacts"
+    echo "  CATALYST_VERIFY_SIGNATURE=1    Require cosign signatures on panel images"
 }
 
 # True for a KEY we allow writing into .env (UPPER_SNAKE_CASE, no metacharacters).
@@ -491,6 +495,9 @@ sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo usermod -aG docker $USER
 INSTALL
             ;;
@@ -522,6 +529,9 @@ sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo usermod -aG docker $USER
 INSTALL
             ;;
@@ -544,6 +554,13 @@ else
     sudo dnf config-manager --add-repo "$REPO_URL"
 fi
 
+# Import Docker's RPM signing key only after verifying its fingerprint
+sudo dnf install -y gnupg2 curl
+curl -fsSL https://download.docker.com/linux/centos/gpg -o /tmp/docker-gpg.key
+gpg --show-keys /tmp/docker-gpg.key | grep -q "9DC858229FC7DD38854AE2D88D81803C0EBFCD88" || { echo "Docker GPG fingerprint mismatch — aborting" >&2; exit 1; }
+sudo rpm --import /tmp/docker-gpg.key
+rm -f /tmp/docker-gpg.key
+
 # Install Docker Engine + Compose plugin
 sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
@@ -552,6 +569,9 @@ sudo systemctl start docker
 sudo systemctl enable docker
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo usermod -aG docker $USER
 INSTALL
             ;;
@@ -576,6 +596,13 @@ else
     sudo dnf config-manager --add-repo "$REPO_URL"
 fi
 
+# Import Docker's RPM signing key only after verifying its fingerprint
+sudo dnf install -y gnupg2 curl
+curl -fsSL https://download.docker.com/linux/fedora/gpg -o /tmp/docker-gpg.key
+gpg --show-keys /tmp/docker-gpg.key | grep -q "9DC858229FC7DD38854AE2D88D81803C0EBFCD88" || { echo "Docker GPG fingerprint mismatch — aborting" >&2; exit 1; }
+sudo rpm --import /tmp/docker-gpg.key
+rm -f /tmp/docker-gpg.key
+
 # Install Docker Engine + Compose plugin
 sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
@@ -584,6 +611,9 @@ sudo systemctl start docker
 sudo systemctl enable docker
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo usermod -aG docker $USER
 INSTALL
             ;;
@@ -597,6 +627,9 @@ sudo systemctl start docker
 sudo systemctl enable docker
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo usermod -aG docker $USER
 INSTALL
             ;;
@@ -610,6 +643,9 @@ sudo rc-update add docker boot
 sudo service docker start
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo addgroup $USER docker
 INSTALL
             ;;
@@ -623,6 +659,9 @@ sudo systemctl start docker
 sudo systemctl enable docker
 
 # Add current user to the docker group
+# WARNING: membership in the docker group is equivalent to root on this host
+# (the daemon can start privileged containers). Prefer rootless Podman if you
+# do not need the Docker daemon.
 sudo usermod -aG docker $USER
 INSTALL
             ;;
@@ -711,6 +750,58 @@ resolve_image_digest() {
     printf '%s' "ghcr.io/${image}@${digest}"
 }
 
+# Verify a file against an expected SHA-256 hex digest using sha256sum or
+# openssl (hard dependency) — returns 1 on mismatch.
+verify_sha256_file() {
+    local file="$1" expected actual=""
+    expected="$(printf '%s' "$2" | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum -- "$file" 2>/dev/null | awk '{print $1}')"
+    elif command -v openssl >/dev/null 2>&1; then
+        actual="$(openssl dgst -sha256 -r -- "$file" 2>/dev/null | awk '{print $1}')"
+    fi
+    [[ -n "$actual" && "$actual" = "$expected" ]]
+}
+
+# Optional fail-closed provenance verification (audit A4): set
+# CATALYST_VERIFY_ATTESTATION=1 to require `gh attestation verify` to succeed
+# for the downloaded release artifact against this repository.
+verify_attestation_if_requested() {
+    local artifact="$1"
+    [[ "${CATALYST_VERIFY_ATTESTATION:-0}" == "1" ]] || return 0
+    if ! command -v gh >/dev/null 2>&1; then
+        err "CATALYST_VERIFY_ATTESTATION=1 requires the GitHub CLI (gh) on PATH"
+        exit 1
+    fi
+    info "Verifying build attestation for $(basename "$artifact")..."
+    if ! gh attestation verify "$artifact" --repo "$REPO" >/dev/null 2>&1; then
+        err "Attestation verification failed for $(basename "$artifact") — refusing to continue"
+        exit 1
+    fi
+    ok "Attestation verified"
+}
+
+# Optional fail-closed OCI signature verification (audit A3/A4): set
+# CATALYST_VERIFY_SIGNATURE=1 to require keyless cosign signatures from this
+# repository's release workflow.
+verify_image_signature_if_requested() {
+    local image_ref="$1"
+    [[ "${CATALYST_VERIFY_SIGNATURE:-0}" == "1" ]] || return 0
+    if ! command -v cosign >/dev/null 2>&1; then
+        err "CATALYST_VERIFY_SIGNATURE=1 requires cosign on PATH"
+        exit 1
+    fi
+    info "Verifying image signature for ${image_ref}..."
+    if ! cosign verify "$image_ref" \
+        --certificate-identity-regexp "^https://github.com/${REPO}/" \
+        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" >/dev/null 2>&1; then
+        err "cosign verification failed for ${image_ref}"
+        exit 1
+    fi
+    ok "Image signature verified"
+}
+
 # Write a local manifest when a pre-manifest release had to be resolved through
 # the registry. update.sh reads the same flat shape as a published manifest.
 write_local_manifest() {
@@ -766,10 +857,18 @@ resolve_release_manifest() {
     fi
 
     if $have_manifest; then
-        local manifest_tag backend_ref frontend_ref
+        local manifest_tag backend_ref frontend_ref stack_commit
         manifest_tag="$(manifest_get "$manifest_file" tag)"
         backend_ref="$(manifest_get "$manifest_file" backend_ref)"
         frontend_ref="$(manifest_get "$manifest_file" frontend_ref)"
+        stack_commit="$(manifest_get "$manifest_file" stack_commit)"
+        if [[ -n "$stack_commit" ]]; then
+            if [[ ! "$stack_commit" =~ ^[0-9a-f]{40}$ ]]; then
+                err "Install manifest has an invalid stack_commit: ${stack_commit}"
+                exit 1
+            fi
+            STACK_COMMIT="$stack_commit"
+        fi
 
         if [[ -n "$manifest_tag" && "$manifest_tag" != "$INSTALL_VERSION" ]]; then
             err "Install manifest is for ${manifest_tag}, not ${INSTALL_VERSION}"
@@ -781,6 +880,9 @@ resolve_release_manifest() {
             exit 1
         fi
 
+        verify_attestation_if_requested "$manifest_file"
+        verify_image_signature_if_requested "$backend_ref"
+        verify_image_signature_if_requested "$frontend_ref"
         PINNED_BACKEND_IMAGE="$backend_ref"
         PINNED_FRONTEND_IMAGE="$frontend_ref"
         ok "Release manifest: backend ${backend_ref##*@}, frontend ${frontend_ref##*@}"
@@ -1227,25 +1329,72 @@ phase_download() {
         resolve_release_manifest
     fi
 
-    info "Fetching from ${REPO} (${ref_name})..."
-    if ! curl -fsSL "$archive_url" -o "${WORK_DIR}/catalyst.tar.gz"; then
-        err "Failed to download from GitHub"
-        info "Check your internet connection and try again."
-        exit 1
+    # Preferred source for a pinned release: the release-published stack
+    # archive plus its .sha256 asset (audit A4). Fall back to the GitHub tag
+    # archive (TLS only) only when the release predates those assets.
+    if $pinned; then
+        local asset_name="catalyst-docker-${INSTALL_VERSION}.tar.gz"
+        local asset_url="https://github.com/${REPO}/releases/download/${INSTALL_VERSION}/${asset_name}"
+        local asset_sum_url="${asset_url}.sha256"
+        if curl -fsSL "$asset_url" -o "${WORK_DIR}/catalyst.tar.gz" 2>/dev/null; then
+            if ! curl -fsSL "$asset_sum_url" -o "${WORK_DIR}/catalyst.tar.gz.sha256" 2>/dev/null; then
+                err "Release archive downloaded but ${asset_name}.sha256 is missing — refusing an unverified stack"
+                exit 1
+            fi
+            local asset_sum
+            asset_sum="$(awk '{print $1}' "${WORK_DIR}/catalyst.tar.gz.sha256" | tr -d '[:space:]')"
+            if ! verify_sha256_file "${WORK_DIR}/catalyst.tar.gz" "$asset_sum"; then
+                err "Stack archive checksum mismatch for ${asset_name}"
+                exit 1
+            fi
+            verify_attestation_if_requested "${WORK_DIR}/catalyst.tar.gz"
+            STACK_ARCHIVE_VERIFIED=true
+            ok "Downloaded and verified ${asset_name}"
+        else
+            warn "No release stack archive (${asset_name}) for ${INSTALL_VERSION} — falling back to the GitHub tag archive (TLS only)"
+            if [[ -n "$STACK_COMMIT" ]]; then
+                # Pin the tag archive to the commit recorded in the manifest so
+                # a moved tag cannot swap the stack under us.
+                archive_url="https://github.com/${REPO}/archive/${STACK_COMMIT}.tar.gz"
+            fi
+            info "Fetching from ${REPO} (${ref_name})..."
+            if ! curl -fsSL "$archive_url" -o "${WORK_DIR}/catalyst.tar.gz"; then
+                err "Failed to download from GitHub"
+                info "Check your internet connection and try again."
+                exit 1
+            fi
+            ok "Download complete"
+        fi
+    else
+        info "Fetching from ${REPO} (${ref_name})..."
+        if ! curl -fsSL "$archive_url" -o "${WORK_DIR}/catalyst.tar.gz"; then
+            err "Failed to download from GitHub"
+            info "Check your internet connection and try again."
+            exit 1
+        fi
+        ok "Download complete"
     fi
-    ok "Download complete"
 
     info "Extracting..."
-    # GitHub strips the leading "v" from the top-level folder of a tag archive
-    # (v1.85.2 → catalyst-1.85.2/), so a pinned install must not use ref_name
-    # verbatim (issue #315). Branch archives keep the branch name.
-    local archive_dir="${REPO#*/}-${ref_name#v}"
-    if ! tar -xzf "${WORK_DIR}/catalyst.tar.gz" -C "$WORK_DIR" --strip-components=1 "${archive_dir}/${TARGET_DIR}/" 2>/dev/null; then
-        # Fall back to whatever top-level folder the archive actually has.
-        archive_dir=$(tar -tzf "${WORK_DIR}/catalyst.tar.gz" 2>/dev/null | sed -n '1{s|/.*||;p;q}' || true)
-        if [[ -n "$archive_dir" ]]; then
-            info "Archive root is '${archive_dir}' — retrying extraction"
-            tar -xzf "${WORK_DIR}/catalyst.tar.gz" -C "$WORK_DIR" --strip-components=1 "${archive_dir}/${TARGET_DIR}/" 2>/dev/null || true
+    if $STACK_ARCHIVE_VERIFIED; then
+        # Release asset layout: catalyst-docker/... at the archive root.
+        if ! tar -xzf "${WORK_DIR}/catalyst.tar.gz" -C "$WORK_DIR"; then
+            err "Extraction failed — archive could not be unpacked"
+            exit 1
+        fi
+    else
+        # GitHub strips the leading "v" from the top-level folder of a tag archive
+        # (v1.85.2 → catalyst-1.85.2/), so a pinned install must not use ref_name
+        # verbatim (issue #315). Branch archives keep the branch name.
+        local archive_dir="${REPO#*/}-${ref_name#v}"
+        if ! tar -xzf "${WORK_DIR}/catalyst.tar.gz" -C "$WORK_DIR" --strip-components=1 "${archive_dir}/${TARGET_DIR}/" 2>/dev/null; then
+            # Fall back to whatever top-level folder the archive actually has
+            # (a commit archive is catalyst-<sha>/).
+            archive_dir=$(tar -tzf "${WORK_DIR}/catalyst.tar.gz" 2>/dev/null | sed -n '1{s|/.*||;p;q}' || true)
+            if [[ -n "$archive_dir" ]]; then
+                info "Archive root is '${archive_dir}' — retrying extraction"
+                tar -xzf "${WORK_DIR}/catalyst.tar.gz" -C "$WORK_DIR" --strip-components=1 "${archive_dir}/${TARGET_DIR}/" 2>/dev/null || true
+            fi
         fi
     fi
 
@@ -1254,6 +1403,13 @@ phase_download() {
         exit 1
     fi
     ok "Extraction complete"
+
+    # Normalize modes from the downloaded archive (audit D2): never keep
+    # setuid/setgid/permissive bits from the tarball. Scripts are 0755 and
+    # everything else is 0644.
+    find "${WORK_DIR}/${TARGET_DIR}" -type f ! -name '*.sh' -exec chmod 0644 {} + 2>/dev/null || true
+    find "${WORK_DIR}/${TARGET_DIR}" -type f -name '*.sh' -exec chmod 0755 {} + 2>/dev/null || true
+    chmod 0644 "${WORK_DIR}/${TARGET_DIR}/.env.example" 2>/dev/null || true
 
     # Move into place — avoid overwriting an existing .env
     DEST="${PWD}/${TARGET_DIR}"
@@ -1599,7 +1755,24 @@ phase_configure() {
     fi
     ok "CATALYST_COMPOSE_DIR=${COMPOSE_DIR}"
     # Container user catalyst must traverse parents of the bind mount.
-    chmod o+x "$(dirname "$COMPOSE_DIR")" 2>/dev/null || true
+    # Never widen /, /root or anything under /root (audit D1 — running the
+    # installer as root from /root used to chmod /root to 0711). Under a home
+    # directory widen only the compose dir's immediate parent; its ancestors
+    # (/home, /home/<user>) are already traversable.
+    compose_parent="$(dirname "$COMPOSE_DIR")"
+    case "$compose_parent" in
+        /|/root|/root/*) ;;
+        /home/*|/Users/*)
+            chmod o+x "$compose_parent" 2>/dev/null || true
+            ;;
+        *)
+            d="$compose_parent"
+            while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
+                chmod o+x "$d" 2>/dev/null || true
+                d="$(dirname "$d")"
+            done
+            ;;
+    esac
     # Least privilege: only the compose YAML/configs need container-user reads.
     # Never chmod the .env (secrets) or apply recursive a+rX.
     if [[ -f "${COMPOSE_DIR}/docker-compose.yml" ]]; then
@@ -1855,13 +2028,56 @@ phase_update() {
         else
             warn "update.sh not present (older install) — fetching it from upstream"
         fi
-        local url="https://raw.githubusercontent.com/${REPO}/${fetch_ref}/${TARGET_DIR}/update.sh"
-        curl -fsSL "$url" -o "${dest}/update.sh" || {
-            err "Could not download update.sh — check your internet connection"
-            exit 1
-        }
-        chmod +x "${dest}/update.sh"
-        ok "Fetched ${url}"
+        local tmp_update="${dest}/.update.sh.tmp.$$"
+        if [[ "$fetch_ref" != "$BRANCH" ]]; then
+            # Pinned release: download the release-published update.sh together
+            # with its .sha256 asset and fail closed when either is missing
+            # (audit A4 — --update used to execute an unverified script).
+            local asset_url="https://github.com/${REPO}/releases/download/${fetch_ref}/update.sh"
+            local sum_url="${asset_url}.sha256"
+            local sum_file="${tmp_update}.sha256"
+            if ! curl -fsSL "$asset_url" -o "$tmp_update"; then
+                err "Could not download update.sh for release ${fetch_ref} — check your internet connection"
+                exit 1
+            fi
+            if ! curl -fsSL "$sum_url" -o "$sum_file" 2>/dev/null; then
+                rm -f "$tmp_update" "$sum_file"
+                err "Release ${fetch_ref} does not publish update.sh.sha256 — refusing to execute an unverified updater"
+                exit 1
+            fi
+            local expected_sum
+            expected_sum="$(awk '{print $1}' "$sum_file" | tr -d '[:space:]')"
+            if ! verify_sha256_file "$tmp_update" "$expected_sum"; then
+                rm -f "$tmp_update" "$sum_file"
+                err "update.sh checksum mismatch for ${fetch_ref}"
+                exit 1
+            fi
+            verify_attestation_if_requested "$tmp_update"
+            rm -f "$sum_file"
+            ok "Verified update.sh checksum (${fetch_ref})"
+        else
+            local url="https://raw.githubusercontent.com/${REPO}/${fetch_ref}/${TARGET_DIR}/update.sh"
+            if ! curl -fsSL "$url" -o "$tmp_update"; then
+                err "Could not download update.sh — check your internet connection"
+                exit 1
+            fi
+            if [[ -n "${CATALYST_UPDATE_SHA256:-}" ]]; then
+                if ! verify_sha256_file "$tmp_update" "$CATALYST_UPDATE_SHA256"; then
+                    rm -f "$tmp_update"
+                    err "update.sh checksum mismatch (CATALYST_UPDATE_SHA256)"
+                    exit 1
+                fi
+                ok "Verified update.sh checksum (CATALYST_UPDATE_SHA256)"
+            else
+                local got_sum
+                got_sum="$(sha256sum "$tmp_update" 2>/dev/null | awk '{print $1}')"
+                warn "Branch update.sh has no published checksum (sha256: ${got_sum:-<unavailable>})"
+                warn "Set CATALYST_UPDATE_SHA256=<hex> or use a pinned release to require verification"
+            fi
+            ok "Fetched ${url}"
+        fi
+        chmod 755 "$tmp_update"
+        mv -f "$tmp_update" "${dest}/update.sh"
     fi
 
     info "Updating stack files in ${dest} (.env is preserved)"

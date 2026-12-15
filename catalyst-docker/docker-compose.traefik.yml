@@ -16,13 +16,18 @@
 #   - Obtains and renews Let's Encrypt certificates
 #   - Redirects HTTP → HTTPS
 #
+# Socket access (audit C12): a read-only bind of /var/run/docker.sock is still
+# full daemon access (the socket is a stream; :ro only blocks writing the
+# inode). Traefik therefore talks to docker-socket-proxy, which exposes only
+# the read-only container/network/service endpoints. The dashboard's insecure
+# listener was removed too — enable an authenticated router if you need it.
+#
 # Frontend host exposure (issue #452):
 #   Compose MERGES multi-value options such as `ports`, so `ports: []` does not
 #   remove the base mapping — the panel's plain HTTP port stayed published on
-#   0.0.0.0 and collided with the dashboard's 127.0.0.1:8080 below. Both TLS
-#   overlays therefore discard the inherited list with the Compose-spec
-#   `!reset` merge tag, which Docker Compose honours (documented from v2.24;
-#   verified working on v2.20-v2.24 and v5.8.1).
+#   0.0.0.0. Both TLS overlays therefore discard the inherited list with the
+#   Compose-spec `!reset` merge tag, which Docker Compose honours (documented
+#   from v2.24; verified working on v2.20-v2.24 and v5.8.1).
 #   Compose v1 (`docker-compose` 1.x) and `podman-compose` parse these files
 #   with a plain YAML parser that rejects the tag, so they cannot load this
 #   overlay at all. On such an engine, delete the `ports: !reset []` line from
@@ -30,6 +35,12 @@
 #   merged base mapping binds loopback only. Always confirm with:
 #     <compose> -f docker-compose.yml -f docker-compose.traefik.yml config
 # =============================================================================
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 services:
   frontend:
@@ -43,7 +54,7 @@ services:
       - "traefik.http.routers.frontend.rule=Host(`${DOMAIN:?DOMAIN is required when using the Traefik overlay}`)"
       - "traefik.http.routers.frontend.entrypoints=websecure"
       - "traefik.http.routers.frontend.tls.certresolver=letsencrypt"
-      - "traefik.http.services.frontend.loadbalancer.server.port=${PORT:-80}"
+      - "traefik.http.services.frontend.loadbalancer.server.port=${PORT:-8080}"
       # HTTP → HTTPS redirect
       - "traefik.http.routers.frontend-http.rule=Host(`${DOMAIN:?DOMAIN is required when using the Traefik overlay}`)"
       - "traefik.http.routers.frontend-http.entrypoints=web"
@@ -51,23 +62,56 @@ services:
       - "traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https"
       - "traefik.http.middlewares.redirect-to-https.redirectscheme.permanent=true"
 
+  # Read-only Docker API broker: Traefik can list containers/networks/services
+  # but cannot create, exec or mount anything (no POST endpoints).
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    container_name: catalyst-socket-proxy
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      SERVICES: 1
+      TASKS: 1
+      EVENTS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+
   traefik:
-    image: traefik:v3
+    image: traefik:v3@sha256:2726607832a1f9475c4b011547ccc27bba3d29bca70841696e46fd3f3cdaf267
     container_name: catalyst-traefik
     restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      socket-proxy:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
     # ACME email via CLI arg (static config file doesn't support env vars)
     command:
       - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-}"
     ports:
       - "${HTTP_PORT:-0.0.0.0:80}:80"
       - "${HTTPS_PORT:-0.0.0.0:443}:443"
-      # Dashboard — localhost only. Set TRAEFIK_DASHBOARD_PORT= to disable.
-      # The frontend is no longer published (see the `!reset` above), so this
-      # default cannot collide with the panel's FRONTEND_PORT mapping.
-      # WARNING: Never expose on 0.0.0.0 without authentication.
-      - "${TRAEFIK_DASHBOARD_PORT:-127.0.0.1:8080}:8080"
+      # The dashboard/insecure listener was removed (audit C12): expose it
+      # only behind an authenticated router if you need it.
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
       - traefik-certs:/letsencrypt
 

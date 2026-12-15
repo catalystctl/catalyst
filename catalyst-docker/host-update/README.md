@@ -57,8 +57,20 @@ present the backend prefers the host update service.
 - `AUTO_UPDATE_ENABLED=true` is set by the overlay; the auto-update interval and
   auto-trigger settings keep working unchanged.
 - The service runs `update.sh` from the compose directory, so stack files and
-  image pins move exactly as they do for a host-side update.
-- Update output is truncated at the start of each update request and then written
-  to `/var/lib/catalyst-update/update.log` (`CATALYST_UPDATE_STATE_DIR` overrides
-  the directory); the service's own stdout is in
-  `journalctl -u 'catalyst-update@*'`.
+  image pins move exactly as they do for a host-side update. It takes a
+  pre-upgrade `pg_dump` of the running Postgres into
+  `/var/lib/catalyst-update/pre-update-<timestamp>.sql` (mode 0600, last 5
+  kept) before recreating containers and aborts the update if the dump fails.
+- Compose overlays are honoured: the service reads `CATALYST_COMPOSE_FILES`
+  (colon-separated, written by `install.sh --compose-files` or derived from
+  `COMPOSE_FILE` / the compose `.env`'s `AUTO_UPDATE_DOCKER_COMPOSE_PATH`),
+  passes every `-f` in order, and validates the merged config with
+  `compose config` before pulling. Re-run `install.sh --compose-files
+  docker-compose.yml:docker-compose.caddy.yml` if you add an overlay later.
+- Update output is truncated into `/var/lib/catalyst-update/update.log` on each
+  request (`CATALYST_UPDATE_STATE_DIR` overrides the directory) and the
+  service's own stdout is in `journalctl -u 'catalyst-update@*'`.
+- The systemd unit is hardened (`NoNewPrivileges`, `ProtectSystem=strict`,
+  `ProtectHome=read-only`, `PrivateTmp`, `PrivateDevices`, capability bounding
+  set, `ReadWritePaths` limited to the compose tree, state dir, `/tmp` and the
+  engine socket).

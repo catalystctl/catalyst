@@ -130,14 +130,21 @@ mkdir -p "$PHASE_UPDATE_BIN"
 cat > "$PHASE_UPDATE_BIN/curl" <<'EOF'
 #!/usr/bin/env bash
 out=""
+url=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -o) out="$2"; shift 2 ;;
         -*) shift ;;
-        *) shift ;;
+        *) url="$1"; shift ;;
     esac
 done
-cp "$UPDATE_SHIM" "$out"
+if [[ "$url" == *.sha256 ]]; then
+    # Release-published update.sh checksum (audit A4).
+    digest="$(sha256sum "$UPDATE_SHIM" | awk '{print $1}')"
+    printf '%s  %s\n' "$digest" "$(basename "${url%.sha256}")" > "$out"
+else
+    cp "$UPDATE_SHIM" "$out"
+fi
 EOF
 chmod +x "$PHASE_UPDATE_BIN/curl"
 
@@ -226,6 +233,18 @@ echo 'services: {}' > "$FIXTURES/archive-main/catalyst-main/catalyst-docker/dock
 echo 'NODE_ENV=production' > "$FIXTURES/archive-main/catalyst-main/catalyst-docker/.env.example"
 tar -czf "$FIXTURES/tag.tar.gz" -C "$FIXTURES/archive" catalyst-1.0.0
 tar -czf "$FIXTURES/main.tar.gz" -C "$FIXTURES/archive-main" catalyst-main
+
+# Release-published stack archive asset + checksum (audit A4).
+mkdir -p "$FIXTURES/stack-asset/catalyst-docker"
+echo 'services: {stack-asset: true}' > "$FIXTURES/stack-asset/catalyst-docker/docker-compose.yml"
+echo 'NODE_ENV=production' > "$FIXTURES/stack-asset/catalyst-docker/.env.example"
+tar -czf "$FIXTURES/stack.tar.gz" -C "$FIXTURES/stack-asset" catalyst-docker
+( cd "$FIXTURES" && sha256sum stack.tar.gz | awk '{print $1 "  catalyst-docker-v1.0.0.tar.gz"}' > stack.tar.gz.sha256 )
+# A different archive used to simulate a tampered release asset.
+mkdir -p "$FIXTURES/stack-tampered/catalyst-docker"
+echo 'services: {tampered: true}' > "$FIXTURES/stack-tampered/catalyst-docker/docker-compose.yml"
+tar -czf "$FIXTURES/stack-tampered.tar.gz" -C "$FIXTURES/stack-tampered" catalyst-docker
+printf '%064d  catalyst-docker-v1.0.0.tar.gz\n' 0 > "$FIXTURES/bad-stack.sha256"
 cat > "$FIXTURES/install-manifest.json" <<EOF
 {
   "schema_version": 1,
@@ -257,6 +276,24 @@ printf '%s\n' "$url" >> "${FIXTURE_DIR}/urls.log"
 case "$url" in
     *"/archive/refs/tags/v1.0.0.tar.gz") cp "${FIXTURE_DIR}/tag.tar.gz" "$out" ;;
     *"/archive/refs/heads/main.tar.gz") cp "${FIXTURE_DIR}/main.tar.gz" "$out" ;;
+    *"/releases/download/v1.0.0/catalyst-docker-v1.0.0.tar.gz.sha256")
+        if [[ "${FAKE_STACK_CHECKSUM_BAD:-0}" == "1" ]]; then
+            cp "${FIXTURE_DIR}/bad-stack.sha256" "$out"
+        else
+            cp "${FIXTURE_DIR}/stack.tar.gz.sha256" "$out"
+        fi
+        ;;
+    *"/releases/download/v1.0.0/catalyst-docker-v1.0.0.tar.gz")
+        if [[ "${FAKE_STACK_ASSET:-0}" == "1" ]]; then
+            if [[ "${FAKE_STACK_TAMPERED:-0}" == "1" ]]; then
+                cp "${FIXTURE_DIR}/stack-tampered.tar.gz" "$out"
+            else
+                cp "${FIXTURE_DIR}/stack.tar.gz" "$out"
+            fi
+        else
+            exit 22
+        fi
+        ;;
     *"/releases/download/v1.0.0/install-manifest.json")
         if [[ "${FAKE_MANIFEST_MISSING:-0}" == "1" ]]; then exit 22; fi
         cp "${FIXTURE_DIR}/install-manifest.json" "$out" ;;
@@ -463,6 +500,54 @@ expect_fixed "$FALLBACK_UPDATE_DIR/.env" "CATALYST_BACKEND_IMAGE=${BACKEND_REF}"
     "update.sh fallback writes the backend index digest"
 expect_fixed "$FALLBACK_UPDATE_DIR/.env" "CATALYST_FRONTEND_IMAGE=${FRONTEND_REF}" \
     "update.sh fallback writes the frontend index digest"
+
+# ── Release-published stack archive asset: checksum verification (A4) ───────
+VERIFY_DIR="$FIXTURES/update-verify"
+mkdir -p "$VERIFY_DIR"
+cp "$REPO_ROOT/catalyst-docker/update.sh" "$VERIFY_DIR/update.sh"
+printf 'PUBLIC_URL=http://localhost:8080\nREDIS_PASSWORD=testpass\n' > "$VERIFY_DIR/.env"
+echo 'services: {}' > "$VERIFY_DIR/docker-compose.yml"
+if FIXTURE_DIR="$FIXTURES" PATH="$FIXTURES/bin:$PATH" FAKE_STACK_ASSET=1 \
+    bash "$VERIFY_DIR/update.sh" --version v1.0.0 >"$FIXTURES/verify.out" 2>&1; then
+    pass "update.sh applies a verified release stack archive"
+else
+    fail "update.sh applies a verified release stack archive"
+fi
+if grep -qF 'Downloaded and verified catalyst-docker-v1.0.0.tar.gz' "$FIXTURES/verify.out" \
+    && grep -qF 'stack-asset: true' "$VERIFY_DIR/docker-compose.yml"; then
+    pass "update.sh installs the checksum-verified archive contents"
+else
+    fail "update.sh did not install the verified archive contents"
+fi
+
+BAD_DIR="$FIXTURES/update-verify-bad"
+mkdir -p "$BAD_DIR"
+cp "$REPO_ROOT/catalyst-docker/update.sh" "$BAD_DIR/update.sh"
+printf 'PUBLIC_URL=http://localhost:8080\nREDIS_PASSWORD=testpass\n' > "$BAD_DIR/.env"
+echo 'services: {}' > "$BAD_DIR/docker-compose.yml"
+if FIXTURE_DIR="$FIXTURES" PATH="$FIXTURES/bin:$PATH" FAKE_STACK_ASSET=1 FAKE_STACK_CHECKSUM_BAD=1 \
+    bash "$BAD_DIR/update.sh" --version v1.0.0 >"$FIXTURES/verify-bad.out" 2>&1; then
+    fail "update.sh rejects an archive with a bad checksum"
+else
+    pass "update.sh rejects an archive with a bad checksum"
+fi
+if grep -qF 'services: {}' "$BAD_DIR/docker-compose.yml"; then
+    pass "update.sh leaves stack files untouched when the checksum fails"
+else
+    fail "update.sh modified stack files after checksum failure"
+fi
+
+TAMPER_DIR="$FIXTURES/update-verify-tampered"
+mkdir -p "$TAMPER_DIR"
+cp "$REPO_ROOT/catalyst-docker/update.sh" "$TAMPER_DIR/update.sh"
+printf 'PUBLIC_URL=http://localhost:8080\nREDIS_PASSWORD=testpass\n' > "$TAMPER_DIR/.env"
+echo 'services: {}' > "$TAMPER_DIR/docker-compose.yml"
+if FIXTURE_DIR="$FIXTURES" PATH="$FIXTURES/bin:$PATH" FAKE_STACK_ASSET=1 FAKE_STACK_TAMPERED=1 \
+    bash "$TAMPER_DIR/update.sh" --version v1.0.0 >"$FIXTURES/verify-tamper.out" 2>&1; then
+    fail "update.sh rejects a tampered release archive"
+else
+    pass "update.sh rejects a tampered release archive"
+fi
 
 # ── update.sh --restore: a snapshot without a release manifest unpins (#425) ──
 # The backup taken before any release was selected owns neither

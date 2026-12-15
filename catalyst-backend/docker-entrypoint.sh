@@ -63,19 +63,45 @@ if [ "$(id -u)" = "0" ] && [ -S "$update_sock" ]; then
     fi
 fi
 
-# Ensure data directories exist (volumes may be mounted over the Dockerfile-created dirs)
-mkdir -p /var/lib/catalyst/servers \
-         /var/lib/catalyst/backups \
-         /var/lib/catalyst/plugins \
-         /var/lib/catalyst/panel \
-         /tmp/catalyst-backup-stream \
-         /tmp/catalyst-backup-transfer
-if [ "$(id -u)" = "0" ]; then
-    chown -R catalyst:catalyst /var/lib/catalyst /tmp/catalyst-backup-stream /tmp/catalyst-backup-transfer 2>/dev/null || true
+# Ensure data directories exist (volumes may be mounted over the Dockerfile-created dirs).
+# The roots are overridable so the entrypoint can be exercised outside a container.
+DATA_ROOT="${CATALYST_DATA_ROOT:-/var/lib/catalyst}"
+BACKUP_STREAM_DIR="${CATALYST_BACKUP_STREAM_DIR:-/tmp/catalyst-backup-stream}"
+BACKUP_TRANSFER_DIR="${CATALYST_BACKUP_TRANSFER_DIR:-/tmp/catalyst-backup-transfer}"
+mkdir -p "${DATA_ROOT}/servers" \
+         "${DATA_ROOT}/backups" \
+         "${DATA_ROOT}/plugins" \
+         "${DATA_ROOT}/panel" \
+         "$BACKUP_STREAM_DIR" \
+         "$BACKUP_TRANSFER_DIR"
+# Chown only directories that are not already owned by catalyst. The old
+# `chown -R` over the whole tree ran on every start over server files and
+# backups — O(files), and minutes on large nodes (audit C9). The recursive
+# chown now runs only when a root directory's owner differs (first boot with a
+# fresh root-owned volume, or after a restore as root).
+if [ "$(id -u)" = "0" ] && id catalyst >/dev/null 2>&1; then
+    catalyst_uid="$(id -u catalyst)"
+    catalyst_gid="$(id -g catalyst)"
+    for dir in "${DATA_ROOT}" \
+               "${DATA_ROOT}/servers" \
+               "${DATA_ROOT}/backups" \
+               "${DATA_ROOT}/plugins" \
+               "${DATA_ROOT}/panel" \
+               "$BACKUP_STREAM_DIR" \
+               "$BACKUP_TRANSFER_DIR"; do
+        [ -d "$dir" ] || continue
+        if [ "$(stat -c '%u:%g' "$dir" 2>/dev/null)" != "${catalyst_uid}:${catalyst_gid}" ]; then
+            chown -R catalyst:catalyst "$dir" 2>/dev/null || true
+        fi
+    done
 fi
 # Run pending migrations (non-destructive — safe to run on every start).
 # NEVER fall back to `prisma db push --accept-data-loss` unless the operator
 # explicitly sets ALLOW_DATA_LOSS=1 (destructive schema repair only).
+#
+# Migrations fail CLOSED: starting the backend against an outdated schema turns
+# a failed upgrade into runtime 500s on a container that still reports healthy
+# (audit P2/C9). Set ALLOW_MIGRATE_CONTINUE=1 to opt out for a one-off boot.
 #
 # Prefer the image-local Prisma CLI (shipped in node_modules) over `npx`, which
 # may attempt a network fetch when the package is missing and fails offline.
@@ -92,6 +118,17 @@ run_prisma() {
     fi
 }
 
+migration_failed() {
+    echo "==> Error: $1" >&2
+    if [ "${ALLOW_MIGRATE_CONTINUE:-0}" = "1" ]; then
+        echo "==> ALLOW_MIGRATE_CONTINUE=1 set — starting despite failed migrations." >&2
+        return 0
+    fi
+    echo "==> Refusing to start with an unmigrated database." >&2
+    echo "==> Fix the database/migrations, or set ALLOW_MIGRATE_CONTINUE=1 to start anyway." >&2
+    return 1
+}
+
 if [ -n "$DATABASE_URL" ]; then
     echo "==> Running database migrations..."
     if run_prisma migrate deploy --config prisma/prisma.config.ts; then
@@ -99,12 +136,13 @@ if [ -n "$DATABASE_URL" ]; then
     else
         if [ "${ALLOW_DATA_LOSS:-0}" = "1" ]; then
             echo "==> migrate deploy failed; ALLOW_DATA_LOSS=1 set — running prisma db push --accept-data-loss"
-            run_prisma db push --config prisma/prisma.config.ts --accept-data-loss || \
-                echo "==> Warning: db push also failed. Manual intervention required."
+            if run_prisma db push --config prisma/prisma.config.ts --accept-data-loss; then
+                echo "==> Destructive schema push complete."
+            else
+                migration_failed "migrate deploy and db push --accept-data-loss both failed." || exit 1
+            fi
         else
-            echo "==> Warning: migrate deploy failed. Refusing destructive db push."
-            echo "==> Set ALLOW_DATA_LOSS=1 to allow prisma db push --accept-data-loss, or fix migrations manually."
-            echo "==> If this is a fresh database, run db:seed / migrate manually."
+            migration_failed "migrate deploy failed; refusing destructive db push. Set ALLOW_DATA_LOSS=1 to allow prisma db push --accept-data-loss, or fix migrations manually." || exit 1
         fi
     fi
 else

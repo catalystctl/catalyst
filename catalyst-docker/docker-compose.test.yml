@@ -125,9 +125,10 @@ services:
       # the note in docker-compose.yml (podman-compose self-reference).
       BACKEND_UPSTREAM_PORT: ${BACKEND_INTERNAL_PORT:-3000}
     ports:
-      - "${FRONTEND_PORT:-127.0.0.1:8080}:${PORT:-80}"
+      - "${FRONTEND_PORT:-127.0.0.1:8080}:${PORT:-8080}"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:$${PORT:-80}/ || exit 1"]
+      # wget is busybox's, shipped by the nginx image; curl is not installed.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:$${PORT:-8080}/ || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5

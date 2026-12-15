@@ -37,6 +37,12 @@ BRANCH_EXPLICIT=false
 REQUESTED_VERSION=""
 TARGET_DIR="catalyst-docker"
 RELEASE_MANIFEST_NAME="install-manifest.json"
+# Number of stack-file backups kept next to the install (audit D2/P3).
+BACKUP_KEEP="${CATALYST_BACKUP_KEEP:-5}"
+# Commit recorded in the release manifest (when present) for the stack tree.
+STACK_COMMIT=""
+# Set when the release publishes a checksum-verified stack archive asset.
+STACK_ARCHIVE_VERIFIED=false
 
 # Resolved below: which ref to fetch and whether image pins are set/cleared.
 UPDATE_REF="$BRANCH"
@@ -112,6 +118,71 @@ manifest_get() {
 # True for an immutable image reference (repository@sha256:<64 hex>).
 is_digest_image_ref() {
     [[ "${1:-}" =~ ^[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]
+}
+
+# Verify a file against an expected SHA-256 hex digest using openssl (already a
+# hard dependency) or sha256sum when available. Returns 1 on mismatch.
+verify_sha256_file() {
+    local file="$1" expected actual=""
+    expected="$(printf '%s' "$2" | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || return 1
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum -- "$file" 2>/dev/null | awk '{print $1}')"
+    elif command -v openssl >/dev/null 2>&1; then
+        actual="$(openssl dgst -sha256 -r -- "$file" 2>/dev/null | awk '{print $1}')"
+    fi
+    [[ -n "$actual" && "$actual" = "$expected" ]]
+}
+
+# Optional fail-closed provenance verification (audit A4): set
+# CATALYST_VERIFY_ATTESTATION=1 to require `gh attestation verify` to succeed
+# for the downloaded release artifact against this repository.
+verify_attestation_if_requested() {
+    local artifact="$1"
+    [[ "${CATALYST_VERIFY_ATTESTATION:-0}" == "1" ]] || return 0
+    if ! command -v gh >/dev/null 2>&1; then
+        err "CATALYST_VERIFY_ATTESTATION=1 requires the GitHub CLI (gh) on PATH"
+        exit 1
+    fi
+    step "Verifying build attestation for $(basename "$artifact")"
+    if ! gh attestation verify "$artifact" --repo "$REPO" >/dev/null 2>&1; then
+        err "Attestation verification failed for $(basename "$artifact") — refusing to continue"
+        exit 1
+    fi
+    ok "Attestation verified"
+}
+
+# Optional fail-closed OCI signature verification (audit A3/A4): set
+# CATALYST_VERIFY_SIGNATURE=1 to require keyless cosign signatures from this
+# repository's release workflow.
+verify_image_signature_if_requested() {
+    local image_ref="$1"
+    [[ "${CATALYST_VERIFY_SIGNATURE:-0}" == "1" ]] || return 0
+    if ! command -v cosign >/dev/null 2>&1; then
+        err "CATALYST_VERIFY_SIGNATURE=1 requires cosign on PATH"
+        exit 1
+    fi
+    step "Verifying image signature for ${image_ref}"
+    if ! cosign verify "$image_ref" \
+        --certificate-identity-regexp "^https://github.com/${REPO}/" \
+        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" >/dev/null 2>&1; then
+        err "cosign verification failed for ${image_ref}"
+        exit 1
+    fi
+    ok "Image signature verified"
+}
+
+# Print the compose command available on this host (empty when none).
+detect_compose_cmd() {
+    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+        printf '%s' "docker compose"
+    elif command -v docker-compose >/dev/null 2>&1; then
+        printf '%s' "docker-compose"
+    elif command -v podman >/dev/null 2>&1 && podman compose version >/dev/null 2>&1; then
+        printf '%s' "podman compose"
+    elif command -v podman-compose >/dev/null 2>&1; then
+        printf '%s' "podman-compose"
+    fi
 }
 
 # Resolve an image tag to its immutable registry digest (repository@sha256:...).
@@ -192,10 +263,18 @@ resolve_pinned_manifest() {
 
     step "Fetching release manifest for ${UPDATE_REF}"
     if curl -fsSL --max-time 30 "$url" -o "$file" 2>/dev/null; then
-        local manifest_tag backend_ref frontend_ref
+        local manifest_tag backend_ref frontend_ref stack_commit
         manifest_tag="$(manifest_get "$file" tag)"
         backend_ref="$(manifest_get "$file" backend_ref)"
         frontend_ref="$(manifest_get "$file" frontend_ref)"
+        stack_commit="$(manifest_get "$file" stack_commit)"
+        if [[ -n "$stack_commit" ]]; then
+            if [[ ! "$stack_commit" =~ ^[0-9a-f]{40}$ ]]; then
+                err "Install manifest has an invalid stack_commit: ${stack_commit}"
+                exit 1
+            fi
+            STACK_COMMIT="$stack_commit"
+        fi
         if [[ -n "$manifest_tag" && "$manifest_tag" != "$UPDATE_REF" ]]; then
             err "Install manifest is for ${manifest_tag}, not ${UPDATE_REF}"
             exit 1
@@ -204,6 +283,9 @@ resolve_pinned_manifest() {
             err "Install manifest is missing digest-pinned backend/frontend images"
             exit 1
         fi
+        verify_attestation_if_requested "$file"
+        verify_image_signature_if_requested "$backend_ref"
+        verify_image_signature_if_requested "$frontend_ref"
         PINNED_BACKEND_IMAGE="$backend_ref"
         PINNED_FRONTEND_IMAGE="$frontend_ref"
         ok "Release manifest: backend ${backend_ref##*@}, frontend ${frontend_ref##*@}"
@@ -321,32 +403,78 @@ else
     else
         ARCHIVE_URL="https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
     fi
-    if ! curl -fsSL --max-time 120 "$ARCHIVE_URL" -o "$WORK_DIR/src.tar.gz"; then
-        err "Download failed — check your internet connection"
-        exit 1
-    fi
-    ok "Downloaded"
-
-    # GitHub strips the leading "v" from a tag archive's top-level folder
-    # (v1.85.2 → catalyst-1.85.2/); branch archives keep the branch name.
+    # Preferred source for a pinned release: the release-published stack
+    # archive plus its .sha256 asset (audit A4). Fall back to the GitHub tag
+    # archive only when the release predates that asset.
     if $UPDATE_PINNED; then
-        archive_root="${REPO#*/}-${UPDATE_REF#v}"
-    else
-        archive_root="${REPO#*/}-${BRANCH}"
-    fi
-    if ! tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
-        "${archive_root}/${TARGET_DIR}/" 2>/dev/null; then
-        # Fall back to whatever top-level folder the archive actually has.
-        archive_root="$(tar -tzf "$WORK_DIR/src.tar.gz" 2>/dev/null | sed -n '1{s|/.*||;p;q}' || true)"
-        if [[ -n "$archive_root" ]]; then
-            info "Archive root is '${archive_root}' — retrying extraction"
-            tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
-                "${archive_root}/${TARGET_DIR}/" 2>/dev/null || true
+        ASSET_NAME="catalyst-docker-${UPDATE_REF}.tar.gz"
+        ASSET_URL="https://github.com/${REPO}/releases/download/${UPDATE_REF}/${ASSET_NAME}"
+        ASSET_SUM_URL="${ASSET_URL}.sha256"
+        if curl -fsSL --max-time 120 "$ASSET_URL" -o "$WORK_DIR/src.tar.gz" 2>/dev/null; then
+            if ! curl -fsSL --max-time 30 "$ASSET_SUM_URL" -o "$WORK_DIR/src.tar.gz.sha256" 2>/dev/null; then
+                err "Release archive downloaded but ${ASSET_NAME}.sha256 is missing — refusing an unverified stack"
+                exit 1
+            fi
+            ASSET_SUM="$(awk '{print $1}' "$WORK_DIR/src.tar.gz.sha256" | tr -d '[:space:]')"
+            if ! verify_sha256_file "$WORK_DIR/src.tar.gz" "$ASSET_SUM"; then
+                err "Stack archive checksum mismatch for ${ASSET_NAME}"
+                exit 1
+            fi
+            verify_attestation_if_requested "$WORK_DIR/src.tar.gz"
+            ok "Downloaded and verified ${ASSET_NAME}"
+            STACK_ARCHIVE_VERIFIED=true
+        else
+            warn "No release stack archive (${ASSET_NAME}) for ${UPDATE_REF} — falling back to the GitHub tag archive (TLS only)"
+            if [[ -n "$STACK_COMMIT" ]]; then
+                # Pin the tag archive to the commit recorded in the manifest so
+                # a moved tag cannot swap the stack under us.
+                ARCHIVE_URL="https://github.com/${REPO}/archive/${STACK_COMMIT}.tar.gz"
+            fi
+            if ! curl -fsSL --max-time 120 "$ARCHIVE_URL" -o "$WORK_DIR/src.tar.gz"; then
+                err "Download failed — check your internet connection"
+                exit 1
+            fi
+            ok "Downloaded"
         fi
+    else
+        if ! curl -fsSL --max-time 120 "$ARCHIVE_URL" -o "$WORK_DIR/src.tar.gz"; then
+            err "Download failed — check your internet connection"
+            exit 1
+        fi
+        ok "Downloaded"
     fi
-    [[ -d "$WORK_DIR/$TARGET_DIR" ]] || { err "Extraction failed — $TARGET_DIR not in archive"; exit 1; }
+
+    if $STACK_ARCHIVE_VERIFIED; then
+        # Release asset layout: catalyst-docker/... at the archive root.
+        if ! tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR"; then
+            err "Extraction failed — archive could not be unpacked"
+            exit 1
+        fi
+        [[ -d "$WORK_DIR/$TARGET_DIR" ]] || { err "Extraction failed — $TARGET_DIR not in archive"; exit 1; }
+        ok "Extracted"
+    else
+        # GitHub strips the leading "v" from a tag archive's top-level folder
+        # (v1.85.2 → catalyst-1.85.2/); branch archives keep the branch name.
+        if $UPDATE_PINNED; then
+            archive_root="${REPO#*/}-${UPDATE_REF#v}"
+        else
+            archive_root="${REPO#*/}-${BRANCH}"
+        fi
+        if ! tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
+            "${archive_root}/${TARGET_DIR}/" 2>/dev/null; then
+            # Fall back to whatever top-level folder the archive actually has
+            # (a commit archive is catalyst-<sha>/).
+            archive_root="$(tar -tzf "$WORK_DIR/src.tar.gz" 2>/dev/null | sed -n '1{s|/.*||;p;q}' || true)"
+            if [[ -n "$archive_root" ]]; then
+                info "Archive root is '${archive_root}' — retrying extraction"
+                tar -xzf "$WORK_DIR/src.tar.gz" -C "$WORK_DIR" --strip-components=1 \
+                    "${archive_root}/${TARGET_DIR}/" 2>/dev/null || true
+            fi
+        fi
+        [[ -d "$WORK_DIR/$TARGET_DIR" ]] || { err "Extraction failed — $TARGET_DIR not in archive"; exit 1; }
+        ok "Extracted"
+    fi
     mv "$WORK_DIR/$TARGET_DIR" "$WORK_DIR/new"
-    ok "Extracted"
 
     UPSTREAM_REV="$(curl -fsSL --max-time 10 "https://api.github.com/repos/${REPO}/commits/${UPDATE_REF}" 2>/dev/null \
         | grep -m1 '"sha"' | cut -d'"' -f4 | cut -c1-7 || true)"
@@ -454,11 +582,67 @@ fi
 TS="$(date +%Y%m%d-%H%M%S)"
 BACKUP_DIR="${COMPOSE_DIR}/../catalyst-docker-backup-${TS}"
 step "Backing up current files"
-mkdir -p "$BACKUP_DIR"
+# 0700: the backup contains .env and the database dump (secrets) (audit D2).
+install -d -m 0700 "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR" 2>/dev/null || true
 cp -a "$COMPOSE_DIR/." "$BACKUP_DIR/"
 # .env holds secrets — never leave the backup copy more permissive than the original
 chmod --reference="$COMPOSE_DIR/.env" "$BACKUP_DIR/.env" 2>/dev/null || chmod 600 "$BACKUP_DIR/.env" 2>/dev/null || true
 ok "$BACKUP_DIR"
+
+# Prune old stack backups (audit D2/P3): keep the newest BACKUP_KEEP dirs only.
+prune_old_backups() {
+    local parent="$1" keep="$2" count remove i
+    local -a backups=()
+    mapfile -t backups < <(find "$parent" -maxdepth 1 -mindepth 1 -type d \
+        -name 'catalyst-docker-backup-*' -printf '%f\n' 2>/dev/null | sort)
+    count="${#backups[@]}"
+    if [[ "$count" -gt "$keep" ]]; then
+        remove=$((count - keep))
+        for ((i = 0; i < remove; i++)); do
+            rm -rf "${parent:?}/${backups[$i]}"
+            info "Pruned old backup: ${backups[$i]}"
+        done
+    fi
+}
+
+# Pre-update database backup (audit P3): pg_dump before any stack file changes,
+# stored inside the stack backup, aborting the update on failure. Skips when
+# Postgres is not running (fresh install / stack stopped) — there is no data to
+# lose yet.
+take_db_dump() {
+    local compose_str pg_user pg_db dump_file
+    local -a cp_arr=()
+    compose_str="$(detect_compose_cmd)"
+    if [[ -z "$compose_str" ]]; then
+        info "No compose runtime found — skipping pre-update database backup"
+        return 0
+    fi
+    read -r -a cp_arr <<< "$compose_str"
+    if ! ( cd "$COMPOSE_DIR" && "${cp_arr[@]}" exec -T postgres sh -c 'true' >/dev/null 2>&1 ); then
+        info "Postgres container not running — skipping pre-update database backup"
+        return 0
+    fi
+    step "Backing up database (pg_dump)"
+    pg_user="$(env_get "$COMPOSE_DIR/.env" POSTGRES_USER 2>/dev/null || true)"
+    pg_db="$(env_get "$COMPOSE_DIR/.env" POSTGRES_DB 2>/dev/null || true)"
+    pg_user="${pg_user:-catalyst}"
+    pg_db="${pg_db:-catalyst_db}"
+    dump_file="${BACKUP_DIR}/postgres-${TS}.sql"
+    if ( cd "$COMPOSE_DIR" && "${cp_arr[@]}" exec -T postgres \
+            pg_dump -U "$pg_user" -d "$pg_db" --clean --if-exists > "$dump_file" ) \
+        && [[ -s "$dump_file" ]]; then
+        chmod 600 "$dump_file" 2>/dev/null || true
+        ok "Database backup: $dump_file"
+    else
+        rm -f "$dump_file"
+        err "Pre-update database backup failed — aborting before changing stack files"
+        exit 1
+    fi
+}
+
+take_db_dump
+prune_old_backups "$(dirname "$COMPOSE_DIR")" "$BACKUP_KEEP"
 
 # ── Apply: copy new files over, skipping preserved ones ──────────────────────
 step "Updating files"
@@ -467,8 +651,19 @@ while IFS= read -r SRC; do
     [[ -z "$REL" ]] && continue
     is_preserved "$REL" && continue
     mkdir -p "$COMPOSE_DIR/$(dirname "$REL")"
-    cp -a "$SRC" "$COMPOSE_DIR/$REL"
-done < <(find "$WORK_DIR/new" -mindepth 1 -type f)
+    if [[ -L "$SRC" ]]; then
+        # Preserve symlinks (e.g. nginx/default.conf.template → nginx.conf).
+        ln -sfn "$(readlink "$SRC")" "$COMPOSE_DIR/$REL"
+    else
+        # Explicit mode instead of cp -a: an untrusted archive's setuid/setgid
+        # or permissive bits must never land in the compose dir (audit D2).
+        # Only shell scripts are executable.
+        case "$REL" in
+            *.sh) install -m 0755 "$SRC" "$COMPOSE_DIR/$REL" ;;
+            *)    install -m 0644 "$SRC" "$COMPOSE_DIR/$REL" ;;
+        esac
+    fi
+done < <(find "$WORK_DIR/new" -mindepth 1 \( -type f -o -type l \))
 ok "Stack files updated"
 
 # ── Known renames: remove stale old-named files ──────────────────────────────
@@ -579,15 +774,12 @@ fi
 
 # ── Validate the rendered compose config ─────────────────────────────────────
 step "Validating compose config"
-COMPOSE_CMD=""
-if docker compose version &>/dev/null; then COMPOSE_CMD="docker compose"
-elif command -v docker-compose &>/dev/null; then COMPOSE_CMD="docker-compose"
-elif podman compose version &>/dev/null 2>&1; then COMPOSE_CMD="podman compose"
-fi
+COMPOSE_CMD="$(detect_compose_cmd)"
 if [[ -n "$COMPOSE_CMD" ]]; then
     # `config` (no -q) works across docker compose v2, docker-compose v1, and
     # podman-compose; non-zero exit means the rendered config is invalid.
-    if $COMPOSE_CMD config >/dev/null 2>&1; then
+    # shellcheck disable=SC2086  # COMPOSE_CMD is an intentional word list ("docker compose")
+    if ( cd "$COMPOSE_DIR" && $COMPOSE_CMD config >/dev/null 2>&1 ); then
         ok "docker-compose.yml is valid"
     else
         warn "docker-compose.yml validation failed — restore with:"

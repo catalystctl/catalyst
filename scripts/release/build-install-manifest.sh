@@ -26,6 +26,7 @@ GITHUB_REPO="catalystctl/catalyst"
 VERSION=""
 BACKEND_DIGEST=""
 FRONTEND_DIGEST=""
+STACK_COMMIT=""
 OUTPUT=""
 
 usage() {
@@ -42,6 +43,7 @@ while [[ $# -gt 0 ]]; do
         --registry)        REGISTRY="${2:?--registry needs a value}"; shift 2 ;;
         --owner)           OWNER="${2:?--owner needs a value}"; shift 2 ;;
         --repo)            GITHUB_REPO="${2:?--repo needs a value}"; shift 2 ;;
+        --stack-commit)    STACK_COMMIT="${2:?--stack-commit needs a value}"; shift 2 ;;
         -h|--help)         usage 0 ;;
         *)                 echo "Unknown option: $1" >&2; usage 1 ;;
     esac
@@ -60,6 +62,10 @@ for pair in "backend:${BACKEND_DIGEST}" "frontend:${FRONTEND_DIGEST}"; do
         exit 1
     fi
 done
+if [[ -n "$STACK_COMMIT" && ! "$STACK_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Invalid --stack-commit: '${STACK_COMMIT}' (expected 40 lowercase hex)" >&2
+    exit 1
+fi
 if [[ -z "$OUTPUT" ]]; then
     echo "--output is required" >&2
     exit 1
@@ -70,21 +76,25 @@ BACKEND_IMAGE="${REGISTRY}/${OWNER}/catalyst-backend"
 FRONTEND_IMAGE="${REGISTRY}/${OWNER}/catalyst-frontend"
 
 # Keep this flat: install.sh and update.sh parse it with a small sed helper so
-# neither script needs jq on the host.
-cat > "$OUTPUT" <<EOF
+# neither script needs jq on the host. stack_commit pins the stack tree to the
+# release commit so a moved tag cannot swap the compose files (audit A4).
 {
-  "schema_version": 1,
-  "version": "${VERSION}",
-  "tag": "${TAG}",
-  "github_repository": "${GITHUB_REPO}",
-  "stack_ref": "${TAG}",
-  "backend_image": "${BACKEND_IMAGE}",
-  "backend_digest": "${BACKEND_DIGEST}",
-  "backend_ref": "${BACKEND_IMAGE}@${BACKEND_DIGEST}",
-  "frontend_image": "${FRONTEND_IMAGE}",
-  "frontend_digest": "${FRONTEND_DIGEST}",
-  "frontend_ref": "${FRONTEND_IMAGE}@${FRONTEND_DIGEST}"
-}
-EOF
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "version": "%s",\n' "${VERSION}"
+  printf '  "tag": "%s",\n' "${TAG}"
+  printf '  "github_repository": "%s",\n' "${GITHUB_REPO}"
+  printf '  "stack_ref": "%s",\n' "${TAG}"
+  if [[ -n "$STACK_COMMIT" ]]; then
+    printf '  "stack_commit": "%s",\n' "${STACK_COMMIT}"
+  fi
+  printf '  "backend_image": "%s",\n' "${BACKEND_IMAGE}"
+  printf '  "backend_digest": "%s",\n' "${BACKEND_DIGEST}"
+  printf '  "backend_ref": "%s@%s",\n' "${BACKEND_IMAGE}" "${BACKEND_DIGEST}"
+  printf '  "frontend_image": "%s",\n' "${FRONTEND_IMAGE}"
+  printf '  "frontend_digest": "%s",\n' "${FRONTEND_DIGEST}"
+  printf '  "frontend_ref": "%s@%s"\n' "${FRONTEND_IMAGE}" "${FRONTEND_DIGEST}"
+  printf '}\n'
+} > "$OUTPUT"
 
 echo "Wrote ${OUTPUT} (${TAG}: backend ${BACKEND_DIGEST}, frontend ${FRONTEND_DIGEST})"

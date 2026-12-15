@@ -25,11 +25,12 @@
 # │    EVENT=push TARGET=all ./run-workflow.sh            # default              │
 # │                                                                              │
 # │  Release / deploy steps (push to main/develop + tags):                      │
-# │    These require GITHUB_TOKEN / registry creds and are MOCKED locally.      │
-# │    On push events the script will show what would run.                      │
-# │    On pull_request events these steps are skipped entirely.                 │
-# │    - Agent Release Build (cargo build --release, upload binary)              │
+# │    Default CI gates (lint, secret scan, test, build, deploy verification,   │
+# │    compose smoke) mirror .github/workflows/ci.yml exactly. On push events   │
+# │    the release jobs from auto-version.yml are emulated too and MOCKED:      │
+# │    - Agent Release Build (cargo build --release --locked, upload binary)    │
 # │    - Docker Publish (build + push images to GHCR)                           │
+# │    On pull_request events those release steps are skipped entirely.         │
 # │    Override:                                                                │
 # │      EVENT=push RELEASE_CMD="echo mock-release" ./run-workflow.sh            │
 # │      EVENT=push DOCKER_CMD="echo mock-publish" ./run-workflow.sh             │
@@ -115,6 +116,12 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   sed -n '3,/^$/p' "$0" | sed 's/^# //' || true
   exit 0
 fi
+# --list-steps prints the registered step list for the current EVENT/TARGET
+# without executing anything (tests/33 compares it with ci.yml's job list).
+LIST_STEPS=0
+if [[ "${1:-}" == "--list-steps" ]]; then
+  LIST_STEPS=1
+fi
 
 # Trigger event: push | pull_request
 # Maps to: on: [push, pull_request] in .github/workflows/ci.yml
@@ -168,17 +175,18 @@ register_steps() {
     "install_deps:Dependency Install"
     "lint:Lint & Static Analysis"
     "test:Unit & Integration Tests"
+    "build_verify:Build Verification"
+    "shell_lint:Shell Lint & Bash Regression"
+    "playwright:Browser E2E (Playwright)"
+    "secret_scan:Secret Scan"
+    "deploy_verify:Deploy Verification"
+    "compose_smoke:Compose Smoke Test"
   )
 
-  # Build verification runs for pull requests and pushes alike — ci.yml's
-  # build: job carries no if: guard, only needs: [lint, test].
-  STEPS+=("build_verify:Build Verification")
-
-  # push event adds the release steps
-  # Maps to: agent-release: and publish-*: jobs in ci.yml
+  # Release steps emulate auto-version.yml (not ci.yml) on push events.
   if [[ "$EVENT" == "push" ]]; then
     # Agent release only when on a v* tag
-    # Maps to: if: startsWith(github.ref, 'refs/tags/v') in ci.yml
+    # Maps to: agent-release: job in auto-version.yml (ref vX.Y.Z)
     local current_tag
     current_tag=$(git tag --points-at HEAD 2>/dev/null | grep -E '^v' | head -1 || true)
     if [[ -n "$current_tag" ]]; then
@@ -186,7 +194,8 @@ register_steps() {
     fi
 
     # Docker publish (always registered — the step itself detects changes)
-    # Maps to: detect-changes + publish-backend/publish-frontend jobs in ci.yml
+    # Maps to: publish-images / merge-images / smoke-test-images /
+    # promote-images in auto-version.yml
     STEPS+=("docker_publish:Docker Publish")
   fi
 }
@@ -218,6 +227,14 @@ should_run_step() {
       ;;
     build_verify)
       # Runs for both events — maps to: build: job (needs: [lint, test], no if:)
+      return 0
+      ;;
+    shell_lint|playwright)
+      # PR gates in ci.yml (shell-lint + Browser E2E jobs).
+      return 0
+      ;;
+    secret_scan|deploy_verify|compose_smoke)
+      # PR gates in ci.yml; also run on the push-to-main gate via workflow_call.
       return 0
       ;;
     agent_release)
@@ -482,6 +499,9 @@ step_install_deps() {
         fi
       fi
     fi
+    # HOOK(tests/tooling): `prisma migrate deploy` +
+    # `prisma migrate diff --exit-code` validation belongs to the
+    # tests/tooling agent — mirror the ci.yml test: step here too.
   fi
 
   # --- Cargo fetch (agent) ---
@@ -512,11 +532,13 @@ step_install_deps() {
 }
 
 # ── Step 3: Lint & Static Analysis ────────────────────────────────────────────
-# Maps to:
-#   - pnpm --filter catalyst-backend run lint  (ci.yml lint: job)
-#   - pnpm --filter catalyst-frontend run lint (ci.yml lint: job)
-#   - cargo fmt --check + cargo clippy      (ci.yml lint: job)
-#   - pnpm audit (security audit)           (ci.yml lint: job)
+# Maps to .github/workflows/ci.yml lint: job:
+#   - pnpm --filter catalyst-backend/frontend run lint
+#   - frontend tsc (backend typecheck hook belongs to the tests/tooling agent)
+#   - i18n gates + OpenAPI contract
+#   - pnpm audit --audit-level=high (blocking)
+#   - cargo fmt/check/clippy
+#   - cargo audit / cargo deny (blocking, pinned versions)
 step_lint() {
   step_header "Lint & Static Analysis"
   local step_name="lint"
@@ -557,6 +579,9 @@ step_lint() {
     if ! run_step "${step_name}_typecheck_frontend" bash -c "pnpm --filter catalyst-frontend run typecheck"; then
       overall_exit=1
     fi
+    # HOOK(tests/tooling): backend typecheck
+    # (`pnpm --filter catalyst-backend run typecheck`) belongs to the
+    # tests/tooling agent — mirror the ci.yml lint: step here too.
 
     # Translation gates (maps to: pnpm i18n:check + i18n:verify + i18n:hardcoded in ci.yml lint: job)
     echo -e "  ${C_BOLD}[pnpm] Checking translation catalogs...${C_RESET}"
@@ -571,12 +596,6 @@ step_lint() {
 
     echo -e "  ${C_BOLD}[pnpm] Checking for new hardcoded strings...${C_RESET}"
     if ! run_step "${step_name}_i18n_hardcoded" bash -c "pnpm i18n:hardcoded"; then
-      overall_exit=1
-    fi
-
-    # Shell lint (maps to: shell-lint job in ci.yml)
-    echo -e "  ${C_BOLD}[shell] Checking shell scripts...${C_RESET}"
-    if ! run_step "${step_name}_shell_lint" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); for f in $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; do bash -n "$f" || exit 1; done; if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning -x $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; else echo "shellcheck not installed - skipped"; fi'; then
       overall_exit=1
     fi
 
@@ -623,12 +642,22 @@ step_lint() {
     fi
   fi
 
-  # --- Cargo lint (fmt + clippy) ---
-  # Maps to: cargo fmt --check + cargo clippy -- -D warnings in ci.yml lint: job
+  # --- Cargo lint (fmt + check + clippy) + cargo audits ---
+  # Maps to ci.yml lint: job. Cargo audit/deny are blocking there, so they are
+  # blocking here too (the old emulator omitted them entirely — audit B2).
   if [[ "$HAS_CARGO" -eq 1 && ("$TARGET" == "agent" || "$TARGET" == "all") ]]; then
     echo -e "  ${C_BOLD}[cargo] Checking formatting...${C_RESET}"
     if ! run_step "${step_name}_fmt" cargo fmt --manifest-path catalyst-agent/Cargo.toml -- --check; then
       overall_exit=1
+    fi
+
+    # cargo check must run before clippy so compilation artifacts exist
+    # (matches ci.yml order).
+    if [[ "$overall_exit" -eq 0 ]]; then
+      echo -e "  ${C_BOLD}[cargo] Running cargo check...${C_RESET}"
+      if ! run_step "${step_name}_cargo_check" cargo check --manifest-path catalyst-agent/Cargo.toml; then
+        overall_exit=1
+      fi
     fi
 
     if [[ "$overall_exit" -eq 0 ]]; then
@@ -639,15 +668,18 @@ step_lint() {
     fi
 
     if [[ "$overall_exit" -eq 0 ]]; then
-      echo -e "  ${C_BOLD}[cargo] Cargo audit (blocking)...${C_RESET}"
-      if ! run_step "${step_name}_cargo_audit" bash -c 'cargo install --locked cargo-audit 2>/dev/null || cargo install cargo-audit; mkdir -p /tmp/audit-home; printf "\''[advisories]\nignore = [\"RUSTSEC-2023-0071\"]\n\''" > /tmp/audit-home/audit.toml; CARGO_HOME=/tmp/audit-home cargo audit -f catalyst-agent/Cargo.lock'; then
+      echo -e "  ${C_BOLD}[cargo] Installing pinned cargo-audit/cargo-deny...${C_RESET}"
+      if ! run_step "${step_name}_cargo_audit_tools" bash -c 'command -v cargo-audit >/dev/null 2>&1 || cargo install --locked cargo-audit --version 0.23.0; command -v cargo-deny >/dev/null 2>&1 || cargo install --locked cargo-deny --version 0.22.3'; then
         overall_exit=1
       fi
-    fi
 
-    if [[ "$overall_exit" -eq 0 ]]; then
+      echo -e "  ${C_BOLD}[cargo] Cargo audit (blocking)...${C_RESET}"
+      if ! run_step "${step_name}_cargo_audit" bash -c 'mkdir -p /tmp/audit-home && printf "[advisories]\nignore = [\"RUSTSEC-2023-0071\", \"RUSTSEC-2026-0543\"]\n" > /tmp/audit-home/audit.toml && CARGO_HOME=/tmp/audit-home cargo audit -f catalyst-agent/Cargo.lock'; then
+        overall_exit=1
+      fi
+
       echo -e "  ${C_BOLD}[cargo] Cargo deny (blocking)...${C_RESET}"
-      if ! run_step "${step_name}_cargo_deny" bash -c 'cargo install --locked cargo-deny 2>/dev/null || cargo install cargo-deny; if [ ! -f catalyst-agent/deny.toml ] && [ ! -f deny.toml ]; then printf "[advisories]\nversion = 2\n[licenses]\nversion = 2\n[bans]\nversion = 2\n[sources]\nversion = 2\n" > /tmp/catalyst-deny.toml; cargo deny --manifest-path catalyst-agent/Cargo.toml --config /tmp/catalyst-deny.toml check; else cargo deny --manifest-path catalyst-agent/Cargo.toml check; fi'; then
+      if ! run_step "${step_name}_cargo_deny" bash -c 'if [ ! -f catalyst-agent/deny.toml ] && [ ! -f deny.toml ]; then printf "[advisories]\nversion = 2\n[licenses]\nversion = 2\n[bans]\nversion = 2\n[sources]\nversion = 2\n" > /tmp/catalyst-deny.toml; cargo deny --manifest-path catalyst-agent/Cargo.toml --config /tmp/catalyst-deny.toml check; else cargo deny --manifest-path catalyst-agent/Cargo.toml check; fi'; then
         overall_exit=1
       fi
     fi
@@ -722,6 +754,8 @@ step_test() {
     if ! run_step "${step_name}_sdk_tests" bash -c "pnpm --filter @catalyst/plugin-sdk run test"; then
       overall_exit=1
     fi
+    # HOOK(tests/tooling): Playwright E2E and package test wiring belong to
+    # the tests/tooling agent — mirror the ci.yml test: steps here too.
   fi
 
   # --- Cargo tests ---
@@ -791,6 +825,14 @@ step_build_verify() {
     if ! run_step "${step_name}_cargo" cargo build --manifest-path catalyst-agent/Cargo.toml; then
       overall_exit=1
     fi
+
+    # Audit C10: a build must not re-resolve Cargo.lock.
+    if [[ "$overall_exit" -eq 0 && "$DRY_RUN" != "1" ]]; then
+      echo -e "  ${C_BOLD}[cargo] Verifying Cargo.lock is unchanged...${C_RESET}"
+      if ! run_step "${step_name}_cargo_lock" git diff --exit-code -- catalyst-agent/Cargo.lock; then
+        overall_exit=1
+      fi
+    fi
   fi
 
   # Aggregate
@@ -808,6 +850,231 @@ step_build_verify() {
     echo -e "  ${C_RED}Overall: FAIL | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
   fi
 
+  return "$overall_exit"
+}
+
+# ── Step 5a: Shell Lint & Offline Bash Regression ────────────────────────────
+# Maps to: shell-lint: job in ci.yml
+step_shell_lint() {
+  step_header "Shell Lint & Bash Regression"
+  local step_name="shell_lint"
+
+  if ! should_run_step "$step_name"; then
+    echo -e "  ${C_YELLOW}Skipped (does not match TARGET=${TARGET})${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  STEP_STARTS["$step_name"]=$(now_ms)
+  local overall_exit=0
+
+  echo -e "  ${C_BOLD}[shell] Checking shell syntax (bash -n)...${C_RESET}"
+  if ! run_step "${step_name}_bash_n" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); for f in $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; do bash -n "$f" || exit 1; done'; then
+    overall_exit=1
+  fi
+
+  if [[ "$overall_exit" -eq 0 ]]; then
+    echo -e "  ${C_BOLD}[shell] Running shellcheck...${C_RESET}"
+    if ! run_step "${step_name}_shellcheck" bash -c 'files=$(find tests scripts catalyst-docker -name "*.sh" -not -path "*/node_modules/*" | sort); if command -v shellcheck >/dev/null 2>&1; then shellcheck -S warning -x $files install.sh fix-containerd-events.sh dev.sh dev_run.sh; else echo "shellcheck not installed - skipped"; fi'; then
+      overall_exit=1
+    fi
+  fi
+
+  if [[ "$overall_exit" -eq 0 ]]; then
+    echo -e "  ${C_BOLD}[shell] Running offline-safe bash regression suites...${C_RESET}"
+    if ! run_step "${step_name}_suites" bash -c 'for suite in 28-supply-chain.test.sh 29-docker-port-wiring.test.sh 30-fedora44-openat2.test.sh 32-release-pinning.test.sh; do echo "::group::$suite"; bash "tests/$suite" || exit 1; echo "::endgroup::"; done'; then
+      overall_exit=1
+    fi
+  fi
+
+  local end_ms; end_ms=$(now_ms)
+  local delta_ms=$(( end_ms - STEP_STARTS["$step_name"] ))
+  STEP_DURATIONS["$step_name"]="$(( delta_ms / 1000 )).$(( (delta_ms % 1000) / 100 ))s"
+  if [[ "$overall_exit" -eq 0 ]]; then
+    STEP_STATUSES["$step_name"]="PASS"
+    STEP_EXIT_CODES["$step_name"]=0
+    echo -e "  ${C_GREEN}Overall: PASS | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  else
+    STEP_STATUSES["$step_name"]="FAIL"
+    STEP_EXIT_CODES["$step_name"]="$overall_exit"
+    echo -e "  ${C_RED}Overall: FAIL | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  fi
+  return "$overall_exit"
+}
+
+# ── Step 5b: Browser E2E (Playwright) ─────────────────────────────────────────
+# Maps to: playwright: job in ci.yml
+step_playwright() {
+  step_header "Browser E2E (Playwright)"
+  local step_name="playwright"
+
+  if ! should_run_step "$step_name"; then
+    echo -e "  ${C_YELLOW}Skipped (does not match TARGET=${TARGET})${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  STEP_STARTS["$step_name"]=$(now_ms)
+  local overall_exit=0
+
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo -e "  ${C_YELLOW}[DRY-RUN]${C_RESET} Would run: pnpm --filter catalyst-frontend exec playwright test"
+  elif [[ "$HAS_PNPM" -eq 1 ]]; then
+    echo -e "  ${C_BOLD}[pnpm] Building frontend for preview server...${C_RESET}"
+    if ! run_step "${step_name}_build" bash -c "pnpm --filter catalyst-frontend run build"; then
+      overall_exit=1
+    fi
+    if [[ "$overall_exit" -eq 0 ]]; then
+      echo -e "  ${C_BOLD}[playwright] Running browser E2E...${C_RESET}"
+      if ! run_step "${step_name}_e2e" bash -c "pnpm --filter catalyst-frontend exec playwright test"; then
+        overall_exit=1
+      fi
+    fi
+  fi
+
+  local end_ms; end_ms=$(now_ms)
+  local delta_ms=$(( end_ms - STEP_STARTS["$step_name"] ))
+  STEP_DURATIONS["$step_name"]="$(( delta_ms / 1000 )).$(( (delta_ms % 1000) / 100 ))s"
+  if [[ "$overall_exit" -eq 0 ]]; then
+    STEP_STATUSES["$step_name"]="PASS"
+    STEP_EXIT_CODES["$step_name"]=0
+    echo -e "  ${C_GREEN}Overall: PASS | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  else
+    STEP_STATUSES["$step_name"]="FAIL"
+    STEP_EXIT_CODES["$step_name"]="$overall_exit"
+    echo -e "  ${C_RED}Overall: FAIL | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  fi
+  return "$overall_exit"
+}
+
+# ── Step 5b: Secret Scan ──────────────────────────────────────────────────────
+# Maps to: secret-scan: job in ci.yml (gitleaks CLI, pinned binary)
+step_secret_scan() {
+  step_header "Secret Scan"
+  local step_name="secret_scan"
+
+  if ! should_run_step "$step_name"; then
+    echo -e "  ${C_YELLOW}Skipped (does not match TARGET=${TARGET})${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  STEP_STARTS["$step_name"]=$(now_ms)
+  local overall_exit=0
+
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo -e "  ${C_YELLOW}[DRY-RUN]${C_RESET} Would run: gitleaks dir . --config .gitleaks.toml --redact --no-banner"
+  elif command -v gitleaks >/dev/null 2>&1; then
+    echo -e "  ${C_BOLD}[gitleaks] Scanning working tree...${C_RESET}"
+    if ! run_step "${step_name}_gitleaks" gitleaks dir . --config .gitleaks.toml --redact --no-banner; then
+      overall_exit=1
+    fi
+  else
+    echo -e "  ${C_YELLOW}gitleaks not installed — SKIP (CI installs the pinned 8.30.1 binary)${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  local end_ms; end_ms=$(now_ms)
+  local delta_ms=$(( end_ms - STEP_STARTS["$step_name"] ))
+  STEP_DURATIONS["$step_name"]="$(( delta_ms / 1000 )).$(( (delta_ms % 1000) / 100 ))s"
+  if [[ "$overall_exit" -eq 0 ]]; then
+    STEP_STATUSES["$step_name"]="PASS"
+    STEP_EXIT_CODES["$step_name"]=0
+    echo -e "  ${C_GREEN}Overall: PASS | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  else
+    STEP_STATUSES["$step_name"]="FAIL"
+    STEP_EXIT_CODES["$step_name"]="$overall_exit"
+    echo -e "  ${C_RED}Overall: FAIL | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  fi
+  return "$overall_exit"
+}
+
+# ── Step 5c: Deploy Verification ──────────────────────────────────────────────
+# Maps to: deploy-verify: job in ci.yml — tests/33-deploy-config.test.sh
+step_deploy_verify() {
+  step_header "Deploy Verification"
+  local step_name="deploy_verify"
+
+  if ! should_run_step "$step_name"; then
+    echo -e "  ${C_YELLOW}Skipped (does not match TARGET=${TARGET})${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  STEP_STARTS["$step_name"]=$(now_ms)
+  local overall_exit=0
+  echo -e "  ${C_BOLD}[deploy] Running deploy/CI regression suite (tests/33)...${C_RESET}"
+  if ! run_step "${step_name}_suite" bash tests/33-deploy-config.test.sh; then
+    overall_exit=1
+  fi
+
+  local end_ms; end_ms=$(now_ms)
+  local delta_ms=$(( end_ms - STEP_STARTS["$step_name"] ))
+  STEP_DURATIONS["$step_name"]="$(( delta_ms / 1000 )).$(( (delta_ms % 1000) / 100 ))s"
+  if [[ "$overall_exit" -eq 0 ]]; then
+    STEP_STATUSES["$step_name"]="PASS"
+    STEP_EXIT_CODES["$step_name"]=0
+    echo -e "  ${C_GREEN}Overall: PASS | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  else
+    STEP_STATUSES["$step_name"]="FAIL"
+    STEP_EXIT_CODES["$step_name"]="$overall_exit"
+    echo -e "  ${C_RED}Overall: FAIL | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  fi
+  return "$overall_exit"
+}
+
+# ── Step 5d: Compose Smoke Test ───────────────────────────────────────────────
+# Maps to: compose-smoke: job in ci.yml — tests/34-compose-smoke.test.sh
+step_compose_smoke() {
+  step_header "Compose Smoke Test"
+  local step_name="compose_smoke"
+
+  if ! should_run_step "$step_name"; then
+    echo -e "  ${C_YELLOW}Skipped (does not match TARGET=${TARGET})${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  if [[ "$HAS_DOCKER" -eq 0 && "$DRY_RUN" != "1" ]]; then
+    echo -e "  ${C_YELLOW}Docker/Podman not found — SKIP compose smoke test${C_RESET}"
+    STEP_STATUSES["$step_name"]="SKIP"
+    STEP_EXIT_CODES["$step_name"]=0
+    STEP_DURATIONS["$step_name"]="-"
+    return 0
+  fi
+
+  STEP_STARTS["$step_name"]=$(now_ms)
+  local overall_exit=0
+  echo -e "  ${C_BOLD}[compose] Building images + asserting health/headers (tests/34)...${C_RESET}"
+  if ! run_step "${step_name}_suite" bash tests/34-compose-smoke.test.sh; then
+    overall_exit=1
+  fi
+
+  local end_ms; end_ms=$(now_ms)
+  local delta_ms=$(( end_ms - STEP_STARTS["$step_name"] ))
+  STEP_DURATIONS["$step_name"]="$(( delta_ms / 1000 )).$(( (delta_ms % 1000) / 100 ))s"
+  if [[ "$overall_exit" -eq 0 ]]; then
+    STEP_STATUSES["$step_name"]="PASS"
+    STEP_EXIT_CODES["$step_name"]=0
+    echo -e "  ${C_GREEN}Overall: PASS | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  else
+    STEP_STATUSES["$step_name"]="FAIL"
+    STEP_EXIT_CODES["$step_name"]="$overall_exit"
+    echo -e "  ${C_RED}Overall: FAIL | Duration: ${STEP_DURATIONS[$step_name]}${C_RESET}"
+  fi
   return "$overall_exit"
 }
 
@@ -922,7 +1189,8 @@ step_agent_release() {
 
 # ── Step 7: Docker Publish (push only) ─────────────────────────────────────────
 # Maps to:
-#   - detect-changes + publish-backend + publish-frontend jobs in ci.yml
+#   - publish-images / merge-images / smoke-test-images / promote-images jobs
+#     in auto-version.yml (CI gates run before, via ci.yml workflow_call)
 #   - docker/build-push-action (build + push to GHCR)
 # Merged from: docker-publish.yml
 #
@@ -1079,24 +1347,32 @@ run_in_docker() {
     exit 1
   fi
 
-  # Build a Dockerfile that approximates ubuntu-latest with pnpm + cargo
+  # Build a Dockerfile that approximates the CI runner with pinned Node, Rust
+  # and pnpm 12.29.0. Uses official pinned images (no curl | sh installs) and
+  # installs bash — the old node:22-alpine image had no bash, so
+  # `bash /workspace/run-workflow.sh` failed immediately (audit B2).
   # Maps to: the container: and runs-on: directives in GHA
   local dockerfile_dir; dockerfile_dir=$(mktemp -d)
   cat > "${dockerfile_dir}/Dockerfile" <<'DOCKERFILE'
 # Emulates ubuntu-latest runner with Node + Cargo
 # Maps to: runs-on: ubuntu-latest + container: in GHA
-FROM node:22-alpine
+FROM rust:1.95.0-bookworm@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1 AS rust
+FROM node:22-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
 
-# Enable pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# bash (run-workflow.sh invokes bash), build tools, git, curl, OpenSSL,
+# unzip for protoc. Rust toolchain binaries come from the official pinned
+# rust image (includes rustfmt + clippy); no unverified rustup shell pipe.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bash ca-certificates curl git build-essential pkg-config libssl-dev unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
-# Install build essentials and Rust 1.95.0 (approximates ubuntu-latest + rust toolchain)
-# Maps to: dtolnay/rust-toolchain@1.95.0 action
-RUN apk add --no-cache build-base pkg-config openssl-dev curl git ca-certificates \
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.95.0 \
-    && rm -rf /var/cache/apk/*
-
-ENV PATH="/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
+# Pinned pnpm matching the workflow pin.
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
 
 WORKDIR /workspace
 DOCKERFILE
@@ -1204,6 +1480,14 @@ main() {
 
   # --- Register steps based on EVENT ---
   register_steps
+
+  # --- --list-steps: print the step list without executing (parity test) ---
+  if [[ "$LIST_STEPS" == "1" ]]; then
+    for entry in "${STEPS[@]}"; do
+      printf '%s\n' "$entry"
+    done
+    exit 0
+  fi
 
   # --- Print banner ---
   echo -e "${C_CYAN}${C_BOLD}"

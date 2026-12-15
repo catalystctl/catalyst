@@ -31,6 +31,12 @@
 #     <compose> -f docker-compose.yml -f docker-compose.caddy.yml config
 # =============================================================================
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   frontend:
     # Remove direct host exposure — Caddy proxies to this instead.
@@ -39,12 +45,24 @@ services:
     ports: !reset []
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: catalyst-caddy
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       frontend:
         condition: service_started
+    # Binds 80/443 as root inside the container, so only NET_BIND_SERVICE is
+    # granted; everything else is dropped and privilege escalation blocked.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - "${HTTP_PORT:-0.0.0.0:80}:80"
       - "${HTTPS_PORT:-0.0.0.0:443}:443"
@@ -54,7 +72,7 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:-}
       # Internal nginx port of the frontend service (must match PORT in .env;
       # see docker-compose.yml frontend service).
-      PORT: ${PORT:-80}
+      PORT: ${PORT:-8080}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

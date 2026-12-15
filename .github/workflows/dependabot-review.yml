@@ -42,6 +42,8 @@ jobs:
     if: startsWith(github.head_ref, 'dependabot/')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -51,7 +53,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          version: 12.29.0
 
       # Socket Firewall wraps the install command and blocks malicious packages
       - name: Install Socket Firewall
@@ -60,7 +62,7 @@ jobs:
           mode: firewall-free
 
       - name: Install & scan dependencies
-        run: sfw pnpm install --config.minimumReleaseAge=0
+        run: sfw pnpm install
 
   # ──────────────────────────────────────────────────────────────────────────────
   # Gate 2: Vulnerability audit (pnpm audit)
@@ -76,6 +78,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -85,11 +88,11 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          version: 12.29.0
 
       # NOT using --frozen-lockfile because Dependabot PRs change the lockfile
       - name: Install dependencies
-        run: pnpm install --config.minimumReleaseAge=0
+        run: pnpm install
 
       # ── Audit the PR's branch ──
       - name: Audit backend dependencies (PR branch)
@@ -102,10 +105,12 @@ jobs:
 
       # ── Audit the base branch for comparison ──
       - name: Audit base branch for diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           git stash
-          git checkout origin/${{ github.base_ref }} 2>/dev/null || true
-          pnpm install --config.minimumReleaseAge=0 2>/dev/null || true
+          git checkout "origin/${BASE_REF}" 2>/dev/null || true
+          pnpm install 2>/dev/null || true
           (cd catalyst-backend && pnpm audit 2>&1 | tee /tmp/base-backend-audit.txt || true)
           (cd catalyst-frontend && pnpm audit 2>&1 | tee /tmp/base-frontend-audit.txt || true)
 
@@ -153,6 +158,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -162,13 +168,15 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          version: 12.29.0
 
       - name: Analyze lockfile changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           echo "## 📦 Lockfile Change Analysis" >> $GITHUB_STEP_SUMMARY
 
-          LOCKFILE_DIFF=$(git diff origin/${{ github.base_ref }}...HEAD -- pnpm-lock.yaml 2>/dev/null || true)
+          LOCKFILE_DIFF=$(git diff "origin/${BASE_REF}...HEAD" -- pnpm-lock.yaml 2>/dev/null || true)
 
           if [ -z "$LOCKFILE_DIFF" ]; then
             echo "No lockfile changes detected" >> $GITHUB_STEP_SUMMARY
@@ -190,7 +198,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Checking for install scripts in new packages..." >> $GITHUB_STEP_SUMMARY
 
-          pnpm install --config.minimumReleaseAge=0 2>/dev/null || true
+          pnpm install 2>/dev/null || true
 
           SUSPICIOUS=""
           for pkg in $(echo "$NEW_PKGS" | grep -oP '@?[^@]+@[^"]+' | sed 's/@[^@]*$//' | sort -u); do
@@ -220,10 +228,14 @@ jobs:
     name: OSSF Scorecard
     permissions:
       contents: read
+      # publish_results: true needs an OIDC token (audit B11).
+      id-token: write
     runs-on: ubuntu-latest
     if: startsWith(github.head_ref, 'dependabot/')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run Scorecard
         uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
@@ -246,6 +258,8 @@ jobs:
     if: startsWith(github.head_ref, 'dependabot/') && always()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Post review comment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

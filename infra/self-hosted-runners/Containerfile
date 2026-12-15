@@ -9,7 +9,7 @@
 # Base = ubuntu:24.04 to match GitHub's ubuntu-latest action compatibility
 # (actions/checkout, setup-node, dtolnay/rust-toolchain all expect Ubuntu).
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=UTC
@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/* \
-    && corepack enable && corepack prepare pnpm@latest --activate
+    && corepack enable && corepack prepare pnpm@12.29.0 --activate
 
 # --- Rust stable + clippy + rustfmt. Homes live IN the image, NOT under
 #     /cache, so the toolchain survives the cache-volume mount. ---
@@ -72,7 +72,13 @@ ENV PATH=/opt/aarch64-linux-musl-cross/bin:${PATH}
 
 # --- Cache dirs (mounted as a named volume at runtime -> warm across runs).
 #     Only PURE caches live here, never toolchain binaries, so the volume
-#     overlay never hides installed tools. ---
+#     overlay never hides installed tools.
+#     SECURITY (audit B7): compiler artifacts (sccache) are NOT kept here —
+#     ci.yml points SCCACHE_DIR at the per-job runner.temp directory so a job
+#     from another branch cannot poison object files consumed by the next.
+#     The remaining caches below are content-addressed/validated caches
+#     (lockfile integrity, pip/toolcache) — do not add compiler or build
+#     artifact caches to this shared volume. ---
 ENV GOMODCACHE=/cache/go-mod
 ENV GOCACHE=/cache/go-build
 ENV RUNNER_TOOL_CACHE=/cache/toolcache

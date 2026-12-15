@@ -1,0 +1,7 @@
+# actionlint configuration: declare the self-hosted runner labels so
+# `actionlint .github/workflows/*.yml` is clean (they are runner labels on the
+# catalystctl repository, not typos).
+self-hosted-runner:
+  labels:
+    - catalyst-ci
+    - benchmark

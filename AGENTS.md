@@ -37,14 +37,15 @@ non-trivial, all of them:
 | Translations | `pnpm i18n:check`, `pnpm i18n:hardcoded`, `pnpm --filter catalyst-frontend run i18n:verify` |
 | API contract | `pnpm --filter catalyst-backend run openapi:check` (fails when `api/openapi.json` no longer matches the route source; regenerate with `openapi:export`) |
 
-`./run-workflow.sh` emulates the whole pipeline locally (`EVENT=push TARGET=all ./run-workflow.sh`); keep it in sync with `.github/workflows/ci.yml`.
+`./run-workflow.sh` emulates the whole pipeline locally (`EVENT=push TARGET=all ./run-workflow.sh`); keep it in sync with `.github/workflows/ci.yml` (`tests/33-deploy-config.test.sh` asserts the step lists match).
 
 ## CI and releases
 
-- Pull requests run `ci.yml` gates (lint → test → build verification). Pushing to `main` skips CI and runs `auto-version.yml` only: conventional commits decide the bump, and it tags, publishes the GHCR images, the agent release and the GitHub release. Keep PRs green before pushing — direct pushes to `main` are ungated.
-- CI installs with `pnpm@latest` (12.x) and `--frozen-lockfile`. A dependency whose install script is not approved fails the install *and* the Docker image builds — approve it under `allowBuilds` in `pnpm-workspace.yaml`.
-- pnpm settings that matter (overrides, `minimumReleaseAge`, hoisted linker, `allowBuilds`) live in `pnpm-workspace.yaml`; `.npmrc` only carries auth/registry settings on pnpm 11+.
-- `cargo audit` and `cargo deny` are blocking; the zizmor workflow lint is advisory.
+- Pull requests run `ci.yml` gates (lint → test → build verification, plus secret scan, deploy verification and a compose smoke test). Pushing to `main` runs `auto-version.yml`, which calls `ci.yml` as a reusable workflow (`workflow_call`) and only cuts the version tag/publishes after those gates pass. Images are built as candidate digests, smoke-tested, and only then promoted to `:latest`/version tags (`promote-images`). Keep PRs green before pushing.
+- CI installs pnpm pinned to `12.29.0` (not `latest`). The production images intentionally pin pnpm 10.34.5 (`pnpm deploy --legacy` breaks on pnpm 12) — keep both pins explicit.
+- pnpm settings that matter (overrides, `minimumReleaseAge`, hoisted linker, `allowBuilds`) live in `pnpm-workspace.yaml`; `.npmrc` only carries auth/registry settings on pnpm 11+. `minimumReleaseAge` is 1440 minutes (24 h); do not pass `--config.minimumReleaseAge=0` in workflows.
+- Base and runtime images are pinned by digest in Dockerfiles and compose files; bump them deliberately.
+- `cargo audit` and `cargo deny` are blocking; the zizmor workflow lint is blocking on medium+ findings and advisory for info/low.
 - Work in this repo is landed by pushing to `main`. Open a PR only when asked.
 
 ## i18n rules

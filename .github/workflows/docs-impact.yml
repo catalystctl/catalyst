@@ -18,15 +18,21 @@ permissions:
 jobs:
   docs-impact:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Checkout docs repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: catalystctl/catalyst-doc
+          # Pinned commit (audit B10): never run the docs agent's code from a
+          # floating default branch.
+          ref: d2b3c5fbf625823e0267f056bc74585c9e6dc42e
           path: catalyst-doc
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22

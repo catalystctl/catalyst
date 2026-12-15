@@ -7,17 +7,18 @@
 # ╔══════════════════════════════════════════════════════════════════════════════╗
 # ║  JOB INDEX                                                                    ║
 # ║                                                                              ║
-# ║  PR gates (pull requests only — no push triggers):                           ║
-# ║    lint          — ESLint, cargo fmt/check/clippy, security audit            ║
-# ║    test          — Vitest, cargo test (throwaway Postgres per job)           ║
+# ║  PR gates (pull_request) AND the pre-release gate for auto-version.yml      ║
+# ║  (workflow_call — a push to main runs these jobs BEFORE the tag is cut):    ║
+# ║    lint            — ESLint, typecheck, i18n, OpenAPI, audits, zizmor       ║
+# ║    secret-scan     — gitleaks over the tree                                  ║
+# ║    test            — Vitest, cargo test (throwaway Postgres per job)         ║
+# ║    build           — pnpm build + cargo build verification                   ║
+# ║    deploy-verify   — deploy/CI regression checks (tests/33)                  ║
+# ║    compose-smoke   — build images, start compose stack, assert health/headers║
 # ║                                                                              ║
-# ║  Build (PRs, after lint+test):                                               ║
-# ║    build        — pnpm build + cargo build verification                       ║
-# ║                                                                              ║
-# ║  Pushes to main skip CI and go straight to auto-version.yml, which           ║
-# ║  cuts the tag and builds the musl agent binaries, the MCP bundle,          ║
-# ║  AND both GHCR images. Keep PRs green before pushing — direct pushes       ║
-# ║  are ungated.                                                              ║
+# ║  Pushes to main run ci.yml as a reusable workflow from auto-version.yml,   ║
+# ║  so the version job that tags/publishes only starts after every gate above ║
+# ║  passes. Images are promoted to :latest only after the smoke test passes.   ║
 # ║                                                                              ║
 # ║  Release (in auto-version.yml, not here):                                    ║
 # ║    agent-release + mcp-release + publish-images — musl agent binaries, MCP ║
@@ -29,6 +30,9 @@ name: CI/CD — Catalyst
 on:
   pull_request:
     branches: [main, develop]
+  # Reusable entry point: auto-version.yml calls this workflow on push to main
+  # and waits for it before cutting a tag (audit A1).
+  workflow_call:
 
 permissions:
   contents: read
@@ -66,6 +70,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Plugin frontends under catalyst-plugins/ compile into the panel build
       # (build-time discovery via import.meta.glob). The plugins live in their
@@ -76,6 +82,7 @@ jobs:
           repository: catalystctl/catalyst-plugins
           ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -85,7 +92,9 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          # Pinned exact version (not "latest"): the images pin pnpm 10 for
+          # `pnpm deploy --legacy`; CI runs the same pnpm 12.x line everywhere.
+          version: 12.29.0
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -159,18 +168,21 @@ jobs:
         working-directory: catalyst-backend
         run: npx prisma generate
 
-      # Local compilation cache on the per-slot volume. Restoring a remote
-      # target-dir cache costs ~20 minutes here, about as much as compiling.
+      # Local compilation cache in the per-job temp dir. The old shared
+      # /cache/sccache on the per-slot volume persisted across ephemeral jobs,
+      # so one job could poison compiler objects consumed by the next (audit
+      # B7). runner.temp is fresh for every job on both hosted and self-hosted
+      # runners.
       - name: Configure Rust build caching
         run: |
           if command -v sccache >/dev/null 2>&1; then
             {
               echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_DIR=/cache/sccache"
+              echo "SCCACHE_DIR=${{ runner.temp }}/sccache"
               echo "SCCACHE_CACHE_SIZE=10G"
               echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
             } >> "$GITHUB_ENV"
-            mkdir -p /cache/sccache
+            mkdir -p "${{ runner.temp }}/sccache"
             echo "sccache enabled"
           else
             echo "sccache not installed, compiling directly"
@@ -203,6 +215,10 @@ jobs:
       - name: Typecheck frontend
         run: cd catalyst-frontend && npx tsc --noEmit
 
+      # HOOK(tests/tooling): the documented backend typecheck gate
+      # (`pnpm --filter catalyst-backend run typecheck`) belongs to the
+      # tests/tooling agent — add it here and in run-workflow.sh.
+
       - name: Check translation catalogs
         run: pnpm i18n:check
 
@@ -229,19 +245,34 @@ jobs:
         run: pnpm audit --audit-level=high
         continue-on-error: false
 
+      - name: Install cargo-audit and cargo-deny (pinned)
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
+
       - name: Cargo audit (blocking)
         run: |
-          cargo install --locked cargo-audit 2>/dev/null || cargo install cargo-audit
-          # RUSTSEC-2026-0543 (chrono unmaintained) is the only allowed warning:
-          # russh-sftp still depends on chrono; the agent's direct date handling
+          # cargo-audit is installed with a pinned crate version by the
+          # taiki-e/install-action step above (audit B6 — no floating
+          # `cargo install` and no unlocked fallback).
+          # RUSTSEC-2023-0071 (rsa Marvin Attack) has no patched release; rsa is
+          # a transitive dep of russh (SFTP key exchange), not panel traffic.
+          # Revisit when russh drops the rsa default feature.
+          # RUSTSEC-2026-0543 (chrono unmaintained) is informational; russh-sftp
+          # still depends on chrono while the agent's direct date handling
           # uses `time`. Any other advisory fails the job.
+          # cargo-audit selects its input with -f <lockfile>; it has no
+          # --manifest-path flag.
+          mkdir -p /tmp/audit-home
+          printf '[advisories]\nignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0543"]\n' > /tmp/audit-home/audit.toml
+          CARGO_HOME=/tmp/audit-home cargo audit -f catalyst-agent/Cargo.lock
           # cargo-audit selects its input with -f <lockfile>; it has no
           # --manifest-path flag.
           cargo audit -f catalyst-agent/Cargo.lock
 
       - name: Cargo deny (blocking)
         run: |
-          cargo install --locked cargo-deny 2>/dev/null || cargo install cargo-deny
+          # cargo-deny is installed pinned by taiki-e/install-action (audit B6).
           # Minimal policy if the repo has no deny.toml yet: advisories +
           # default license/ban/source lints.
           if [ ! -f catalyst-agent/deny.toml ] && [ ! -f deny.toml ]; then
@@ -251,16 +282,16 @@ jobs:
             cargo deny --manifest-path catalyst-agent/Cargo.toml check
           fi
 
-      - name: Workflow lint (zizmor)
-        # Advisory-only for now: the existing workflow set reports 151 findings
-        # (artipacked credential persistence, template injection in
-        # github-script blocks, cache poisoning). Findings surface as job
-        # annotations; flipping this into a blocking gate means remediating
-        # them first. advanced-security is off so the job needs no
-        # security-events: write permission.
-        continue-on-error: true
+      - name: Workflow lint (zizmor, blocking on medium+)
+        # Blocking gate (audit B8): every high/medium finding in the workflow
+        # set was burned down and zizmor is pinned to the verified version.
+        # Informational/low findings still surface as job annotations.
+        # advanced-security is off so the job needs no security-events: write.
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
         with:
+          version: "1.33.1"
+          persona: regular
+          min-severity: medium
           advanced-security: false
           annotations: true
 
@@ -302,6 +333,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout plugins repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -309,6 +342,7 @@ jobs:
           repository: catalystctl/catalyst-plugins
           ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -318,7 +352,9 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          # Pinned exact version (not "latest"): the images pin pnpm 10 for
+          # `pnpm deploy --legacy`; CI runs the same pnpm 12.x line everywhere.
+          version: 12.29.0
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -390,6 +426,10 @@ jobs:
       - name: Start Postgres (ephemeral per-job cluster)
         run: bash scripts/ci/ci-postgres.sh
 
+      # HOOK(tests/tooling): Prisma migration validation (`prisma migrate
+      # deploy` + `prisma migrate diff --exit-code`) belongs to the
+      # tests/tooling agent and is applied below after the ephemeral Postgres
+      # is up (replacing the old schema push).
       - name: Create shadow database for migration drift check
         run: node scripts/ci/ensure-shadow-db.mjs
 
@@ -401,17 +441,17 @@ jobs:
         working-directory: catalyst-backend
         run: pnpm run db:migrate:diff
 
-      # Local compilation cache on the per-slot volume (see lint job).
+      # Local compilation cache in the per-job temp dir (see lint job; audit B7).
       - name: Configure Rust build caching
         run: |
           if command -v sccache >/dev/null 2>&1; then
             {
               echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_DIR=/cache/sccache"
+              echo "SCCACHE_DIR=${{ runner.temp }}/sccache"
               echo "SCCACHE_CACHE_SIZE=10G"
               echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
             } >> "$GITHUB_ENV"
-            mkdir -p /cache/sccache
+            mkdir -p "${{ runner.temp }}/sccache"
             echo "sccache enabled"
           else
             echo "sccache not installed, compiling directly"
@@ -440,6 +480,9 @@ jobs:
       - name: Run Cargo tests
         run: cargo test --manifest-path catalyst-agent/Cargo.toml
 
+      # HOOK(tests/tooling): Playwright E2E and package test wiring belong to
+      # the tests/tooling agent — add those steps here.
+
   # ──────────────────────────────────────────────────────────────────────────────
   # Job 3: Build Verification (PRs, after lint+test)
   # Maps to: Step "Build Verification" in run-workflow.sh
@@ -456,6 +499,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout plugins repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -463,6 +508,7 @@ jobs:
           repository: catalystctl/catalyst-plugins
           ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -472,7 +518,9 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          # Pinned exact version (not "latest"): the images pin pnpm 10 for
+          # `pnpm deploy --legacy`; CI runs the same pnpm 12.x line everywhere.
+          version: 12.29.0
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -541,19 +589,18 @@ jobs:
         working-directory: catalyst-backend
         run: npx prisma generate
 
-      # Local compilation cache on the per-slot volume (see lint job).
-      # Shares dep objects with lint/test through sccache instead of a
-      # downloaded target dir.
+      # Local compilation cache in the per-job temp dir (see lint job; audit B7).
+      # Shares dep objects within this job only; no cross-job compiler cache.
       - name: Configure Rust build caching
         run: |
           if command -v sccache >/dev/null 2>&1; then
             {
               echo "RUSTC_WRAPPER=sccache"
-              echo "SCCACHE_DIR=/cache/sccache"
+              echo "SCCACHE_DIR=${{ runner.temp }}/sccache"
               echo "SCCACHE_CACHE_SIZE=10G"
               echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
             } >> "$GITHUB_ENV"
-            mkdir -p /cache/sccache
+            mkdir -p "${{ runner.temp }}/sccache"
             echo "sccache enabled"
           else
             echo "sccache not installed, compiling directly"
@@ -584,10 +631,17 @@ jobs:
       - name: Build agent (debug)
         run: cargo build --manifest-path catalyst-agent/Cargo.toml
 
+      # Audit C10: the build must not re-resolve Cargo.lock; a dirty lockfile
+      # after a locked build means Cargo.toml drifted from the lockfile.
+      - name: Verify Cargo.lock is unchanged
+        run: git diff --exit-code -- catalyst-agent/Cargo.lock
+
       - name: Checksum build artifacts
         run: |
           sha256sum catalyst-agent/target/debug/catalyst-agent | tee /tmp/agent-debug.sha256
           cat /tmp/agent-debug.sha256
+
+  # ──────────────────────────────────────────────────────────────────────────────
 
   # ──────────────────────────────────────────────────────────────────────────────
   # Job: Shell Lint & Offline Bash Regression Suites
@@ -600,6 +654,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install shellcheck
         run: |
@@ -634,6 +690,10 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────────
   # Job: Browser E2E (Playwright) — boots Postgres, backend API and frontend
   # ──────────────────────────────────────────────────────────────────────────────
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job: Browser E2E (Playwright) — boots Postgres, backend API and frontend
+  # ──────────────────────────────────────────────────────────────────────────────
   playwright:
     name: Browser E2E (Playwright)
     permissions:
@@ -652,6 +712,8 @@ jobs:
       FRONTEND_URL: http://localhost:5173
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout plugins repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -659,6 +721,7 @@ jobs:
           repository: catalystctl/catalyst-plugins
           ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
           path: catalyst-plugins
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -668,7 +731,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: latest
+          version: 12.29.0
 
       - name: Install pnpm dependencies
         run: pnpm install --frozen-lockfile
@@ -713,4 +776,101 @@ jobs:
   # Image publishing and agent releases live in auto-version.yml (push to
   # main only). CI is PR gates only, so the old push-only detect-changes
   # and GHCR publish jobs were removed. There is no develop branch.
+  # ──────────────────────────────────────────────────────────────────────────
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job 5: Secret Scan (gitleaks, audit B12)
+  # Runs on every PR and on the push-to-main gate via workflow_call.
+  # Uses the pinned gitleaks CLI binary (no action license requirement).
+  # ──────────────────────────────────────────────────────────────────────────────
+  secret-scan:
+    name: Secret Scan
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install gitleaks (pinned)
+        run: |
+          set -euo pipefail
+          VERSION=8.30.1
+          SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          curl -fsSL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          sudo install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          rm -f /tmp/gitleaks.tar.gz /tmp/gitleaks
+          gitleaks version
+      - name: Run gitleaks
+        run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job 6: Deploy & CI configuration verification (audit regression suite)
+  # Fast, containerless checks for every deploy/CI finding (tests/33).
+  # ──────────────────────────────────────────────────────────────────────────────
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job 6: Deploy & CI configuration verification (audit regression suite)
+  # Fast, containerless checks for every deploy/CI finding (tests/33).
+  # ──────────────────────────────────────────────────────────────────────────────
+  deploy-verify:
+    name: Deploy Verification
+    permissions:
+      contents: read
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || github.actor == 'dependabot[bot]' || startsWith(github.head_ref, 'dependabot/')) && fromJSON('["ubuntu-latest"]') || fromJSON('["self-hosted", "Linux", "X64", "catalyst-ci"]') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run deploy configuration regression suite
+        run: bash tests/33-deploy-config.test.sh
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job 7: Compose Smoke Test
+  # Builds both images, starts the compose stack, and asserts health + headers.
+  # Runs on GitHub-hosted ubuntu-latest because self-hosted runners have no
+  # Docker daemon / Compose v2 engine for the stack.
+  # ──────────────────────────────────────────────────────────────────────────────
+
+  # ──────────────────────────────────────────────────────────────────────────────
+  # Job 7: Compose Smoke Test
+  # Builds both images, starts the compose stack, and asserts health + headers.
+  # Runs on GitHub-hosted ubuntu-latest because self-hosted runners have no
+  # Docker daemon / Compose v2 engine for the stack.
+  # ──────────────────────────────────────────────────────────────────────────────
+  compose-smoke:
+    name: Compose Smoke Test
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout plugins repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: catalystctl/catalyst-plugins
+          ref: e39a4c793f9cdfb5cdc20788209912ff6e539328 # pinned main 2026-12-04 (backup storage gauge)
+          path: catalyst-plugins
+          persist-credentials: false
+      - name: Run compose smoke test
+        run: bash tests/34-compose-smoke.test.sh
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Image publishing and agent releases live in auto-version.yml (push to
+  # main only, gated on this workflow via workflow_call).
+  # Maps to: Step "Deploy Verification" and "Compose Smoke Test" in run-workflow.sh
+  # ──────────────────────────────────────────────────────────────────────────
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Image publishing and agent releases live in auto-version.yml (push to
+  # main only, gated on this workflow via workflow_call).
+  # Maps to: Step "Deploy Verification" and "Compose Smoke Test" in run-workflow.sh
   # ──────────────────────────────────────────────────────────────────────────

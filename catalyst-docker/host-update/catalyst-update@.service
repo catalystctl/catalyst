@@ -8,6 +8,29 @@ ExecStart=/usr/local/lib/catalyst-update/catalyst-update-service.sh
 # systemd binds stdin/stdout to the accepted socket (see the matching .socket).
 StandardInput=socket
 StandardOutput=socket
-Environment=CATALYST_COMPOSE_DIR=/opt/catalyst-docker
-# The update runs operator-owned compose config with the host's privileges;
-# keep it out of the panel's container entirely.
+# CATALYST_COMPOSE_DIR / CATALYST_COMPOSE_FILES / ReadWritePaths for the
+# operator's compose path are added by install.sh as a drop-in under
+# /etc/systemd/system/catalyst-update@.service.d/ (no sed templating here).
+
+# Hardening (audit A6). The service runs operator-owned compose files, but a
+# compromised backend that can write one request to the socket should not gain
+# unrestricted host root.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# The update runs curl (GitHub), the docker CLI (socket) and shell tools.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_AUDIT_WRITE
+AmbientCapabilities=
+# Only the state dir, the compose tree (+ its parent for backups), temp space
+# and the container-engine socket are writable under ProtectSystem=strict.
+# The install drop-in appends the operator's compose directory and its parent.
+ReadWritePaths=/var/lib/catalyst-update /tmp -/run/docker.sock -/var/run/docker.sock

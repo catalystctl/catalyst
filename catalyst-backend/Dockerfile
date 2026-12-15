@@ -1,9 +1,14 @@
 # Catalyst Backend - Multi-stage Dockerfile
+# Base image is pinned by digest; NODE_IMAGE can be overridden only for a
+# local smoke build on hosts whose sandbox cannot unpack setgid dirs.
+ARG NODE_IMAGE=node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
 # Stage 1: Builder - installs all deps, generates Prisma client, compiles TypeScript
-FROM node:22-alpine AS builder
+FROM ${NODE_IMAGE} AS builder
 
 # Enable pnpm via corepack. Pinned to v10: pnpm 12 changed `deploy
 # --legacy` internals and the deploy-tree verification below fails with it.
+# CI uses the separately pinned pnpm@12.29.0; the images intentionally stay on
+# the pinned v10 line until the deploy flow supports pnpm 12.
 RUN corepack enable && corepack prepare pnpm@10.34.5 --activate
 
 WORKDIR /app
@@ -65,8 +70,13 @@ RUN pnpm run build
 # the frozen lockfile while the rest of the workspace stays hoisted.
 # ---------------------------------------------------------------------------
 WORKDIR /app
+# pnpm 10 (pinned for the legacy deploy flow) enforces workspace
+# minimumReleaseAge but lacks pnpm 12's version-specific
+# minimumReleaseAgeExclude; CI has already validated the frozen lockfile under
+# the cooldown, so the deploy step opts out on this legacy pnpm only.
 RUN CI=true pnpm --filter catalyst-backend deploy --prod --legacy \
-    --config.node-linker=isolated /app/deploy
+    --config.node-linker=isolated \
+    --config.minimumReleaseAge=0 /app/deploy
 
 # Use the compiled dist (and not the TypeScript sources pnpm deploy copies).
 RUN rm -rf /app/deploy/dist /app/deploy/src \
@@ -123,11 +133,17 @@ RUN set -eu; \
     test -d ./prisma; \
     du -sh ./node_modules
 
-FROM node:22-alpine
+FROM ${NODE_IMAGE}
 
 # curl: healthcheck. docker-cli + compose: panel Update button talks to the
 # mounted docker.sock. su-exec: drop root after joining the socket group.
 # bzip2: plugin .bz2 twin generation (e.g. fastdl-sync marketplace plugin).
+#
+# C8 trade-off (documented, not accidental): the docker CLI ships in the default
+# image even though the default stack never mounts docker.sock, because the
+# opt-in auto-update overlay runs the same published image. The socket itself is
+# only mounted by that overlay; the host-update service overlay is the narrower
+# alternative. Removing the CLI would require publishing a second image variant.
 RUN apk add --no-cache curl docker-cli docker-cli-compose su-exec bzip2
 
 WORKDIR /app
