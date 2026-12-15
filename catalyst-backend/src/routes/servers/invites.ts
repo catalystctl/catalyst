@@ -113,7 +113,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
   // Create invite
   app.post(
     "/:serverId/invites",
-    { schema: { summary: "Manage server invites", description: "Manage server invites.", tags: ["Invites"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
+    { schema: { summary: "Manage server invites", description: "Manage server invites.", tags: ["Invites"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;

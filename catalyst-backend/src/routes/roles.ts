@@ -325,15 +325,15 @@ export async function roleRoutes(
   // GET /api/roles/:roleId - Get role details
   app.get(
     '/:roleId',
-    { onRequest: [authenticate] },
+    { onRequest: [authenticate], schema: { summary: 'Get role details', description: 'Get role details with optional relation pagination.', tags: ['Roles'], params: { type: 'object', required: ['roleId'], properties: { roleId: { type: 'string' } } }, querystring: { type: 'object', properties: { relationPage: { type: 'integer', minimum: 1, maximum: 100000 }, relationLimit: { type: 'integer', minimum: 1, maximum: 100 } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       if (!checkPermission(request, 'role.read', reply)) return reply;
 
       const { roleId } = request.params as { roleId: string };
-      const query = request.query as { relationPage?: number | string; relationLimit?: number | string };
+      const query = request.query as { relationPage?: number; relationLimit?: number };
       const paginatedRelations = query.relationPage !== undefined || query.relationLimit !== undefined;
-      const relationPage = Math.max(1, Number(query.relationPage ?? 1) || 1);
-      const relationLimit = Math.min(100, Math.max(1, Number(query.relationLimit ?? 50) || 50));
+      const relationPage = Math.max(1, Math.floor(Number(query.relationPage ?? 1)) || 1);
+      const relationLimit = Math.min(100, Math.max(1, Math.floor(Number(query.relationLimit ?? 50)) || 50));
 
       const role = await prisma.role.findUnique({
         where: { id: roleId },
@@ -441,7 +441,7 @@ export async function roleRoutes(
   // POST /api/roles - Create role
   app.post(
     '/',
-    { onRequest: [authenticate] },
+    { onRequest: [authenticate], schema: { summary: 'Create a role', description: 'Create a role with permissions and optional scope.', tags: ['Roles'], response: { 201: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
 

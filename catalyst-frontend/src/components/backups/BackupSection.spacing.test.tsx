@@ -51,7 +51,7 @@ vi.mock('../../hooks/useServer', () => ({
 
 vi.mock('../../hooks/useBackups', () => ({
   useBackups: () => ({
-    data: { backups: [], total: 0, totalPages: 1 },
+    data: { backups: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 1 } },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),

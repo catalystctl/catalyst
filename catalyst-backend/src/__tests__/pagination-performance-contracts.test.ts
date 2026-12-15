@@ -1,9 +1,11 @@
 /**
- * Opt-in pagination contracts for relation-heavy endpoints.
+ * Pagination contracts for list and relation-heavy endpoints.
  *
- * The unqualified requests are intentionally checked as well: pagination was
- * added as a backwards-compatible opt-in, so existing clients must retain the
- * original array-shaped payloads and must not receive pagination metadata.
+ * Task and alert-delivery lists always return the shared
+ * `pagination: { page, limit, total, totalPages }` metadata (default page 1 /
+ * limit 50, max 100). Nested relation includes (node servers, role relations)
+ * remain opt-in via their relation query params while validating the same
+ * typed bounds.
  */
 import 'dotenv/config';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -187,24 +189,26 @@ afterAll(async () => {
 });
 
 describe('opt-in pagination and legacy compatibility', () => {
-  it('pages tasks while preserving the legacy response', async () => {
+  it('pages tasks and always returns pagination metadata', async () => {
     const app = appFor(taskRoutes, ['*']);
     const legacy = await app.inject({ method: 'GET', url: `/api/${serverId}/tasks` });
     const page = await app.inject({ method: 'GET', url: `/api/${serverId}/tasks?page=2&limit=1` });
+    const invalid = await app.inject({ method: 'GET', url: `/api/${serverId}/tasks?page=abc` });
     expect(legacy.statusCode).toBe(200);
-    expect(JSON.parse(legacy.body)).toEqual(expect.objectContaining({ tasks: expect.any(Array) }));
-    expect(JSON.parse(legacy.body)).not.toHaveProperty('pagination');
+    expect(JSON.parse(legacy.body).tasks).toHaveLength(3);
+    expect(JSON.parse(legacy.body).pagination).toMatchObject({ page: 1, limit: 50, total: 3, totalPages: 1 });
     expect(JSON.parse(page.body).tasks).toHaveLength(1);
     expect(JSON.parse(page.body).pagination).toMatchObject({ page: 2, limit: 1, total: 3, totalPages: 3 });
+    expect(invalid.statusCode).toBe(400);
     await app.close();
   });
 
-  it('pages alert deliveries while preserving the legacy response', async () => {
+  it('pages alert deliveries and always returns pagination metadata', async () => {
     const app = appFor(alertRoutes, ['*']);
     const legacy = await app.inject({ method: 'GET', url: `/api/alerts/${alertId}/deliveries` });
     const page = await app.inject({ method: 'GET', url: `/api/alerts/${alertId}/deliveries?page=1&limit=2` });
     expect(JSON.parse(legacy.body).deliveries).toHaveLength(3);
-    expect(JSON.parse(legacy.body)).not.toHaveProperty('pagination');
+    expect(JSON.parse(legacy.body).pagination).toMatchObject({ page: 1, limit: 50, total: 3, totalPages: 1 });
     expect(JSON.parse(page.body).deliveries).toHaveLength(2);
     expect(JSON.parse(page.body).pagination).toMatchObject({ page: 1, limit: 2, total: 3, totalPages: 2 });
     await app.close();

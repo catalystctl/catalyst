@@ -291,31 +291,30 @@ export async function taskRoutes(app: FastifyInstance) {
   // subusers and admin.read roles out of viewing their own tasks).
   app.get(
     '/:serverId/tasks',
-    { preHandler: authenticate, config: { requiredPermission: 'server.read' }, schema: { summary: 'List scheduled tasks', description: 'List scheduled tasks for a server.', tags: ['Tasks'], params: { type: 'object', required: ['serverId'], properties: { serverId: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
+    { preHandler: authenticate, config: { requiredPermission: 'server.read' }, schema: { summary: 'List scheduled tasks', description: 'List scheduled tasks for a server.', tags: ['Tasks'], params: { type: 'object', required: ['serverId'], properties: { serverId: { type: 'string' } } }, querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
       const { serverId } = request.params as { serverId: string };
-      const { page, limit } = request.query as { page?: number | string; limit?: number | string };
-      // Use standardized pagination helper (page/limit pattern with max 100)
-      const { pageNumber, pageSize, skip, paginated } = parsePaginationParams(page, limit);
+      const { page, limit } = request.query as { page?: number; limit?: number };
+      // Standard page/limit pagination (max 100); invalid values are rejected
+      // by the querystring schema before the handler runs.
+      const { pageNumber, pageSize, skip } = parsePaginationParams(page, limit);
 
       if (!(await ensureServerAccess(serverId, user.userId, 'server.read', reply, request.user))) return reply;
 
-      const taskQuery = {
-        where: { serverId },
-        orderBy: { createdAt: 'desc' },
-        ...(paginated ? { skip, take: pageSize } : {}),
-      } as const;
       const [tasks, total] = await Promise.all([
-        prisma.scheduledTask.findMany(taskQuery),
-        paginated ? prisma.scheduledTask.count({ where: { serverId } }) : Promise.resolve(0),
+        prisma.scheduledTask.findMany({
+          where: { serverId },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: pageSize,
+        }),
+        prisma.scheduledTask.count({ where: { serverId } }),
       ]);
 
       return reply.send(serialize({
         tasks,
-        ...(paginated
-          ? { pagination: buildPaginationMeta(pageNumber, pageSize, total) }
-          : {}),
+        pagination: buildPaginationMeta(pageNumber, pageSize, total),
       }));
     }
   );
@@ -488,7 +487,7 @@ export async function taskRoutes(app: FastifyInstance) {
   // Delete a scheduled task
   app.delete(
     '/:serverId/tasks/:taskId',
-    { preHandler: authenticate, config: { requiredPermission: 'server.schedule' } },
+    { preHandler: authenticate, config: { requiredPermission: 'server.schedule' }, schema: { summary: 'Delete a scheduled task', description: 'Delete a scheduled task.', tags: ['Tasks'], params: { type: 'object', required: ['serverId', 'taskId'], properties: { serverId: { type: 'string' }, taskId: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
       const { serverId, taskId } = request.params as { serverId: string; taskId: string };
@@ -545,7 +544,7 @@ export async function taskRoutes(app: FastifyInstance) {
   // Execute a task immediately (one-time run)
   app.post(
     '/:serverId/tasks/:taskId/execute',
-    { preHandler: authenticate, config: { requiredPermission: 'server.schedule' } },
+    { preHandler: authenticate, config: { requiredPermission: 'server.schedule' }, schema: { summary: 'Execute a scheduled task', description: 'Run a scheduled task once, immediately.', tags: ['Tasks'], params: { type: 'object', required: ['serverId', 'taskId'], properties: { serverId: { type: 'string' }, taskId: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
       const { serverId, taskId } = request.params as { serverId: string; taskId: string };

@@ -118,13 +118,13 @@ export async function serverStatsRoutes(app: FastifyInstance) {
   // Server activity log (audit trail, paginated)
   app.get(
     "/:serverId/activity",
-    { schema: { summary: "Get the server activity log", description: "Get the server activity log.", tags: ["Stats"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
+    { schema: { summary: "Get the server activity log", description: "Get the server activity log.", tags: ["Stats"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 25 } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
-      const { page = "1", limit = "25" } = request.query as { page?: string; limit?: string };
-      const pageNum = Math.max(1, parseInt(page, 10) || 1);
-      const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+      const { page, limit } = request.query as { page?: number; limit?: number };
+      const pageNum = Math.max(1, Math.floor(Number(page ?? 1)) || 1);
+      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit ?? 25)) || 25));
       const skip = (pageNum - 1) * limitNum;
 
       const server = await prisma.server.findUnique({

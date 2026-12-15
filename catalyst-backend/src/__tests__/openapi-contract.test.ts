@@ -141,9 +141,11 @@ describe('OpenAPI 3.1 executable contract', () => {
     // A POST/PUT/PATCH with no documented body is a gap in the route source,
     // not an endpoint that takes nothing. The count is a ratchet: add a body
     // contract (route `schema.body` or a CONTRACT_RULES entry) and lower it.
-    const UNDOCUMENTED_WRITE_BODIES = 125;
+    const UNDOCUMENTED_WRITE_BODIES = 124;
     const gaps: string[] = [];
     for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
+      // /api/v1/* mirrors the unversioned operations; count each endpoint once.
+      if (path.startsWith('/api/v1/')) continue;
       for (const [method, operation] of Object.entries<Json>(item)) {
         if (!['post', 'put', 'patch'].includes(method)) continue;
         const where = `${method.toUpperCase()} ${path}`;
@@ -159,5 +161,136 @@ describe('OpenAPI 3.1 executable contract', () => {
       }
     }
     expect(gaps.length, `undocumented write bodies: ${gaps.length} (budget ${UNDOCUMENTED_WRITE_BODIES})`).toBeLessThanOrEqual(UNDOCUMENTED_WRITE_BODIES);
+  });
+
+  it('publishes RFC 9457 problem details as the error contract', () => {
+    const problem = SPEC.components.schemas.Problem;
+    expect(problem.required).toEqual(expect.arrayContaining(['type', 'title', 'status', 'detail', 'code', 'error']));
+    expect(problem.required).not.toContain('success');
+    expect(problem.properties.type.format).toBe('uri');
+    expect(problem.properties.code.$ref).toBe('#/components/schemas/ErrorCode');
+    // Every source-declared error response is served as application/problem+json.
+    for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
+      for (const [method, operation] of Object.entries<Json>(item)) {
+        if (!METHODS.has(method)) continue;
+        for (const [status, raw] of Object.entries<Json>(operation.responses ?? {})) {
+          if (!/^[45]\d\d$/.test(status)) continue;
+          const response = resolveRef(raw);
+          expect(Object.keys(response.content ?? {}), `${method.toUpperCase()} ${path} ${status}`).toEqual(['application/problem+json']);
+        }
+      }
+    }
+  });
+
+  it('declares an explicit security requirement on every operation', () => {
+    for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
+      for (const [method, operation] of Object.entries<Json>(item)) {
+        if (!METHODS.has(method)) continue;
+        expect(Array.isArray(operation.security), `${method.toUpperCase()} ${path} security`).toBe(true);
+      }
+    }
+    const auth = SPEC.paths['/api/v1/admin/events']?.get;
+    expect(auth?.security).toEqual([{ bearerAuth: [], cookieAuth: [] }]);
+    expect(SPEC.paths['/api/v1/servers/{serverId}/events']?.get?.security).toEqual([{ bearerAuth: [], cookieAuth: [] }]);
+    expect(SPEC.paths['/api/v1/nodes/{nodeId}/heartbeat']?.post?.security?.length).toBeGreaterThan(0);
+    expect(SPEC.paths['/api/v1/internal/file-tunnel/poll']?.get?.security).toEqual([{ nodeLegacyKey: [] }]);
+    // Public endpoints are explicit, not omitted.
+    expect(SPEC.paths['/api/v1/health']?.get?.security).toEqual([]);
+    expect(SPEC.paths['/api/v1/auth/login']?.post?.security).toEqual([]);
+  });
+
+  it('sets an honest version and documents canonical /api/v1 paths with deprecated aliases', () => {
+    const pkg = JSON.parse(readFileSync(resolve(ROOT, '../package.json'), 'utf8')) as { version: string };
+    expect(SPEC.info.version).toBe(pkg.version);
+    expect(SPEC.info['x-catalyst-api-version']).toBe('v1');
+    expect(SPEC.servers?.[0]?.url).toBeTruthy();
+    for (const path of Object.keys(SPEC.paths)) {
+      if (!path.startsWith('/api/') || path.startsWith('/api/v1/')) continue;
+      expect(SPEC.paths[`/api/v1${path.slice('/api'.length)}`], `${path} has a v1 counterpart`).toBeTruthy();
+      for (const operation of Object.values<Json>(SPEC.paths[path])) expect(operation.deprecated, path).toBe(true);
+    }
+    for (const path of Object.keys(SPEC.paths)) {
+      if (!path.startsWith('/api/v1/')) continue;
+      for (const operation of Object.values<Json>(SPEC.paths[path])) expect(operation.deprecated, path).not.toBe(true);
+    }
+  });
+
+  it('describes every tag and uses canonical names', () => {
+    for (const tag of SPEC.tags) expect(tag.description, tag.name).toBeTruthy();
+    for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
+      for (const [method, operation] of Object.entries<Json>(item)) {
+        if (!METHODS.has(method)) continue;
+        for (const tag of operation.tags ?? []) {
+          expect(SPEC.tags.some((entry: Json) => entry.name === tag), `${method.toUpperCase()} ${path} tag ${tag}`).toBe(true);
+        }
+      }
+    }
+    const names = SPEC.tags.map((tag: Json) => tag.name);
+    expect(names).not.toContain('API keys');
+    expect(names).not.toContain('Admin Ops');
+    expect(names).not.toContain('Update');
+    expect(names).not.toContain('Core');
+  });
+
+  it('gives every 2xx response a schema and never publishes inferred phantom statuses', () => {
+    let opaque = 0;
+    for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
+      for (const [method, operation] of Object.entries<Json>(item)) {
+        if (!METHODS.has(method)) continue;
+        for (const [status, raw] of Object.entries<Json>(operation.responses ?? {})) {
+          expect(String(raw.description ?? ''), `${method.toUpperCase()} ${path} ${status}`).not.toContain('observed in source');
+          if (!/^2\d\d$/.test(status)) continue;
+          const response = resolveRef(raw);
+          const content = Object.values<Json>(response.content ?? {});
+          expect(content.length, `${method.toUpperCase()} ${path} ${status} has content`).toBeGreaterThan(0);
+          for (const media of content) {
+            expect(hasSchema(media.schema), `${method.toUpperCase()} ${path} ${status} schema`).toBe(true);
+            const schema = resolveRef(media.schema);
+            if (schema?.type === 'object' && schema.additionalProperties === true && !schema.properties) {
+              opaque++;
+              expect(operation['x-catalyst']?.responseOpaque, `${method.toUpperCase()} ${path} ${status} opaque flagged`).toBe(true);
+            }
+          }
+        }
+      }
+    }
+    // Ratchet: only endpoints whose payload shape is owned by a plugin, an
+    // external service or an export format remain opaque. Lower as contracts land.
+    expect(opaque).toBeLessThanOrEqual(70);
+  });
+
+  it('declares security for every route whose auth runs inline in the handler', () => {
+    const backendRoot = resolve(ROOT, '../');
+    const sourceOps = new Map<string, Array<{ line: number; label: string; security: unknown }>>();
+    const methodNames = new Set(['get', 'post', 'put', 'patch', 'delete', 'options']);
+    for (const [path, item] of Object.entries<Json>(SPEC.paths)) {
+      if (path.startsWith('/api/v1/')) continue;
+      for (const [method, operation] of Object.entries<Json>(item)) {
+        if (!methodNames.has(method)) continue;
+        const source = String(operation['x-catalyst']?.source ?? '');
+        const match = /^(.+):(\d+)$/.exec(source);
+        if (!match) continue;
+        const [, file, line] = match;
+        if (!sourceOps.has(file)) sourceOps.set(file, []);
+        sourceOps.get(file)!.push({ line: Number(line), label: `${method.toUpperCase()} ${path}`, security: operation.security });
+      }
+    }
+    const inlineAuth = /getSession\(|verifyAgentApiKey\(|authenticateAgent\(/g;
+    const offenders: string[] = [];
+    for (const [file, entries] of sourceOps) {
+      let content: string;
+      try { content = readFileSync(resolve(backendRoot, file), 'utf8'); } catch { continue; }
+      const sorted = [...entries].sort((a, b) => a.line - b.line);
+      for (const match of content.matchAll(inlineAuth)) {
+        const authLine = content.slice(0, match.index).split('\n').length;
+        const owner = [...sorted].reverse().find((entry) => entry.line <= authLine);
+        if (!owner) continue;
+        // `/api/auth/*` is Better Auth's own surface; plugin routes own their auth.
+        if (owner.label.includes('/api/auth/') || owner.label.includes('/api/plugins/{pluginName}')) continue;
+        if (!Array.isArray(owner.security) || owner.security.length === 0) offenders.push(`${owner.label} (${file}:${authLine})`);
+      }
+    }
+    expect([...new Set(offenders)]).toEqual([]);
+    expect(Object.keys(SPEC.components.securitySchemes)).toEqual(expect.arrayContaining(['bearerAuth', 'cookieAuth', 'nodeApiKey', 'nodeLegacyKey']));
   });
 });

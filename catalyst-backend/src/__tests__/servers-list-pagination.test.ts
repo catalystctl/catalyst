@@ -2,10 +2,10 @@
  * GET /api/servers pagination regression tests.
  *
  * The list route merges several lean sub-queries (owner / ServerAccess /
- * node- and role-scoped grants) and must apply `offset` AFTER the merge, not
- * per sub-query — otherwise pages overlap or silently drop servers. Also
- * covers the per-request limit cap (500) that lets the panel fetch whole
- * fleets in one request.
+ * node- and role-scoped grants) and must apply the page window AFTER the
+ * merge, not per sub-query — otherwise pages overlap or silently drop servers.
+ * Uses the shared page/limit convention (default 50, max 100) and rejects
+ * invalid bounds with 400 before the handler runs.
  *
  * DB-backed: fixtures are created per run and removed in afterAll.
  */
@@ -166,13 +166,15 @@ describe('GET / (non-admin UNION path)', () => {
     await app.register(serverRoutes, { prefix: '/api/servers' });
 
     const pages: string[][] = [];
-    for (const offset of [0, 2, 4, 6]) {
+    for (const pageNumber of [1, 2, 3, 4]) {
       const res = await app.inject({
         method: 'GET',
-        url: `/api/servers?limit=2&offset=${offset}`,
+        url: `/api/servers?limit=2&page=${pageNumber}`,
       });
       expect(res.statusCode).toBe(200);
-      pages.push(JSON.parse(res.body).data.map((s: any) => s.id));
+      const body = JSON.parse(res.body);
+      expect(body.pagination).toMatchObject({ page: pageNumber, limit: 2, total: 5, totalPages: 3 });
+      pages.push(body.data.map((s: any) => s.id));
     }
     await app.close();
 
@@ -184,7 +186,7 @@ describe('GET / (non-admin UNION path)', () => {
     expect(new Set(pages.flat()).size).toBe(5);
   });
 
-  it('honors limit=500 (the cap was previously 100)', async () => {
+  it('caps limit at 100 and rejects invalid pagination with 400', async () => {
     const ownerId = await createUser();
     const rows = Array.from({ length: 120 }, (_, i) => {
       const port = getNextPort();
@@ -210,9 +212,20 @@ describe('GET / (non-admin UNION path)', () => {
     const app = buildTestApp({ userId: ownerId, permissions: ['server.read'] });
     await app.register(serverRoutes, { prefix: '/api/servers' });
 
-    const res = await app.inject({ method: 'GET', url: '/api/servers?limit=500' });
+    const res = await app.inject({ method: 'GET', url: '/api/servers?limit=100' });
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body).data).toHaveLength(120);
+    const body = JSON.parse(res.body);
+    expect(body.data).toHaveLength(100);
+    expect(body.pagination).toMatchObject({ page: 1, limit: 100, total: 120, totalPages: 2 });
+
+    const second = await app.inject({ method: 'GET', url: '/api/servers?limit=100&page=2' });
+    expect(JSON.parse(second.body).data).toHaveLength(20);
+
+    for (const query of ['limit=101', 'limit=500', 'page=abc', 'page=0']) {
+      const bad = await app.inject({ method: 'GET', url: `/api/servers?${query}` });
+      expect(bad.statusCode, query).toBe(400);
+      expect(JSON.parse(bad.body).statusCode).toBe(400);
+    }
 
     await app.close();
   });
@@ -233,10 +246,10 @@ describe('GET / (admin fast path)', () => {
     await app.register(serverRoutes, { prefix: '/api/servers' });
 
     const pages: string[][] = [];
-    for (const offset of [0, 2, 4]) {
+    for (const pageNumber of [1, 2, 3]) {
       const res = await app.inject({
         method: 'GET',
-        url: `/api/servers?limit=2&offset=${offset}`,
+        url: `/api/servers?limit=2&page=${pageNumber}`,
       });
       expect(res.statusCode).toBe(200);
       pages.push(JSON.parse(res.body).data.map((s: any) => s.id));

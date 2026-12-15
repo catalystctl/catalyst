@@ -161,7 +161,7 @@ export default function ProfilePage() {
  const { data: profile, isLoading } = useProfile();
  const { data: ssoAccounts } = useProfileSsoAccounts();
  const { data: sessions, isLoading: sessionsLoading } = useSessions();
- const { data: auditData } = useAuditLog(50, 0);
+ const { data: auditData } = useAuditLog(50, 1);
  const { data: apiKeys } = useProfileApiKeys();
  const authUser = useAuthStore((s) => s.user);
 

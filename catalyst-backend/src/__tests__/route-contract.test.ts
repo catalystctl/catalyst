@@ -64,6 +64,10 @@ function resolveParam(name: string): string {
     case 'serverId':
     case 'id':
       return fx.serverId;
+    case 'apiKeyId':
+    case 'errorId':
+    case 'sourceId':
+      return NON_EXISTENT;
     case 'nodeId':
       return fx.nodeId;
     case 'templateId':
@@ -230,6 +234,9 @@ describe('openapi drift guard', () => {
 
     const specOps = new Set<string>();
     for (const [p, item] of Object.entries(spec.paths)) {
+      // /api/v1/* is the canonical mirror of the unversioned paths; the
+      // matrix tracks endpoints once (openapi-contract asserts the mirror).
+      if (p.startsWith('/api/v1/')) continue;
       for (const m of ['get', 'post', 'put', 'patch', 'delete'] as const) {
         if (m in item) specOps.add(`${m.toUpperCase()} ${p}`);
       }

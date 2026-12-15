@@ -837,7 +837,7 @@ export default function MigrationPage() {
  // Fetch steps for active job
  const { data: activeSteps } = useQuery({
  queryKey: qk.migrationSteps(activeJobId!),
- queryFn: () => migrationApi.getSteps(activeJobId!, { limit: 500 }),
+ queryFn: () => migrationApi.getSteps(activeJobId!),
  enabled: !!activeJobId,
  staleTime: 5_000,
  // Primary: migration_step_updated SSE. Safety poll while job active.

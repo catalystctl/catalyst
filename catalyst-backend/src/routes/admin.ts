@@ -191,7 +191,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Get all users (requires user.read)
   app.get(
     '/users',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'List users', description: 'List users with page/limit pagination and optional search.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, search: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
       if (!(canManageUsers(request, 'read'))) {
@@ -316,7 +316,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Create user (requires user.create)
   app.post(
     '/users',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'Create a user', description: 'Create a panel user.', tags: ['Admin'], response: { 201: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -1519,7 +1519,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Get all servers across nodes (requires server.read)
   app.get(
     '/servers',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'List admin servers', description: 'List servers across nodes with page/limit pagination.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, status: { type: 'string' }, search: { type: 'string' }, owner: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
       if (!(checkPerm(request, 'server.read'))) {
@@ -1556,8 +1556,8 @@ export async function adminRoutes(app: FastifyInstance) {
         return reply.send({
           servers: [],
           pagination: {
-            page: Number(page),
-            limit: Number(limit),
+            page: pagination.page,
+            limit: pagination.limit,
             total: 0,
             totalPages: 0,
           },
@@ -1620,7 +1620,7 @@ export async function adminRoutes(app: FastifyInstance) {
              page: pagination.page,
              limit: pagination.limit,
           total,
-          totalPages: Math.ceil(total / Number(limit)),
+          totalPages: Math.ceil(total / pagination.limit),
         },
       });
     }
@@ -2257,8 +2257,8 @@ export async function adminRoutes(app: FastifyInstance) {
         querystring: {
           type: 'object',
           properties: {
-            page: { type: 'string' },
-            limit: { type: 'string' },
+            page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
             userId: { type: 'string' },
             action: { type: 'string' },
             resource: { type: 'string' },
@@ -2480,7 +2480,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Get system errors (requires admin.read)
   app.get(
     '/system-errors',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'List system errors', description: 'List captured system errors with page/limit pagination.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 }, level: { type: 'string' }, component: { type: 'string' }, nodeId: { type: 'string' }, resolved: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
       if (!(checkPerm(request, 'admin.read'))) {
@@ -3375,7 +3375,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // IPAM: create pool
   app.post(
     '/ip-pools',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'Create an IP pool', description: 'Create an IPAM pool on a node.', tags: ['Admin'], response: { 201: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -3693,7 +3693,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Database hosts: create
   app.post(
     '/database-hosts',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'Create a database host', description: 'Register a database host.', tags: ['Admin'], response: { 201: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -4527,7 +4527,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // List auth lockouts
   app.get(
     '/auth-lockouts',
-    { preHandler: authenticate },
+    { preHandler: authenticate, schema: { summary: 'List auth lockouts', description: 'List failed-login lockouts with page/limit pagination.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, search: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       if (!(checkPerm(request, 'admin.read'))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');

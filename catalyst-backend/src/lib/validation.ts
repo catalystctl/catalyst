@@ -11,6 +11,7 @@ import { describeError } from '../utils/describe-error.js';
 import { isValidPermission } from './permissions-catalog.js';
 import { MAX_CPU_AFFINITY_LENGTH } from './cpu-affinity.js';
 import { ErrorCodes } from '../shared-types.js';
+import { apiError } from './http-error.js';
 
 /**
  * Password complexity requirements
@@ -348,16 +349,12 @@ export const validateRequestBody = <T extends z.ZodSchema>(
       // the empty-environment-value regression this file's environment schema
       // documents).
       if (error instanceof z.ZodError) {
-        return reply.status(400).send({
-          error: 'Invalid request body',
-          code: ErrorCodes.VALIDATION_ERROR,
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request body', {
           details: formatZodIssues(error.issues),
         });
       }
-      return reply.status(400).send({
-        error: 'Invalid request body',
-        code: ErrorCodes.VALIDATION_ERROR,
-        details: (describeError(error)),
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request body', {
+        details: describeError(error),
       });
     }
   };
@@ -374,14 +371,12 @@ export const validateRequestQuery = <T extends z.ZodSchema>(
       request.query = schema.parse(request.query);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return reply.status(400).send({
-          error: 'Invalid request query',
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request query', {
           details: formatZodIssues(error.issues),
         });
       }
-      return reply.status(400).send({
-        error: 'Invalid request query',
-        details: (describeError(error)),
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request query', {
+        details: describeError(error),
       });
     }
   };
@@ -398,14 +393,12 @@ export const validateRequestParams = <T extends z.ZodSchema>(
       request.params = schema.parse(request.params);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return reply.status(400).send({
-          error: 'Invalid request parameters',
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request parameters', {
           details: formatZodIssues(error.issues),
         });
       }
-      return reply.status(400).send({
-        error: 'Invalid request parameters',
-        details: (describeError(error)),
+      return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid request parameters', {
+        details: describeError(error),
       });
     }
   };

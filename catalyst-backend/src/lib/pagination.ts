@@ -19,6 +19,10 @@
  *   }));
  */
 
+export const PAGINATION_DEFAULT_PAGE = 1;
+export const PAGINATION_DEFAULT_LIMIT = 50;
+export const PAGINATION_MAX_LIMIT = 100;
+
 export interface PaginationParams {
   pageNumber: number;
   pageSize: number;
@@ -41,11 +45,17 @@ export interface PaginationMeta {
  */
 export function parsePaginationParams(
   page?: string | number,
-  limit?: string | number
+  limit?: string | number,
+  defaultLimit: number = PAGINATION_DEFAULT_LIMIT
 ): PaginationParams {
   const paginated = page !== undefined || limit !== undefined;
-  const pageNumber = Math.max(1, Number(page ?? 1) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(limit ?? 50) || 50));
+  const parsedPage = Math.floor(Number(page ?? PAGINATION_DEFAULT_PAGE));
+  const parsedLimit = Math.floor(Number(limit ?? defaultLimit));
+  const pageNumber = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : PAGINATION_DEFAULT_PAGE;
+  const safeDefault = Math.min(PAGINATION_MAX_LIMIT, Math.max(1, defaultLimit));
+  const pageSize = Number.isFinite(parsedLimit)
+    ? Math.min(PAGINATION_MAX_LIMIT, Math.max(1, parsedLimit))
+    : safeDefault;
   const skip = (pageNumber - 1) * pageSize;
 
   return { pageNumber, pageSize, skip, paginated };
@@ -63,8 +73,12 @@ export function parseNestedPaginationParams(
   relationLimit?: string | number
 ): PaginationParams {
   const paginated = relationPage !== undefined || relationLimit !== undefined;
-  const pageNumber = Math.max(1, Number(relationPage ?? 1) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(relationLimit ?? 50) || 50));
+  const parsedPage = Math.floor(Number(relationPage ?? PAGINATION_DEFAULT_PAGE));
+  const parsedLimit = Math.floor(Number(relationLimit ?? PAGINATION_DEFAULT_LIMIT));
+  const pageNumber = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : PAGINATION_DEFAULT_PAGE;
+  const pageSize = Number.isFinite(parsedLimit)
+    ? Math.min(PAGINATION_MAX_LIMIT, Math.max(1, parsedLimit))
+    : PAGINATION_DEFAULT_LIMIT;
   const skip = (pageNumber - 1) * pageSize;
 
   return { pageNumber, pageSize, skip, paginated };

@@ -685,11 +685,11 @@ export async function nodeRoutes(app: FastifyInstance) {
 	// Get node details
 	app.get(
 		"/:nodeId",
-		{ schema: { summary: "Get node details", description: "Get node details.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Get node details", description: "Get node details.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000 }, limit: { type: "integer", minimum: 1, maximum: 100 } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
-			const { page, limit } = request.query as { page?: number | string; limit?: number | string };
+			const { page, limit } = request.query as { page?: number; limit?: number };
 			// Use standardized pagination helper (page/limit pattern with max 100)
 			const { pageNumber, pageSize, skip, paginated } = parsePaginationParams(page, limit);
 
@@ -1314,7 +1314,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 	// Update node status (called by agent via heartbeat)
 	app.post(
 		"/:nodeId/heartbeat",
-		{ schema: { summary: "Record a node heartbeat", description: "Record a node heartbeat.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
+		{ schema: { summary: "Record a node heartbeat", description: "Record a node heartbeat.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, security: [{ nodeApiKey: [] }, { nodeLegacyKey: [] }, { bearerAuth: [] }], response: { 200: { type: "object", additionalProperties: true } } },  config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const { nodeId } = request.params as { nodeId: string };
 			const { health } = request.body as {
@@ -1626,7 +1626,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 	// Node allocations (Pterodactyl-style)
 	app.get(
 		"/:nodeId/allocations",
-		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, querystring: { type: "object", properties: { serverId: { type: "string" }, search: { type: "string" }, page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensurePermission(request, reply, ["node.read", "node.manage_allocation"])) return reply;
 			const { nodeId } = request.params as { nodeId: string };
@@ -1640,8 +1640,8 @@ export async function nodeRoutes(app: FastifyInstance) {
 			const { serverId, search, page, limit } = request.query as {
 				serverId?: string;
 				search?: string;
-				page?: string;
-				limit?: string;
+				page?: number;
+				limit?: number;
 			};
 
 			const node = await prisma.node.findUnique({ where: { id: nodeId } });
@@ -1712,7 +1712,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 
 	app.post(
 		"/:nodeId/allocations",
-		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Create an allocation", description: "Create a node allocation.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
@@ -1941,7 +1941,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 	// Assign node to user or role
 	app.post(
 		"/:nodeId/assign",
-		{ schema: { summary: "Assign a resource", description: "Assign a resource.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Assign a resource", description: "Assign a resource.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensurePermission(request, reply, "node.assign")) return reply;
 
@@ -2511,7 +2511,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 	// Import a discovered container as a server
 	app.post(
 		"/:nodeId/import-server",
-		{ schema: { summary: "Import a server", description: "Import a server.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Import a server", description: "Import a server.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const { nodeId } = request.params as { nodeId: string };
 
@@ -2747,7 +2747,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 	// Assign all nodes (wildcard) to user or role
 	app.post(
 		"/assign-wildcard",
-		{ schema: { summary: "Assign wildcard access", description: "Assign wildcard access.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Assign wildcard access", description: "Assign wildcard access.", tags: ["Nodes"], response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!ensurePermission(request, reply, "node.assign")) return reply;
 

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { mapHttpError } from "../lib/http-error.js";
+import Fastify from "fastify";
+import { mapHttpError, registerProblemDetailsHook, apiError } from "../lib/http-error.js";
 import { CatalystError, ErrorCodes } from "../shared-types.js";
 
 describe("mapHttpError", () => {
@@ -91,4 +92,82 @@ describe("mapHttpError", () => {
 			code: "BAD_REQUEST",
 		});
 	});
+});
+
+describe('problem-details normalization hook', () => {
+  it('wraps hand-written legacy JSON errors as RFC 9457 while keeping code and extensions', async () => {
+    const app = Fastify({ logger: false });
+    registerProblemDetailsHook(app);
+    app.get('/api/legacy-error', async (_request, reply) =>
+      reply.code(423).send({
+        error: 'Server is suspended',
+        code: 'SERVER_SUSPENDED',
+        suspendedAt: '2026-01-01T00:00:00.000Z',
+        suspensionReason: 'billing',
+      }),
+    );
+    app.get('/api/auth/legacy-auth', async (_request, reply) =>
+      reply.code(401).send({ error: 'Better Auth shape' }),
+    );
+    await app.ready();
+
+    const res = await app.inject({ method: 'GET', url: '/api/legacy-error' });
+    expect(res.statusCode).toBe(423);
+    expect(String(res.headers['content-type'])).toContain('application/problem+json');
+    expect(JSON.parse(res.body)).toMatchObject({
+      type: 'https://catalyst.dev/problems/SERVER_SUSPENDED',
+      title: 'Server is suspended',
+      status: 423,
+      detail: 'Server is suspended',
+      code: 'SERVER_SUSPENDED',
+      error: 'Server is suspended',
+      suspendedAt: '2026-01-01T00:00:00.000Z',
+      suspensionReason: 'billing',
+    });
+
+    const auth = await app.inject({ method: 'GET', url: '/api/auth/legacy-auth' });
+    expect(auth.statusCode).toBe(401);
+    expect(JSON.parse(auth.body)).toEqual({ error: 'Better Auth shape' });
+    await app.close();
+  });
+
+  it('derives a stable code when a legacy error carries none', async () => {
+    const app = Fastify({ logger: false });
+    registerProblemDetailsHook(app);
+    app.get('/api/legacy-404', async (_request, reply) => reply.code(404).send({ error: 'Not found' }));
+    await app.ready();
+    const res = await app.inject({ method: 'GET', url: '/api/legacy-404' });
+    expect(JSON.parse(res.body)).toMatchObject({
+      type: 'https://catalyst.dev/problems/NOT_FOUND',
+      code: 'NOT_FOUND',
+      status: 404,
+      error: 'Not found',
+    });
+    await app.close();
+  });
+});
+
+describe('5xx message sanitization', () => {
+  it('hides driver and stack details in 500 problem bodies', async () => {
+    const app = Fastify({ logger: false });
+    app.get('/api/internal', async (_request, reply) =>
+      apiError(reply, 500, ErrorCodes.INTERNAL_ERROR, 'connect ECONNREFUSED 10.0.0.5:5432 at Pool.query (/app/dist/db.js:12:3)'),
+    );
+    app.get('/api/curated', async (_request, reply) =>
+      apiError(reply, 500, ErrorCodes.GATEWAY_NOT_AVAILABLE, 'WebSocket gateway not available'),
+    );
+    await app.ready();
+
+    const internal = await app.inject({ method: 'GET', url: '/api/internal' });
+    expect(JSON.parse(internal.body)).toMatchObject({
+      code: 'INTERNAL_ERROR',
+      error: 'Internal Server Error',
+      detail: 'Internal Server Error',
+    });
+    expect(internal.body).not.toContain('ECONNREFUSED');
+
+    const curated = await app.inject({ method: 'GET', url: '/api/curated' });
+    expect(JSON.parse(curated.body).error).toBe('WebSocket gateway not available');
+    await app.close();
+  });
 });

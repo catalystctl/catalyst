@@ -1,4 +1,5 @@
 import { prisma } from '../db.js';
+import { buildPaginationMeta } from "../lib/pagination.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from 'zod';
 
@@ -666,20 +667,26 @@ export async function authRoutes(app: FastifyInstance) {
   // ── Personal audit log ──────────────────────────────────────────────
   app.get(
     "/profile/audit-log",
-    { onRequest: [app.authenticate], config: { keyScopeExemptReason: 'self-service: caller own profile data', rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { onRequest: [app.authenticate], config: { keyScopeExemptReason: 'self-service: caller own profile data', rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { summary: "List own audit log", description: "List the caller's audit log with page/limit pagination.", tags: ["Auth"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { limit = 50, offset = 0 } = request.query as { limit?: string; offset?: string };
+      const { page, limit } = request.query as { page?: number; limit?: number };
+      const pageNum = Math.max(1, Math.floor(Number(page ?? 1)) || 1);
+      const limitNum = Math.min(100, Math.max(1, Math.floor(Number(limit ?? 50)) || 50));
       const [logs, total] = await Promise.all([
         prisma.auditLog.findMany({
           where: { userId: request.user.userId },
           orderBy: { timestamp: 'desc' },
-          take: Math.min(Number(limit) || 50, 200),
-          skip: Math.max(0, Math.floor(Number(offset)) || 0),
+          take: limitNum,
+          skip: (pageNum - 1) * limitNum,
           select: { id: true, action: true, resource: true, resourceId: true, details: true, timestamp: true },
         }),
         prisma.auditLog.count({ where: { userId: request.user.userId } }),
       ]);
-      return reply.send(serialize({ success: true, data: { logs, total } }));
+      return reply.send(serialize({
+        success: true,
+        data: { logs, total },
+        pagination: buildPaginationMeta(pageNum, limitNum, total),
+      }));
     }
   );
 

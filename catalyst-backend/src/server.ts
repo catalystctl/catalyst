@@ -22,7 +22,8 @@ import { prisma } from "./db.js";
 import "./types.js"; // Load type augmentations
 import { WebSocketGateway, setWsGateway } from "./websocket/gateway.js";
 import { setErrorLoggerGateway, captureSystemError } from "./services/error-logger.js";
-import { mapHttpError, apiError } from "./lib/http-error.js";
+import { mapHttpError, apiError, sendProblem, notFoundHandler, registerProblemDetailsHook } from "./lib/http-error.js";
+import { registerApiVersioning, rewriteVersionedApiUrl } from "./lib/api-version.js";
 import { ErrorCodes, ServerState } from "./shared-types.js";
 import { ServerStateMachine } from "./services/state-machine.js";
 import { applyRemoteCacheInvalidate, onCacheInvalidate } from "./lib/cache-bus.js";
@@ -176,7 +177,11 @@ const app = Fastify({
 	// not churn TCP handshakes; aligned above the typical nginx 60s upstream
 	// idle timeout.
 	keepAliveTimeout: 61_000,
+	// Canonical API surface is /api/v1; legacy /api paths remain aliases.
+	rewriteUrl: (req) => rewriteVersionedApiUrl(req.url ?? ""),
 });
+registerApiVersioning(app);
+registerProblemDetailsHook(app);
 
 // Parse application/octet-stream as raw Buffer (used by file tunnel stream responses)
 app.addContentTypeParser(
@@ -227,16 +232,12 @@ app.setErrorHandler((error, request, reply) => {
 			userId: (request as { user?: { userId?: string } }).user?.userId,
 		}).catch(() => {});
 	}
-	reply.status(mapped.status).send({
-		error: mapped.message,
-		code: mapped.code,
-		...(requestId ? { requestId } : {}),
+	sendProblem(reply, mapped.status, mapped.code, mapped.message, {
+		requestId,
 	});
 });
 
-app.setNotFoundHandler((_request, reply) => {
-	reply.status(404).send({ error: "Not Found" });
-});
+app.setNotFoundHandler(notFoundHandler);
 
 const wsGateway = new WebSocketGateway(prisma, logger);
 setWsGateway(wsGateway);

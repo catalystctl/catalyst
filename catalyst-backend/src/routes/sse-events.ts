@@ -128,6 +128,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         summary: 'Stream server events',
         tags: ['Events'],
         produces: ['text/event-stream'],
+        security: [{ bearerAuth: [], cookieAuth: [] }],
         params: { type: 'object', required: ['serverId'], properties: { serverId: { type: 'string' } } },
         response: { 200: { type: 'string' }, 401: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 404: { type: 'object', additionalProperties: true }, 503: { type: 'object', additionalProperties: true } },
       },
