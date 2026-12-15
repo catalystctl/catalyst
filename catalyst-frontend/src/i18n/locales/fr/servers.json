@@ -32,7 +32,6 @@
     "stopConfirmTitle_other": "Arrêter {{count}} serveurs ?"
   },
   "card": {
-    "console": "Console",
     "manage": "Gérer"
   },
   "cloneServer": {
@@ -101,9 +100,7 @@
     "ownerSearchPlaceholder": "Rechercher par nom d’utilisateur, e-mail ou ID…",
     "preflightPending": "Vérification du serveur source et du nœud cible…",
     "review": {
-      "back": "Retour",
       "blockersTitle": "Clonage impossible pour le moment",
-      "changeField": "Champ",
       "changeFrom": "Source",
       "changesTitle": "Ce qui va changer",
       "changeTo": "Clone",
@@ -357,7 +354,6 @@
     "untitledServer": "Serveur"
   },
   "errors": {
-    "serverSuspended": "Le serveur est suspendu",
     "unableToLoadServerDetails": "Impossible de charger les détails du serveur."
   },
   "eula": {
@@ -436,8 +432,7 @@
       "diskIo": "E/S disque",
       "diskUsage": "Utilisation du disque",
       "memory": "Mémoire",
-      "network": "Réseau",
-      "ram": "RAM"
+      "network": "Réseau"
     },
     "last60Min": "60 dernières min",
     "live": "En direct",

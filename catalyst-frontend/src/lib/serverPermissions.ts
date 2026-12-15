@@ -11,7 +11,7 @@
  *   - Subuser invite/access editing (ServerDetailsPage → ServerUsersTab)
  *   - Role wizard "Scoped Access" step (RolesPage)
  */
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import apiClient from '../services/api/client';
 import i18n from '@/i18n';
 

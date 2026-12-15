@@ -12,7 +12,7 @@
  * `qk.modUpdatesSummary` in lib/queryKeys.ts. The reader must NOT import this
  * hook (it would run the check-updates request); it only reads the cache.
  */
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { modManagerApi } from '../services/api/modManager';
 import { qk } from '../lib/queryKeys';
 

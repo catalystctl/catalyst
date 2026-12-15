@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { KeyRound } from 'lucide-react';
+import { } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,8 +27,8 @@ export default function DatabaseCredentialsDialog({ credentials, onClose }: Prop
     <AlertDialog open onOpenChange={(isOpen) => !isOpen && onClose()}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader
-          icon={<KeyRound className="h-4 w-4" />}
-          iconClassName="border-warning/20 bg-warning/10 text-warning"
+         
+         
         >
           <AlertDialogTitle>{t('tabs.databases.credentialsTitle')}</AlertDialogTitle>
           <AlertDialogDescription>{t('tabs.databases.credentialsWarning')}</AlertDialogDescription>

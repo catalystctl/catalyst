@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { useQuery, useMutation } from '@/csync';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ChevronDown,
@@ -156,7 +156,7 @@ export default function MarketplacePage() {
           ? t('pluginsAdmin.toastMarketplaceRefreshed', { count: updates })
           : t('pluginsAdmin.toastMarketplaceUpToDate'),
       );
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (!opts.silent) notifyError(error);
     } finally {
       setRefreshing(false);
@@ -173,7 +173,7 @@ export default function MarketplacePage() {
       void refreshMarketplace();
     },
     onSettled: () => { setPendingSourceId(null); setPendingKind(null); },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const toggleSourceMutation = useMutation({
@@ -182,7 +182,7 @@ export default function MarketplacePage() {
     onMutate: ({ id }) => { setPendingSourceId(id); setPendingKind('toggle'); },
     onSuccess: () => refreshMarketplace(),
     onSettled: () => { setPendingSourceId(null); setPendingKind(null); },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const deleteSourceMutation = useMutation({
@@ -193,7 +193,7 @@ export default function MarketplacePage() {
       void refreshMarketplace();
     },
     onSettled: () => { setPendingSourceId(null); setPendingKind(null); },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const installMutation = useMutation({
@@ -223,7 +223,7 @@ export default function MarketplacePage() {
       void refreshMarketplace({ silent: true });
     },
     onSettled: () => setInstallingName(null),
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const entries = useMemo<AnnotatedEntry[]>(() => {
@@ -315,7 +315,7 @@ export default function MarketplacePage() {
         const result = await installPlugin(entry.downloadUrl, entry.sha256);
         updated += 1;
         if (result.execution?.fullProcessTrust) backendUpdates += 1;
-      } catch (error: any) {
+      } catch (error: unknown) {
         notifyError(error);
       }
     }
@@ -901,7 +901,7 @@ export default function MarketplacePage() {
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 bg-surface-1/40 px-3 py-1.5">
               <span className="type-overline">{t('pluginsAdmin.sortLabel')}</span>
               <Select value={sortBy} onValueChange={(value) => setSortBy(value as SortBy)}>
-                <SelectTrigger className="h-7 w-auto min-w-28 rounded-sm px-2 text-micro">
+                <SelectTrigger aria-label={t('pluginsAdmin.sortLabel')} className="h-7 w-auto min-w-28 rounded-sm px-2 text-micro">
                   <SlidersHorizontal className="mr-1.5 h-3 w-3 text-muted-foreground" />
                   <SelectValue />
                 </SelectTrigger>

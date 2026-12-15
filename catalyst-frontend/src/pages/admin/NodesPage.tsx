@@ -1,7 +1,8 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
+import { useDeferredValue, useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useTranslation, Trans } from 'react-i18next';
-import { useMutation, useQuery, useVirtualizer } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
 import { queryClient } from '@/lib/queryClient';
@@ -141,7 +142,7 @@ function NodeRow({
 
   return (
     <div
-      role="row"
+      role="listitem"
       className={cn(
         GRID,
         'group py-1.5 pl-3 pr-3 transition-colors hover:bg-surface-1/40',
@@ -273,6 +274,8 @@ function NodeRow({
 function AdminNodesPage() {
   const { t } = useTranslation('admin-infra');
   const [search, setSearch] = useState('');
+  // F19: defer the filter/sort pass over the fleet while the input stays live.
+  const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
   const [sort, setSort] = useState('name-asc');
@@ -284,7 +287,7 @@ function AdminNodesPage() {
   const [locationsModalOpen, setLocationsModalOpen] = useState(false);
 
   const { data, isLoading, isError, refetch } = useAdminNodes({
-    search: search.trim() || undefined,
+    search: deferredSearch.trim() || undefined,
   });
   const { data: updateData } = useUpdateCheck();
   const user = useAuthStore((s) => s.user);
@@ -476,7 +479,7 @@ function AdminNodesPage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.adminNodes() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
   });
@@ -641,7 +644,7 @@ function AdminNodesPage() {
           </button>
 
           <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger className="h-7 w-40 gap-2 rounded-sm border-border/60 text-mini">
+            <SelectTrigger aria-label={t('nodes.sortBy')} className="h-7 w-40 gap-2 rounded-sm border-border/60 text-mini">
               <ArrowUpDown className="h-3 w-3 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
@@ -673,7 +676,7 @@ function AdminNodesPage() {
                   setStatusFilter(value === 'all' ? '' : value);
                 }}
               >
-                <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 text-mini">
+                <SelectTrigger aria-label={t('nodes.filter.status')} className="h-7 w-44 rounded-sm border-border/60 text-mini">
                   <SelectValue placeholder={t('nodes.filter.allStatuses')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -696,7 +699,7 @@ function AdminNodesPage() {
                     setSelectedLocationId(value === 'all' ? null : value);
                   }}
                 >
-                  <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 text-mini">
+                  <SelectTrigger aria-label={t('nodes.filter.location')} className="h-7 w-44 rounded-sm border-border/60 text-mini">
                     <SelectValue placeholder={t('nodes.filter.allLocations')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -820,7 +823,7 @@ function AdminNodesPage() {
               <TabErrorState message={t('nodes.loadFailed')} onRetry={() => refetch()} />
             </div>
           ) : listItems.length > 0 ? (
-            <div className="relative" style={{ height: nodesVirtualizer.getTotalSize() }}>
+            <div role="list" className="relative" style={{ height: nodesVirtualizer.getTotalSize() }}>
               {nodesVirtualizer.getVirtualItems().map((virtualRow) => {
                 const item = listItems[virtualRow.index];
                 if (!item) return null;
@@ -836,6 +839,7 @@ function AdminNodesPage() {
                       key={virtualRow.key}
                       ref={nodesVirtualizer.measureElement}
                       data-index={virtualRow.index}
+                      role="presentation"
                       className="absolute left-0 right-0"
                       style={{ transform: `translateY(${virtualRow.start}px)` }}
                     >
@@ -864,6 +868,7 @@ function AdminNodesPage() {
                     key={virtualRow.key}
                     ref={nodesVirtualizer.measureElement}
                     data-index={virtualRow.index}
+                    role="presentation"
                     className="absolute left-0 right-0 border-t border-border/40"
                     style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >

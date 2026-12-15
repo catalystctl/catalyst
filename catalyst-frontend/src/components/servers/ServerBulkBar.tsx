@@ -14,7 +14,7 @@
  */
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Play, RotateCw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';

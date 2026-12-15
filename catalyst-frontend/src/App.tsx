@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import SetupPage from './pages/setup/SetupPage';
+/** OOBE wizard — lazy so the entry bundle does not carry the setup flow (F2). */
+const SetupPage = lazy(() => import('./pages/setup/SetupPage'));
 import { useSetupStatus } from './hooks/useSetupStatus';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import AppLayout from './components/layout/AppLayout';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import { ToastProvider } from './components/providers/ToastProvider';
@@ -23,12 +23,15 @@ import RegisterPage from './pages/auth/RegisterPage';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 
-import InvitesPage from './pages/InvitesPage';
+/** Lazy loads: not on the first-paint path (F2). */
+const InvitesPage = lazy(() => import('./pages/InvitesPage'));
 import NotFoundPage from './pages/NotFoundPage';
 import DemoBanner from './demo/DemoBanner';
 import { PluginProvider } from './plugins/PluginProvider';
-import PluginRoutePage from './pages/PluginRoutePage';
-import { ApiKeysPage } from './pages/ApiKeysPage';
+const PluginRoutePage = lazy(() => import('./pages/PluginRoutePage'));
+const ApiKeysPage = lazy(() =>
+  import('./pages/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage })),
+);
 
 // Lazy-loaded pages for code splitting — reduces initial bundle size
 // Auth pages stay eager so the login screen renders instantly
@@ -62,7 +65,7 @@ const MigrationPage = lazy(() => import('./pages/admin/MigrationPage'));
 function PageFallback() {
  const { t } = useTranslation();
  return (
- <div className="flex h-full items-center justify-center p-8">
+ <div role="status" aria-busy="true" className="flex h-full items-center justify-center p-8">
  <div className="flex flex-col items-center gap-3">
  <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
  <p className="text-sm text-muted-foreground">{t('actions.loading')}</p>
@@ -80,7 +83,7 @@ function SessionCheckFailedPage() {
  const isRefreshing = useAuthStore((s) => s.isRefreshing);
  const retrySession = useAuthStore((s) => s.init);
  return (
- <div className="flex h-screen items-center justify-center bg-background px-6">
+ <div className="flex min-h-[100dvh] items-center justify-center bg-background px-6">
  <div className="max-w-md space-y-3 text-center">
  <p className="text-sm text-muted-foreground">{t('sessionCheck.failed')}</p>
  <button
@@ -102,20 +105,34 @@ function SessionCheckFailedPage() {
  );
 }
 
-/** Smooth page transition wrapper */
+/** CSS page transition wrapper (framer-motion left the entry chunk, F3). */
 function PageTransition({ children }: { children: React.ReactNode }) {
- const reducedMotion = useReducedMotion();
- return (
- <motion.div
- initial={reducedMotion ? false : { opacity: 0, y: 6 }}
- animate={{ opacity: 1, y: 0 }}
- exit={reducedMotion ? undefined : { opacity: 0, y: -6 }}
- transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
- className="h-full"
- >
- {children}
- </motion.div>
- );
+ return <div className="page-transition h-full">{children}</div>;
+}
+
+/**
+ * F28 — one guarded lazy route element: Suspense + CSS transition + optional
+ * permission/admin gate. Collapses the 26 repeated route blocks into one call
+ * each and keeps the permission sets named.
+ */
+type Guard = { admin: true } | { adminWrite: true } | { permissions: readonly string[] };
+
+/** Permission sets shared by sibling admin routes (F28). */
+const PERM = {
+  admin: ['admin.read', 'admin.write'],
+  templates: ['template.read', 'template.create', 'template.update', 'template.delete', 'admin.read', 'admin.write'],
+} as const;
+
+function page(node: React.ReactNode, guard?: Guard) {
+  const body = (
+    <Suspense fallback={<PageFallback />}>
+      <PageTransition>{node}</PageTransition>
+    </Suspense>
+  );
+  if (!guard) return body;
+  if ('admin' in guard) return <ProtectedRoute requireAdmin>{body}</ProtectedRoute>;
+  if ('adminWrite' in guard) return <ProtectedRoute requireAdminWrite>{body}</ProtectedRoute>;
+  return <ProtectedRoute requirePermissions={[...guard.permissions]}>{body}</ProtectedRoute>;
 }
 
 function App() {
@@ -306,9 +323,8 @@ function App() {
  <ToastProvider />
  <DemoBanner />
  <PluginProvider>
- <AnimatePresence initial={false}>
  <Routes>
- <Route path="/setup" element={<SetupPage />} />
+ <Route path="/setup" element={<Suspense fallback={<PageFallback />}><SetupPage /></Suspense>} />
  <Route path="/login" element={<LoginPage />} />
  <Route path="/register" element={<RegisterPage />} />
  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -317,7 +333,6 @@ function App() {
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="*" element={<Navigate to="/setup" replace />} />
  </Routes>
- </AnimatePresence>
  </PluginProvider>
  </ErrorBoundary>
  );
@@ -334,7 +349,6 @@ function App() {
  <ToastProvider />
  <DemoBanner />
  <PluginProvider>
- <AnimatePresence initial={false}>
  <Routes>
  <Route path="/login" element={<LoginPage />} />
  <Route path="/register" element={<RegisterPage />} />
@@ -344,7 +358,6 @@ function App() {
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="*" element={<SessionCheckFailedPage />} />
  </Routes>
- </AnimatePresence>
  </PluginProvider>
  </ErrorBoundary>
  );
@@ -355,10 +368,9 @@ function App() {
  <ToastProvider />
  <DemoBanner />
  <PluginProvider>
- <AnimatePresence initial={false}>
  <Routes>
  {/* OOBE setup wizard — accessible even when setup is done (page redirects if not needed) */}
- <Route path="/setup" element={<SetupPage />} />
+ <Route path="/setup" element={<Suspense fallback={<PageFallback />}><SetupPage /></Suspense>} />
 
  {/* Auth pages — rendered immediately for fast login */}
  <Route path="/login" element={<LoginPage />} />
@@ -367,15 +379,15 @@ function App() {
  <Route path="/reset-password" element={<ResetPasswordPage />} />
  {/* 2FA is handled inline on LoginPage (totp dialog) — keep a redirect for old links */}
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
- <Route path="/invites/:token" element={<InvitesPage />} />
+ <Route path="/invites/:token" element={<Suspense fallback={<PageFallback />}><InvitesPage /></Suspense>} />
 
  {/* Protected app shell — auth pages are NOT wrapped here */}
  <Route
  path="/"
  element={
- <ProtectedRoute>
- <AppLayout />
- </ProtectedRoute>
+   <ProtectedRoute>
+     <AppLayout />
+   </ProtectedRoute>
  }
  >
  <Route index element={<Navigate to="/dashboard" replace />} />
@@ -393,342 +405,145 @@ function App() {
  <Route
  path="profile"
  element={
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <ProfilePage />
- </PageTransition>
- </Suspense>
+   page(<ProfilePage />)
  }
  />
  <Route
  path="servers"
  element={
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <ServersPage />
- </PageTransition>
- </Suspense>
+   page(<ServersPage />)
  }
  />
  <Route
  path="servers/:serverId/:tab?"
  element={
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <ServerDetailsPage />
- </PageTransition>
- </Suspense>
+   page(<ServerDetailsPage />)
  }
  />
  <Route
  path="admin/nodes/:nodeId"
  element={
- <ProtectedRoute requireAdmin>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <NodeDetailsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<NodeDetailsPage />, { admin: true })
  }
  />
  <Route
  path="admin/nodes/:nodeId/allocations"
  element={
- <ProtectedRoute requireAdmin>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <NodeAllocationsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<NodeAllocationsPage />, { admin: true })
  }
  />
  <Route
  path="admin/templates/:templateId"
  element={
- <ProtectedRoute
- requirePermissions={[
- 'template.read',
- 'template.create',
- 'template.update',
- 'template.delete',
- 'admin.read',
- 'admin.write',
- ]}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <TemplateDetailsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<TemplateDetailsPage />, { permissions: [ 'template.read', 'template.create', 'template.update', 'template.delete', 'admin.read', 'admin.write', ] })
  }
  />
  <Route
  path="admin"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <AdminDashboardPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<AdminDashboardPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/users"
  element={
- <ProtectedRoute
- requirePermissions={[
- 'user.read',
- 'user.create',
- 'user.update',
- 'user.delete',
- 'user.set_roles',
- 'admin.read',
- 'admin.write',
- ]}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <UsersPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<UsersPage />, { permissions: [ 'user.read', 'user.create', 'user.update', 'user.delete', 'user.set_roles', 'admin.read', 'admin.write', ] })
  }
  />
  <Route
  path="admin/roles"
  element={
- <ProtectedRoute
- requirePermissions={[
- 'role.read',
- 'role.create',
- 'role.update',
- 'role.delete',
- 'admin.read',
- 'admin.write',
- ]}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <RolesPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<RolesPage />, { permissions: [ 'role.read', 'role.create', 'role.update', 'role.delete', 'admin.read', 'admin.write', ] })
  }
  />
  <Route
  path="admin/nodes"
  element={
- <ProtectedRoute
- requirePermissions={[
- 'node.read',
- 'node.create',
- 'node.update',
- 'node.delete',
- 'admin.read',
- 'admin.write',
- ]}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <AdminNodesPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<AdminNodesPage />, { permissions: [ 'node.read', 'node.create', 'node.update', 'node.delete', 'admin.read', 'admin.write', ] })
  }
  />
  <Route
  path="admin/templates"
  element={
- <ProtectedRoute
- requirePermissions={[
- 'template.read',
- 'template.create',
- 'template.update',
- 'template.delete',
- 'admin.read',
- 'admin.write',
- ]}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <div className="space-y-6">
- <TemplatesPage />
- </div>
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<TemplatesPage />, { permissions: [ 'template.read', 'template.create', 'template.update', 'template.delete', 'admin.read', 'admin.write', ] })
  }
  />
  <Route
  path="admin/database"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <DatabasePage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<DatabasePage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/system"
  element={
- <ProtectedRoute requireAdminWrite>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <SystemPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<SystemPage />, { adminWrite: true })
  }
  />
  <Route
  path="admin/security"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <SecurityPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<SecurityPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/environment"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <EnvironmentPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<EnvironmentPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/theme-settings"
  element={
- <ProtectedRoute requireAdminWrite>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <ThemeSettingsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<ThemeSettingsPage />, { adminWrite: true })
  }
  />
  <Route
  path="admin/alerts"
  element={
- <ProtectedRoute
- requirePermissions={[
- 'alert.read',
- 'alert.create',
- 'alert.update',
- 'alert.delete',
- 'admin.read',
- 'admin.write',
- ]}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <AdminAlertsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<AdminAlertsPage />, { permissions: [ 'alert.read', 'alert.create', 'alert.update', 'alert.delete', 'admin.read', 'admin.write', ] })
  }
  />
  <Route
  path="admin/audit-logs"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <AuditLogsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<AuditLogsPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/system-errors"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <SystemErrorsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<SystemErrorsPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/api-keys"
  element={
- <ProtectedRoute
- requirePermissions={['apikey.read', 'apikey.write', 'admin.read', 'admin.write']}
- >
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <ApiKeysPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<ApiKeysPage />, { permissions: ['apikey.read', 'apikey.write', 'admin.read', 'admin.write'] })
  }
  />
  <Route
  path="admin/migration"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <MigrationPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<MigrationPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/plugins"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <PluginsPage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<PluginsPage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/plugins/marketplace"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <MarketplacePage />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<MarketplacePage />, { permissions: PERM.admin })
  }
  />
  <Route
  path="admin/plugin/:pluginTabId"
  element={
- <ProtectedRoute requirePermissions={['admin.read', 'admin.write']}>
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <PluginTabPage location="admin" />
- </PageTransition>
- </Suspense>
- </ProtectedRoute>
+   page(<PluginTabPage location="admin" />, { permissions: PERM.admin })
  }
  />
  {/* Plugin dynamic routes — /${pluginName} for each plugin's UserPage */}
@@ -740,11 +555,7 @@ function App() {
  <Route
  path={":pluginRouteName"}
  element={
- <Suspense fallback={<PageFallback />}>
- <PageTransition>
- <PluginRoutePage />
- </PageTransition>
- </Suspense>
+   page(<PluginRoutePage />)
  }
  />
  )}
@@ -769,7 +580,6 @@ function App() {
  />
  )}
  </Routes>
- </AnimatePresence>
  </PluginProvider>
  </ErrorBoundary>
  );

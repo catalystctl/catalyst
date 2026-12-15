@@ -8,7 +8,7 @@ const invalidateQueries = vi.fn();
 vi.mock('../../../services/api/admin', () => ({
   adminApi: { bulkServerAction: (...args: unknown[]) => bulkServerAction(...args) },
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries }),
   useMutation: (options: {
     mutationFn: (action: string) => Promise<unknown>;

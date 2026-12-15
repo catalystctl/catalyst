@@ -173,7 +173,7 @@ function ApiKeyRow({
 
   return (
     <div
-      role="row"
+      role="listitem"
       className={cn(APIKEY_GRID, 'px-3 py-2 transition-colors hover:bg-surface-1/40')}
     >
       {/* identity */}
@@ -505,7 +505,7 @@ export function ApiKeysPage() {
               <TabErrorState message={t('apiKeys.loadFailed')} onRetry={() => refetch?.()} />
             </div>
           ) : filteredApiKeys.length > 0 ? (
-            <div className="divide-y divide-border/40">
+            <div role="list" className="divide-y divide-border/40">
               {filteredApiKeys.map((apiKey) => (
                 <ApiKeyRow
                   key={apiKey.id}

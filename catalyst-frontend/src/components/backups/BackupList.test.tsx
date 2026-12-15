@@ -23,8 +23,8 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/csync', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
   return {
     ...actual,
     useMutation: (options: { mutationFn: () => Promise<unknown> }) => ({
@@ -33,20 +33,22 @@ vi.mock('@/csync', async (importOriginal) => {
         void options.mutationFn().catch(() => undefined);
       },
     }),
-    // One virtual row per item, laid out exactly like the real virtualizer.
-    useVirtualizer: ({ count }: { count: number }) => ({
-      getTotalSize: () => count * 72,
-      measureElement: () => undefined,
-      getVirtualItems: () =>
-        Array.from({ length: count }, (_, index) => ({
-          index,
-          key: index,
-          start: index * 72,
-          size: 72,
-        })),
-    }),
   };
-});
+})
+// One virtual row per item, laid out exactly like the real virtualizer.
+vi.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 72,
+    measureElement: () => undefined,
+    getVirtualItems: () =>
+      Array.from({ length: count }, (_, index) => ({
+        index,
+        key: index,
+        start: index * 72,
+        size: 72,
+      })),
+  }),
+}));
 
 vi.mock('@/lib/queryClient', () => ({ queryClient: { invalidateQueries: vi.fn() } }));
 vi.mock('../../services/api/backups', () => ({

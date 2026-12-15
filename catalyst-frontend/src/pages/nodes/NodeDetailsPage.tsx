@@ -2,7 +2,8 @@ import { useMemo, useRef, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '@/i18n/format';
 import { Link, useParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient, useVirtualizer } from '@/csync';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '../../lib/queryKeys';
 import { buildDeployCommand } from '../../lib/deploy-command';
 import { stripVersionPrefix } from '../../lib/version';
@@ -53,7 +54,6 @@ function ModalShell({
   title,
   description,
   children,
-  variant,
 }: {
   open: boolean;
   onClose: () => void;
@@ -72,18 +72,8 @@ function ModalShell({
     >
       <DialogContent size="lg">
         <DialogHeader
-          icon={
-            variant === 'danger' ? (
-              <AlertTriangle className="h-4 w-4" />
-            ) : (
-              <Key className="h-4 w-4" />
-            )
-          }
-          iconClassName={
-            variant === 'danger'
-              ? 'border-destructive/20 bg-destructive/10 text-destructive'
-              : 'border-primary/20 bg-primary/10 text-primary'
-          }
+         
+         
         >
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

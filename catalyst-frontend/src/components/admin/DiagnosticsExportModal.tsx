@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Download, LifeBuoy, Loader2, Search } from 'lucide-react';
+import { Download, Loader2, Search } from 'lucide-react';
 import { adminApi } from '../../services/api/admin';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';
 import { useNodes } from '../../hooks/useNodes';
@@ -312,7 +312,7 @@ function DiagnosticsExportModal({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !isDownloading) onClose(); }}>
       <DialogContent size="lg">
-        <DialogHeader icon={<LifeBuoy className="h-4 w-4" />}>
+        <DialogHeader>
           <DialogTitle>{t('diagnostics.title')}</DialogTitle>
           <DialogDescription>{t('diagnostics.description')}</DialogDescription>
         </DialogHeader>
@@ -430,7 +430,7 @@ function DiagnosticsExportModal({ onClose }: { onClose: () => void }) {
               disabled={isDownloading}
               onValueChange={(next) => setRedaction(next as 'standard' | 'strict')}
             >
-              <SelectTrigger className="w-full border-border/40">
+              <SelectTrigger aria-label={t('diagnostics.redaction')} className="w-full border-border/40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

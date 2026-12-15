@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { subscribeSharedStatus, type StreamStatus } from '../services/api/sse-hub';
-import type { QueryClient } from '../csync';
+import { type QueryClient } from '@/lib/queryClient';
 import { queryClient } from '../lib/queryClient';
 
 /**

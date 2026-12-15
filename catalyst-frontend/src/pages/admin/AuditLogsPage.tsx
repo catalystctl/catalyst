@@ -36,7 +36,7 @@ import {
  SelectTrigger,
  SelectValue,
 } from '../../components/ui/select';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import LastUpdated from '../../components/shared/LastUpdated';
 import { createAdminEventsStream, type StreamStatus } from '../../services/api/admin-events';
@@ -281,8 +281,8 @@ return (
  <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
  <DialogContent size="xl">
  <DialogHeader
- icon={<ResourceIcon resource={log.resource} className="h-4 w-4" />}
- iconClassName={`${ts.bg} ${ts.text} ${ts.border}`}
+
+
  >
  <DialogTitle>{auditActionLabel(t, log.action)}</DialogTitle>
  <DialogDescription>
@@ -655,7 +655,7 @@ function AuditLogsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 rounded-sm border-border/40 bg-card text-mini">
+ <SelectTrigger aria-label={t('audit.quickRange')} className="h-7 rounded-sm border-border/40 bg-card text-mini">
  <SelectValue placeholder={t('audit.quickRange')} />
  </SelectTrigger>
  <SelectContent>

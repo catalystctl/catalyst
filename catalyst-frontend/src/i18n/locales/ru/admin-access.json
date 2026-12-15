@@ -803,6 +803,7 @@
     "setUpNotEnforced": "Установлено, но не применяется",
     "showingPage": "Показаны {{shown}} из {{total}} пользователей на странице {{page}}.",
     "showPassword": "Показать пароль",
+    "sortBy": "Сортировать пользователей по",
     "sortEmailAsc": "Электронная почта А→Я",
     "sortEmailDesc": "Электронная почта Z→A",
     "sortMostRoles": "Большинство ролей",

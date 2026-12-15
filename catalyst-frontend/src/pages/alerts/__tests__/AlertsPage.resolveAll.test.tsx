@@ -11,6 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({
   resolve: vi.fn(),
@@ -30,8 +31,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@/csync', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/csync')>()),
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 96 })),
@@ -92,12 +92,16 @@ const alert = (id: string, severity: string) => ({
   node: null,
 });
 
-const renderPage = () =>
-  render(
-    <MemoryRouter>
-      <AlertsPage scope="all" showAdminTargets />
-    </MemoryRouter>,
+const renderPage = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AlertsPage scope="all" showAdminTargets />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
+};
 
 describe('AlertsPage resolve-all confirmation', () => {
   beforeEach(() => {
@@ -114,6 +118,7 @@ describe('AlertsPage resolve-all confirmation', () => {
   it('opens a confirmation naming the count instead of resolving immediately', async () => {
     renderPage();
     const button = await screen.findByRole('button', { name: /page\.resolveAll/ });
+    await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     // Nothing resolved yet.
     expect(h.bulkResolve).not.toHaveBeenCalled();
@@ -123,7 +128,9 @@ describe('AlertsPage resolve-all confirmation', () => {
 
   it('resolves the unresolved ids only after the dialog is confirmed', async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: /page\.resolveAll/ }));
+    const toolbarButton = await screen.findByRole('button', { name: /page\.resolveAll/ });
+    await waitFor(() => expect(toolbarButton).toBeEnabled());
+    fireEvent.click(toolbarButton);
     const confirmButtons = await screen.findAllByRole('button', { name: /page\.resolveAll/ });
     // The dialog action is the last match (the toolbar button is the first).
     fireEvent.click(confirmButtons[confirmButtons.length - 1]);
@@ -143,6 +150,9 @@ describe('AlertsPage resolve-all confirmation', () => {
   it('offers severity options with the counts already loaded', async () => {
     renderPage();
     const select = await screen.findByLabelText('page.filterSeverityAria');
+    await waitFor(() =>
+      expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toContain('page.severityCritical#1'),
+    );
     const options = Array.from(select.querySelectorAll('option')).map((o) => o.textContent);
     expect(options).toContain('page.severityCritical#1');
     expect(options).toContain('page.severityWarning#1');

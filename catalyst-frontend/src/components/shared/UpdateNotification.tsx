@@ -137,7 +137,7 @@ export default function UpdateNotification() {
  if (!result.success) {
  notifyError(result.message || t('updateNotification.triggerFailed'));
  }
- } catch (err: any) {
+ } catch (err: unknown) {
  notifyError(err);
  } finally {
  setTriggering(false);
@@ -217,7 +217,7 @@ export default function UpdateNotification() {
 
  <Dialog open={showDismissModal} onOpenChange={setShowDismissModal}>
  <DialogContent size="sm">
- <DialogHeader icon={<BellOff className="h-4 w-4" />}>
+ <DialogHeader>
  <DialogTitle>{t('updateNotification.dismissTitle')}</DialogTitle>
  <DialogDescription>
  {t('updateNotification.dismissDescription', {

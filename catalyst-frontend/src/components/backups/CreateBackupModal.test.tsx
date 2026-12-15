@@ -17,7 +17,7 @@ vi.mock('../../services/api/backups', () => ({
 }));
 vi.mock('../../utils/notify', () => ({ notifyError: vi.fn(), notifySuccess: vi.fn() }));
 vi.mock('@/lib/queryClient', () => ({ queryClient: { invalidateQueries: vi.fn() } }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useMutation: (options: { mutationFn: () => Promise<unknown> }) => ({
     isPending: false,
     mutate: () => { void options.mutationFn(); },

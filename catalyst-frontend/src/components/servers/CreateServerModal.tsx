@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useNavigate } from 'react-router';
-import { useMutation, useQueryClient } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { FormSection } from '@/components/ui/form-section';
 import { serversApi } from '../../services/api/servers';
@@ -23,7 +23,7 @@ import { getLocalizedErrorMessage, getLocalizedFieldErrors } from '../../i18n/ap
 import { nodesApi } from '../../services/api/nodes';
 import { useAuthStore } from '../../stores/authStore';
 import { adminApi } from '../../services/api/admin';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import type { AdminUser } from '../../types/admin';
 import Combobox from '@/components/ui/combobox';
 import { cn } from '@/lib/utils';
@@ -310,7 +310,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
         if (!active) return;
         setAvailableIps(ips);
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableIps([]);
         setIpLoadError(getLocalizedErrorMessage(error));
@@ -368,7 +368,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
             })),
         );
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableAllocations([]);
         setAllocLoadError(getLocalizedErrorMessage(error));
@@ -524,13 +524,13 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
         queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId) });
       }
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       if (error instanceof InstallStartError) {
         setCreatedServerId(error.serverId);
         setInstallError(getLocalizedErrorMessage(error.reason));
         return;
       }
-      console.error('Server creation error:', error?.response?.data || error);
+      console.error('Server creation error:', (error as { response?: { data?: unknown } } | null | undefined)?.response?.data || error);
       // Field-level details are translated through their validation rule codes;
       // otherwise the error's own code drives the message.
       const fieldErrors = getLocalizedFieldErrors(error);

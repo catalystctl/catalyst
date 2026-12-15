@@ -6,7 +6,7 @@
  * `isPending`, so a click gave zero feedback; the profile editor used
  * placeholders as labels, which vanish as soon as the field has a value.
  *
- * `@/csync` is mocked with a switch the tests flip: `pending` makes every
+ * `@tanstack/react-query` is mocked with a switch the tests flip: `pending` makes every
  * mutation report `isPending`, which is exactly the state the page used to
  * ignore.
  */
@@ -39,7 +39,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   Trans: ({ children }: { children?: unknown }) => children,
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => ({
     data: queryKey?.[1] === 'passkeys' ? PASSKEYS : [],
     isLoading: false,

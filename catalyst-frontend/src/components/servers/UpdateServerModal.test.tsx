@@ -11,7 +11,7 @@ const nodeCpuSet = { current: null as string | null };
 const serverFixture: { current: Partial<Server> } = { current: {} };
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useMutation: (options: {
     mutationFn: () => Promise<unknown>;
     onSuccess: (result: unknown) => void;

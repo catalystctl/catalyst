@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useQueryClient } from '@/csync';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
-  ArrowUpCircle,
   Check,
   CheckCircle2,
   Clock,
@@ -418,7 +417,7 @@ export default function UpdateProgressModal({
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && closeBlocked) return; onClose(); }}>
       <DialogContent size="lg">
-        <DialogHeader icon={<ArrowUpCircle className="h-4 w-4 text-primary" />}>
+        <DialogHeader>
           <DialogTitle>{t('update.progress.title')}</DialogTitle>
           <DialogDescription>
             {t('update.progress.description')}

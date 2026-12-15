@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState, useCallback, type FormEvent } from 'react';
+import { useDeferredValue, useMemo, useRef, useState, useCallback, type FormEvent } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-import { useMutation, useVirtualizer } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
 import { queryClient } from '@/lib/queryClient';
@@ -21,7 +21,6 @@ import {
  Fingerprint,
  ShieldCheck,
  Link2,
- Unlink,
  Globe,
  Clock,
  Check,
@@ -61,11 +60,12 @@ import { useAdminRoles, useAdminServers, useAdminUsers } from '../../hooks/useAd
 import { adminApi } from '../../services/api/admin';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { roleLabel } from '../../utils/constants';
-import { formatDate, formatDateTime, formatTime } from '../../i18n/format';
+import { formatDate, formatTime } from '../../i18n/format';
 import { NodeAssignmentsSelector } from '../../components/admin/NodeAssignmentsSelector';
 import type { NodeAssignmentWithExpiration } from '../../components/admin/NodeAssignmentsSelector';
 import { flushNodeAssignments } from './nodeAssignmentFlush';
 import type { AdminUser } from '../../types/admin';
+import SecuritySection, { providerLabel } from './users/SecuritySection';
 import {
   Dialog,
   DialogContent,
@@ -175,153 +175,6 @@ function SummaryList({ names, moreLabel, limit = 5 }: {
  );
 }
 
-// ── Security Section (read-only, for edit modal only) ──
-function SecuritySection({ user, onWipePasskeys, onWipe2fa, onEnforce2fa, onUnlink, loading }: {
- user: AdminUser;
- onWipePasskeys: () => void;
- onWipe2fa: () => void;
- onEnforce2fa: (enforce: boolean) => void;
- onUnlink: (accountId: string, providerId: string) => void;
- loading: boolean;
-}) {
- const { t } = useTranslation('admin-access');
- const passkeys = user.passkeys ?? [];
- const accounts = user.accounts ?? [];
- const has2fa = !!(user.twoFactor?.length);
- const twoFactorEnabled = user.twoFactorEnabled ?? false;
- const lastLogin = user.lastSuccessfulLogin;
- const lastIp = user.lastSignInIp;
- return (
- <div className="space-y-4">
- {/* Sign-in info */}
- {(lastLogin || lastIp) && (
- <div className="flex flex-wrap items-center gap-2">
- {lastIp && (
- <div className="flex items-center gap-1.5 rounded-sm border border-border/30 bg-surface-2 px-2.5 py-1.5 text-mini">
- <Globe className="h-3 w-3 text-muted-foreground" />
- <span className="text-muted-foreground">{t('users.lastIpLabel')}</span>
- <span className="font-mono text-foreground">{lastIp}</span>
- </div>
- )}
- {lastLogin && (
- <div className="flex items-center gap-1.5 rounded-sm border border-border/30 bg-surface-2 px-2.5 py-1.5 text-mini">
- <Clock className="h-3 w-3 text-muted-foreground" />
- <span className="text-muted-foreground">{t('users.lastSignIn')}</span>
- <span className="text-foreground">{formatDateTime(lastLogin)}</span>
- </div>
- )}
- </div>
- )}
-
- {/* 2FA status */}
- <div className="rounded-sm border border-border/30 bg-surface-1/40 p-3">
- <div className="flex items-center justify-between">
- <div className="flex items-center gap-3">
- <ShieldCheck className={`h-4 w-4 shrink-0 ${twoFactorEnabled ? 'text-success' : 'text-muted-foreground'}`} />
- <div>
- <div className="text-sm font-medium text-foreground">{t('users.twoFactorAuth')}</div>
- <div className="text-micro text-muted-foreground">
- {has2fa ? (twoFactorEnabled ? t('users.enabledAndEnforced') : t('users.setUpNotEnforced')) : t('users.notSetUp')}
- </div>
- </div>
- </div>
- <div className="flex items-center gap-1.5">
- {has2fa && !twoFactorEnabled && (
- <Button variant="outline" size="sm" className="gap-1 text-mini" disabled={loading} onClick={() => onEnforce2fa(true)}>
- <ShieldCheck className="h-3 w-3" /> {t('users.enforce')}
- </Button>
- )}
- {twoFactorEnabled && has2fa && (
- <Button variant="outline" size="sm" className="gap-1 text-mini" disabled={loading} onClick={() => onEnforce2fa(false)}>
- {t('users.unenforce')}
- </Button>
- )}
- {has2fa && (
- <Button variant="outline" size="sm" className="gap-1 text-mini text-destructive hover:bg-destructive/5 hover:text-destructive hover:border-destructive/20" disabled={loading} onClick={onWipe2fa}>
- <Trash2 className="h-3 w-3" /> {t('users.wipeTwoFactor')}
- </Button>
- )}
- </div>
- </div>
- </div>
-
- {/* Passkeys */}
- <div className="rounded-sm border border-border/30 bg-surface-1/40 p-3">
- <div className="flex items-center justify-between">
- <div className="flex items-center gap-3">
- <Fingerprint className={`h-4 w-4 shrink-0 ${passkeys.length > 0 ? 'text-primary' : 'text-muted-foreground'}`} />
- <div>
- <div className="text-sm font-medium text-foreground">{t('users.passkeys')}</div>
- <div className="text-micro text-muted-foreground">
- {passkeys.length ? t('users.passkeysRegistered', { count: passkeys.length }) : t('users.noPasskeys')}
- </div>
- </div>
- </div>
- {passkeys.length > 0 && (
- <Button variant="outline" size="sm" className="gap-1 text-mini text-destructive hover:bg-destructive/5 hover:text-destructive hover:border-destructive/20" disabled={loading} onClick={onWipePasskeys}>
- <Trash2 className="h-3 w-3" /> {t('users.wipeAll')}
- </Button>
- )}
- </div>
- {passkeys.length > 0 && (
- <div className="mt-3 space-y-1.5">
- {passkeys.map((pk) => (
- <div key={pk.id} className="flex items-center justify-between rounded-sm bg-surface-2/50 px-3 py-2 text-mini">
- <span className="text-muted-foreground">{pk.name || t('users.unnamedPasskey')}</span>
- <span className="text-micro text-muted-foreground/60">{formatDate(pk.createdAt)}</span>
- </div>
- ))}
- </div>
- )}
- </div>
-
- {/* Linked SSO accounts */}
- <div className="rounded-sm border border-border/30 bg-surface-1/40 p-3">
- <div className="flex items-center gap-2 mb-3">
- <Link2 className="h-4 w-4 text-muted-foreground" />
- <span className="text-sm font-medium text-foreground">{t('users.linkedAccounts')}</span>
- </div>
- {accounts.length === 0 ? (
- <p className="text-mini text-muted-foreground">{t('users.noLinkedAccounts')}</p>
- ) : (
- <div className="space-y-2">
- {accounts.map((account) => {
- const isSSO = account.providerId !== 'credential';
- return (
- <div key={account.id} className="flex items-center justify-between rounded-sm bg-surface-2/50 px-3 py-2 text-mini">
- <div className="flex items-center gap-2">
- <KeyRound className={`h-3.5 w-3.5 ${isSSO ? 'text-primary' : 'text-muted-foreground'}`} />
- <span className="text-foreground">{providerLabel(t, account.providerId)}</span>
- {isSSO && (
- <span className="text-micro font-mono text-muted-foreground/60">
- {account.accountId.slice(0, 12)}…
- </span>
- )}
- </div>
- {isSSO && (
- <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-micro text-destructive hover:bg-destructive/5 hover:text-destructive" disabled={loading} onClick={() => onUnlink(account.id, account.providerId)}>
- <Unlink className="h-3 w-3" /> {t('users.unlink')}
- </Button>
- )}
- </div>
- );
- })}
- </div>
- )}
- </div>
- </div>
- );
-}
-/** SSO provider labels. Brand names are product names and stay untranslated. */
-const SSO_PROVIDER_NAMES: Record<string, string> = {
- whmcs: 'WHMCS',
- paymenter: 'Paymenter',
- google: 'Google',
- github: 'GitHub',
- discord: 'Discord',
-};
-
-/** Resolve the display label for an SSO provider id. */
 /**
  * One grid template shared by the column header and every row so columns line
  * up. Extra columns appear only when the deck itself has enough width.
@@ -333,10 +186,6 @@ const GRID =
  '@md:grid-cols-[minmax(0,1fr)_auto] ' +
  '@4xl:grid-cols-[minmax(0,1fr)_8rem_7rem_9rem]';
 
-function providerLabel(t: TFunction<'admin-access'>, providerId: string): string {
- if (providerId === 'credential') return t('users.providerCredential');
- return SSO_PROVIDER_NAMES[providerId] ?? providerId;
-}
 
 // ── Main Component ──
 function UsersPage() {
@@ -344,6 +193,9 @@ function UsersPage() {
 
  const [page, setPage] = useState(1);
  const [search, setSearch] = useState('');
+ // F19: the input stays live; the server query follows the deferred value so
+ // fast typing does not fire a request per keystroke.
+ const deferredSearch = useDeferredValue(search);
  const [sort, setSort] = useState('username-asc');
  const [roleFilter, setRoleFilter] = useState('');
  const [statusFilter, setStatusFilter] = useState('');
@@ -396,7 +248,7 @@ function UsersPage() {
  const { data, isLoading, isError, refetch } = useAdminUsers({
  page,
  limit: pageSize,
- search: search.trim() || undefined,
+ search: deferredSearch.trim() || undefined,
  });
  const { data: roles = [] } = useAdminRoles();
  const { data: serversResponse } = useAdminServers({ page: 1, limit: 200 });
@@ -584,7 +436,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -606,7 +458,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -630,7 +482,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -644,7 +496,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -669,7 +521,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -689,7 +541,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -705,7 +557,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -721,7 +573,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -738,7 +590,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -755,7 +607,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -768,7 +620,7 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -788,7 +640,7 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -931,7 +783,7 @@ function UsersPage() {
  notifySuccess(t('users.toasts.emailsVerified', { count: unverifiedIds.length }));
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  })
- .catch((err: any) => {
+ .catch((err: unknown) => {
  notifyError(err);
  });
  };
@@ -1039,7 +891,7 @@ function UsersPage() {
  </button>
 
  <Select value={sort} onValueChange={setSort}>
- <SelectTrigger className="h-7 w-40 gap-2 rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('users.sortBy')} className="h-7 w-40 gap-2 rounded-sm border-border/60 text-mini">
  <ArrowUpDown className="h-3 w-3 text-muted-foreground" />
  <SelectValue />
  </SelectTrigger>
@@ -1074,7 +926,7 @@ function UsersPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('users.roleLabel')} className="h-7 w-44 rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('users.allRoles')} />
  </SelectTrigger>
  <SelectContent>
@@ -1097,7 +949,7 @@ function UsersPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-44 rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('users.statusLabel')} className="h-7 w-44 rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('users.allStatuses')} />
  </SelectTrigger>
  <SelectContent>
@@ -1176,6 +1028,7 @@ function UsersPage() {
  )}
  >
  <span className="flex items-center gap-2">
+ <label className="-m-2 flex shrink-0 cursor-pointer items-center justify-center p-2">
  <input
  type="checkbox"
  checked={allSelected}
@@ -1190,6 +1043,7 @@ function UsersPage() {
  aria-label={t('users.selectAll')}
  className="h-3.5 w-3.5 shrink-0 rounded-sm border-border bg-card text-primary"
  />
+ </label>
  <span className="type-overline">{t('common:roles.user')}</span>
  </span>
  <span className="type-overline hidden justify-self-end @4xl:inline-flex">{t('users.roleLabel')}</span>
@@ -1214,7 +1068,7 @@ function UsersPage() {
  ) : isError && !data ? (
  <div className="p-3"><TabErrorState message={t('users.loadFailed')} onRetry={() => refetch()} /></div>
  ) : filteredUsers.length > 0 ? (
- <div className="relative" style={{ height: usersVirtualizer.getTotalSize() }}>
+ <div role="list" className="relative" style={{ height: usersVirtualizer.getTotalSize() }}>
  {usersVirtualizer.getVirtualItems().map((item) => {
  const user = filteredUsers[item.index];
  if (!user) return null;
@@ -1239,11 +1093,12 @@ function UsersPage() {
  key={item.key}
  ref={usersVirtualizer.measureElement}
  data-index={item.index}
+ role="presentation"
  className="absolute left-0 right-0"
  style={{ transform: `translateY(${item.start}px)` }}
  >
  <div
- role="row"
+ role="listitem"
  onClick={() => startView(user)}
  className={cn(
  GRID,
@@ -1253,6 +1108,10 @@ function UsersPage() {
  >
  {/* identity */}
  <div className="flex min-w-0 items-center gap-2">
+ <label
+ className="-m-2 flex shrink-0 cursor-pointer items-center justify-center p-2"
+ onClick={(e) => e.stopPropagation()}
+ >
  <input
  type="checkbox"
  checked={isSelected}
@@ -1266,17 +1125,24 @@ function UsersPage() {
  onClick={(e) => e.stopPropagation()}
  className="h-3.5 w-3.5 shrink-0 rounded-sm border-border bg-card text-primary"
  />
+ </label>
  <StatusLed
  tone={user.banned ? 'alarm' : user.emailVerified ? 'go' : 'hazard'}
  pulse={!user.banned && user.emailVerified}
  />
  <div className="flex min-w-0 flex-col leading-tight">
- <span
- className="truncate font-display text-data font-semibold tracking-tight text-foreground"
+ <button
+ type="button"
+ onClick={(event) => {
+ // Row click opens the user too; stop the bubble so it fires once.
+ event.stopPropagation();
+ startView(user);
+ }}
+ className="truncate rounded-sm text-left font-display text-data font-semibold tracking-tight text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
  title={user.username}
  >
  {user.username}
- </span>
+ </button>
  <span className="flex min-w-0 items-center gap-2 text-micro text-muted-foreground">
  <Mail className="h-3 w-3 shrink-0" />
  <span className="truncate" title={user.email}>{user.email}</span>
@@ -1935,10 +1801,8 @@ function UsersPage() {
 >
  <DialogContent size="xl">
  <DialogHeader
- icon={<User className="h-4 w-4" />}
- iconClassName={viewingUser?.banned
- ? 'border-destructive/20 bg-destructive/10 text-destructive'
- : 'border-primary/20 bg-primary/10 text-primary'}
+
+
  >
  <DialogTitle>{viewingUser?.username ?? t('users.viewTitle')}</DialogTitle>
  <DialogDescription>{viewingUser?.email ?? t('users.viewDescription')}</DialogDescription>

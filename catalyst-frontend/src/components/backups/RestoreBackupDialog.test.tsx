@@ -32,7 +32,7 @@ vi.mock('../../utils/notify', () => ({
   notifySuccess: (...args: unknown[]) => h.notifySuccess(...args),
 }));
 vi.mock('@/lib/queryClient', () => ({ queryClient: { invalidateQueries: vi.fn() } }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useMutation: (options: { mutationFn: () => Promise<unknown>; onSuccess?: () => void; onError?: (e: unknown) => void; onSettled?: () => void }) => ({
     isPending: false,
     mutate: () => {

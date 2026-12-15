@@ -11,6 +11,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { TooltipProvider } from '../../ui/tooltip';
 
 const state = vi.hoisted(() => ({ expanded: true }));
 
@@ -27,12 +28,9 @@ vi.mock('../../../stores/authStore', () => ({
     { getState: () => ({ logout: vi.fn() }) },
   ),
 }));
-vi.mock('../../../stores/uiStore', () => ({
-  useUIStore: (selector: (s: unknown) => unknown) => selector({ theme: 'dark', setTheme: vi.fn() }),
-}));
 vi.mock('../../../stores/themeStore', () => ({
   useThemeStore: (selector: (s: unknown) => unknown) =>
-    selector({ navExpanded: state.expanded, themeSettings: { panelName: 'Catalyst' }, toggleNav: vi.fn() }),
+    selector({ navExpanded: state.expanded, themeSettings: { panelName: 'Catalyst' }, toggleNav: vi.fn(), theme: 'dark', setTheme: vi.fn() }),
 }));
 vi.mock('../../auth/ProtectedRoute', () => ({ hasAnyPermission: () => false }));
 vi.mock('../../../plugins/hooks', () => ({ usePluginTabs: () => [] }));
@@ -65,7 +63,9 @@ afterEach(cleanup);
 const renderSidebar = () =>
   render(
     <MemoryRouter initialEntries={['/servers']}>
-      <Sidebar />
+      <TooltipProvider>
+        <Sidebar />
+      </TooltipProvider>
     </MemoryRouter>,
   );
 

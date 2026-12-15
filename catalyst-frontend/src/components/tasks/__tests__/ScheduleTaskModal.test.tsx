@@ -26,7 +26,7 @@ vi.mock('@/lib/queryClient', () => ({
     removeQueries: vi.fn(),
   },
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useMutation: (options: { mutationFn: () => Promise<unknown> }) => ({
     isPending: false,
     mutate: () => {

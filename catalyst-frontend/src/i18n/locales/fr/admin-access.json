@@ -770,6 +770,7 @@
     "setUpNotEnforced": "Configuré mais non imposé",
     "showingPage": "Affichage de {{shown}} utilisateurs sur {{total}} à la page {{page}}.",
     "showPassword": "Afficher le mot de passe",
+    "sortBy": "Trier les utilisateurs par",
     "sortEmailAsc": "E-mail A→Z",
     "sortEmailDesc": "E-mail Z→A",
     "sortMostRoles": "Le plus de rôles",

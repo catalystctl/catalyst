@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { backupsApi } from '../../services/api/backups';
@@ -27,7 +27,7 @@ function DeleteBackupDialog({
       notifySuccess(t('backups.delete.success'));
       setOpen(false);
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {

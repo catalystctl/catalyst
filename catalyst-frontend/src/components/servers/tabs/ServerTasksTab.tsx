@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Play } from 'lucide-react';
 import ScheduleTaskModal from '../../tasks/ScheduleTaskModal';
 import ServerTabCard from './ServerTabCard';
@@ -55,7 +55,7 @@ export default function ServerTasksTab({
      const name = tasks.find((task) => task.id === taskId)?.name;
      notifySuccess(name ? t('tasks.runNow.successNamed', { name }) : t('tasks.runNow.success'));
    },
-   onError: (error: any) => {
+   onError: (error: unknown) => {
      notifyError(error);
    },
    onSettled: () => {

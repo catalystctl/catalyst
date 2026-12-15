@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { FolderOpen, Plus, Pencil, Trash2, X, Loader2 } from 'lucide-react';
@@ -227,7 +227,7 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  <>
  <Dialog open={open} onOpenChange={onOpenChange}>
  <DialogContent size="xl">
- <DialogHeader icon={<FolderOpen className="h-4 w-4" />} iconClassName="border-warning/20 bg-warning/10 text-warning">
+ <DialogHeader>
  <DialogTitle>{t('nests.title')}</DialogTitle>
  <DialogDescription>{t('nests.description')}</DialogDescription>
  </DialogHeader>

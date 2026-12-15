@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { useMutation, useQuery, useVirtualizer } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import {
@@ -283,7 +284,7 @@ function RoleRow({
 
  return (
  <div
- role="row"
+ role="listitem"
  onClick={onView}
  className={cn(
  GRID,
@@ -559,7 +560,7 @@ function RolesPage() {
     onSettled: () => {
       invalidateRoleDerived();
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const updateMutation = useMutation({
@@ -572,7 +573,7 @@ function RolesPage() {
     onSettled: () => {
       invalidateRoleDerived();
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const deleteMutation = useMutation({
@@ -584,7 +585,7 @@ function RolesPage() {
     onSettled: () => {
       invalidateRoleDerived();
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   // ── Members ──────────────────────────────────────────────────────────
@@ -600,7 +601,7 @@ function RolesPage() {
       queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
       queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const removeMemberMutation = useMutation({
@@ -615,7 +616,7 @@ function RolesPage() {
       queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
       queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   /**
@@ -836,7 +837,7 @@ function RolesPage() {
               />
             </div>
           ) : (
-            <div className="relative" style={{ height: rolesVirtualizer.getTotalSize() }}>
+            <div role="list" className="relative" style={{ height: rolesVirtualizer.getTotalSize() }}>
               {rolesVirtualizer.getVirtualItems().map((item) => {
                 const role = filteredRoles[item.index];
                 if (!role) return null;
@@ -845,6 +846,7 @@ function RolesPage() {
                     key={item.key}
                     ref={rolesVirtualizer.measureElement}
                     data-index={item.index}
+                    role="presentation"
                     className="absolute left-0 right-0"
                     style={{ transform: `translateY(${item.start}px)` }}
                   >
@@ -893,10 +895,8 @@ function RolesPage() {
       >
         <DialogContent size="xl">
           <DialogHeader
-            icon={viewingRole?.permissions?.includes('*') ? <KeyRound className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
-            iconClassName={viewingRole?.permissions?.includes('*')
-              ? 'border-warning/20 bg-warning/10 text-warning'
-              : 'border-primary/20 bg-primary/10 text-primary'}
+           
+           
           >
             <DialogTitle>{viewingRole ? roleLabel(t, viewingRole.name) : t('roles.viewTitleFallback')}</DialogTitle>
             <DialogDescription>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../../lib/queryKeys';
 import { filesApi } from '../../../services/api/files';
 import {
@@ -313,9 +313,9 @@ export default function ServerConfigurationTab({
  queryClient.invalidateQueries({ queryKey: qk.files(serverId, '/') });
  }
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  const message =
- error?.message ||
+ (error as { message?: string } | null | undefined)?.message ||
  t('tabs.configuration.saveFailed');
  notifyError(message);
  },

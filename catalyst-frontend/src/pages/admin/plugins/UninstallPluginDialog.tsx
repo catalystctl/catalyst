@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Trash2 } from 'lucide-react';
+import { AlertTriangle, } from 'lucide-react';
 
 import {
   Dialog,
@@ -53,7 +53,7 @@ export function UninstallPluginDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md" data-testid="plugin-uninstall-confirm">
-        <DialogHeader icon={<Trash2 className="h-4 w-4 text-danger" />}>
+        <DialogHeader>
           <DialogTitle>{t('pluginsAdmin.uninstallTitle', { name: displayName })}</DialogTitle>
           <DialogDescription>
             <span className="font-mono">{pluginName}</span>

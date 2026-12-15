@@ -2,10 +2,7 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-const Label = React.forwardRef<
-  HTMLLabelElement,
-  React.LabelHTMLAttributes<HTMLLabelElement> & { compact?: boolean }
->(({ className, compact, ...props }, ref) => (
+const Label = ({ ref, className, compact, ...props }: React.LabelHTMLAttributes<HTMLLabelElement> & { compact?: boolean } & { ref?: React.Ref<HTMLLabelElement> }) => (
   <label
     ref={ref}
     className={cn(
@@ -17,7 +14,7 @@ const Label = React.forwardRef<
     )}
     {...props}
   />
-))
+)
 Label.displayName = "Label"
 
 export { Label }

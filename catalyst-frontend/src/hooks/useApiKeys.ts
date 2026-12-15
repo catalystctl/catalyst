@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { apiKeyService, CreateApiKeyRequest, UpdateApiKeyRequest, type ApiKey } from '../services/apiKeys';
 import { toast } from 'sonner';
@@ -82,7 +82,7 @@ export function useCreateApiKey() {
     onSuccess: () => {
       toast.success(i18n.t('apiKeys.created', { ns: 'common' }));
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
     onSettled: () => {
@@ -103,10 +103,10 @@ export function useUpdateApiKey() {
     onSuccess: () => {
       toast.success(i18n.t('apiKeys.updated', { ns: 'common' }));
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
-    onSettled: (_, variables) => {
+    onSettled: (_, _err, variables) => {
       queryClient.invalidateQueries({ queryKey: qk.apiKeys() });
       if (variables) {
         queryClient.invalidateQueries({ queryKey: qk.apiKeyVariable(variables.id) });

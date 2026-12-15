@@ -47,7 +47,7 @@ const createMutateAsync = vi.fn((_payload: CreatePayload) => Promise.resolve({ k
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: presets }),
   useMutation: () => ({ mutateAsync: createMutateAsync, isPending: false }),
 }));

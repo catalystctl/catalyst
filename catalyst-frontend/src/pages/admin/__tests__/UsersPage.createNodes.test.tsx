@@ -30,7 +30,7 @@ vi.mock('react-i18next', () => ({
   Trans: ({ children }: { children?: unknown }) => children,
 }));
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
   useMutation: ({ mutationFn, onSuccess, onSettled, onError }: any) => ({
     isPending: false,
@@ -45,6 +45,8 @@ vi.mock('@/csync', () => ({
       }
     },
   }),
+}))
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 58,
     getVirtualItems: () =>
@@ -255,6 +257,29 @@ describe('UsersPage row actions', () => {
 
     await waitFor(() => expect(h.updateUser).toHaveBeenCalledTimes(1));
     expect(h.updateUser).toHaveBeenCalledWith('user-2', { roleIds: ['role-1'] });
+  });
+
+
+  it('exposes the row action as a keyboard-focusable button (F32/F35)', async () => {
+    render(<UsersPage />);
+
+    // The username cell is a real button, reachable by Tab/Enter/Space.
+    const username = screen.getByRole('button', { name: 'ada' });
+    expect(username.tagName).toBe('BUTTON');
+    expect(username).toHaveAttribute('type', 'button');
+    username.focus();
+    expect(username).toHaveFocus();
+
+    // The row checkbox has a padded label hit area (>= 24px target size).
+    const rowCheckbox = screen.getAllByRole('checkbox')[1];
+    expect(rowCheckbox.closest('label')?.className).toContain('p-2');
+
+    // Filter selects carry explicit accessible names.
+    expect(screen.getByRole('combobox', { name: 'users.sortBy' })).toBeInTheDocument();
+
+    // Clicking opens the user view (row click is no longer the only path).
+    fireEvent.click(username);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('keeps a selection whose user is not on the current page', async () => {

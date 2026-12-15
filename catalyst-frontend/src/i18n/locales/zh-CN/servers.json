@@ -18,7 +18,6 @@
     "stopConfirmTitle_other": "停止 {{count}} 个服务器？"
   },
   "card": {
-    "console": "控制台",
     "manage": "管理"
   },
   "cloneServer": {
@@ -87,9 +86,7 @@
     "ownerSearchPlaceholder": "按用户名、邮箱或 ID 搜索…",
     "preflightPending": "正在检查源服务器和目标节点…",
     "review": {
-      "back": "返回",
       "blockersTitle": "暂时无法克隆",
-      "changeField": "字段",
       "changeFrom": "源",
       "changesTitle": "将要更改的内容",
       "changeTo": "克隆",
@@ -337,7 +334,6 @@
     "untitledServer": "服务器"
   },
   "errors": {
-    "serverSuspended": "服务器已被暂停",
     "unableToLoadServerDetails": "无法加载服务器详情。"
   },
   "eula": {
@@ -416,8 +412,7 @@
       "diskIo": "磁盘 IO",
       "diskUsage": "磁盘使用率",
       "memory": "内存",
-      "network": "网络",
-      "ram": "RAM"
+      "network": "网络"
     },
     "last60Min": "最近 60 分钟",
     "live": "实时",

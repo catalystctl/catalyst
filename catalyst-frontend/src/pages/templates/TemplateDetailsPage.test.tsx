@@ -50,7 +50,7 @@ vi.mock('../../utils/notify', () => ({ notifyError: vi.fn(), notifySuccess: vi.f
 vi.mock('../../lib/queryClient', () => ({ queryClient: { setQueryData, invalidateQueries } }));
 vi.mock('../../components/templates/TemplateEditModal', () => ({ default: () => null }));
 vi.mock('../../components/templates/TemplateDeleteDialog', () => ({ default: () => null }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useMutation: (options: {
     mutationFn: (vars: unknown) => Promise<unknown>;
     onSuccess?: (result: unknown) => void;

@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Copy, CheckCircle2, AlertTriangle, Key, Shield, ShieldCheck, ChevronDown, ChevronRight, Loader2, Search } from 'lucide-react';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { useCreateApiKey, usePermissionsCatalog, useMyPermissions } from '../../hooks/useApiKeys';
 import { rolesApi } from '../../services/api/roles';
@@ -212,7 +212,7 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
         size={createdKey ? 'lg' : 'full'}
         className={createdKey ? undefined : 'sm:h-[min(90dvh,54rem)]'}
       >
-        <DialogHeader icon={<Key className="h-4 w-4" />}>
+        <DialogHeader>
           <DialogTitle>{createdKey ? t('apiKeys.createDialog.createdTitle') : t('apiKeys.createDialog.title')}</DialogTitle>
           <DialogDescription>
             {createdKey

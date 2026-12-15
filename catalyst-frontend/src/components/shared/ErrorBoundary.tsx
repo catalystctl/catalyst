@@ -95,7 +95,7 @@ class ErrorBoundary extends Component<Props, State> {
     // `invalidateQueries` already re-fetches every active observer by default;
     // the broken cache entry is what usually causes the crash, so a redraw
     // against the same data would simply fail again.
-    void queryClient.invalidateQueries({}, { refetchType: 'all' });
+    void queryClient.invalidateQueries({ refetchType: 'all' });
   };
 
   render() {

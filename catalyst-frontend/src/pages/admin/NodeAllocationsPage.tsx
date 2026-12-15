@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useVirtualizer } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
 import { queryClient } from '@/lib/queryClient';
@@ -182,7 +183,7 @@ function NodeAllocationsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId!) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -197,7 +198,7 @@ function NodeAllocationsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId!) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -221,7 +222,7 @@ function NodeAllocationsPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeId!) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -253,7 +254,7 @@ function NodeAllocationsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodes() });
  queryClient.invalidateQueries({ queryKey: qk.nodes() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -269,7 +270,7 @@ function NodeAllocationsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodes() });
  queryClient.invalidateQueries({ queryKey: qk.nodes() });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error);
  },
  });
@@ -664,7 +665,7 @@ function NodeAllocationsPage() {
                   />
                 </div>
               ) : (
-                <div className="relative" style={{ height: portsVirtualizer.getTotalSize() }}>
+                <div role="list" className="relative" style={{ height: portsVirtualizer.getTotalSize() }}>
                   {portsVirtualizer.getVirtualItems().map((virtualRow) => {
                     const allocation = filteredAllocations[virtualRow.index];
                     if (!allocation) return null;
@@ -675,7 +676,7 @@ function NodeAllocationsPage() {
                         key={virtualRow.key}
                         ref={portsVirtualizer.measureElement}
                         data-index={virtualRow.index}
-                        role="row"
+                        role="listitem"
                         className={cn(
                           PORTS_GRID,
                           'absolute left-0 right-0 py-1.5 pl-3 pr-3 transition-colors hover:bg-surface-1/40',
@@ -835,7 +836,7 @@ function NodeAllocationsPage() {
                   />
                 </div>
               ) : (
-                <div className="relative" style={{ height: poolsVirtualizer.getTotalSize() }}>
+                <div role="list" className="relative" style={{ height: poolsVirtualizer.getTotalSize() }}>
                   {poolsVirtualizer.getVirtualItems().map((virtualRow) => {
                     const pool = nodePools[virtualRow.index];
                     if (!pool) return null;
@@ -844,11 +845,12 @@ function NodeAllocationsPage() {
                         key={virtualRow.key}
                         ref={poolsVirtualizer.measureElement}
                         data-index={virtualRow.index}
+                        role="presentation"
                         className="absolute left-0 right-0 border-t border-border/40"
                         style={{ transform: `translateY(${virtualRow.start}px)` }}
                     >
                       <div
-                        role="row"
+                        role="listitem"
                         className={cn(POOLS_GRID, 'py-1.5 pl-3 pr-3 transition-colors hover:bg-surface-1/40')}
                       >
                       <div className="flex min-w-0 flex-col leading-tight">
@@ -911,7 +913,7 @@ function NodeAllocationsPage() {
       {/* Create Port Allocations Modal */}
       <Dialog open={showCreatePortModal} onOpenChange={setShowCreatePortModal}>
         <DialogContent size="lg">
-          <DialogHeader icon={<Plug className="h-4 w-4" />}>
+          <DialogHeader>
             <DialogTitle>{t('allocations.createPort.title')}</DialogTitle>
             <DialogDescription>{t('allocations.createPort.description')}</DialogDescription>
           </DialogHeader>
@@ -1001,7 +1003,7 @@ function NodeAllocationsPage() {
       {/* Create IP Pool Modal */}
       <Dialog open={showCreatePoolModal} onOpenChange={setShowCreatePoolModal}>
         <DialogContent size="xl">
-          <DialogHeader icon={<Globe className="h-4 w-4" />}>
+          <DialogHeader>
             <DialogTitle>{t('allocations.createPool.title')}</DialogTitle>
             <DialogDescription>{t('allocations.createPool.description')}</DialogDescription>
           </DialogHeader>

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChangeEvent } from 'react';
-import { useMutation, useQuery } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import {
@@ -601,7 +601,7 @@ function TemplateCreateModal() {
  setImportUrl('');
  setOpen(true);
  applyTemplateImport(parsed);
- } catch (error: any) {
+ } catch (error: unknown) {
  reportSystemError({
  level: 'error',
  component: 'TemplateCreateModal',
@@ -609,7 +609,7 @@ function TemplateCreateModal() {
  stack: error instanceof Error ? error.stack : undefined,
  metadata: { context: 'fetch import URL' },
  });
- setImportUrlError(error?.message || t('create.fetchFailed'));
+ setImportUrlError((error as { message?: string } | null | undefined)?.message || t('create.fetchFailed'));
  } finally {
  setImportUrlLoading(false);
  }
@@ -628,11 +628,11 @@ function TemplateCreateModal() {
  queryClient.invalidateQueries({ queryKey: qk.templates() });
  queryClient.invalidateQueries({ queryKey: qk.nests() });
  }
- } catch (error: any) {
+ } catch (error: unknown) {
  reportSystemError({
  level: 'error',
  component: 'TemplateCreateModal',
- message: error?.message || 'Batch import failed',
+ message: (error as { message?: string } | null | undefined)?.message || 'Batch import failed',
  metadata: { context: 'handleDefaultImport' },
  });
  notifyError(error, 'templates:create.batchError');
@@ -1535,7 +1535,7 @@ function TemplateCreateModal() {
  }}
  >
  <DialogContent size="lg">
- <DialogHeader icon={<Download className="h-4 w-4" />}>
+ <DialogHeader>
  <DialogTitle>{t('create.importTitle')}</DialogTitle>
  <DialogDescription>
  {t('create.importDescription')}

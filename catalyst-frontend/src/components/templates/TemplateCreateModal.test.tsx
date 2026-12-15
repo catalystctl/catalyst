@@ -56,7 +56,7 @@ vi.mock('@/components/ui/dialog', () => ({
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
   DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: nests.current, isLoading: false }),
   useMutation: (options: {
     mutationFn: (vars: unknown) => Promise<unknown>;

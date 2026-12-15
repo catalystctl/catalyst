@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { useQuery, useMutation } from '@/csync';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import LastUpdated from '@/components/shared/LastUpdated';
 import { queryClient } from '@/lib/queryClient';
@@ -543,7 +543,7 @@ function NodeMappingSection({
  setNodeMappings(prev => ({ ...prev, [String(node.id)]: v }))
  }
  >
- <SelectTrigger className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
+ <SelectTrigger aria-label={t('migration.selectTargetNode')} className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
  <SelectValue placeholder={t('migration.selectTargetNode')} />
  </SelectTrigger>
  <SelectContent>
@@ -700,7 +700,7 @@ function ServerMappingList({
  setServerMappings(prev => ({ ...prev, [String(server.id)]: v }))
  }
  >
- <SelectTrigger className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
+ <SelectTrigger aria-label={t('migration.selectTargetNode')} className="h-7 w-48 rounded-sm border-border/40 bg-background/40 text-mini">
  <SelectValue placeholder={t('migration.selectTargetNode')} />
  </SelectTrigger>
  <SelectContent>
@@ -890,7 +890,7 @@ export default function MigrationPage() {
  notifyError(data.error || t('migration.toast.connectionFailed'));
  }
  },
- onError: (err: any) => {
+ onError: (err: unknown) => {
  setTestResult({ success: false, error: getLocalizedErrorMessage(err) });
  notifyError(t('migration.toast.connectionTestFailed'));
  },
@@ -913,7 +913,7 @@ export default function MigrationPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => {
+ onError: (err: unknown) => {
  notifyError(err);
  },
  });
@@ -927,7 +927,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const resumeMutation = useMutation({
@@ -939,7 +939,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const cancelMutation = useMutation({
@@ -951,7 +951,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationJobs() });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const retryMutation = useMutation({
@@ -963,7 +963,7 @@ export default function MigrationPage() {
  queryClient.invalidateQueries({ queryKey: qk.migrationJob(activeJobId!) });
  queryClient.invalidateQueries({ queryKey: qk.migrationSteps(activeJobId!) });
  },
- onError: (err: any) => notifyError(err),
+ onError: (err: unknown) => notifyError(err),
  });
 
  const handleRetryStep = useCallback((stepId: string) => {

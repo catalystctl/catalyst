@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@/csync';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { useLocation, useNavigate, useParams, Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -104,7 +104,7 @@ function InvitesPage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.servers() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       if (getApiErrorCode(error) === 'INVITE_NOT_VALID_FOR_ACCOUNT') {
         setAccountMismatch(true);
         queryClient.invalidateQueries({ queryKey: qk.invitePreview(token ?? '') });
@@ -154,7 +154,7 @@ function InvitesPage() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.servers() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       if (getApiErrorCode(error) === 'INVITE_EMAIL_HAS_ACCOUNT') {
         // The preview said "no account" but one exists now (or the preview
         // came from an older backend): offer sign-in instead of a dead end.

@@ -429,6 +429,7 @@
       "nameDesc": "Name Z→A",
       "status": "Status"
     },
+    "sortBy": "Sort nodes by",
     "stat": {
       "cores": "cores",
       "memory": "memory",

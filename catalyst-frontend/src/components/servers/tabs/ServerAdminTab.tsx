@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { useQueryClient, useMutation, useQuery } from '@/csync';
+import { useQueryClient, useMutation, useQuery } from '@tanstack/react-query';
 import { qk } from '../../../lib/queryKeys';
 import {
  buildEnvironmentPayload,
@@ -394,7 +394,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: any) =>
+ onError: (error: unknown) =>
  // Pass the error object so the backend code and field details survive.
  notifyError(error, t('tabs.admin.envUpdateFailed')),
  });
@@ -1023,8 +1023,9 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
         <DataField label={t('tabs.admin.fields.exitCode')} value={lastExitCode !== null && lastExitCode !== undefined ? String(lastExitCode) : '—'} />
         <div className="mt-4 flex flex-wrap items-end gap-3">
           <div className="min-w-[160px] flex-1">
-            <label className="type-overline">{t('tabs.admin.restartPolicyLabel')}</label>
+            <label htmlFor="restart-policy" className="type-overline">{t('tabs.admin.restartPolicyLabel')}</label>
             <select
+              id="restart-policy"
               className="mt-1 h-7 w-full max-w-[16rem] rounded-sm border border-border/60 bg-background/40 px-2 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
               value={restartPolicy}
               onChange={(e) => onRestartPolicyChange(e.target.value as 'always' | 'on-failure' | 'never')}
@@ -1036,8 +1037,9 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
             </select>
           </div>
           <div className="min-w-[120px]">
-            <label className="type-overline">{t('tabs.admin.maxCrashes')}</label>
+            <label htmlFor="max-crashes" className="type-overline">{t('tabs.admin.maxCrashes')}</label>
             <input
+              id="max-crashes"
               className="mt-1 h-7 w-full max-w-[16rem] rounded-sm border border-border/60 bg-background/40 px-2 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
               type="number"
               min={0}
@@ -1080,6 +1082,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  <label className="type-overline">{t('tabs.admin.newOwner')}</label>
  <div className="mt-1">
  <Combobox
+ ariaLabel={t('tabs.admin.newOwner')}
  value={newOwnerId}
  onChange={(id) => {
  setNewOwnerId(id);

@@ -133,12 +133,6 @@
   },
   "card": {
     "cpu": "Процессор",
-    "effectiveCpu": "эффективность: {{cores}} ядер ({{percent}}%)",
-    "effectiveMemory": "эффективно: {{gb}} ГБ ({{percent}}%)",
-    "effectiveUnlimited": "эффективен: ∞",
-    "hostnameUnknown": "имя хоста н/д",
-    "lastSeen": "Последний раз был в сети {{time}}",
-    "manage": "Управлять",
     "memory": "Память"
   },
   "create": {
@@ -252,10 +246,6 @@
     "template": "Шаблон *",
     "title": "Импортировать обнаруженные серверы",
     "unknownImage": "Неизвестное изображение"
-  },
-  "list": {
-    "emptyDescription": "Для начала установите агент Catalyst и зарегистрируйте узлы.",
-    "emptyTitle": "Узлы не обнаружены"
   },
   "locations": {
     "add": "Добавить местоположение",

@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
- Bug,
  Search,
  RotateCcw,
  Eye,
@@ -30,7 +29,7 @@ import {
  SelectValue,
 } from '../../components/ui/select';
 import { useResolveSystemError, useResolveAllSystemErrors } from '../../hooks/useAdmin';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import LastUpdated from '../../components/shared/LastUpdated';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';
@@ -95,13 +94,6 @@ function levelTone(level: string): 'alarm' | 'hazard' | 'idle' {
  if (level === 'critical' || level === 'error') return 'alarm';
  if (level === 'warn') return 'hazard';
  return 'idle';
-}
-
-function levelBg(level: string) {
- if (level === 'critical') return 'bg-destructive/10';
- if (level === 'error') return 'bg-danger/10';
- if (level === 'warn') return 'bg-warning/10';
- return 'bg-surface-2/50';
 }
 
 function levelLabel(level: string) {
@@ -246,8 +238,8 @@ return (
  <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
  <DialogContent size="xl">
  <DialogHeader
- icon={<Bug className="h-4 w-4" />}
- iconClassName={levelBg(error.level)}
+
+
  >
  <DialogTitle>{systemErrorComponentLabel(t, error.component)}</DialogTitle>
  <DialogDescription>{error.id}</DialogDescription>
@@ -603,7 +595,7 @@ function ExportErrorsModal({
   <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
    <DialogContent size="md">
     <DialogHeader
-     icon={<Download className="h-4 w-4" />}
+    
     >
      <DialogTitle>{t('systemErrors.exportTitle')}</DialogTitle>
      <DialogDescription>
@@ -631,7 +623,7 @@ function ExportErrorsModal({
      <div className="space-y-2">
       <span className="type-overline">{t('systemErrors.format')}</span>
       <Select value={format} onValueChange={(next) => setFormat(next as 'markdown' | 'json')}>
-       <SelectTrigger className="w-full border-border/40">
+       <SelectTrigger aria-label={t('systemErrors.format')} className="w-full border-border/40">
         <SelectValue />
        </SelectTrigger>
        <SelectContent>
@@ -692,7 +684,7 @@ function ResolveAllModal({
   <Dialog open onOpenChange={(open) => { if (!open && !isPending) onClose(); }}>
    <DialogContent size="sm">
     <DialogHeader
-     icon={<CheckCheck className="h-4 w-4" />}
+    
     >
      <DialogTitle>{t('systemErrors.resolveAllTitle')}</DialogTitle>
      <DialogDescription>
@@ -970,7 +962,7 @@ function SystemErrorsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-full rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('systemErrors.level')} className="h-7 w-full rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('systemErrors.allLevels')} />
  </SelectTrigger>
  <SelectContent>
@@ -1010,7 +1002,7 @@ function SystemErrorsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-full rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('systemErrors.status')} className="h-7 w-full rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('systemErrors.all')} />
  </SelectTrigger>
  <SelectContent>
@@ -1053,7 +1045,7 @@ function SystemErrorsPage() {
  setPage(1);
  }}
  >
- <SelectTrigger className="h-7 w-full rounded-sm border-border/60 text-mini">
+ <SelectTrigger aria-label={t('systemErrors.quickRange')} className="h-7 w-full rounded-sm border-border/60 text-mini">
  <SelectValue placeholder={t('systemErrors.custom')} />
  </SelectTrigger>
  <SelectContent>

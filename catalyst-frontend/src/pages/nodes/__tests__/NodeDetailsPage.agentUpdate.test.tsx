@@ -34,9 +34,14 @@ vi.mock('../../../components/nodes/NodeDeleteDialog', () => ({ default: () => nu
 vi.mock('../../../components/nodes/NodeAssignmentsList', () => ({ default: () => null }));
 vi.mock('../../../components/nodes/NodeAssignmentModal', () => ({ default: () => null }));
 vi.mock('../../../components/nodes/ServerImportModal', () => ({ default: () => null }));
-vi.mock('@/csync', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/csync')>()),
-  useQuery: () => ({ data: [] }),
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQuery: () => ({ data: [] }),
+  };
+})
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (i: number) => unknown }) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 50 })),
     getTotalSize: () => count * 50,
@@ -44,7 +49,7 @@ vi.mock('@/csync', async (importOriginal) => ({
   }),
 }));
 
-import { QueryClientProvider } from '../../../csync';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../../../lib/queryClient';
 import { useAuthStore } from '../../../stores/authStore';
 import NodeDetailsPage from '../NodeDetailsPage';

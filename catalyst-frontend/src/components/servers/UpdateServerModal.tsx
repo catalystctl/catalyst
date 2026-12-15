@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SlidersHorizontal } from 'lucide-react';
-import { useMutation } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { serversApi } from '../../services/api/servers';
@@ -277,7 +277,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
         if (!active) return;
         setAvailableIps(ips);
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableIps([]);
         setIpLoadError(getLocalizedErrorMessage(error));
@@ -334,7 +334,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
         const current = allocations.find((allocation) => allocation.serverId === server.id);
         setAllocationId(current?.id ?? '');
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableAllocations([]);
         setAllocLoadError(getLocalizedErrorMessage(error));

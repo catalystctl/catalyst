@@ -1,19 +1,14 @@
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { profileApi } from '../services/api/profile';
 import { qk } from '../lib/queryKeys';
 import { useStreamAwareInterval } from './useStreamAwareInterval';
+import { profileQueryOptions } from './profileQuery';
 
 export function useProfile() {
   // P1-24: user_updated/permissions_updated arrive via SSE — poll only during
   // stream outages so the header/sidebar cannot freeze on stale identity data.
   const outagePoll = useStreamAwareInterval(60_000, ['/api/servers/all-servers/events']);
-  return useQuery({
-    queryKey: qk.profile(),
-    queryFn: profileApi.getProfile,
-    staleTime: 60_000,
-    refetchInterval: outagePoll, // user_updated / profileSync SSE+poll
-    refetchIntervalInBackground: false,
-  });
+  return useQuery({ ...profileQueryOptions, refetchInterval: outagePoll, refetchIntervalInBackground: false });
 }
 
 export function useProfileSsoAccounts() {

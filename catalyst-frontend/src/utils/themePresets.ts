@@ -33,14 +33,14 @@ function makeGeneratedPreset(
   };
 }
 
-const NEON_CSS = `/* Neon Nights — compact glow pack (full version in public/themes/showcase-cyberpunk.css) */
+const NEON_CSS = `/* Neon Nights — compact glow pack */
 .dark .bg-primary { box-shadow: 0 0 12px hsl(var(--primary) / 0.35), 0 0 40px hsl(var(--primary) / 0.1); }
 .dark [class*="rounded-xl"][class*="border"] { border-color: hsl(var(--primary) / 0.18) !important; }
 .dark input:focus, .dark textarea:focus, .dark select:focus { box-shadow: 0 0 0 2px hsl(var(--primary) / 0.12), 0 0 18px hsl(var(--primary) / 0.1) !important; }
 .dark [role="progressbar"] > div { background: linear-gradient(90deg, hsl(var(--primary)), hsl(var(--accent))) !important; }
 `;
 
-const BRUTALIST_CSS = `/* Brutalist — compact pack (full version in public/themes/showcase-brutalist.css) */
+const BRUTALIST_CSS = `/* Brutalist — compact pack */
 .dark *, .light * { border-radius: 0 !important; }
 .dark .bg-primary, .light .bg-primary { box-shadow: 4px 4px 0 rgb(0 0 0 / 0.9) !important; font-weight: 700 !important; }
 .dark [class*="rounded-xl"][class*="border"], .light [class*="rounded-xl"][class*="border"] { border-width: 2px !important; box-shadow: 4px 4px 0 rgb(0 0 0 / 0.85) !important; }

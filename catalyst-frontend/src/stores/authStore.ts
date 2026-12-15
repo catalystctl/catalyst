@@ -28,10 +28,6 @@ interface AuthState {
   /** The boot probe never settled: render a retry screen instead of /login. */
   sessionCheckFailed: boolean;
   error: string | null;
-  /** @internal AbortController for an in-flight server sign-out request */
-  _pendingLogoutController?: AbortController;
-  /** @internal BroadcastChannel for cross-tab logout sync */
-  _broadcast?: BroadcastChannel;
   login: (values: LoginSchema) => Promise<void>;
   register: (values: RegisterSchema) => Promise<void>;
   refresh: () => Promise<void>;
@@ -48,6 +44,11 @@ type AuthSet = (
   replace?: boolean | undefined,
 ) => void;
 type AuthGet = () => AuthState;
+
+// Cross-tab plumbing and the in-flight sign-out controller are runtime refs, not
+// store state: mutating them must never notify subscribers (F16).
+let pendingLogoutController: AbortController | null = null;
+let broadcastChannel: BroadcastChannel | null = null;
 
 const ALLOWED_IMAGE_PROTOCOLS = ['data:', 'https:'];
 const ALLOWED_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
@@ -81,7 +82,7 @@ const createAuthState: StateCreator<AuthState, [['zustand/persist', unknown]], [
     login: async (values) => {
       // Abort any in-flight server sign-out from a previous logout — otherwise
       // it can destroy the new session cookie we're about to create.
-      (get as AuthGet)()._pendingLogoutController?.abort();
+      pendingLogoutController?.abort();
       // Suppress the 401 interceptor while login is in flight so that a stale
       // sign-out (or any transient 401) doesn't wipe isAuthenticated before
       // we've finished setting it.
@@ -289,13 +290,12 @@ const createAuthState: StateCreator<AuthState, [['zustand/persist', unknown]], [
       } catch {
         // queryClient may not be available in rare bootstrap failures
       }
-      const bc = (get as AuthGet)()._broadcast;
-      if (bc) bc.postMessage({ type: 'logout' });
+      if (broadcastChannel) broadcastChannel.postMessage({ type: 'logout' });
       // Fire-and-forget server sign-out, but abort it if the user logs back in
       // before it completes — otherwise the delayed sign-out response destroys
       // the brand-new session cookie, causing an immediate redirect to /login.
       const controller = new AbortController();
-      (get as AuthGet)()._pendingLogoutController = controller;
+      pendingLogoutController = controller;
       try {
         await authApi.logout({ signal: controller.signal });
       } catch {
@@ -387,5 +387,5 @@ if (typeof window !== 'undefined') {
       window.location.href = '/login';
     }
   };
-  (useAuthStore.getState() as any)._broadcast = channel;
+  broadcastChannel = channel;
 }

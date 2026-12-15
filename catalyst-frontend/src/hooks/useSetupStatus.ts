@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@/csync';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import apiClient from '../services/api/client';
 import i18n from '@/i18n';
 import { getLocalizedErrorMessage } from '../i18n/api-errors';
@@ -80,9 +80,9 @@ export function useSetupStatus(): SetupStatus {
           cache: 'no-store',
         });
         return res.setupRequired ?? false;
-      } catch (err: any) {
+      } catch (err: unknown) {
         // Old backends without the OOBE endpoint — treat as already set up.
-        if (err?.response?.status === 404) return false;
+        if ((err as { response?: { status?: number } } | null | undefined)?.response?.status === 404) return false;
         throw err;
       }
     },

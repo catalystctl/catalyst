@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import { useMutation } from '@/csync';
-import type { Query } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
+import { type Query } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { isServerListQueryKey } from '@/lib/queryUtils';
@@ -38,13 +38,13 @@ function DeleteServerDialog({ serverId, serverName, disabled = false, open: cont
       // server is being deleted from; its pool page has no poll (audit C6).
       const nodeId = queryClient.getQueryData<{ nodeId?: string }>(qk.server(serverId))?.nodeId;
       await queryClient.cancelQueries({
-        predicate: (q: Query<unknown, unknown>) => isServerListQueryKey(q.queryKey),
+        predicate: (q: Query) => isServerListQueryKey(q.queryKey),
       });
       const prev = queryClient.getQueriesData({
-        predicate: (q: Query<unknown, unknown>) => isServerListQueryKey(q.queryKey),
+        predicate: (q: Query) => isServerListQueryKey(q.queryKey),
       });
       queryClient.setQueriesData(
-        { predicate: (q: Query<unknown, unknown>) => isServerListQueryKey(q.queryKey) },
+        { predicate: (q: Query) => isServerListQueryKey(q.queryKey) },
         (servers: unknown) =>
           Array.isArray(servers)
             ? (servers as Array<{ id: string }>).filter((s) => s.id !== serverId)

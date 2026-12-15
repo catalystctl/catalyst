@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery, useQueryClient } from '@/csync';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpCircle,
   Container,
@@ -126,7 +126,7 @@ export default function UpdateSettings() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: qk.adminUpdateStatus() });
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
   });
@@ -369,7 +369,7 @@ export default function UpdateSettings() {
             disabled={!enabled || settingsMutation.isPending}
             onValueChange={(next) => settingsMutation.mutate({ intervalMs: Number(next) })}
           >
-            <SelectTrigger className="h-8 w-40 rounded-sm border-border/40 text-mini">
+            <SelectTrigger aria-label={t('update.auto.intervalLabel')} className="h-8 w-40 rounded-sm border-border/40 text-mini">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next';
+
 interface TabLoadingStateProps {
  /** Number of skeleton rows to render. Default: 3 */
  rows?: number;
@@ -13,8 +15,9 @@ export default function TabLoadingState({
  rows = 3,
  rowHeight = 'h-14',
 }: TabLoadingStateProps) {
+ const { t } = useTranslation('server-tabs');
  return (
- <div className="space-y-1.5">
+ <div role="status" aria-busy="true" aria-label={t('common:actions.loading')} className="space-y-1.5">
  {Array.from({ length: rows }).map((_, i) => (
  <div
  key={i}

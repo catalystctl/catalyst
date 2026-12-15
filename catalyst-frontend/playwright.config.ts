@@ -16,7 +16,9 @@ export default defineConfig({
     ['html', { outputFolder: 'playwright-report' }],
   ],
   use: {
-    baseURL: frontendUrl,
+    // Override when running against a dev stack on another port; defaults to
+    // the configured FRONTEND_URL.
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? frontendUrl,
     // Pin the browser locale so language detection always resolves to English;
     // specs assert English copy. The locale-switching spec sets its own value.
     locale: 'en-US',

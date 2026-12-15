@@ -242,6 +242,7 @@
     "selectAllInSection": "Tout sélectionner dans la section",
     "selected": "{{total}} sélectionnés",
     "sortAuthor": "Auteur",
+    "sortBy": "Trier les modèles par",
     "sortCpu": "Cœurs CPU",
     "sortMemory": "Mémoire",
     "sortNameAsc": "Nom A→Z",

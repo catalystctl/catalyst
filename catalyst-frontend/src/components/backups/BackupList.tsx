@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, HardDrive, Loader2, Pin } from 'lucide-react';
-import { useMutation, useVirtualizer } from '@/csync';
+import { useMutation } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import type { Backup } from '../../types/backup';
@@ -72,7 +73,7 @@ function BackupList({
        variables.pinned ? t('backups.pin.pinned') : t('backups.pin.unpinned'),
      );
    },
-   onError: (error: any) => notifyError(error),
+   onError: (error: unknown) => notifyError(error),
    onSettled: () => {
      queryClient.invalidateQueries({ queryKey: qk.backups(serverId) });
    },

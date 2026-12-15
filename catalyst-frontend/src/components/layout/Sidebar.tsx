@@ -19,10 +19,10 @@ import {
   PanelLeftOpen,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
-import { useUIStore } from '../../stores/uiStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { hasAnyPermission } from '../auth/ProtectedRoute';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { useIsMobile } from '../../hooks/useMediaQuery';
 import { usePluginTabs } from '../../plugins/hooks';
 import { PANEL_VERSION } from '../../utils/version';
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
@@ -249,8 +249,8 @@ function visibleGroups(t: TFunction, permissions: string[]) {
 
 export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapseOnMobile?: boolean }) {
   const { t } = useTranslation('layout');
-  const theme = useUIStore((s) => s.theme);
-  const setTheme = useUIStore((s) => s.setTheme);
+  const theme = useThemeStore((s) => s.theme);
+  const setTheme = useThemeStore((s) => s.setTheme);
   const user = useAuthStore((s) => s.user);
   // Query only when the backend admin.read gate would admit it.
   const { data: updateData } = useUpdateCheck(
@@ -259,13 +259,7 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
   const logout = useAuthStore((s) => s.logout);
   const themeSettings = useThemeStore((s) => s.themeSettings);
   const navExpanded = useThemeStore((s) => s.navExpanded);
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches);
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 1023px)');
-    const update = () => setIsMobile(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
+  const isMobile = useIsMobile();
   // The drawer is always labelled; the saved desktop rail preference must not
   // turn mobile navigation into a 56px icon strip with no expand control.
   const expanded = hideCollapseOnMobile && isMobile ? true : navExpanded;
@@ -346,7 +340,7 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
   const themeLabel = theme === 'dark' ? t('sidebar.lightMode') : t('sidebar.darkMode');
 
   return (
-    <TooltipProvider>
+    <>
       <aside
         className={cn(
           'flex h-full flex-col border-r border-border/70 bg-surface-1/40 transition-[width,padding] duration-200 ease-standard',
@@ -576,6 +570,6 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
       </aside>
 
       <NavSectionsMenu open={sectionsOpen} onOpenChange={setSectionsOpen} />
-    </TooltipProvider>
+    </>
   );
 }

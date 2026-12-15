@@ -13,7 +13,7 @@ vi.mock('../../../lib/queryClient', () => ({
     getQueryData: vi.fn(),
   },
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn(), cancelQueries: vi.fn(), setQueryData: vi.fn(), getQueryData: () => undefined }),
   useMutation: () => ({ isPending: false, mutate: vi.fn() }),
 }));

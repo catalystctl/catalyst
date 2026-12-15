@@ -6,6 +6,7 @@ import Breadcrumbs from './Breadcrumbs';
 import FleetHeartbeat from './FleetHeartbeat';
 import DataFreshness from './DataFreshness';
 import { useServerStateUpdates } from '../../hooks/useServerStateUpdates';
+import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useSseAdminEvents } from '../../hooks/useSseAdminEvents';
 import { useProfileSync } from '../../hooks/useProfileSync';
 import { usePanelBranding } from '../../hooks/usePanelBranding';
@@ -37,7 +38,7 @@ function AppLayout() {
   const shortcut = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl+K';
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches);
+  const isMobile = useIsMobile();
   const sidebarRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -49,14 +50,8 @@ function AppLayout() {
 
   useEffect(() => setIsMobileSidebarOpen(false), [pathname]);
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 1023px)');
-    const update = () => {
-      setIsMobile(media.matches);
-      if (!media.matches) setIsMobileSidebarOpen(false);
-    };
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
+    if (!isMobile) setIsMobileSidebarOpen(false);
+  }, [isMobile]);
   useEffect(() => {
     if (!isMobile || !isMobileSidebarOpen) return;
     const previousOverflow = document.body.style.overflow;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import ServerTabCard from './ServerTabCard';
 import TabHeader from './TabHeader';
-import { useQueryClient } from '@/csync';
+import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../../lib/queryKeys';
 import { serversApi } from '../../../services/api/servers';
 import { notifySuccess, notifyError } from '../../../utils/notify';

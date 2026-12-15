@@ -28,7 +28,7 @@ vi.mock('../../services/api/nodes', () => ({
 vi.mock('../../services/api/admin', () => ({ adminApi: { listUsers: vi.fn() } }));
 vi.mock('../../services/api/servers', () => ({ serversApi: { create: (...args: unknown[]) => create(...args), install: (...args: unknown[]) => install(...args) } }));
 vi.mock('../../utils/notify', () => ({ notifyError: vi.fn(), notifySuccess: vi.fn() }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries }),
   useQuery: (options: { enabled: boolean; queryFn: () => Promise<unknown> }) => ({
     data: options.enabled ? [{ id: 'customer-1', username: 'customer', email: 'customer@example.test' }] : [],

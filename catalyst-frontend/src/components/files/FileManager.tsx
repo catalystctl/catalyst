@@ -9,7 +9,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useSearchParams } from 'react-router';
-import { useMutation, useQueryClient, useVirtualizer } from '@/csync';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { qk } from '@/lib/queryKeys';
 
 import { motion, AnimatePresence, type Variants } from 'motion/react';
@@ -82,7 +83,7 @@ const isArchive = (name: string) =>
 const isBufferError = (
   error: any,
 ): { currentMaxBufferMb: number; recommendedMaxBufferMb: number } | null => {
-  const msg = error?.message ?? '';
+  const msg = (error as { message?: string } | null | undefined)?.message ?? '';
   if (msg.includes('MAX_BUFFER_EXCEEDED') || msg.includes('buffer limit')) {
     const currentMatch = msg.match(/(\d+)\s*MB/i);
     const recommendedMatch = msg.match(/(\d+)\s*MB/gi);
@@ -289,37 +290,24 @@ function FileManagerImpl({
     };
   }, []);
 
-  // Reset UI state when navigating to a different path
+  // F21: reset per-directory UI state synchronously when the path changes
+  // (render-phase adjust-state-on-previous-prop, no setTimeout paint gap and
+  // no timer that could survive unmount). Decompress target derives from the
+  // path rather than syncing through an effect.
+  const [lastPath, setLastPath] = useState(path);
+  if (lastPath !== path) {
+    setLastPath(path);
+    setSelectedPaths(new Set());
+    setConfirmDelete(false);
+    setShowCompress(false);
+    setShowDecompress(false);
+    setPermissionsEntry(null);
+    setPermissionsError(null);
+    setRenamingEntry(null);
+  }
   useEffect(() => {
-    const id = setTimeout(() => {
-      setSelectedPaths(new Set());
-      setConfirmDelete(false);
-      setShowCompress(false);
-      setShowDecompress(false);
-      setPermissionsEntry(null);
-      setPermissionsError(null);
-      setRenamingEntry(null);
-    }, 0);
-    return () => clearTimeout(id);
+    setDecompressTarget(path);
   }, [path]);
-
-  // Sync decompress target with current path
-  useEffect(() => {
-    const id = setTimeout(() => setDecompressTarget(path), 0);
-    return () => clearTimeout(id);
-  }, [path]);
-
-  // Clear bulk actions when selection is emptied
-  useEffect(() => {
-    if (!selectedPaths.size) {
-      const id = setTimeout(() => {
-        setConfirmDelete(false);
-        setShowCompress(false);
-        setShowDecompress(false);
-      }, 0);
-      return () => clearTimeout(id);
-    }
-  }, [selectedPaths]);
 
   // Filter files by search
   const filteredFiles = useMemo(() => {
@@ -426,8 +414,8 @@ function FileManagerImpl({
         openFile(entry);
       }
     },
-    onError: (error: any) => {
-      notifyError(error?.message || t('files.manager.createFailed'));
+    onError: (error: unknown) => {
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.createFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -443,8 +431,8 @@ function FileManagerImpl({
       markActiveSaved();
       notifySuccess(t('files.manager.fileSaved'));
     },
-    onError: (error: any) => {
-      notifyError(error?.message || t('files.manager.saveFailed'));
+    onError: (error: unknown) => {
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.saveFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -463,8 +451,8 @@ function FileManagerImpl({
       }
       notifySuccess(t('files.manager.deletedSelection'));
     },
-    onError: (error: any) => {
-      notifyError(error?.message || t('files.manager.deleteFailed'));
+    onError: (error: unknown) => {
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.deleteFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -554,12 +542,12 @@ function FileManagerImpl({
           );
           // Backstop for requests that settle without a per-file event.
           batchFiles.forEach((_, fileIndex) => uploadStore.setFileDone(sessionId, fileIndex));
-        } catch (error: any) {
-          const aborted = abortSignal.aborted || error?.message === 'Upload aborted';
+        } catch (error: unknown) {
+          const aborted = abortSignal.aborted || (error as { message?: string } | null | undefined)?.message === 'Upload aborted';
           if (aborted) {
             uploadStore.markSessionCanceled(sessionId);
           } else {
-            const message = error?.message || t('files.manager.uploadError');
+            const message = (error as { message?: string } | null | undefined)?.message || t('files.manager.uploadError');
             // Only files still in flight take the error; the ones that already
             // finished keep their done state instead of all turning red.
             const session = uploadStore.sessions.find((s) => s.id === sessionId);
@@ -584,12 +572,12 @@ function FileManagerImpl({
       setShowUpload(false);
       notifySuccess(t('files.manager.uploadComplete'));
     },
-    onError: (error: any) => {
-      if (error?.message === 'Upload aborted') {
+    onError: (error: unknown) => {
+      if ((error as { message?: string } | null | undefined)?.message === 'Upload aborted') {
         notifyInfo(t('files.manager.uploadCanceled'));
         return;
       }
-      notifyError(error?.message || t('files.manager.uploadFailed'));
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.uploadFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -607,10 +595,10 @@ function FileManagerImpl({
           : t('files.manager.archiveCreated'),
       );
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       const bufErr = isBufferError(error);
       if (bufErr) return setBufferError(bufErr);
-      notifyError(error?.message || t('files.manager.compressFailed'));
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.compressFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -624,10 +612,10 @@ function FileManagerImpl({
       setShowDecompress(false);
       notifySuccess(t('files.manager.archiveExtracted'));
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       const bufErr = isBufferError(error);
       if (bufErr) return setBufferError(bufErr);
-      notifyError(error?.message || t('files.manager.extractFailed'));
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.extractFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -641,8 +629,8 @@ function FileManagerImpl({
       setPermissionsEntry(null);
       notifySuccess(t('files.manager.permissionsUpdated'));
     },
-    onError: (error: any) => {
-      notifyError(error?.message || t('files.manager.permissionsFailed'));
+    onError: (error: unknown) => {
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.permissionsFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -656,8 +644,8 @@ function FileManagerImpl({
       setRenamingEntry(null);
       notifySuccess(t('files.manager.renamed'));
     },
-    onError: (error: any) => {
-      notifyError(error?.message || t('files.manager.renameFailed'));
+    onError: (error: unknown) => {
+      notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.renameFailed'));
     },
     onSettled: () => {
       invalidateFiles();
@@ -844,16 +832,16 @@ function FileManagerImpl({
       link.remove();
       URL.revokeObjectURL(url);
       notifySuccess(t('files.manager.downloadComplete'));
-    } catch (error: any) {
-      const aborted = controller.signal.aborted || error?.message === 'Download aborted';
+    } catch (error: unknown) {
+      const aborted = controller.signal.aborted || (error as { message?: string } | null | undefined)?.message === 'Download aborted';
       if (aborted) {
         useDownloadStore.getState().markSessionCanceled(sessionId);
         notifyInfo(t('files.manager.downloadCanceled'));
       } else {
         useDownloadStore
           .getState()
-          .setFileError(sessionId, 0, error?.message || t('files.manager.downloadFailed'));
-        notifyError(error?.message || t('files.manager.downloadFailed'));
+          .setFileError(sessionId, 0, (error as { message?: string } | null | undefined)?.message || t('files.manager.downloadFailed'));
+        notifyError((error as { message?: string } | null | undefined)?.message || t('files.manager.downloadFailed'));
       }
     }
   };
@@ -1292,14 +1280,15 @@ function FileManagerImpl({
               setCreateMode(null);
               setCreateName('');
             }}
-            onSort={handleSort}
-            onSelectAll={handleSelectAll}
-            onOpen={handleOpen}
-            onSelect={handleSelect}
-            onShiftSelect={handleShiftSelect}
-            onDownload={handleDownload}
-            onCopyPath={handleCopyPath}
-            onRename={(entry) => {
+            actions={{
+            onSort: handleSort,
+            onSelectAll: handleSelectAll,
+            onOpen: handleOpen,
+            onSelect: handleSelect,
+            onShiftSelect: handleShiftSelect,
+            onDownload: handleDownload,
+            onCopyPath: handleCopyPath,
+            onRename: (entry) => {
               if (!canWrite) {
                 notifyError(t('files.manager.noPermission'));
                 return;
@@ -1309,10 +1298,10 @@ function FileManagerImpl({
                 return;
               }
               setRenamingEntry(entry);
-            }}
-            onRenameSubmit={handleRename}
-            onRenameCancel={() => setRenamingEntry(null)}
-            onDelete={(entry) => {
+            },
+            onRenameSubmit: handleRename,
+            onRenameCancel: () => setRenamingEntry(null),
+            onDelete: (entry) => {
               if (!canWrite) {
                 notifyError(t('files.manager.noPermission'));
                 return;
@@ -1323,8 +1312,8 @@ function FileManagerImpl({
               }
               setSelectedPaths(new Set([entry.path]));
               setConfirmDelete(true);
-            }}
-            onCompress={(entry) => {
+            },
+            onCompress: (entry) => {
               if (!canWrite) {
                 notifyError(t('files.manager.noPermission'));
                 return;
@@ -1334,8 +1323,8 @@ function FileManagerImpl({
                 return;
               }
               handleBulkCompressFromEntry(entry);
-            }}
-            onDecompress={(entry) => {
+            },
+            onDecompress: (entry) => {
               if (!canWrite) {
                 notifyError(t('files.manager.noPermission'));
                 return;
@@ -1345,8 +1334,8 @@ function FileManagerImpl({
                 return;
               }
               handleBulkDecompressFromEntry(entry);
-            }}
-            onPermissions={(entry) => {
+            },
+            onPermissions: (entry) => {
               if (!canWrite) {
                 notifyError(t('files.manager.noPermission'));
                 return;
@@ -1356,7 +1345,9 @@ function FileManagerImpl({
                 return;
               }
               handlePermissionsOpen(entry);
+            },
             }}
+
           />
         </div>
       </motion.div>
@@ -1671,7 +1662,7 @@ function FileManagerImpl({
           new entry costs two clicks and never blocks the listing. */}
 
       {/* Compress modal */}
-      <Dialog open={showCompress} onOpenChange={setShowCompress}>
+      <Dialog open={showCompress && selectedPaths.size > 0} onOpenChange={setShowCompress}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>
@@ -1714,7 +1705,7 @@ function FileManagerImpl({
       </Dialog>
 
       {/* Decompress modal */}
-      <Dialog open={showDecompress && !!selectedArchive} onOpenChange={setShowDecompress}>
+      <Dialog open={showDecompress && selectedPaths.size > 0 && !!selectedArchive} onOpenChange={setShowDecompress}>
         <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t('files.manager.extractArchive')}</DialogTitle>

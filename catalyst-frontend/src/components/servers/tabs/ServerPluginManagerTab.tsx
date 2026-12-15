@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import type { TFunction } from 'i18next';
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
  ArrowLeftRight,
  ArrowUpCircle,
@@ -504,7 +504,7 @@ export default function ServerPluginManagerTab({
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.pluginManagerInstalled(serverId ?? '') });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  // Pass the error object so the backend code and field details survive.
  notifyError(error, t('tabs.plugins.removeFailed'));
  },
@@ -531,7 +531,7 @@ export default function ServerPluginManagerTab({
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.pluginManagerInstalled(serverId ?? '') });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error, t('tabs.plugins.installFailed'));
  },
  });

@@ -5,7 +5,7 @@
  * Catalyst Sync invalidation + toast notification.
  */
 import { useEffect, useRef } from 'react';
-import { useQueryClient } from '@/csync';
+import { useQueryClient } from '@tanstack/react-query';
 import { createServerEventsStream, type ServerEventType } from '../services/api/server-events';
 import { qk } from '../lib/queryKeys';
 import { notifyError, notifySuccess } from '../utils/notify';

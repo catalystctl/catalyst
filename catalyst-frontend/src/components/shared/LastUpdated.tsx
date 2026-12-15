@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import type { QueryKey } from '@/csync';
+import { type QueryKey } from '@tanstack/react-query';
 import { formatDateTime, formatTimeSince } from '@/i18n/format';
 import { useQueryFreshness } from '@/hooks/useDataFreshness';
 import { cn } from '@/lib/utils';

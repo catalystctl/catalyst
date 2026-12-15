@@ -18,6 +18,7 @@
     "backups": "备份",
     "database": "数据库",
     "developer": "开发者",
+    "filter": "按类别筛选",
     "general": "常规",
     "limits": "限制",
     "oauth": "单点登录 / OAuth",

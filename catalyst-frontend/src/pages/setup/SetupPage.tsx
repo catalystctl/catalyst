@@ -315,7 +315,7 @@ function SetupPage() {
  // so this cannot loop.
  navigate('/login', { replace: true, state: { fromSetup: true } });
  }
- } catch (err: any) {
+ } catch (err: unknown) {
  reportSystemError({
  level: 'error',
  component: 'SetupPage',
@@ -333,7 +333,7 @@ function SetupPage() {
  if (alreadySetup) return null;
 
  return (
- <div className="app-shell relative flex min-h-screen items-center justify-center px-4 font-sans">
+ <div className="app-shell relative flex min-h-[100dvh] items-center justify-center px-4 font-sans">
  <div className={`absolute right-4 z-20 ${showsDemoChrome ? 'top-[calc(2rem+1rem)]' : 'top-4'}`}>
  <LanguageSwitcher variant="compact" />
  </div>

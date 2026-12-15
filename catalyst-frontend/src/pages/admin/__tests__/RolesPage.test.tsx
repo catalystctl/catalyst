@@ -7,7 +7,7 @@ let roles: unknown[] = [];
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     const key = String(queryKey?.[0] ?? '');
     if (key === 'admin-roles') return { data: roles, isLoading: false };
@@ -15,6 +15,8 @@ vi.mock('@/csync', () => ({
     return { data: undefined };
   },
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+}))
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, i) => ({
       index: i,

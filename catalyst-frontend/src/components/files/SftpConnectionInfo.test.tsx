@@ -26,7 +26,7 @@ const connectionInfo = {
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: unknown[] }) =>
     queryKey.includes('sftp-tokens')
       ? { data: [], isLoading: false }

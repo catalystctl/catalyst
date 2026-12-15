@@ -17,8 +17,8 @@
  *      carries timestamps; a fixed-tail fetch otherwise.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQuery } from '@/csync';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { serversApi } from '../services/api/servers';
 import { consoleSseClient, type ConsoleStreamEvent, type StreamStatus } from '../services/api/console';
@@ -112,7 +112,6 @@ export function useSseConsole(serverId?: string, options: ConsoleOptions = {}) {
    */
   const maxSeenTsRef = useRef(0);
   /** Latest reconcile closure — see the updater effect below (P1-18). */
-  const reconcileRef = useRef<() => void>(() => {});
 
   const batchBuffer = useRef<ConsoleEntry[]>([]);
   const flushTimerRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
@@ -358,7 +357,7 @@ export function useSseConsole(serverId?: string, options: ConsoleOptions = {}) {
       setStreamStatus(s);
       // P1-18a: reconcile immediately when the stream (re)connects — lines
       // emitted during the outage must not wait for the next 10s tick.
-      if (s === 'connected') reconcileRef.current();
+      if (s === 'connected') reconcileEvent();
     });
 
     return () => {
@@ -382,8 +381,7 @@ export function useSseConsole(serverId?: string, options: ConsoleOptions = {}) {
   // 5000 server-side); otherwise it keeps the fixed-tail fetch. Held in a
   // ref (updated every render) so identity churn never tears down the SSE
   // subscription or the interval.
-  useEffect(() => {
-    reconcileRef.current = () => {
+  const reconcileEvent = useEffectEvent(() => {
       if (!serverId) return;
       const sinceTs = maxSeenTsRef.current;
       if (historyAppliedRef.current && sinceTs > 0) {
@@ -394,7 +392,6 @@ export function useSseConsole(serverId?: string, options: ConsoleOptions = {}) {
         return;
       }
       refetchLogs().catch(() => {});
-    };
   });
 
   useEffect(() => {
@@ -420,7 +417,7 @@ export function useSseConsole(serverId?: string, options: ConsoleOptions = {}) {
     if (!serverId) return;
     if (streamStatus !== 'connected') return;
     const interval = setInterval(() => {
-      reconcileRef.current();
+      reconcileEvent();
     }, RECONCILE_CONNECTED_MS);
     return () => clearInterval(interval);
   }, [serverId, streamStatus]);

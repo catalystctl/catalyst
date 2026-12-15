@@ -75,6 +75,29 @@ minimumReleaseAgeExclude:
   - '@eslint/js'
   - globals
   - typescript
+  - "@oxc-transform-react/binding-android-arm-eabi@0.163.0"
+  - "@oxc-transform-react/binding-android-arm64@0.163.0"
+  - "@oxc-transform-react/binding-darwin-arm64@0.163.0"
+  - "@oxc-transform-react/binding-darwin-x64@0.163.0"
+  - "@oxc-transform-react/binding-freebsd-x64@0.163.0"
+  - "@oxc-transform-react/binding-linux-arm-gnueabihf@0.163.0"
+  - "@oxc-transform-react/binding-linux-arm-musleabihf@0.163.0"
+  - "@oxc-transform-react/binding-linux-arm64-gnu@0.163.0"
+  - "@oxc-transform-react/binding-linux-arm64-musl@0.163.0"
+  - "@oxc-transform-react/binding-linux-ppc64-gnu@0.163.0"
+  - "@oxc-transform-react/binding-linux-riscv64-gnu@0.163.0"
+  - "@oxc-transform-react/binding-linux-riscv64-musl@0.163.0"
+  - "@oxc-transform-react/binding-linux-s390x-gnu@0.163.0"
+  - "@oxc-transform-react/binding-linux-x64-gnu@0.163.0"
+  - "@oxc-transform-react/binding-linux-x64-musl@0.163.0"
+  - "@oxc-transform-react/binding-openharmony-arm64@0.163.0"
+  - "@oxc-transform-react/binding-win32-arm64-msvc@0.163.0"
+  - "@oxc-transform-react/binding-win32-ia32-msvc@0.163.0"
+  - "@oxc-transform-react/binding-win32-x64-msvc@0.163.0"
+  - "@tanstack/react-virtual@3.15.0"
+  - "@tanstack/virtual-core@3.21.0"
+  - "oxc-transform-react@0.163.0"
+
 catalog:
   '@types/node': ~22.20.8
   '@typescript/native': npm:typescript@~7.0.2

@@ -14,7 +14,9 @@ vi.mock('../../stores/themeStore', () => ({ useThemeStore: (selector: (s: { them
 // Monaco is a lazily-loaded browser dependency; its props are not the subject.
 vi.mock('@monaco-editor/react', () => ({
   default: ({ value }: { value: string }) => <textarea readOnly value={value} data-testid="monaco" />,
+  loader: { config: vi.fn() },
 }));
+vi.mock('../../lib/monaco-setup', () => ({ configureLocalMonaco: vi.fn() }));
 
 import FileEditor from './FileEditor';
 

@@ -106,7 +106,7 @@ function EnvRow({
           if (entry.secret) setDraft('');
           onSaved();
         },
-        onError: (error: any) => notifyError(error),
+        onError: (error: unknown) => notifyError(error),
       },
     );
   };
@@ -124,7 +124,7 @@ function EnvRow({
         notifySuccess(t('toast.reset', { key: entry.key }));
         onSaved();
       },
-      onError: (error: any) => notifyError(error),
+      onError: (error: unknown) => notifyError(error),
     });
   };
 
@@ -163,7 +163,7 @@ function EnvRow({
     if (entry.type === 'enum' && entry.options?.length) {
       return (
         <Select value={draft || entry.options[0]} onValueChange={setDraft} disabled={busy}>
-          <SelectTrigger className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-56">
+          <SelectTrigger aria-label={entry.key} className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-56">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -272,7 +272,7 @@ function RestartCta() {
         setRestarting(true);
         notifySuccess(t('restart.started'));
       },
-      onError: (error: any) => notifyError(error),
+      onError: (error: unknown) => notifyError(error),
     });
   };
 
@@ -371,7 +371,7 @@ function EnvironmentPage() {
         notifySuccess(t('toast.savedAll', { count: Object.keys(values).length }));
         refetch();
       },
-      onError: (error: any) => notifyError(error),
+      onError: (error: unknown) => notifyError(error),
     });
   };
 
@@ -426,7 +426,7 @@ function EnvironmentPage() {
           />
         </div>
         <Select value={category} onValueChange={(next) => setCategory(next as typeof category)}>
-          <SelectTrigger className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-52">
+          <SelectTrigger aria-label={t('categories.filter')} className="h-8 w-full rounded-sm border-border/40 text-mini sm:w-52">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

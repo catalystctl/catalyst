@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useState, useMemo, useCallback } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
  ArrowLeftRight,
  ArrowUpCircle,
@@ -561,7 +561,7 @@ export default function ServerModManagerTab({
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.modManagerInstalled(serverId ?? '', modTarget) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  // Pass the error object: extracting .error dropped the backend code and
  // the field details, so a validation failure showed only a summary line.
  notifyError(error, t('tabs.mods.removeFailed'));
@@ -591,7 +591,7 @@ export default function ServerModManagerTab({
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.modManagerInstalled(serverId ?? '', modTarget) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  notifyError(error, t('tabs.mods.installFailed'));
  },
  });

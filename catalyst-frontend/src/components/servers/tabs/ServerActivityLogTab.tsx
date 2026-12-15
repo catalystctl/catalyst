@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronLeft,

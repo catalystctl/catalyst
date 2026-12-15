@@ -12,7 +12,7 @@
  * template.read, …) open a stream that 403s and poisons the shared entry.
  */
 import { useEffect, useMemo } from 'react';
-import { useQueryClient, type Query } from '@/csync';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { useAuthStore } from '../stores/authStore';
 import {
   createAdminEventsStream,
@@ -28,7 +28,7 @@ import i18n from '@/i18n';
 /**
  * Admin event types this hook actually handles (each has a branch below).
  * Contract-tested against ADMIN_EVENT_TYPES in
- * csync/__tests__/sse-event-contract.test.ts — every allowlisted type must
+ * __tests__/sse-event-contract.test.ts — every allowlisted type must
  * appear here or in that test's documented KNOWN_UNHANDLED exception list.
  */
 export const HANDLED_ADMIN_EVENTS: AdminEventType[] = [
@@ -187,7 +187,7 @@ export function useSseAdminEvents() {
     const disconnect = createAdminEventsStream(
       (type: AdminEventType, data: Record<string, unknown>) => {
         schedule(() => {
-        const q = queryClient as any;
+        const q = queryClient;
 
         // ── User Events ─────────────────────────────────────────────
         if (type === 'user_created') {

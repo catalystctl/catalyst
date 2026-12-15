@@ -1,8 +1,17 @@
-import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import ConfirmDialog from '../shared/ConfirmDialog';
 
-const Editor = lazy(() => import('@monaco-editor/react'));
+// Monaco is bundled locally (lib/monaco-setup) so it works under the shipped
+// CSP (`script-src 'self'`); the editor chunk stays lazy until a file opens.
+const Editor = lazy(async () => {
+  const [{ configureLocalMonaco }, monacoReact] = await Promise.all([
+    import('../../lib/monaco-setup'),
+    import('@monaco-editor/react'),
+  ]);
+  configureLocalMonaco();
+  return monacoReact;
+});
 import { ChevronLeft, ChevronRight, Download, Eye, RotateCcw, Save, X, FileCode, Circle } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useThemeStore } from '../../stores/themeStore';
@@ -116,17 +125,21 @@ function FileEditor({
  const markdownView: MarkdownView =
    markdownChoice && file && markdownChoice.path === file.path ? markdownChoice.view : 'preview';
 
- // Ctrl+S keyboard shortcut
+ // Ctrl+S keyboard shortcut — the effect event reads the latest props without
+ // re-subscribing on every keystroke (F18).
+ const onSaveShortcut = useEffectEvent(() => {
+ if (isDirty && !isSaving && !isSuspended) onSave();
+ });
  useEffect(() => {
  const handleKeyDown = (e: KeyboardEvent) => {
  if ((e.ctrlKey || e.metaKey) && e.key === 's') {
  e.preventDefault();
- if (isDirty && !isSaving && !isSuspended) onSave();
+ onSaveShortcut();
  }
  };
  window.addEventListener('keydown', handleKeyDown);
  return () => window.removeEventListener('keydown', handleKeyDown);
- }, [isDirty, isSaving, isSuspended, onSave]);
+ }, []);
 
  // Warn before closing page with unsaved changes
  useEffect(() => {

@@ -130,12 +130,6 @@
   },
   "card": {
     "cpu": "CPU",
-    "effectiveCpu": "实际：{{cores}} 核心（{{percent}}%）",
-    "effectiveMemory": "实际：{{gb}} GB（{{percent}}%）",
-    "effectiveUnlimited": "实际：∞",
-    "hostnameUnknown": "主机名未知",
-    "lastSeen": "最后在线 {{time}}",
-    "manage": "管理",
     "memory": "内存"
   },
   "create": {
@@ -249,10 +243,6 @@
     "template": "模板 *",
     "title": "导入发现的服务器",
     "unknownImage": "未知镜像"
-  },
-  "list": {
-    "emptyDescription": "安装 Catalyst 代理并注册节点即可开始。",
-    "emptyTitle": "未检测到节点"
   },
   "locations": {
     "add": "添加位置",

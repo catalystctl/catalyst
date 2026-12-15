@@ -91,3 +91,51 @@ describe('apiClient 401 handling', () => {
     expect(state.user).toEqual(user);
   });
 });
+
+describe('apiClient response schema validation (F30)', () => {
+  it('rejects a payload that drifted from the expected shape with a clear ApiError', async () => {
+    const { z } = await import('zod');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ success: true, data: { id: 'u1' } }),
+      }) as unknown as Response),
+    );
+
+    const schema = z.object({
+      success: z.boolean(),
+      data: z.object({ id: z.string(), email: z.string() }),
+    });
+
+    await expect(
+      apiClient.get('/api/auth/profile', { schema }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      message: expect.stringContaining('Unexpected response shape for GET /api/auth/profile at data.email'),
+    });
+  });
+
+  it('returns the parsed payload when the schema matches', async () => {
+    const { z } = await import('zod');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ success: true, data: { id: 'u1', email: 'a@b.c' } }),
+      }) as unknown as Response),
+    );
+
+    const schema = z.object({
+      success: z.boolean(),
+      data: z.object({ id: z.string(), email: z.string() }),
+    });
+
+    const result = await apiClient.get('/api/auth/profile', { schema });
+    expect(result).toEqual({ success: true, data: { id: 'u1', email: 'a@b.c' } });
+  });
+});

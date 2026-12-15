@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
 import { AlertTriangle, ArrowRight, Info, Loader2, ShieldAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -179,7 +179,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
             })),
         );
       })
-      .catch((error: any) => {
+      .catch((error: unknown) => {
         if (!active) return;
         setAvailableAllocations([]);
         setAllocLoadError(getLocalizedErrorMessage(error));
@@ -258,7 +258,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
       setPlanSignature(preflightSignatureRef.current);
       setAcknowledgedWarnings([]);
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       notifyError(error);
     },
   });
@@ -286,7 +286,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
         navigate(`/servers/${newServer.id}`);
       }
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       const code = getApiErrorCode(error);
       if (code === 'CLONE_PREFLIGHT_STALE' || code === 'CLONE_PREFLIGHT_EXPIRED') {
         // The reviewed plan is no longer valid — re-run the preflight so the
@@ -341,7 +341,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
     try {
       await serversApi.stop(server.id);
       runPreflight();
-    } catch (error: any) {
+    } catch (error: unknown) {
       notifyError(error);
     } finally {
       setStopPending(false);

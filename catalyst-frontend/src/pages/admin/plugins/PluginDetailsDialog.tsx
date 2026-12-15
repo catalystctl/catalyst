@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useMutation } from '@/csync';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import {
@@ -12,7 +12,6 @@ import {
   Globe,
   Loader2,
   MessageSquare,
-  Puzzle,
   Server,
   Settings2,
   ShieldAlert,
@@ -129,7 +128,7 @@ export function PluginDetailsDialog({
       queryClient.invalidateQueries({ queryKey: qk.adminPlugins() });
       queryClient.invalidateQueries({ queryKey: qk.adminPlugin(pluginName) });
     },
-    onError: (error: any) => notifyError(error),
+    onError: (error: unknown) => notifyError(error),
   });
 
   const toggle = (perm: string, next: boolean) => {
@@ -169,7 +168,7 @@ export function PluginDetailsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg" data-testid="plugin-details">
-        <DialogHeader icon={<Puzzle className="h-4 w-4" />}>
+        <DialogHeader>
           <DialogTitle>{details?.displayName ?? pluginName}</DialogTitle>
           <DialogDescription>
             {details?.author || t('pluginsAdmin.unknownAuthor')} · v{details?.version ?? '?'} ·{' '}

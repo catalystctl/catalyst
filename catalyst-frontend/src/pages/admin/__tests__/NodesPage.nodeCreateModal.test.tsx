@@ -41,7 +41,7 @@ vi.mock('../../../components/nodes/LocationsManagerModal', () => ({
 }));
 
 import { queryClient } from '../../../lib/queryClient';
-import { QueryClientProvider } from '../../../csync';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../../../stores/authStore';
 import AdminNodesPage from '../NodesPage';
 

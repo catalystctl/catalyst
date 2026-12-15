@@ -1,7 +1,8 @@
 import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
-import { QueryClientProvider } from '@/csync';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { TooltipProvider } from './components/ui/tooltip';
 import App from './App';
 import { queryClient } from './lib/queryClient';
 import { initErrorReporter } from './lib/error-reporter';
@@ -13,7 +14,7 @@ import './styles/globals.css';
 // detected language. `user-locale` follows the signed-in user's saved
 // preference once the session is restored; `system-locale` reads the
 // instance-wide default an admin configured.
-import './i18n';
+import i18n from './i18n';
 import './i18n/user-locale';
 // Follows the signed-in user's saved CPU display format (and falls back to the
 // panel-wide default), the same way user-locale follows their language.
@@ -52,11 +53,17 @@ function renderApp(): void {
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
         <BrowserRouter>
           {/* Fallback while a translation catalog chunk loads. */}
           <Suspense
             fallback={
-              <div className="flex h-screen items-center justify-center bg-background">
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label={i18n.t('actions.loading')}
+                className="flex h-screen items-center justify-center bg-background"
+              >
                 <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
               </div>
             }
@@ -64,6 +71,7 @@ function renderApp(): void {
             <App />
           </Suspense>
         </BrowserRouter>
+        </TooltipProvider>
       </QueryClientProvider>
     </React.StrictMode>,
   );

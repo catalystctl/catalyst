@@ -88,7 +88,7 @@ export function EditApiKeyDialog({ apiKey, open, onClose }: EditApiKeyDialogProp
         },
       });
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       reportSystemError({
         level: 'error',
         component: 'EditApiKeyDialog',
@@ -103,7 +103,7 @@ export function EditApiKeyDialog({ apiKey, open, onClose }: EditApiKeyDialogProp
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent size="full" className="sm:h-[min(90dvh,54rem)]">
-        <DialogHeader icon={<Settings className="h-4 w-4" />}>
+        <DialogHeader>
           <DialogTitle>{t('apiKeys.editDialog.title')}</DialogTitle>
           <DialogDescription>{t('apiKeys.editDialog.description', { name: apiKey.name || t('unnamedKey') })}</DialogDescription>
         </DialogHeader>

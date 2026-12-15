@@ -3,15 +3,20 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 
 const h = vi.hoisted(() => ({ nodes: [] as any[], locations: [] as any[] }));
-vi.mock('@/csync', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/csync')>()),
+vi.mock('@tanstack/react-query', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-query')>();
+  return {
+    ...actual,
+    useQuery: ({ queryFn }: any) => ({ data: queryFn ? h.locations : { nodes: h.nodes }, isLoading: false, isError: false, refetch: vi.fn() }),
+    useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  };
+})
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: any) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 50 })),
     getTotalSize: () => count * 50,
     measureElement: vi.fn(),
   }),
-  useQuery: ({ queryFn }: any) => ({ data: queryFn ? h.locations : { nodes: h.nodes }, isLoading: false, isError: false, refetch: vi.fn() }),
-  useMutation: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, values?: any) => values?.count ? `${key}:${values.count}` : key }), Trans: ({ children }: any) => children }));
 vi.mock('../../../hooks/useAdmin', () => ({ useAdminNodes: () => ({ data: { nodes: h.nodes }, isLoading: false, isError: false, refetch: vi.fn() }) }));

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '@/i18n/format';
-import { useMutation, useQuery } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { MapPin, CheckCircle, Loader2, Copy, ChevronDown, ChevronRight } from 'lucide-react';
 import { nodesApi } from '../../services/api/nodes';
 import { locationsApi } from '../../services/api/locations';
@@ -356,7 +356,7 @@ function NodeCreateModal(_props: Props) {
                           value={locationId || '__none__'}
                           onValueChange={(v) => setLocationId(v === '__none__' ? '' : v)}
                         >
-                          <SelectTrigger className="h-8 w-full rounded-sm border-border/60 bg-background/40 px-2.5 text-mini">
+                          <SelectTrigger aria-label={t('create.selectLocationLabel')} className="h-8 w-full rounded-sm border-border/60 bg-background/40 px-2.5 text-mini">
                             <SelectValue placeholder={t('create.chooseLocation')} />
                           </SelectTrigger>
                           <SelectContent>

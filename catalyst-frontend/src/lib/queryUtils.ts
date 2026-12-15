@@ -6,7 +6,8 @@
  * `['servers', id]` as `'servers'` + `id` matches every servers query and
  * lets a detail updater `{ ...srv }` turn a Server[] list into a non-array.
  */
-import type { Query, QueryClient, QueryKey } from '@/csync';
+import { type Query, type QueryKey } from '@tanstack/react-query';
+import { type QueryClient } from '@/lib/queryClient';
 
 export function isServerListQueryKey(queryKey: QueryKey | readonly unknown[]): boolean {
   if (!Array.isArray(queryKey) || queryKey[0] !== 'servers') return false;
@@ -37,7 +38,7 @@ export function patchServerListStatus(
   status: string,
 ) {
   queryClient.setQueriesData(
-    { predicate: (query: Query<unknown, unknown>) => isServerListQueryKey(query.queryKey) },
+    { predicate: (query: Query) => isServerListQueryKey(query.queryKey) },
     (servers: unknown) =>
       Array.isArray(servers)
         ? servers.map((s: { id?: string }) => (s?.id === serverId ? { ...s, status } : s))

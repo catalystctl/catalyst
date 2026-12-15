@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatTime } from '@/i18n/format';
 import { subscribeSharedEventSource, type StreamStatus } from '../../services/api/sse-hub';
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import { agentApi } from '../../services/api/agent';
 import type {

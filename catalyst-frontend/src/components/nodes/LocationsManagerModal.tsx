@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQuery } from '@/csync';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { MapPin, Plus, Pencil, Trash2, X, Loader2 } from 'lucide-react';
@@ -210,7 +210,7 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  <>
  <Dialog open={open} onOpenChange={onOpenChange}>
  <DialogContent size="xl">
- <DialogHeader icon={<MapPin className="h-4 w-4" />} iconClassName="border-border/50 bg-surface-2 text-muted-foreground">
+ <DialogHeader>
  <DialogTitle>{t('locations.title')}</DialogTitle>
  <DialogDescription>{t('locations.description')}</DialogDescription>
  </DialogHeader>

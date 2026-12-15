@@ -205,8 +205,8 @@ export const filesApi = {
         `/api/servers/${serverId}/files/download?path=${encodeURIComponent(normalizedPath)}`,
         { method: 'GET', credentials: 'include', signal },
       );
-    } catch (error: any) {
-      if (signal?.aborted || error?.name === 'AbortError') {
+    } catch (error: unknown) {
+      if (signal?.aborted || (error as { name?: string } | null | undefined)?.name === 'AbortError') {
         throw new Error('Download aborted', { cause: error });
       }
       throw error;
@@ -231,8 +231,8 @@ export const filesApi = {
           onProgress(loaded, total);
         }
       }
-    } catch (error: any) {
-      if (signal?.aborted || error?.name === 'AbortError') {
+    } catch (error: unknown) {
+      if (signal?.aborted || (error as { name?: string } | null | undefined)?.name === 'AbortError') {
         throw new Error('Download aborted', { cause: error });
       }
       throw error;

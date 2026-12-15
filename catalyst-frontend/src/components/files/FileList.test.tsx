@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { FileEntry } from '../../types/file';
 
 /**
@@ -28,15 +28,7 @@ import FileList from './FileList';
 const entry = (name: string, isDirectory = false): FileEntry =>
   ({ name, path: `/${name}`, isDirectory, size: 10, mode: 0o644 } as FileEntry);
 
-const baseProps = {
-  files: [entry('server.properties'), entry('configs', true)],
-  selectedPaths: new Set<string>(),
-  isLoading: false,
-  isError: false,
-  allSelected: false,
-  sortField: 'name' as const,
-  sortDirection: 'asc' as const,
-  renamingEntry: null,
+const actions = {
   onSort: vi.fn(),
   onSelectAll: vi.fn(),
   onOpen: vi.fn(),
@@ -53,10 +45,22 @@ const baseProps = {
   onPermissions: vi.fn(),
 };
 
+const baseProps = {
+  files: [entry('server.properties'), entry('configs', true)],
+  selectedPaths: new Set<string>(),
+  isLoading: false,
+  isError: false,
+  allSelected: false,
+  sortField: 'name' as const,
+  sortDirection: 'asc' as const,
+  renamingEntry: null,
+  actions,
+};
+
 const rowFor = (name: string) => {
   const nameNode = screen.getByText(name);
   let node: HTMLElement | null = nameNode;
-  while (node && node.getAttribute('role') !== 'row') node = node.parentElement;
+  while (node && node.getAttribute('role') !== 'listitem') node = node.parentElement;
   if (!node) throw new Error(`no row for ${name}`);
   return node;
 };
@@ -72,13 +76,13 @@ describe('FileList keyboard shortcuts on a focused row', () => {
     const row = rowFor('server.properties');
 
     fireEvent.keyDown(row, { key: 'Enter' });
-    expect(baseProps.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
+    expect(actions.onOpen).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
 
     fireEvent.keyDown(row, { key: 'F2' });
-    expect(baseProps.onRename).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
+    expect(actions.onRename).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
 
     fireEvent.keyDown(row, { key: 'Delete' });
-    expect(baseProps.onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
+    expect(actions.onDelete).toHaveBeenCalledWith(expect.objectContaining({ name: 'server.properties' }));
   });
 
   it('leaves keystrokes from the inline inputs alone', () => {
@@ -87,8 +91,8 @@ describe('FileList keyboard shortcuts on a focused row', () => {
     // Typing "Delete" inside the rename box must not delete the file.
     fireEvent.keyDown(input, { key: 'Delete' });
     fireEvent.keyDown(input, { key: 'F2' });
-    expect(baseProps.onDelete).not.toHaveBeenCalled();
-    expect(baseProps.onRename).not.toHaveBeenCalled();
+    expect(actions.onDelete).not.toHaveBeenCalled();
+    expect(actions.onRename).not.toHaveBeenCalled();
   });
 
   it('makes the row focusable and marks it while focused', () => {
@@ -121,7 +125,7 @@ describe('FileList inline rename pending state', () => {
       />,
     );
     fireEvent.blur(screen.getByRole('textbox'));
-    expect(baseProps.onRenameSubmit).not.toHaveBeenCalled();
+    expect(actions.onRenameSubmit).not.toHaveBeenCalled();
   });
 });
 
@@ -162,5 +166,43 @@ describe('FileList inline create row', () => {
   it('labels a folder row as the new folder', () => {
     render(<FileList {...createProps} createMode="directory" createName="" />);
     expect(screen.getByRole('textbox', { name: 'files.manager.newFolder' })).toBeTruthy();
+  });
+});
+
+describe('FileList mobile card layout and long-press (F37)', () => {
+  const mobileEntries = [
+    { ...entry('server.properties'), size: 2048, modified: '2026-01-02T03:04:05.000Z' },
+  ];
+
+  it('shows size and modified metadata under the name below sm', () => {
+    render(<FileList {...baseProps} files={mobileEntries} />);
+    const row = rowFor('server.properties');
+    const meta = row.querySelector('.sm\\:hidden');
+    expect(meta).not.toBeNull();
+    expect(meta?.textContent).toContain('2.0 KB');
+    expect(meta?.textContent).toMatch(/2026|Jan|1\/2/);
+  });
+
+  it('opens the context menu after a long touch and skips it on a quick tap', () => {
+    vi.useFakeTimers();
+    try {
+      render(<FileList {...baseProps} />);
+      const row = rowFor('server.properties');
+
+      // Quick tap: timer is cancelled, no menu.
+      fireEvent.touchStart(row, { touches: [{ clientX: 10, clientY: 10 }] });
+      act(() => vi.advanceTimersByTime(200));
+      fireEvent.touchEnd(row);
+      act(() => vi.advanceTimersByTime(500));
+      expect(document.querySelector('[data-file-context-menu="true"]')).toBeNull();
+
+      // Long press: menu appears at the touch position.
+      fireEvent.touchStart(row, { touches: [{ clientX: 24, clientY: 48 }] });
+      act(() => vi.advanceTimersByTime(550));
+      const menu = document.querySelector('[data-file-context-menu="true"]');
+      expect(menu).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

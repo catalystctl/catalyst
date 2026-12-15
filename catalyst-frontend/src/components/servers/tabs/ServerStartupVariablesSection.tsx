@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useMutation, useQueryClient } from '@/csync';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Save, RotateCcw, AlertCircle, CheckCircle2, Cog } from 'lucide-react';
 import { qk } from '../../../lib/queryKeys';
 import { serversApi } from '../../../services/api/servers';
@@ -46,14 +46,33 @@ export default function ServerStartupVariablesSection({
  // EMPTY_STARTUP_VARIABLES is module-scoped so identity is stable while loading.
  const variables = Array.isArray(variablesData) ? variablesData : EMPTY_STARTUP_VARIABLES;
 
+  // Track touched names in a ref so the sync effect can stay keyed on the
+  // variables array (F20): a refetch/SSE invalidation must merge server values
+  // into untouched fields without wiping the admin's unsaved edits.
+  const touchedRef = useRef(touched);
+  touchedRef.current = touched;
+
   useEffect(() => {
-    const next: Record<string, string> = {};
-    for (const v of variables) {
-      next[v.name] = v.value;
-    }
-    setLocalValues(next);
-    setLocalErrors({});
-    setTouched(new Set());
+    const names = new Set(variables.map((v) => v.name));
+    setLocalValues((prev) => {
+      const next: Record<string, string> = {};
+      for (const v of variables) {
+        next[v.name] = touchedRef.current.has(v.name) && v.name in prev ? prev[v.name] : v.value;
+      }
+      return next;
+    });
+    setLocalErrors((prev) => {
+      const next: Record<string, string> = {};
+      for (const [name, error] of Object.entries(prev)) {
+        if (names.has(name)) next[name] = error;
+      }
+      return next;
+    });
+    setTouched((prev) => {
+      const next = new Set<string>();
+      for (const name of prev) if (names.has(name)) next.add(name);
+      return next;
+    });
   }, [variables]);
 
  const updateMutation = useMutation({
@@ -67,11 +86,11 @@ export default function ServerStartupVariablesSection({
  queryClient.invalidateQueries({ queryKey: qk.serverVariables(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  },
- onError: (error: any) => {
+ onError: (error: unknown) => {
  // Resolve through the shared helper so a coded backend error is translated
  // and any field details are named, instead of showing a bare sentence.
  const message = getLocalizedErrorMessage(error, t('tabs.startup.saveFailed'));
- const fields = error?.response?.data?.fields as Record<string, string> | undefined;
+ const fields = (error as { response?: { data?: { fields?: Record<string, string> } } } | null | undefined)?.response?.data?.fields;
  if (fields) {
  setLocalErrors(fields);
  }

@@ -230,6 +230,7 @@
     "selectAllInSection": "全选本节",
     "selected": "已选择 {{total}} 个",
     "sortAuthor": "作者",
+    "sortBy": "模板排序方式",
     "sortCpu": "CPU 核心数",
     "sortMemory": "内存",
     "sortNameAsc": "名称 A→Z",

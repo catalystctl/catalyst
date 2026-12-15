@@ -5,7 +5,7 @@ const navigate = vi.fn();
 const scrollToIndex = vi.fn();
 const state = { data: [] as any[], isLoading: false, isError: false, refetch: vi.fn() };
 
-vi.mock('@/csync', () => ({
+vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (index: number) => unknown }) => ({
     getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: getItemKey(index), start: index * 56 })),
     getTotalSize: () => count * 56,
@@ -29,7 +29,7 @@ vi.mock('../../../components/servers/ServerControls', () => ({ default: () => nu
 // The backlog bar pulls the bulk endpoint; the row checkboxes have their own
 // coverage in components/servers/__tests__/ServerBulkBar.test.tsx.
 vi.mock('../../../components/servers/ServerBulkBar', () => ({ default: () => null }));
-// @/csync is fully mocked above (virtualizer only), so the singleton query
+// @tanstack/react-query is fully mocked above (virtualizer only), so the singleton query
 // client it usually re-exports is not reachable from this suite; the address
 // copy control only needs the clipboard.
 vi.mock('../../../components/servers/ServerAddressCopy', () => ({

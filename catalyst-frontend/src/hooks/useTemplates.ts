@@ -1,4 +1,4 @@
-import { useQuery } from '@/csync';
+import { useQuery } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import { templatesApi } from '../services/api/templates';
 import { reportSystemError } from '../services/api/systemErrors';
