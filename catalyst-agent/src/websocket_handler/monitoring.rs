@@ -194,7 +194,7 @@ impl WebSocketHandler {
 
         debug!("Health report: {}", health_text);
 
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         if let Some(ws) = writer {
             send_ws_with_timeout(&ws, Message::Text(health_text.into()))
                 .await
@@ -208,9 +208,9 @@ impl WebSocketHandler {
         debug!("Starting server state reconciliation");
 
         let containers = self.runtime.list_containers().await?;
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         let Some(ws) = writer else {
-            debug!("No WebSocket connection, skipping reconciliation");
+            debug!("No verified WebSocket connection, skipping reconciliation");
             return Ok(());
         };
 
@@ -395,7 +395,7 @@ impl WebSocketHandler {
             if ctr_fallback_active {
                 debug!("monitor_global_events: using ctr events subprocess");
                 match self.runtime.start_ctr_events().await {
-                    Ok((ctr_guard, ctr_lines)) => {
+                    Ok((mut ctr_guard, ctr_lines)) => {
                         ctr_fallback_failures = 0;
                         // Store PID for explicit cleanup on agent shutdown.
                         *self.ctr_event_pid.lock().await = ctr_guard.pid();
@@ -446,9 +446,11 @@ impl WebSocketHandler {
                                 }
                             }
                         }
-                        // ctr exited — drop the guard (fires SIGKILL if still alive),
-                        // then restart immediately.
-                        drop(ctr_guard);
+                        // ctr exited — kill and reap the child explicitly (the
+                        // guard's Drop only signals, which left a zombie per
+                        // restart), then restart after a short delay.
+                        ctr_guard.kill_and_wait().await;
+                        *self.ctr_event_pid.lock().await = None;
                         warn!("ctr events subprocess exited, restarting in 5s...");
                         tokio::time::sleep(Duration::from_secs(5)).await;
                         continue;
@@ -641,9 +643,9 @@ impl WebSocketHandler {
     }
 
     async fn sync_container_state(&self, container_name: &str) -> AgentResult<()> {
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         let Some(ws) = writer else {
-            return Ok(()); // No connection, skip
+            return Ok(()); // No verified connection, skip
         };
 
         // Check if container exists first
@@ -697,9 +699,9 @@ impl WebSocketHandler {
     }
 
     async fn sync_removed_container_state(&self, container_name: &str) -> AgentResult<()> {
-        let writer = { self.write.read().await.clone() };
+        let writer = self.verified_writer().await;
         let Some(ws) = writer else {
-            return Ok(()); // No connection, skip
+            return Ok(()); // No verified connection, skip
         };
 
         let msg = ServerStateSync {
@@ -721,7 +723,7 @@ impl WebSocketHandler {
     }
 
     pub async fn send_resource_stats(&self, target_server: Option<&str>) -> AgentResult<()> {
-        let writer_opt = { self.write.read().await.clone() };
+        let writer_opt = self.verified_writer().await;
 
         // Fast path for targeted immediate requests — avoid listing all containers
         if let Some(target) = target_server {

@@ -18,6 +18,9 @@ pub struct AgentConfig {
 /// SFTP server configuration section in config.toml.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SftpConfigSection {
+    /// Whether the SFTP server is enabled. Default: true.
+    #[serde(default = "default_sftp_enabled")]
+    pub enabled: bool,
     /// Port the SFTP server listens on. Default: 2022.
     #[serde(default = "default_sftp_port")]
     pub port: u16,
@@ -26,6 +29,9 @@ pub struct SftpConfigSection {
     pub host_key_path: PathBuf,
 }
 
+fn default_sftp_enabled() -> bool {
+    true
+}
 fn default_sftp_port() -> u16 {
     2022
 }
@@ -36,10 +42,31 @@ fn default_sftp_host_key_path() -> PathBuf {
 impl Default for SftpConfigSection {
     fn default() -> Self {
         Self {
+            enabled: default_sftp_enabled(),
             port: default_sftp_port(),
             host_key_path: default_sftp_host_key_path(),
         }
     }
+}
+
+/// Normalize the `SFTP_ENABLED` environment value (`false`/`0` disable).
+fn parse_sftp_enabled(value: &str) -> bool {
+    let v = value.trim().to_ascii_lowercase();
+    !(v == "false" || v == "0" || v == "no")
+}
+
+/// Resolve the configured HOSTNAME override: the container/OS environment
+/// always defines HOSTNAME (often a short container id), so only use it when
+/// the config value is empty.
+fn hostname_override(config_hostname: &str, env_hostname: Option<&str>) -> String {
+    if !config_hostname.trim().is_empty() {
+        return config_hostname.to_string();
+    }
+    env_hostname
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -323,10 +350,8 @@ impl AgentConfig {
         {
             self.server.api_key = v;
         }
-        if let Ok(v) = std::env::var("HOSTNAME")
-            && !v.trim().is_empty()
-        {
-            self.server.hostname = v;
+        if let Ok(v) = std::env::var("HOSTNAME") {
+            self.server.hostname = hostname_override(&self.server.hostname, Some(&v));
         }
         if let Ok(v) = std::env::var("DATA_DIR")
             && !v.trim().is_empty()
@@ -423,10 +448,15 @@ impl AgentConfig {
                     matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
             }
         }
-        if let Ok(v) = std::env::var("SFTP_PORT")
-            && let Ok(port) = v.parse::<u16>()
-        {
-            self.sftp.port = port;
+        if let Ok(v) = std::env::var("SFTP_ENABLED") {
+            if !v.trim().is_empty() {
+                self.sftp.enabled = parse_sftp_enabled(&v);
+            }
+        }
+        if let Ok(v) = std::env::var("SFTP_PORT") {
+            if let Ok(port) = v.parse::<u16>() {
+                self.sftp.port = port;
+            }
         }
         if let Ok(v) = std::env::var("SFTP_HOST_KEY")
             && !v.trim().is_empty()
@@ -523,6 +553,9 @@ impl AgentConfig {
                     .unwrap_or_else(|_| default_trust_panel_builds()),
             },
             sftp: SftpConfigSection {
+                enabled: std::env::var("SFTP_ENABLED")
+                    .map(|v| parse_sftp_enabled(&v))
+                    .unwrap_or_else(|_| default_sftp_enabled()),
                 port: std::env::var("SFTP_PORT")
                     .ok()
                     .and_then(|v| v.parse().ok())
@@ -597,6 +630,27 @@ mod config_security_tests {
     #[test]
     fn host_network_defaults_to_allowed() {
         assert!(ContainerdConfig::default().allow_host_network);
+    }
+
+    #[test]
+    fn sftp_section_defaults_enabled_and_supports_disabling() {
+        assert!(SftpConfigSection::default().enabled);
+        // Legacy config without `enabled` still defaults to true.
+        let parsed: SftpConfigSection = toml::from_str("port = 2222\n").unwrap();
+        assert!(parsed.enabled);
+        let parsed: SftpConfigSection = toml::from_str("enabled = false\n").unwrap();
+        assert!(!parsed.enabled);
+    }
+
+    #[test]
+    fn hostname_override_keeps_config_value_and_only_fills_empty() {
+        assert_eq!(
+            hostname_override("node.example", Some("abc123")),
+            "node.example"
+        );
+        assert_eq!(hostname_override("", Some("abc123")), "abc123");
+        assert_eq!(hostname_override("  ", Some("abc123")), "abc123");
+        assert_eq!(hostname_override("", Some("  ")), "");
     }
 }
 

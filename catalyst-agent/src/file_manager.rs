@@ -777,6 +777,15 @@ pub(crate) fn ensure_dir_beneath(jail: &Path, requested: &str) -> AgentResult<Pa
     Ok(target)
 }
 
+/// Async wrapper for [`ensure_dir_beneath`] (runs on the blocking pool).
+pub async fn ensure_dir_beneath_async(jail: &Path, requested: &str) -> AgentResult<PathBuf> {
+    let jail = jail.to_path_buf();
+    let requested = requested.to_string();
+    tokio::task::spawn_blocking(move || ensure_dir_beneath(&jail, &requested))
+        .await
+        .map_err(|e| AgentError::InternalError(format!("Directory task failed: {}", e)))?
+}
+
 /// Open the directory that will hold `resolved` — a path already resolved by
 /// [`resolve_beneath`] and therefore symlink-free *at resolution time* — by
 /// walking every component from `jail` with `O_NOFOLLOW|O_DIRECTORY`.
@@ -1245,7 +1254,7 @@ impl FileManager {
         target: &str,
         mut response: reqwest::Response,
     ) -> AgentResult<TempFile> {
-        let full_path = self.resolve_path_creating(server_id, target)?;
+        let full_path = self.resolve_path_creating_async(server_id, target).await?;
         let mut temp = self.secure_temp_for(server_id, &full_path).await?;
         let mut total: u64 = 0;
         let mut write_err: Option<AgentError> = None;
@@ -1369,13 +1378,50 @@ impl FileManager {
     /// allowed (SteamCMD, Proton and pnpm trees rely on this), and only links
     /// that leave the jail are refused. See [`resolve_beneath`].
     pub fn resolve_path(&self, server_id: &str, requested_path: &str) -> AgentResult<PathBuf> {
+        Self::resolve_path_in(&self.data_dir, server_id, requested_path, false)
+    }
+
+    fn resolve_path_in(
+        data_dir: &Path,
+        server_id: &str,
+        requested_path: &str,
+        create: bool,
+    ) -> AgentResult<PathBuf> {
         // Reject ids that are empty, traversal segments, or contain path
         // separators / NUL. `""` and `"."` would resolve to the entire data
         // directory and `".."` to its parent — all three must never be usable
         // as a server root, even though the panel normally sends cuids.
         Self::validate_server_id(server_id)?;
-        let jail = jail_base_sync(&self.data_dir, server_id)?;
-        resolve_beneath(&jail, requested_path, false)
+        let jail = jail_base_sync(data_dir, server_id)?;
+        resolve_beneath(&jail, requested_path, create)
+    }
+
+    /// Offload path resolution to the blocking pool: it performs several
+    /// synchronous filesystem syscalls (`symlink_metadata`/`read_link`/`mkdir`
+    /// per path component) that must not block a Tokio worker thread.
+    pub async fn resolve_path_async(
+        &self,
+        server_id: &str,
+        requested_path: &str,
+    ) -> AgentResult<PathBuf> {
+        self.resolve_path_in_async(server_id, requested_path, false)
+            .await
+    }
+
+    async fn resolve_path_in_async(
+        &self,
+        server_id: &str,
+        requested_path: &str,
+        create: bool,
+    ) -> AgentResult<PathBuf> {
+        let data_dir = self.data_dir.clone();
+        let server_id = server_id.to_string();
+        let requested_path = requested_path.to_string();
+        tokio::task::spawn_blocking(move || {
+            Self::resolve_path_in(&data_dir, &server_id, &requested_path, create)
+        })
+        .await
+        .map_err(|e| AgentError::InternalError(format!("Path resolution task failed: {}", e)))?
     }
 
     /// Like [`Self::resolve_path`], but create any missing *intermediate*
@@ -1386,9 +1432,17 @@ impl FileManager {
         server_id: &str,
         requested_path: &str,
     ) -> AgentResult<PathBuf> {
-        Self::validate_server_id(server_id)?;
-        let jail = jail_base_sync(&self.data_dir, server_id)?;
-        resolve_beneath(&jail, requested_path, true)
+        Self::resolve_path_in(&self.data_dir, server_id, requested_path, true)
+    }
+
+    /// Async variant of [`Self::resolve_path_creating`] (blocking pool).
+    pub async fn resolve_path_creating_async(
+        &self,
+        server_id: &str,
+        requested_path: &str,
+    ) -> AgentResult<PathBuf> {
+        self.resolve_path_in_async(server_id, requested_path, true)
+            .await
     }
 
     /// Resolve a server id for filesystem use with the same hardening as
@@ -1416,11 +1470,11 @@ impl FileManager {
         server_id: &str,
         path: &str,
     ) -> AgentResult<std::path::PathBuf> {
-        self.resolve_path_creating(server_id, path)
+        self.resolve_path_creating_async(server_id, path).await
     }
 
     pub async fn read_file(&self, server_id: &str, path: &str) -> AgentResult<Vec<u8>> {
-        let full_path = self.resolve_path(server_id, path)?;
+        let full_path = self.resolve_path_async(server_id, path).await?;
 
         debug!("Reading file: {:?}", full_path);
 
@@ -1453,7 +1507,7 @@ impl FileManager {
 
     /// Verify a path exists and is within the server root without loading content.
     pub async fn file_exists(&self, server_id: &str, path: &str) -> AgentResult<bool> {
-        let full_path = self.resolve_path(server_id, path)?;
+        let full_path = self.resolve_path_async(server_id, path).await?;
         match fs::metadata(&full_path).await {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -1465,7 +1519,7 @@ impl FileManager {
     }
 
     pub async fn write_file(&self, server_id: &str, path: &str, data: &str) -> AgentResult<()> {
-        let full_path = self.resolve_path_creating(server_id, path)?;
+        let full_path = self.resolve_path_creating_async(server_id, path).await?;
 
         debug!("Writing file: {:?}", full_path);
 
@@ -1520,7 +1574,7 @@ impl FileManager {
     }
 
     pub async fn delete_file(&self, server_id: &str, path: &str) -> AgentResult<()> {
-        let full_path = self.resolve_path(server_id, path)?;
+        let full_path = self.resolve_path_async(server_id, path).await?;
 
         debug!("Deleting file: {:?}", full_path);
 
@@ -1541,8 +1595,8 @@ impl FileManager {
     }
 
     pub async fn rename_file(&self, server_id: &str, from: &str, to: &str) -> AgentResult<()> {
-        let from_path = self.resolve_path(server_id, from)?;
-        let to_path = self.resolve_path_creating(server_id, to)?;
+        let from_path = self.resolve_path_async(server_id, from).await?;
+        let to_path = self.resolve_path_creating_async(server_id, to).await?;
 
         debug!("Renaming {:?} -> {:?}", from_path, to_path);
 
@@ -1560,7 +1614,7 @@ impl FileManager {
     }
 
     pub async fn list_dir(&self, server_id: &str, path: &str) -> AgentResult<Vec<FileEntry>> {
-        let full_path = self.resolve_path(server_id, path)?;
+        let full_path = self.resolve_path_async(server_id, path).await?;
 
         debug!("Listing directory: {:?}", full_path);
 
@@ -1666,7 +1720,7 @@ impl FileManager {
         is_directory: bool,
         content: &str,
     ) -> AgentResult<()> {
-        let full_path = self.resolve_path_creating(server_id, path)?;
+        let full_path = self.resolve_path_creating_async(server_id, path).await?;
         debug!("Creating entry: {:?} (dir={})", full_path, is_directory);
 
         if is_directory {
@@ -1731,7 +1785,7 @@ impl FileManager {
         path: &str,
         data: &[u8],
     ) -> AgentResult<()> {
-        let full_path = self.resolve_path_creating(server_id, path)?;
+        let full_path = self.resolve_path_creating_async(server_id, path).await?;
         debug!(
             "Writing bytes to file: {:?} ({} bytes)",
             full_path,
@@ -1786,7 +1840,7 @@ impl FileManager {
         path: &str,
         mut response: reqwest::Response,
     ) -> AgentResult<()> {
-        let full_path = self.resolve_path_creating(server_id, path)?;
+        let full_path = self.resolve_path_creating_async(server_id, path).await?;
         debug!("Streaming to file: {:?}", full_path);
 
         let mut file = match Self::create_exclusive_file(&full_path).await {
@@ -1831,7 +1885,7 @@ impl FileManager {
     /// Masks out setuid (0o4000), setgid (0o2000), and sticky (0o1000) bits
     /// to prevent privilege escalation via file permissions on server data.
     pub async fn set_permissions(&self, server_id: &str, path: &str, mode: u32) -> AgentResult<()> {
-        let full_path = self.resolve_path(server_id, path)?;
+        let full_path = self.resolve_path_async(server_id, path).await?;
 
         // Strip dangerous permission bits that could allow privilege escalation.
         // setuid allows executing as the file owner (potentially root),
@@ -1860,7 +1914,7 @@ impl FileManager {
     /// Create a directory within a server's data directory.
     /// Unlike other operations, this creates the server base dir if it doesn't exist.
     pub async fn mkdir(&self, server_id: &str, path: &str) -> AgentResult<()> {
-        let resolved = self.resolve_path_creating(server_id, path)?;
+        let resolved = self.resolve_path_creating_async(server_id, path).await?;
         match fs::create_dir(&resolved).await {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -1884,7 +1938,9 @@ impl FileManager {
         archive_path: &str,
         source_paths: &[String],
     ) -> AgentResult<()> {
-        let archive_full = self.resolve_path_creating(server_id, archive_path)?;
+        let archive_full = self
+            .resolve_path_creating_async(server_id, archive_path)
+            .await?;
         let server_base = self.data_dir.join(server_id);
         let canonical_base = server_base
             .canonicalize()
@@ -1895,7 +1951,7 @@ impl FileManager {
         // Resolve each source path relative to server base
         let mut relative_paths = Vec::new();
         for src in source_paths {
-            let resolved = self.resolve_path(server_id, src)?;
+            let resolved = self.resolve_path_async(server_id, src).await?;
             let rel = resolved
                 .strip_prefix(&canonical_base)
                 .map_err(|_| AgentError::PermissionDenied("Path outside server dir".to_string()))?;
@@ -1994,7 +2050,7 @@ impl FileManager {
     ) -> AgentResult<()> {
         Self::validate_server_id(server_id)?;
         let canonical_base = jail_base_sync(&self.data_dir, server_id)?;
-        let archive_full = self.resolve_path(server_id, archive_path)?;
+        let archive_full = self.resolve_path_async(server_id, archive_path).await?;
 
         debug!("Decompressing {:?} for server {}", archive_full, server_id);
 
@@ -2116,7 +2172,9 @@ impl FileManager {
         // Only now create/resolve the caller-selected target, then merge the
         // validated regular files/directories into it. Existing unrelated
         // entries survive; same-name files are replaced.
-        let target_full = self.resolve_path_creating(server_id, target_path)?;
+        let target_full = self
+            .resolve_path_creating_async(server_id, target_path)
+            .await?;
         let target_was_created = match std::fs::create_dir(&target_full) {
             Ok(()) => true,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
@@ -2421,7 +2479,7 @@ impl FileManager {
         server_id: &str,
         archive_path: &str,
     ) -> AgentResult<Vec<ArchiveEntry>> {
-        let archive_full = self.resolve_path(server_id, archive_path)?;
+        let archive_full = self.resolve_path_async(server_id, archive_path).await?;
         debug!("Listing archive contents: {:?}", archive_full);
         // O_NOFOLLOW: a planted symlink must not be followed for listing.
         open_no_follow(&archive_full, false).map_err(|e| {
@@ -4188,5 +4246,34 @@ mod tests {
         assert_eq!(extracted_entry_mode(false, 0o2755), 0o755);
         assert_eq!(extracted_entry_mode(true, 0o1777), 0o777);
         assert_eq!(extracted_entry_mode(true, 0o4777), 0o777);
+    }
+}
+
+#[cfg(test)]
+mod async_path_resolution_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn async_resolution_matches_sync_and_offloads_blocking_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = dir.path().join("srv1");
+        std::fs::create_dir_all(server.join("dir")).unwrap();
+        std::fs::write(server.join("dir/file.txt"), b"ok").unwrap();
+        let fm = FileManager::new(dir.path().to_path_buf());
+
+        let sync_path = fm.resolve_path("srv1", "dir/file.txt").unwrap();
+        let async_path = fm.resolve_path_async("srv1", "dir/file.txt").await.unwrap();
+        assert_eq!(sync_path, async_path);
+
+        let created = fm
+            .resolve_and_ensure_parent("srv1", "nested/deeper/out.txt")
+            .await
+            .unwrap();
+        assert!(created.ends_with("nested/deeper/out.txt"));
+        assert!(server.join("nested/deeper").is_dir());
+        assert!(fm
+            .resolve_path_async("srv1", "../../../etc/passwd")
+            .await
+            .is_err());
     }
 }

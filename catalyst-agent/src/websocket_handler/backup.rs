@@ -1595,7 +1595,7 @@ impl WebSocketHandler {
                 .map_err(|e| {
                     AgentError::FileSystemError(format!("Failed to create backup directory: {}", e))
                 })?;
-            crate::file_manager::ensure_dir_beneath(&base_dir, "")?;
+            crate::file_manager::ensure_dir_beneath_async(&base_dir, "").await?;
         }
 
         let requested = PathBuf::from(requested_path);
@@ -1631,7 +1631,7 @@ impl WebSocketHandler {
                 .and_then(|p| p.strip_prefix(&base_dir).ok())
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            crate::file_manager::ensure_dir_beneath(&base_dir, &rel_parent)?;
+            crate::file_manager::ensure_dir_beneath_async(&base_dir, &rel_parent).await?;
         }
 
         let base_canon = tokio::fs::canonicalize(&base_dir)

@@ -337,11 +337,27 @@ impl SteamCompatPaths {
             return None;
         }
 
-        let appid = env.get("SRCDS_APPID").map(String::as_str).unwrap_or("");
-        let default_data = if appid.trim().is_empty() {
+        let appid_raw = env.get("SRCDS_APPID").map(String::as_str).unwrap_or("");
+        // SRCDS_APPID is interpolated into a host path under the server jail;
+        // only digits are valid (anything with '/' or '..' would create nested
+        // directories or escape attempts). Invalid values fall back to the
+        // generic Proton default.
+        let appid = appid_raw.trim();
+        let appid = if !appid.is_empty()
+            && appid.len() <= 10
+            && appid.bytes().all(|b| b.is_ascii_digit())
+        {
+            appid
+        } else {
+            if !appid.is_empty() {
+                warn!("Ignoring invalid SRCDS_APPID {:?} (must be digits)", appid);
+            }
+            ""
+        };
+        let default_data = if appid.is_empty() {
             "/data/.proton".to_string()
         } else {
-            format!("/data/.steam/steam/steamapps/compatdata/{}", appid.trim())
+            format!("/data/.steam/steam/steamapps/compatdata/{}", appid)
         };
         let default_client = "/data/Steam".to_string();
 
@@ -687,6 +703,26 @@ mod tests {
         assert!(line.contains("eula=off"), "{line}");
         assert!(line.contains("steamcmd-retry=off"), "{line}");
         assert!(line.contains("steam-compat-defaults=off"), "{line}");
+    }
+
+    #[test]
+    fn invalid_srcds_appid_falls_back_to_generic_proton_default() {
+        let mut env = HashMap::new();
+        env.insert("SRCDS_APPID".to_string(), "../../etc".to_string());
+        let paths = SteamCompatPaths::for_image(&env, "ghcr.io/ptero-eggs/proton:latest", true)
+            .expect("proton image");
+        assert_eq!(
+            paths.data_path.as_deref(),
+            Some("/data/.proton"),
+            "non-digit appid must not be interpolated into a path"
+        );
+        env.insert("SRCDS_APPID".to_string(), "730".to_string());
+        let paths = SteamCompatPaths::for_image(&env, "ghcr.io/ptero-eggs/proton:latest", true)
+            .expect("proton image");
+        assert_eq!(
+            paths.data_path.as_deref(),
+            Some("/data/.steam/steam/steamapps/compatdata/730")
+        );
     }
 
     /// The profile the panel records on a template created without a runtime

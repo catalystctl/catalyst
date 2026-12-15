@@ -101,6 +101,12 @@ pub struct CpuTracker {
     samples: Mutex<HashMap<String, (u64, Instant)>>,
 }
 
+impl Default for CpuTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl CpuTracker {
     pub fn new() -> Self {
         Self {
@@ -765,6 +771,36 @@ impl ContainerdRuntime {
         })
     }
 
+    /// Test-only constructor: builds a runtime whose gRPC channel is lazy and
+    /// never connects, so integration tests can exercise WebSocket/supervision
+    /// behaviour without a containerd daemon.
+    #[doc(hidden)]
+    pub fn test_stub(config: ContainerdRuntimeConfig) -> AgentResult<Self> {
+        ensure_state_dirs(&config)?;
+        let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        Ok(Self {
+            namespace: config.namespace,
+            channel,
+            container_io: Arc::new(Mutex::new(HashMap::new())),
+            dns_servers: config.dns_servers,
+            cpu_tracker: Arc::new(CpuTracker::new()),
+            cgroup_paths: Arc::new(RwLock::new(HashMap::new())),
+            container_list_cache: Arc::new(RwLock::new((
+                Vec::new(),
+                Instant::now() - Duration::from_secs(10),
+            ))),
+            console_log_dir: config.console_log_dir,
+            cni_results_dir: config.cni_results_dir,
+            cni_data_dir: config.cni_data_dir,
+            cni_dir: config.cni_dir,
+            cni_bin_dir: config.cni_bin_dir,
+            cni_bridge_name: config.cni_bridge_name,
+            cni_bridge_subnet: config.cni_bridge_subnet,
+            allow_host_network: Arc::new(AtomicBool::new(config.allow_host_network)),
+            error_sink: Arc::new(std::sync::RwLock::new(None)),
+        })
+    }
+
     /// Install the error reporting sink (called once by main.rs after the
     /// WebSocketHandler exists). Errors reported before installation are only
     /// logged locally.
@@ -1016,5 +1052,28 @@ mod state_dir_tests {
         ensure_state_dirs(&config).expect("second call is a no-op");
 
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod ctr_child_guard_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn kill_and_wait_kills_and_reaps_the_child() {
+        let child = tokio::process::Command::new("sh")
+            .args(["-c", "exec sleep 30"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id().expect("pid");
+        let mut guard = CtrChildGuard { child };
+        guard.kill_and_wait().await;
+        assert!(
+            !std::path::Path::new(&format!("/proc/{}", pid)).exists(),
+            "child {} must be killed and reaped (no zombie)",
+            pid
+        );
     }
 }

@@ -8,6 +8,66 @@ use std::io::Read;
 
 use crate::{AgentError, AgentResult};
 
+/// SEC-7: environment allow-list for child processes. Children must never
+/// inherit NODE_API_KEY (or other agent secrets) from the agent environment.
+fn child_path() -> String {
+    std::env::var("PATH").unwrap_or_else(|_| {
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()
+    })
+}
+
+fn child_lang() -> String {
+    std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".to_string())
+}
+
+/// SEC-7: build a synchronous `std::process::Command` with a cleared
+/// environment (only PATH/LANG allow-listed). Centralizes the child-env
+/// hardening so every subprocess the agent spawns as root gets it.
+pub fn hardened_command(command: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(command);
+    cmd.env_clear()
+        .env("PATH", child_path())
+        .env("LANG", child_lang());
+    cmd
+}
+
+/// SEC-7: async counterpart of [`hardened_command`]. Also sets
+/// `kill_on_drop(true)` so a command dropped by a timeout kills and reaps the
+/// child instead of leaking it.
+pub fn hardened_tokio_command(command: &str) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(command);
+    cmd.env_clear()
+        .env("PATH", child_path())
+        .env("LANG", child_lang())
+        .kill_on_drop(true);
+    cmd
+}
+
+/// Cap on captured child output. The pipe is always drained to EOF so the
+/// child can never block on a full pipe buffer, but retention is bounded.
+const MAX_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
+
+fn spawn_pipe_reader<R: Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if out.len() < MAX_CAPTURE_BYTES {
+                        let take = n.min(MAX_CAPTURE_BYTES - out.len());
+                        out.extend_from_slice(&buf[..take]);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        out
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Synchronous command execution (from storage_manager.rs)
 // ---------------------------------------------------------------------------
@@ -71,15 +131,8 @@ fn run_command_with_timeout(
     // the agent environment. Clear all env, allow-list PATH/LANG only.
     // hidepid=2 on /proc is additionally recommended (see config.rs warning)
     // since env of the agent process itself stays visible via /proc/<pid>/environ.
-    let safe_path = std::env::var("PATH").unwrap_or_else(|_| {
-        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()
-    });
-    let safe_lang = std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".to_string());
-    let mut child = std::process::Command::new(command)
+    let mut child = hardened_command(command)
         .args(args)
-        .env_clear()
-        .env("PATH", safe_path)
-        .env("LANG", safe_lang)
         .stdout(if capture_stdout {
             std::process::Stdio::piped()
         } else {
@@ -89,49 +142,65 @@ fn run_command_with_timeout(
         .spawn()
         .map_err(|e| AgentError::FileSystemError(format!("Failed to run {}: {}", command, e)))?;
 
+    // Drain stdout/stderr concurrently *before* waiting: a child that writes
+    // more than the 64 KiB pipe buffer would otherwise block in write(2) until
+    // the timeout (and never exit).
+    let stdout_handle = if capture_stdout {
+        child.stdout.take().map(spawn_pipe_reader)
+    } else {
+        None
+    };
+    let stderr_handle = child.stderr.take().map(spawn_pipe_reader);
+
     let start = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(timeout_secs);
 
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stderr = String::new();
-                if let Some(mut err) = child.stderr.take() {
-                    let _ = err.read_to_string(&mut stderr);
-                }
-                let mut stdout = String::new();
-                if capture_stdout && let Some(mut out) = child.stdout.take() {
-                    let _ = out.read_to_string(&mut stdout);
-                }
-                let code = status.code().unwrap_or(-1);
-                if status.success() || ok_codes.contains(&code) {
-                    return Ok(stdout);
-                }
-                let stderr = sanitize_child_stderr(&stderr);
-                return Err(AgentError::FileSystemError(if stderr.is_empty() {
-                    format!("{} failed with status {}", command, status)
-                } else {
-                    format!("{} failed with status {}: {}", command, status, stderr)
-                }));
-            }
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() > timeout {
+                    // Kill AND wait: without wait() the exited child stays a
+                    // zombie for the lifetime of the daemon.
                     let _ = child.kill();
+                    let _ = child.wait();
                     return Err(AgentError::FileSystemError(format!(
                         "{} timed out after {}s",
                         command, timeout_secs
                     )));
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
             Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(AgentError::FileSystemError(format!(
                     "Failed to wait for {}: {}",
                     command, e
                 )));
             }
         }
+    };
+
+    let stdout = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+
+    let code = status.code().unwrap_or(-1);
+    if status.success() || ok_codes.contains(&code) {
+        return Ok(stdout);
     }
+    let stderr = sanitize_child_stderr(&stderr);
+    Err(AgentError::FileSystemError(if stderr.is_empty() {
+        format!("{} failed with status {}", command, status)
+    } else {
+        format!("{} failed with status {}: {}", command, status, stderr)
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -243,5 +312,114 @@ mod tests {
         let s = sanitize_child_stderr(&format!("{}\x00\x1b[31m", long));
         assert!(s.len() <= 2048, "len={}", s.len());
         assert!(!s.contains('\x00'));
+    }
+
+    #[test]
+    fn run_command_capture_drains_output_larger_than_pipe_buffer() {
+        // 128 KiB >> the 64 KiB Linux pipe buffer; before the concurrent
+        // drain this deadlocked until the 600s timeout.
+        let out = run_command_capture("sh", &["-c", "head -c 131072 /dev/zero | tr '\\000' 'a'"])
+            .expect("large output command");
+        assert_eq!(out.len(), 131_072);
+        assert!(out.bytes().all(|b| b == b'a'));
+    }
+
+    #[test]
+    fn run_command_capture_drains_large_stderr_on_failure() {
+        let err = run_command_capture(
+            "sh",
+            &[
+                "-c",
+                "head -c 131072 /dev/zero | tr '\\000' 'b' >&2; exit 3",
+            ],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("status"), "{err}");
+        assert!(err.contains('3'), "{err}");
+        // Stderr is drained (no deadlock) and then truncated to the 2 KiB cap.
+        assert!(err.contains("bbbbbbbbbbbbbbbbbbbb"), "{err}");
+        assert!(
+            err.len() < 10_000,
+            "stderr must be truncated, len={}",
+            err.len()
+        );
+    }
+
+    #[test]
+    fn timed_out_child_is_killed_and_reaped() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("child.pid");
+        let pid_arg = pid_file.to_string_lossy().to_string();
+        let result = run_command_sync_with_timeout(
+            "sh",
+            &["-c", "echo $$ > \"$1\"; exec sleep 30", "sh", &pid_arg],
+            1,
+        );
+        assert!(result.is_err(), "must time out");
+        let msg = result.unwrap_err().to_string();
+        assert!(msg.contains("timed out"), "{msg}");
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("pid");
+        // After kill+wait the process is gone (not a zombie waiting for reap).
+        assert!(
+            !std::path::Path::new(&format!("/proc/{}", pid)).exists(),
+            "timed out child {} was not reaped",
+            pid
+        );
+    }
+
+    #[test]
+    fn hardened_command_clears_inherited_environment() {
+        let out = run_command_capture("env", &[]).expect("env");
+        let keys: Vec<&str> = out
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k))
+            .collect();
+        assert!(keys.contains(&"PATH"), "PATH must be allow-listed: {out}");
+        assert!(keys.contains(&"LANG"), "LANG must be allow-listed: {out}");
+        assert!(
+            !keys.contains(&"NODE_API_KEY"),
+            "secrets must not be inherited: {out}"
+        );
+        assert!(
+            keys.len() <= 2,
+            "only PATH and LANG should be present: {out}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod kill_on_drop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn hardened_tokio_command_kills_child_when_dropped_by_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("child.pid");
+        let pid_arg = pid_file.to_string_lossy().to_string();
+        let mut cmd = hardened_tokio_command("sh");
+        cmd.args(["-c", "echo $$ > \"$1\"; exec sleep 30", "sh", &pid_arg]);
+        let result =
+            tokio::time::timeout(std::time::Duration::from_millis(300), cmd.output()).await;
+        assert!(result.is_err(), "command must hit the timeout");
+        // The future (and Child) was dropped with kill_on_drop(true).
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+                let pid = pid.trim().to_string();
+                if !pid.is_empty() && !std::path::Path::new(&format!("/proc/{}", pid)).exists() {
+                    break;
+                }
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed-out child was not killed/reaped"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 }

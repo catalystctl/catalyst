@@ -74,6 +74,65 @@ const INSTALLER_PENDING_PREFIX: &str = "pending:";
 const INSTALLER_CONTAINER_PREFIX: &str = "container:";
 const INSTALL_CANCELLED: &str = "installation cancelled";
 
+/// Names of egg variables whose values must never be written to the journal.
+/// Game-server eggs routinely carry passwords (RCON, server password, Steam
+/// credentials) in `{{VARIABLE}}` placeholders in the startup command.
+pub(crate) fn is_secret_startup_var(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    const SUBSTRINGS: &[&str] = &[
+        "PASSWORD",
+        "PASSWD",
+        "PASS",
+        "SECRET",
+        "TOKEN",
+        "RCON",
+        "API_KEY",
+        "APIKEY",
+        "AUTH",
+        "PRIVATE",
+        "CREDENTIAL",
+        "LICENSE",
+    ];
+    if SUBSTRINGS.iter().any(|s| upper.contains(s)) {
+        return true;
+    }
+    upper == "PW" || upper.ends_with("_PW") || upper == "KEY" || upper.ends_with("_KEY")
+}
+
+/// Substitute `{{VAR}}` placeholders for log output, masking values of
+/// secret-named variables. Used for the debug log of the substituted startup
+/// command so secrets never reach the journal at any level.
+pub(crate) fn redacted_startup_command(
+    template: &str,
+    env_map: &HashMap<String, String>,
+) -> String {
+    let mut out = template.to_string();
+    for (key, value) in env_map {
+        let placeholder = format!("{{{{{}}}}}", key);
+        if !out.contains(&placeholder) {
+            continue;
+        }
+        let replacement = if is_secret_startup_var(key) && !value.is_empty() {
+            "[REDACTED]"
+        } else {
+            value.as_str()
+        };
+        out = out.replace(&placeholder, replacement);
+    }
+    out
+}
+
+/// Log the startup command without leaking substituted secrets: INFO gets the
+/// unsubstituted template, DEBUG gets the substituted form with secret values
+/// masked.
+pub(crate) fn log_startup_command(template: &str, env_map: &HashMap<String, String>) {
+    info!("Startup command template: {}", template);
+    debug!(
+        "Final startup command (secrets redacted): {}",
+        redacted_startup_command(template, env_map)
+    );
+}
+
 /// Parse the optional `cpuAffinity` key of a `start_server`/`restart_server`
 /// message into a canonical CPU mask.
 ///
@@ -1393,7 +1452,11 @@ impl WebSocketHandler {
             // If a known EULA file exists but is not accepted, pause here and wait for
             // the user to accept/decline via the frontend modal.
             // Jail-aware resolve (same rationale as the console-exit EULA check).
-            let eula_file = self.file_manager.resolve_path(server_uuid, "eula.txt").ok();
+            let eula_file = self
+                .file_manager
+                .resolve_path_async(server_uuid, "eula.txt")
+                .await
+                .ok();
             if let Some(eula_file) = eula_file.filter(|p| p.exists()) {
                 let eula_content = tokio::fs::read_to_string(&eula_file)
                     .await
@@ -1780,7 +1843,19 @@ impl WebSocketHandler {
                 // directories outside the server dir as root. Explicit paths
                 // outside /data are preserved but never prepared.
                 for (label, path) in plan.effective_paths() {
-                    match crate::runtime_policy::ensure_container_dir(&server_dir_path, path) {
+                    let jail = server_dir_path.clone();
+                    let path_owned = path.to_string();
+                    let ensure = tokio::task::spawn_blocking(move || {
+                        crate::runtime_policy::ensure_container_dir(&jail, &path_owned)
+                    })
+                    .await
+                    .unwrap_or_else(|e| {
+                        Err(AgentError::InternalError(format!(
+                            "Directory task failed: {}",
+                            e
+                        )))
+                    });
+                    match ensure {
                         Ok(Some(p)) => {
                             if let Err(e) = chown_to_container_user(&p).await {
                                 warn!("Failed to chown {} dir {}: {}", label, p.display(), e);
@@ -1976,7 +2051,7 @@ impl WebSocketHandler {
                 }
             }
 
-            info!("Final startup command: {}", final_startup_command);
+            log_startup_command(startup_command, &env_map);
 
             // Apply Pterodactyl egg config.files (properties/json/ini/yaml/xml/file)
             // before the container starts — same timing as Wings UpdateConfigurationFiles.
@@ -3548,5 +3623,89 @@ mod server_lifecycle_security_tests {
         assert_eq!(previous_end, 4);
         assert!(commit_installer_batch_cursor(&mut position, &mut previous_end, 9, 8).is_err());
         assert_eq!(position, 10);
+    }
+}
+
+#[cfg(test)]
+mod startup_command_log_tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn info_logging_never_contains_substituted_secret_values() {
+        let mut env = HashMap::new();
+        env.insert("PASSWORD".to_string(), "hunter2-secret".to_string());
+        env.insert("RCON_PASS".to_string(), "rc0n-secret".to_string());
+        env.insert("SRV_PW".to_string(), "srv-pw-secret".to_string());
+        env.insert("SERVER_PORT".to_string(), "25565".to_string());
+        let template =
+            "./server -port {{SERVER_PORT}} -pass {{PASSWORD}} -rcon {{RCON_PASS}} {{SRV_PW}}";
+
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let writer = SharedWriter(buffer.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            log_startup_command(template, &env);
+        });
+        let output = String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned();
+        assert!(output.contains("Startup command template"), "{output}");
+        assert!(
+            output.contains("{{PASSWORD}}"),
+            "template placeholders stay visible: {output}"
+        );
+        for secret in ["hunter2-secret", "rc0n-secret", "srv-pw-secret"] {
+            assert!(
+                !output.contains(secret),
+                "secret {secret} leaked into INFO log: {output}"
+            );
+        }
+    }
+
+    #[test]
+    fn redacted_startup_command_masks_secrets_and_keeps_other_values() {
+        let mut env = HashMap::new();
+        env.insert("PASSWORD".to_string(), "hunter2-secret".to_string());
+        env.insert("SERVER_PORT".to_string(), "25565".to_string());
+        env.insert("SERVER_MEMORY".to_string(), "2048".to_string());
+        let template = "-Xmx{{SERVER_MEMORY}}M -port {{SERVER_PORT}} -pass {{PASSWORD}}";
+        let redacted = redacted_startup_command(template, &env);
+        assert_eq!(redacted, "-Xmx2048M -port 25565 -pass [REDACTED]");
+        assert!(!redacted.contains("hunter2-secret"));
+    }
+
+    #[test]
+    fn secret_variable_name_detection() {
+        for key in [
+            "PASSWORD",
+            "RCON_PASS",
+            "SRV_PW",
+            "API_KEY",
+            "STEAM_TOKEN",
+            "PRIVATE_KEY",
+            "PW",
+        ] {
+            assert!(is_secret_startup_var(key), "{key} should be secret");
+        }
+        for key in ["SERVER_PORT", "SERVER_MEMORY", "MEMORY_XMS", "SERVER_IP"] {
+            assert!(!is_secret_startup_var(key), "{key} should not be secret");
+        }
     }
 }

@@ -633,7 +633,11 @@ impl WebSocketHandler {
         if eula_enabled && let Some(ref uuid) = server_uuid {
             // Jail-aware resolve: a container-planted `eula.txt` symlink must
             // not make the agent read an arbitrary host file as root.
-            let eula_path = self.file_manager.resolve_path(uuid, "eula.txt").ok();
+            let eula_path = self
+                .file_manager
+                .resolve_path_async(uuid, "eula.txt")
+                .await
+                .ok();
             if let Some(eula_path) = eula_path.filter(|p| p.exists())
                 && let Ok(content) = tokio::fs::read_to_string(&eula_path).await
                 && !content.to_lowercase().contains("eula=true")

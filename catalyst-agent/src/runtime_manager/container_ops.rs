@@ -4,6 +4,7 @@ use super::*;
 
 impl ContainerdRuntime {
     pub async fn create_container(&self, config: ContainerConfig<'_>) -> AgentResult<String> {
+        Self::validate_image_ref(config.image)?;
         let qualified_image = Self::qualify_image_ref(config.image);
         info!(
             "Creating container: {} from image: {}",
@@ -231,7 +232,7 @@ impl ContainerdRuntime {
             // the heredoc body as literal text — no variable expansion, command
             // substitution, or escape processing.
             let resolv_dest = "/etc/resolv.conf";
-            let mut nsenter_command = Command::new("nsenter");
+            let mut nsenter_command = crate::command_utils::hardened_tokio_command("nsenter");
             nsenter_command.kill_on_drop(true);
             // This shell inherits the agent's environment rather than the OCI
             // process.env filtered above. Remove only shell startup controls;
@@ -385,6 +386,7 @@ impl ContainerdRuntime {
         data_dir: &str,
         install_entrypoint: Option<&str>,
     ) -> AgentResult<PreparedInstallerHandle> {
+        Self::validate_image_ref(image)?;
         let container_id = format!("catalyst-installer-{}", uuid::Uuid::new_v4());
         let qualified_image = Self::qualify_image_ref(image);
         info!(

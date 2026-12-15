@@ -118,8 +118,21 @@ fn unpredictable_temp_path(anchor: &Path) -> PathBuf {
 /// GitHub's attestations API is where `actions/attest-build-provenance`
 /// publishes the release workflow's provenance; the agent checks it when the
 /// panel (rather than a GitHub release download) supplied the binary (#431).
-const GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE: &str = "buildtypes/workflow";
-const SLSA_PROVENANCE_PREFIX: &str = "https://slsa.dev/provenance/";
+///
+/// Trust anchor: the DSSE envelope is fetched from the GitHub attestations
+/// API over TLS (GitHub validates the signature, issuer and transparency-log
+/// inclusion server-side for the digest in the URL). `evaluate_attestations`
+/// therefore verifies the *statement binding* — exact subject digest, GitHub
+/// Actions workflow build type, SLSA provenance predicate type, and that the
+/// workflow ran in the configured repository — without re-verifying the DSSE
+/// signature locally. Local bundle verification (sigstore-rs, OIDC issuer and
+/// Rekor inclusion proof) would remove that dependency on the API's own
+/// scoping and is tracked as a follow-up.
+const GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE: &str = "https://actions.github.io/buildtypes/workflow/v1";
+const SLSA_PROVENANCE_TYPES: &[&str] = &[
+    "https://slsa.dev/provenance/v1",
+    "https://slsa.dev/provenance/v0.2",
+];
 
 /// Outcome of checking a GitHub attestations payload.
 #[derive(Debug, PartialEq, Eq)]
@@ -134,9 +147,12 @@ pub enum ProvenanceCheck {
 ///
 /// An attestation is a DSSE envelope whose base64 `payload` is an in-toto
 /// statement. Accepted when its subject lists this exact SHA-256, it is an
-/// SLSA provenance statement of the GitHub Actions workflow build type, and —
-/// when the statement names a repository — that repository is the configured
-/// release repository. A payload without a matching subject proves nothing.
+/// SLSA provenance statement (`https://slsa.dev/provenance/v1` or `v0.2`) with
+/// GitHub Actions' workflow build type, and its workflow repository is exactly
+/// the configured release repository. A payload without a matching subject or
+/// workflow repository proves nothing. Signature/issuer verification is
+/// delegated to the TLS-authenticated GitHub attestations API (see the trust
+/// anchor comment above the constants).
 pub fn evaluate_attestations(
     attestations: &[serde_json::Value],
     digest_hex: &str,
@@ -194,7 +210,7 @@ fn evaluate_attestation(
         .get("predicateType")
         .and_then(|p| p.as_str())
         .unwrap_or("");
-    if !predicate_type.starts_with(SLSA_PROVENANCE_PREFIX) {
+    if !SLSA_PROVENANCE_TYPES.contains(&predicate_type) {
         return Err(format!(
             "statement is not SLSA provenance (predicateType '{}')",
             predicate_type
@@ -209,32 +225,32 @@ fn evaluate_attestation(
         .get("buildType")
         .and_then(|b| b.as_str())
         .unwrap_or("");
-    if !build_type.contains(GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE) {
+    if build_type != GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE {
         return Err(format!(
             "build type '{}' is not a GitHub Actions workflow run",
             build_type
         ));
     }
 
-    // The statement names the repository the workflow ran in; it must be the
-    // configured one, otherwise a different repository's release was attested.
-    if let Some(repository) = build_definition
+    // The statement must name the repository the workflow ran in; it must be
+    // exactly the configured one, otherwise a different repository's release
+    // was attested. A missing repository is rejected (not treated as a pass).
+    let repository = build_definition
         .get("externalParameters")
         .and_then(|p| p.get("workflow"))
         .and_then(|w| w.get("repository"))
         .and_then(|r| r.as_str())
-    {
-        let expected = format!("/{}", release_repo);
-        if !repository
-            .trim_end_matches('/')
-            .to_ascii_lowercase()
-            .ends_with(&expected.to_ascii_lowercase())
-        {
-            return Err(format!(
-                "attested repository '{}' is not {}",
-                repository, release_repo
-            ));
-        }
+        .ok_or_else(|| "statement does not name a workflow repository".to_string())?;
+    let normalized = repository
+        .strip_prefix("https://github.com/")
+        .or_else(|| repository.strip_prefix("http://github.com/"))
+        .unwrap_or(repository)
+        .trim_end_matches('/');
+    if !normalized.eq_ignore_ascii_case(release_repo) {
+        return Err(format!(
+            "attested repository '{}' is not {}",
+            repository, release_repo
+        ));
     }
 
     Ok(())
@@ -588,14 +604,7 @@ impl AgentUpdater {
     /// Uses simple string comparison — the hash of a public release binary
     /// is not a secret, so constant-time comparison is unnecessary here.
     async fn verify_checksum(path: &PathBuf, expected_hex: &str) -> AgentResult<()> {
-        use sha2::{Digest, Sha256};
-        let data = fs::read(path).await.map_err(|e| {
-            AgentError::FileSystemError(format!("Failed to read binary for checksum: {}", e))
-        })?;
-        let mut hasher = Sha256::new();
-        hasher.update(&data);
-        let result = hasher.finalize();
-        let actual_hex: String = result.iter().map(|b| format!("{:02x}", b)).collect();
+        let actual_hex = Self::sha256_hex(path).await?;
         if actual_hex != expected_hex {
             return Err(AgentError::SecurityViolation(format!(
                 "Binary checksum mismatch: expected {}, got {}",
@@ -606,14 +615,25 @@ impl AgentUpdater {
     }
 
     /// SHA-256 of a downloaded binary as lowercase hex — the subject digest
-    /// the release attestation is bound to (#431).
+    /// the release attestation is bound to (#431). Streams in 64 KiB chunks so
+    /// the binary is never buffered in RAM.
     async fn sha256_hex(path: &PathBuf) -> AgentResult<String> {
         use sha2::{Digest, Sha256};
-        let data = fs::read(path).await.map_err(|e| {
-            AgentError::FileSystemError(format!("Failed to read binary for digest: {}", e))
+        use tokio::io::AsyncReadExt;
+        let mut file = fs::File::open(path).await.map_err(|e| {
+            AgentError::FileSystemError(format!("Failed to open binary for digest: {}", e))
         })?;
         let mut hasher = Sha256::new();
-        hasher.update(&data);
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf).await.map_err(|e| {
+                AgentError::FileSystemError(format!("Failed to read binary for digest: {}", e))
+            })?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
         Ok(hasher
             .finalize()
             .iter()
@@ -1142,5 +1162,114 @@ mod tests {
             ContainerdRuntime::qualify_image_ref("user/repo:latest"),
             "docker.io/user/repo:latest"
         );
+    }
+}
+
+#[cfg(test)]
+mod attestation_binding_tests {
+    use super::*;
+    use base64::Engine;
+
+    const DIGEST: &str = "9f2c1b7d4e5a60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+    fn attestation(statement: serde_json::Value) -> serde_json::Value {
+        let payload = base64::engine::general_purpose::STANDARD
+            .encode(serde_json::to_vec(&statement).unwrap());
+        serde_json::json!({
+            "bundle": {"dsseEnvelope": {"payload": payload}}
+        })
+    }
+
+    fn statement() -> serde_json::Value {
+        serde_json::json!({
+            "_type": "https://in-toto.io/Statement/v1",
+            "subject": [{"name": "agent", "digest": {"sha256": DIGEST}}],
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "predicate": {
+                "buildDefinition": {
+                    "buildType": GITHUB_ACTIONS_WORKFLOW_BUILD_TYPE,
+                    "externalParameters": {
+                        "workflow": {
+                            "repository": "https://github.com/catalystctl/catalyst"
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn missing_workflow_repository_is_rejected() {
+        let mut stmt = statement();
+        stmt["predicate"]["buildDefinition"]["externalParameters"]["workflow"]
+            .as_object_mut()
+            .unwrap()
+            .remove("repository");
+        let payload = vec![attestation(stmt)];
+        match evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst") {
+            ProvenanceCheck::Rejected(reason) => {
+                assert!(
+                    reason.contains("does not name a workflow repository"),
+                    "{}",
+                    reason
+                )
+            }
+            other => panic!("expected rejection, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn lookalike_repository_suffix_is_rejected() {
+        let mut stmt = statement();
+        stmt["predicate"]["buildDefinition"]["externalParameters"]["workflow"]["repository"] =
+            serde_json::json!("https://github.com/evil/catalystctl/catalyst");
+        let payload = vec![attestation(stmt)];
+        assert!(matches!(
+            evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst"),
+            ProvenanceCheck::Rejected(_)
+        ));
+    }
+
+    #[test]
+    fn lookalike_build_type_and_predicate_type_are_rejected() {
+        let mut stmt = statement();
+        stmt["predicate"]["buildDefinition"]["buildType"] =
+            serde_json::json!("https://evil.example/actions.github.io/buildtypes/workflow/v1");
+        let payload = vec![attestation(stmt)];
+        assert!(matches!(
+            evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst"),
+            ProvenanceCheck::Rejected(_)
+        ));
+
+        let mut stmt = statement();
+        stmt["predicateType"] = serde_json::json!("https://slsa.dev/provenance/v1/evil");
+        let payload = vec![attestation(stmt)];
+        assert!(matches!(
+            evaluate_attestations(&payload, DIGEST, "catalystctl/catalyst"),
+            ProvenanceCheck::Rejected(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn streaming_sha256_matches_known_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("binary");
+        // Larger than one 64 KiB read buffer to exercise the loop.
+        let mut data = b"abc".to_vec();
+        data.extend(std::iter::repeat_n(b'x', 200_000));
+        tokio::fs::write(&path, &data).await.unwrap();
+        let digest = AgentUpdater::sha256_hex(&path).await.unwrap();
+        use sha2::{Digest, Sha256};
+        let expected: String = Sha256::digest(&data)
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        assert_eq!(digest, expected);
+        AgentUpdater::verify_checksum(&path, &expected)
+            .await
+            .unwrap();
+        assert!(AgentUpdater::verify_checksum(&path, &"0".repeat(64))
+            .await
+            .is_err());
     }
 }
