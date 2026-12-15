@@ -63,37 +63,81 @@ function encodeCommand(...args: Array<string | number>): Buffer {
 }
 
 /** Incremental RESP2 parser (handles push messages for pub/sub too). */
-class RespParser {
-  private buf = Buffer.alloc(0);
+export class RespParser {
+  // Single growable buffer with read cursor: chunks are appended and
+  // compacted only when capacity is exhausted, so feeding N small chunks is
+  // amortised O(total bytes) instead of O(N^2) Buffer.concat copies.
+  private buf = Buffer.alloc(1024);
+  private start = 0;
+  private end = 0;
+  /** Count of buffer allocations/grow-compactions (test observability). */
+  reallocationCount = 0;
+
+  private get length(): number {
+    return this.end - this.start;
+  }
+
+  private append(chunk: Buffer): void {
+    const needed = this.length + chunk.length;
+    if (this.end + chunk.length > this.buf.length) {
+      if (needed <= this.buf.length && this.start > 0) {
+        this.buf.copy(this.buf, 0, this.start, this.end);
+        this.end = this.length;
+        this.start = 0;
+        this.reallocationCount++;
+      } else {
+        let cap = this.buf.length;
+        while (cap < needed) cap *= 2;
+        const next = Buffer.alloc(cap);
+        this.buf.copy(next, 0, this.start, this.end);
+        this.buf = next;
+        this.end = this.length;
+        this.start = 0;
+        this.reallocationCount++;
+      }
+    }
+    chunk.copy(this.buf, this.end);
+    this.end += chunk.length;
+  }
 
   feed(chunk: Buffer): unknown[] {
-    this.buf = Buffer.concat([this.buf, chunk]);
+    this.append(chunk);
     const out: unknown[] = [];
-    while (true) {
-      const before = this.buf.length;
-      const value = this.tryParse(0);
+    let pos = 0;
+    while (pos < this.length) {
+      const before = pos;
+      const value = this.tryParse(pos);
       if (value === undefined) break;
       out.push(value.parsed);
-      this.buf = this.buf.subarray(value.next);
-      if (this.buf.length === before) break;
+      pos = value.next;
+      if (pos === before) break;
+    }
+    this.start += pos;
+    if (this.start === this.end) {
+      this.start = 0;
+      this.end = 0;
     }
     return out;
   }
 
   private tryParse(pos: number): { parsed: unknown; next: number } | undefined {
-    if (pos >= this.buf.length) return undefined;
-    const type = String.fromCharCode(this.buf[pos]);
-    const lineEnd = this.buf.indexOf('\r\n', pos);
-    if (lineEnd === -1) return undefined;
-    const line = this.buf.subarray(pos + 1, lineEnd).toString('utf8');
+    if (pos >= this.length) return undefined;
+    const base = this.start;
+    const type = String.fromCharCode(this.buf[base + pos]);
+    const lineEndRel = this.buf.indexOf('\r\n', base + pos, 'utf8');
+    if (lineEndRel === -1 || lineEndRel + 2 > this.end) return undefined;
+    const lineEnd = lineEndRel - base;
+    const line = this.buf.subarray(base + pos + 1, base + lineEnd).toString('utf8');
     if (type === '+') return { parsed: line, next: lineEnd + 2 };
     if (type === '-') return { parsed: new Error(line), next: lineEnd + 2 };
     if (type === ':') return { parsed: Number(line), next: lineEnd + 2 };
     if (type === '$') {
       const len = Number(line);
       if (len === -1) return { parsed: null, next: lineEnd + 2 };
-      if (this.buf.length < lineEnd + 2 + len + 2) return undefined;
-      const str = this.buf.subarray(lineEnd + 2, lineEnd + 2 + len).toString('utf8');
+      if (this.length < lineEnd + 2 + len + 2) return undefined;
+      const str = this.buf
+        .subarray(base + lineEnd + 2, base + lineEnd + 2 + len)
+        .toString('utf8');
       return { parsed: str, next: lineEnd + 2 + len + 2 };
     }
     if (type === '*') {
