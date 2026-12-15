@@ -4,12 +4,14 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { PLUGIN_ROOT } from './plugin-fixture.js';
 
-const PLUGIN_DIR = join(__dirname, '../../../../catalyst-plugins/fastdl-sync');
+const PLUGIN_DIR = join(PLUGIN_ROOT, 'fastdl-sync');
 
-describe('fastdl-sync plugin packaging', () => {
+describe.skipIf(!existsSync(join(PLUGIN_DIR, 'plugin.json')))('fastdl-sync plugin packaging', () => {
   it('manifest passes the host validator', async () => {
     const { validateManifest } = await import('../validator.js');
     const manifest = JSON.parse(readFileSync(join(PLUGIN_DIR, 'plugin.json'), 'utf-8'));

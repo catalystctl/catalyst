@@ -8,6 +8,9 @@
  * role sync, session creation and the final redirect.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { hasPluginFile, loadPluginModule } from './plugin-fixture.js';
+
+const hasPlugin = hasPluginFile('discord-oauth/backend/index.js');
 
 const DISCORD_USER = {
   id: '999000111222333444',
@@ -67,7 +70,7 @@ function stubDiscordApi() {
 }
 
 async function loadPlugin() {
-  const mod = await import('../../../../catalyst-plugins/discord-oauth/backend/index.js');
+  const mod = await loadPluginModule<any>('discord-oauth/backend/index.js');
   return mod.default;
 }
 
@@ -176,7 +179,7 @@ async function configureSettings(ctx: any, overrides: Record<string, unknown> = 
   });
 }
 
-describe('discord-oauth OAuth flow (handlers driven directly)', () => {
+describe.skipIf(!hasPlugin)('discord-oauth OAuth flow (handlers driven directly)', () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
   });
