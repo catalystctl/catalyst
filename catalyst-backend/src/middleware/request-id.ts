@@ -1,22 +1,58 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { randomUUID } from "crypto";
+import { traceLogFields, traceparentLogFields } from "../lib/tracing.js";
+
+const REQUEST_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+	return Array.isArray(value) ? value[0] : value;
+}
 
 /**
- * Request ID middleware — generates a unique ID for each request and adds it
- * to the logger context for distributed tracing correlation.
+ * Accept an inbound `x-request-id` only when it is a safe correlation token;
+ * otherwise fall back to a generated UUID (never echo arbitrary header bytes
+ * into every log line).
+ */
+export function sanitizeIncomingRequestId(value: string | undefined): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return REQUEST_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Request ID middleware — honors an inbound `x-request-id` and W3C
+ * `traceparent`, then adds the request id (and trace ids when available) to
+ * the logger child context so every log line for the request correlates.
  */
 export async function requestIdMiddleware(
 	request: FastifyRequest,
 	_reply: FastifyReply,
 ): Promise<void> {
-	// Generate UUID v4 for each request
-	const requestId = randomUUID();
-	
-	// Fastify already assigns request.id, but we override it with our own UUID
-	// to ensure it's always present and consistently formatted
+	const incomingRequestId = sanitizeIncomingRequestId(
+		firstHeader(request.headers["x-request-id"] as string | string[] | undefined),
+	);
+	const requestId = incomingRequestId ?? randomUUID();
+
+	// Fastify already assigns request.id, but we override it with our own value
+	// to ensure it's always present and consistently formatted.
 	request.id = requestId;
-	
-	// Add request ID to the logger child context so all logs from this request
-	// automatically include it
-	request.log = request.log.child({ requestId });
+
+	const fields: Record<string, string> = { requestId };
+	const activeTrace = traceLogFields();
+	if (activeTrace.trace_id) {
+		Object.assign(fields, activeTrace);
+	} else {
+		// SDK disabled (or before its span exists): still correlate on an
+		// inbound traceparent trace id.
+		Object.assign(
+			fields,
+			traceparentLogFields(
+				request.headers["traceparent"] as string | string[] | undefined,
+			),
+		);
+	}
+
+	// Add request ID (and trace context) to the logger child context so all
+	// logs from this request automatically include it.
+	request.log = request.log.child(fields);
 }

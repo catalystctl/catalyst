@@ -11,6 +11,9 @@ allowBuilds:
   cpu-features: true
   esbuild: true
   prisma: true
+  # @opentelemetry/otlp-grpc-exporter-base (via sdk-node) depends on
+  # @grpc/proto-loader -> protobufjs, which carries a postinstall script.
+  protobufjs: true
   ssh2: true
 # Disable pnpm's default 24-hour minimum release age policy.
 # Packages like vitest are frequently updated and the policy blocks

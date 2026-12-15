@@ -91,11 +91,13 @@ export async function evaluateReadiness(
 
 	const list = Array.isArray(rows) ? rows : [];
 	const failedMigrations = list
-		.filter((row) => row.finished_at == null && row.rolled_back_at == null)
+		.filter((row) => row.finished_at === null || row.finished_at === undefined)
+		.filter((row) => row.rolled_back_at === null || row.rolled_back_at === undefined)
 		.map((row) => row.migration_name);
 	const applied = new Set(
 		list
-			.filter((row) => row.finished_at != null && row.rolled_back_at == null)
+			.filter((row) => row.finished_at !== null && row.finished_at !== undefined)
+			.filter((row) => row.rolled_back_at === null || row.rolled_back_at === undefined)
 			.map((row) => row.migration_name),
 	);
 	const committed = listCommittedMigrations(migrationsDir);

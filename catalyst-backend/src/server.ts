@@ -100,6 +100,7 @@ import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-e
 import { requestIdMiddleware } from "./middleware/request-id";
 import { createProbeHandlers, evaluateReadiness } from "./lib/health";
 import { isShuttingDown } from "./lib/lifecycle-state";
+import { isTracingActive } from "./lib/tracing";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
 // neither is set so deployment-token / API-key routes never 500 mid-request.
@@ -488,6 +489,10 @@ function getPanelVersion(): string {
 async function bootstrap() {
 	try {
 		logger.info(`Catalyst Backend v${getPanelVersion()}`);
+		logger.info(
+			{ tracing: isTracingActive() ? "enabled" : "disabled" },
+			"OpenTelemetry tracing status",
+		);
 		
 		// Initialize Prometheus metrics exporter
 		const metricsExporter = initializeMetrics();

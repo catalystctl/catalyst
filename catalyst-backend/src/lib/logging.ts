@@ -15,6 +15,7 @@
 import pino from "pino";
 import type { DestinationStream, Logger, LoggerOptions } from "pino";
 import { isSensitiveKey, redactLogText, redactUrlForLog } from "./secret-redaction.js";
+import { traceLogFields } from "./tracing.js";
 
 export const LOG_CENSOR = "[REDACTED]";
 
@@ -150,7 +151,8 @@ export function buildLoggerOptions(options: CreateLoggerOptions = {}): LoggerOpt
     },
   };
   if (options.base) opts.base = options.base;
-  if (options.mixin) opts.mixin = options.mixin;
+  // Every log line inside an active OpenTelemetry span carries trace_id/span_id.
+  opts.mixin = options.mixin ?? (traceLogFields as never);
   if (usePretty) {
     opts.transport = {
       target: "pino-pretty",

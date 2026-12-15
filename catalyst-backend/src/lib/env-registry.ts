@@ -596,6 +596,47 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		description: "Allow open self-registration from the public sign-up page.",
 	}),
 
+	// ── Observability / OpenTelemetry ─────────────────────────────────────
+	base("OTEL_ENABLED", "developer", "boolean", {
+		default: "false",
+		description:
+			"Enable OpenTelemetry tracing (also enabled when an OTLP endpoint or OTEL_TRACES_EXPORTER is set). Requires a restart.",
+	}),
+	base("OTEL_SDK_DISABLED", "developer", "boolean", {
+		default: "false",
+		description: "Force-disable the OpenTelemetry SDK even when other OTEL_* variables are set.",
+	}),
+	base("OTEL_SERVICE_NAME", "developer", "string", {
+		default: "catalyst-backend",
+		description: "service.name resource attribute reported on exported traces.",
+	}),
+	base("OTEL_EXPORTER_OTLP_ENDPOINT", "developer", "url", {
+		description:
+			"OTLP collector endpoint (e.g. http://collector:4318). Setting it enables tracing and OTLP/HTTP export.",
+	}),
+	base("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "developer", "url", {
+		description: "Trace-specific OTLP endpoint; overrides OTEL_EXPORTER_OTLP_ENDPOINT for spans.",
+	}),
+	base("OTEL_TRACES_EXPORTER", "developer", "enum", {
+		options: ["otlp", "console", "none"],
+		description:
+			"Trace exporter override. Unset exports via OTLP when an endpoint is set; 'console' prints spans for debugging; 'none' keeps trace ids without exporting.",
+	}),
+	base("OTEL_TRACES_SAMPLER", "developer", "enum", {
+		options: [
+			"always_on",
+			"always_off",
+			"parentbased_always_on",
+			"parentbased_always_off",
+			"traceidratio",
+			"parentbased_traceidratio",
+		],
+		description: "Standard OpenTelemetry sampler (default parentbased_always_on).",
+	}),
+	base("OTEL_TRACES_SAMPLER_ARG", "developer", "string", {
+		description: "Sampler argument, e.g. 0.1 with parentbased_traceidratio.",
+	}),
+
 	// ── Managed elsewhere (hidden from Admin > Environment) ───────────────
 	// These have a dedicated editor in the panel, so showing them here too
 	// would give two places to change one setting. `managedBy` documents the

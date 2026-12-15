@@ -23,7 +23,7 @@ vi.mock('../db.js', () => ({
 
 class CaptureStream extends Writable {
 	chunks: string[] = [];
-	override _write(chunk: unknown, _encoding: BufferEncoding, callback: (error?: Error | null) => void) {
+	override _write(chunk: unknown, _encoding: string, callback: (error?: Error | null) => void) {
 		this.chunks.push(String(chunk));
 		callback();
 	}

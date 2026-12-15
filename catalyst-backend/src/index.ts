@@ -15,7 +15,12 @@
 import "dotenv/config";
 
 import { initializeEnvOverrides } from "./services/env-settings.js";
+import { startTracing } from "./lib/tracing.js";
 
 await initializeEnvOverrides();
+
+// OpenTelemetry is off by default; start it before the server (and its
+// instrumented Fastify/pg/http modules) is imported.
+await startTracing();
 
 await import("./server.js");
