@@ -161,8 +161,12 @@ const RESPONSE_CONTRACTS: Record<string, OpenApiSchema> = {
   PaginatedEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } }, pagination: { type: 'object', properties: { page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, totalPages: { type: 'integer' } }, additionalProperties: true } }, additionalProperties: false },
   MetricsEnvelope: { type: 'object', properties: { success: { type: 'boolean', const: true }, data: { type: ['object', 'array'], additionalProperties: true } }, additionalProperties: true },
   Settings: { type: 'object', properties: { locale: { type: 'string' }, defaultLocale: { type: 'string' }, theme: { type: 'object', additionalProperties: true } }, additionalProperties: true },
-  Health: { type: 'object', required: ['status', 'redis', 'version'], properties: { status: { type: 'string', const: 'ok' }, redis: { type: 'string' }, version: { type: 'string', description: 'Running panel version; the update dialog verifies the restarted backend against the requested release.' } }, additionalProperties: false },
-  HealthUnhealthy: { type: 'object', required: ['status'], properties: { status: { type: 'string', const: 'unhealthy' } }, additionalProperties: false },
+  Health: { type: 'object', required: ['status', 'redis', 'version'], properties: { status: { type: 'string', const: 'ok' }, redis: { type: 'string' }, version: { type: 'string', description: 'Running panel version; the update dialog verifies the restarted backend against the requested release.' }, checks: { type: 'object', properties: { database: { type: 'string' }, migrations: { type: 'string' } }, additionalProperties: false } }, additionalProperties: false },
+  HealthUnhealthy: { type: 'object', required: ['status'], properties: { status: { type: 'string', const: 'unhealthy' }, checks: { type: 'object', properties: { database: { type: 'string' }, migrations: { type: 'string' } }, additionalProperties: false } }, additionalProperties: false },
+  LivezOk: { type: 'object', required: ['status'], properties: { status: { type: 'string', const: 'ok' } }, additionalProperties: false },
+  LivezShuttingDown: { type: 'object', required: ['status'], properties: { status: { type: 'string', const: 'shutting_down' } }, additionalProperties: false },
+  Readiness: { type: 'object', required: ['status', 'redis', 'checks'], properties: { status: { type: 'string', const: 'ok' }, redis: { type: 'string' }, checks: { type: 'object', required: ['database', 'migrations'], properties: { database: { type: 'string', const: 'ok' }, migrations: { type: 'string', const: 'ok' } }, additionalProperties: false } }, additionalProperties: false },
+  ReadinessUnhealthy: { type: 'object', required: ['status', 'checks'], properties: { status: { type: 'string', const: 'unhealthy' }, checks: { type: 'object', required: ['database', 'migrations'], properties: { database: { type: 'string', enum: ['ok', 'error'] }, migrations: { type: 'string', enum: ['ok', 'failed', 'pending', 'error'] } }, additionalProperties: false } }, additionalProperties: false },
 };
 
 /** Placeholder id shown for `{...Id}` path parameters. Catalyst ids are uuids. */
@@ -206,7 +210,11 @@ const EXAMPLES: Record<string, Record<string, unknown>> = {
 const RESPONSE_EXAMPLES: Record<string, unknown> = {
   MessageSuccess: { success: true, message: 'Done.' },
   Health: { status: 'ok', redis: 'ok', version: '1.92.0' },
-  HealthUnhealthy: { status: 'unhealthy' },
+  HealthUnhealthy: { status: 'unhealthy', checks: { database: 'ok', migrations: 'failed' } },
+  LivezOk: { status: 'ok' },
+  LivezShuttingDown: { status: 'shutting_down' },
+  Readiness: { status: 'ok', redis: 'ok', checks: { database: 'ok', migrations: 'ok' } },
+  ReadinessUnhealthy: { status: 'unhealthy', checks: { database: 'ok', migrations: 'pending' } },
   PaginatedEnvelope: { success: true, data: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } },
 };
 
@@ -246,6 +254,8 @@ function responseContract(method: string, path: string): string | undefined {
 
 function enrichResponse(response: Record<string, unknown> | undefined, method: string, path: string): Record<string, unknown> | undefined {
   if (!response && path === '/health') return { '200': ref('Health'), '503': ref('HealthUnhealthy') };
+  if (!response && (path === '/livez' || path === '/api/livez')) return { '200': ref('LivezOk'), '503': ref('LivezShuttingDown') };
+  if (!response && (path === '/readyz' || path === '/api/readyz')) return { '200': ref('Readiness'), '503': ref('ReadinessUnhealthy') };
   if (!response) return response;
   const contract = responseContract(method, path);
   if (!contract) return response;
@@ -490,7 +500,7 @@ function parseFile(file: string): { method: string; path: string; op: Operation 
     const path = s.rawPath.startsWith('/api/') || s.rawPath.startsWith('/api ')
       ? s.rawPath
       : `${prefix}${s.rawPath === '/' ? '' : s.rawPath}`;
-    if (!path.startsWith('/api/') && !(file === 'server.ts' && path === '/health')) return;
+    if (!path.startsWith('/api/') && !(file === 'server.ts' && (path === '/health' || path === '/livez' || path === '/readyz'))) return;
 
     // Description: contiguous // comment lines directly above the registration.
     const descLines: string[] = [];

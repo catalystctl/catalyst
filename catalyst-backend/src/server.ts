@@ -98,6 +98,8 @@ import {
 } from "./lib/agent-binary";
 import { initializeMetrics, registerMetricsEndpoint } from "./services/metrics-exporter";
 import { requestIdMiddleware } from "./middleware/request-id";
+import { createProbeHandlers, evaluateReadiness } from "./lib/health";
+import { isShuttingDown } from "./lib/lifecycle-state";
 
 // Resolve API_KEY_SECRET early (falls back to BETTER_AUTH_SECRET). Fail fast if
 // neither is set so deployment-token / API-key routes never 500 mid-request.
@@ -769,66 +771,59 @@ async function bootstrap() {
 			},
 		});
 
-		// Health check (liveness only; no version or diagnostic detail).
-		// Redis is OPTIONAL: degraded Redis never fails liveness, it is reported.
-		// Served at both /health (direct) and /api/health (through the panel's
-		// nginx, which only proxies /api, /auth, /ws and /docs).
-		// The SELECT 1 result is cached briefly (HEALTH_DB_CACHE_MS, default
-		// 2s, 0 disables) because monitoring and load balancers poll this
-		// endpoint constantly — a cached healthy probe skips the per-hit DB
-		// round trip. Failures are never cached, so an outage is still
-		// reported on the very next probe.
+		// Probes (audit O4).
+		// /livez: process only — 200 unless this process is shutting down.
+		// /readyz: database reachable AND Prisma migrations applied (no
+		//   unfinished/failed migration row and no committed migration pending).
+		// /health and /api/health stay as aliases of readiness for existing
+		//   healthchecks; the panel update dialog also verifies the running
+		//   version there (#393), so the version field stays on that alias.
+		// Redis is OPTIONAL: degraded Redis never fails readiness, it is
+		//   reported.
+		// Healthy results are cached briefly (HEALTH_DB_CACHE_MS, default 2s,
+		//   0 disables); failures are never cached.
 		const healthDbCacheMs = Math.max(
 			0,
 			Number(process.env.HEALTH_DB_CACHE_MS ?? 2000),
 		);
-		let healthDbOkUntil = 0;
-		const healthHandler = async (_request: FastifyRequest, reply: FastifyReply) => {
-			const redis = getRedisStats();
-			if (healthDbCacheMs > 0 && Date.now() < healthDbOkUntil) {
-				return {
-					status: "ok",
-					redis: redis.configured ? redis.status : "disabled",
-					// The panel update dialog verifies the RESTARTED backend
-					// against the release it requested (#393); a liveness-only
-					// answer cannot distinguish the new instance from the old.
-					version: getCurrentVersion(),
-				};
-			}
-			try {
-				await prisma.$queryRaw`SELECT 1`;
-			} catch (dbError: any) {
+		const probeHandlers = createProbeHandlers({
+			checkReadiness: () => evaluateReadiness(prisma),
+			redisStatus: () => {
+				const redis = getRedisStats();
+				return redis.configured ? redis.status : "disabled";
+			},
+			version: () => getCurrentVersion(),
+			isShuttingDown,
+			cacheTtlMs: healthDbCacheMs,
+			onDatabaseError: (report) => {
 				captureSystemError({
-					level: 'error',
-					component: 'Index',
-					message: dbError?.message || 'Health check: database unreachable',
-					stack: dbError?.stack,
-					metadata: { context: 'health_check' },
+					level: "error",
+					component: "Index",
+					message: report.error || "Health check: database unreachable",
+					metadata: { context: "health_check", checks: report.checks },
 				}).catch(() => {});
-				return reply.status(503).send({
-					status: "unhealthy",
-				});
-			}
-			healthDbOkUntil = Date.now() + healthDbCacheMs;
-			return {
-				status: "ok",
-				redis: redis.configured ? redis.status : "disabled",
-				version: getCurrentVersion(),
-			};
-		};
+			},
+		});
+		const probeRateLimit = { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
 		const healthConfig = {
 			config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
 			schema: {
-				summary: "Check panel liveness",
+				summary: "Check panel readiness (database and migrations)",
 				tags: ["Health"],
 				response: {
-					200: { type: "object", required: ["status", "redis", "version"], properties: { status: { type: "string", const: "ok" }, redis: { type: "string" }, version: { type: "string" } } },
-					503: { type: "object", required: ["status"], properties: { status: { type: "string", const: "unhealthy" } } },
+					200: { type: "object", required: ["status", "redis", "version"], properties: { status: { type: "string", const: "ok" }, redis: { type: "string" }, version: { type: "string" }, checks: { type: "object", properties: { database: { type: "string" }, migrations: { type: "string" } } } } },
+					503: { type: "object", required: ["status"], properties: { status: { type: "string", const: "unhealthy" }, checks: { type: "object", properties: { database: { type: "string" }, migrations: { type: "string" } } } } },
 				},
 			},
 		};
-		app.get("/health", healthConfig, healthHandler);
-		app.get("/api/health", healthConfig, healthHandler);
+		const livezSchema = { summary: "Check panel process liveness", tags: ["Health"], response: { 200: { type: "object", required: ["status"], properties: { status: { type: "string", const: "ok" } } }, 503: { type: "object", required: ["status"], properties: { status: { type: "string", const: "shutting_down" } } } } };
+		const readyzSchema = { summary: "Check panel readiness (database and migrations)", tags: ["Health"], response: { 200: { type: "object", required: ["status", "redis", "checks"], properties: { status: { type: "string", const: "ok" }, redis: { type: "string" }, checks: { type: "object", properties: { database: { type: "string" }, migrations: { type: "string" } } } } }, 503: { type: "object", required: ["status"], properties: { status: { type: "string", const: "unhealthy" }, checks: { type: "object", properties: { database: { type: "string" }, migrations: { type: "string" } } } } } } };
+		app.get("/livez", { ...probeRateLimit, schema: livezSchema }, probeHandlers.liveness);
+		app.get("/api/livez", { ...probeRateLimit, schema: livezSchema }, probeHandlers.liveness);
+		app.get("/readyz", { ...probeRateLimit, schema: readyzSchema }, probeHandlers.readiness);
+		app.get("/api/readyz", { ...probeRateLimit, schema: readyzSchema }, probeHandlers.readiness);
+		app.get("/health", healthConfig, probeHandlers.readiness);
+		app.get("/api/health", healthConfig, probeHandlers.readiness);
 
 		// WebSocket gateway - exempt from global rate limiting (authentication happens via handshake)
 		app.register(async (app) => {

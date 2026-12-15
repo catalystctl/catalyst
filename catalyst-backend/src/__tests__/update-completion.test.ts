@@ -30,6 +30,7 @@ import { getCurrentVersion } from '../lib/panel-version';
 
 const SOURCE = readFileSync(resolve(__dirname, '../services/auto-updater.ts'), 'utf8');
 const SERVER_SOURCE = readFileSync(resolve(__dirname, '../server.ts'), 'utf8');
+const HEALTH_SOURCE = readFileSync(resolve(__dirname, '../lib/health.ts'), 'utf8');
 const NGINX = readFileSync(
   resolve(__dirname, '../../../catalyst-docker/nginx/default.conf.template'),
   'utf8',
@@ -163,9 +164,10 @@ describe('deployment wiring for the durable update state (#393)', () => {
   });
 
   it('reports the running version from /health so the dialog can verify it', () => {
-    expect(SERVER_SOURCE).toMatch(
-      /status: "ok"[\s\S]{0,200}version: getCurrentVersion\(\)/,
+    expect(HEALTH_SOURCE).toMatch(
+      /status: "ok"[\s\S]{0,200}version: deps\.version\(\)/,
     );
+    expect(SERVER_SOURCE).toContain('version: () => getCurrentVersion()');
     expect(SERVER_SOURCE).toContain('required: ["status", "redis", "version"]');
   });
 });

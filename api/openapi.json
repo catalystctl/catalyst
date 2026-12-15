@@ -630,7 +630,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4524",
+          "source": "src/routes/admin.ts:4528",
           "errorCodes": [
             "PERMISSION_DENIED"
           ]
@@ -673,7 +673,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4576",
+          "source": "src/routes/admin.ts:4580",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_LOCKOUT_NOT_FOUND"
@@ -1898,7 +1898,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4617",
+          "source": "src/routes/admin.ts:4621",
           "errorCodes": [
             "PERMISSION_DENIED"
           ]
@@ -1928,7 +1928,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4654",
+          "source": "src/routes/admin.ts:4658",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -2116,7 +2116,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4745"
+          "source": "src/routes/admin.ts:4749"
         }
       }
     },
@@ -2380,7 +2380,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4357",
+          "source": "src/routes/admin.ts:4361",
           "errorCodes": [
             "PERMISSION_DENIED"
           ]
@@ -2410,7 +2410,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin.ts:4401",
+          "source": "src/routes/admin.ts:4405",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -3280,7 +3280,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1196"
+          "source": "src/server.ts:1182"
         }
       }
     },
@@ -3361,7 +3361,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1068"
+          "source": "src/server.ts:1054"
         }
       }
     },
@@ -3441,7 +3441,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1150"
+          "source": "src/server.ts:1136"
         }
       }
     },
@@ -3595,7 +3595,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1318"
+          "source": "src/server.ts:1304"
         }
       }
     },
@@ -3651,7 +3651,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1048"
+          "source": "src/server.ts:1034"
         }
       }
     },
@@ -4539,7 +4539,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1566"
+          "source": "src/server.ts:1552"
         }
       }
     },
@@ -5020,7 +5020,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1654"
+          "source": "src/server.ts:1640"
         }
       }
     },
@@ -5246,7 +5246,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1225"
+          "source": "src/server.ts:1211"
         }
       }
     },
@@ -5263,7 +5263,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:840"
+          "source": "src/server.ts:826"
         }
       }
     },
@@ -5524,6 +5524,46 @@
           "errorCodes": [
             "FILE_TUNNEL_UPLOAD_NOT_FOUND"
           ]
+        }
+      }
+    },
+    "/api/livez": {
+      "get": {
+        "operationId": "get_api_livez",
+        "summary": "GET /api/livez",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezOk"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HTTP 503 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezShuttingDown"
+                },
+                "example": {
+                  "status": "shutting_down"
+                }
+              }
+            }
+          }
+        },
+        "x-catalyst": {
+          "source": "src/server.ts:822"
         }
       }
     },
@@ -8503,7 +8543,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1468"
+          "source": "src/server.ts:1454"
         }
       }
     },
@@ -8529,7 +8569,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:668"
+          "source": "src/routes/plugins.ts:753"
         }
       }
     },
@@ -8565,7 +8605,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:737",
+          "source": "src/routes/plugins.ts:822",
           "errorCodes": [
             "PLUGIN_NOT_FOUND"
           ]
@@ -8622,7 +8662,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:1051",
+          "source": "src/routes/plugins.ts:1149",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_NOT_FOUND",
@@ -8682,7 +8722,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:806",
+          "source": "src/routes/plugins.ts:904",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_ENABLE_FAILED"
@@ -8725,7 +8765,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:1108",
+          "source": "src/routes/plugins.ts:1222",
           "errorCodes": [
             "PLUGIN_NOT_FOUND",
             "PLUGIN_NO_FRONTEND"
@@ -8786,7 +8826,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:956",
+          "source": "src/routes/plugins.ts:1054",
           "errorCodes": [
             "PLUGIN_INVALID_NAME",
             "VALIDATION_ERROR",
@@ -8829,7 +8869,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:910",
+          "source": "src/routes/plugins.ts:1008",
           "errorCodes": [
             "PLUGIN_INVALID_NAME",
             "PLUGIN_RELOAD_FAILED"
@@ -8886,7 +8926,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:514",
+          "source": "src/routes/plugins.ts:599",
           "errorCodes": [
             "PLUGIN_INVALID_NAME",
             "VALIDATION_ERROR",
@@ -9171,7 +9211,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:442",
+          "source": "src/routes/plugins.ts:525",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_INSTALL_FAILED"
@@ -9233,7 +9273,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:250"
+          "source": "src/routes/plugins.ts:333"
         }
       }
     },
@@ -9277,7 +9317,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:279"
+          "source": "src/routes/plugins.ts:362"
         }
       },
       "post": {
@@ -9348,7 +9388,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:302",
+          "source": "src/routes/plugins.ts:385",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_MARKETPLACE_ALREADY_CONFIGURED",
@@ -9428,7 +9468,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:350",
+          "source": "src/routes/plugins.ts:433",
           "errorCodes": [
             "VALIDATION_ERROR",
             "PLUGIN_MARKETPLACE_SOURCE_NOT_FOUND"
@@ -9470,7 +9510,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/plugins.ts:393",
+          "source": "src/routes/plugins.ts:476",
           "errorCodes": [
             "PLUGIN_MARKETPLACE_SOURCE_MANAGED",
             "PLUGIN_MARKETPLACE_SOURCE_NOT_FOUND"
@@ -9524,6 +9564,55 @@
         ],
         "x-catalyst": {
           "source": "src/routes/provider-keys.ts:14"
+        }
+      }
+    },
+    "/api/readyz": {
+      "get": {
+        "operationId": "get_api_readyz",
+        "summary": "GET /api/readyz",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                },
+                "example": {
+                  "status": "ok",
+                  "redis": "ok",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HTTP 503 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessUnhealthy"
+                },
+                "example": {
+                  "status": "unhealthy",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "pending"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-catalyst": {
+          "source": "src/server.ts:824"
         }
       }
     },
@@ -16809,7 +16898,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/bulk-servers.ts:397",
+          "source": "src/routes/bulk-servers.ts:405",
           "errorCodes": [
             "VALIDATION_ERROR"
           ]
@@ -16838,7 +16927,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/bulk-servers.ts:588",
+          "source": "src/routes/bulk-servers.ts:600",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -16947,7 +17036,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/bulk-servers.ts:234",
+          "source": "src/routes/bulk-servers.ts:238",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -17838,7 +17927,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1579"
+          "source": "src/server.ts:1565"
         }
       }
     },
@@ -17882,7 +17971,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:130"
+          "source": "src/routes/templates.ts:131"
         }
       },
       "post": {
@@ -17924,7 +18013,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:234",
+          "source": "src/routes/templates.ts:235",
           "errorCodes": [
             "VALIDATION_ERROR",
             "TEMPLATE_NAME_TAKEN"
@@ -17978,7 +18067,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:204",
+          "source": "src/routes/templates.ts:205",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND"
           ]
@@ -18031,7 +18120,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:370",
+          "source": "src/routes/templates.ts:374",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND",
             "VALIDATION_ERROR"
@@ -18083,7 +18172,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:519",
+          "source": "src/routes/templates.ts:523",
           "errorCodes": [
             "TEMPLATE_IN_USE"
           ]
@@ -18133,7 +18222,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:732",
+          "source": "src/routes/templates.ts:736",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_IN_PROGRESS",
@@ -18189,7 +18278,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:559",
+          "source": "src/routes/templates.ts:563",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_INVALID_FORMAT",
@@ -18243,7 +18332,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:678",
+          "source": "src/routes/templates.ts:682",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "VALIDATION_ERROR",
@@ -18288,7 +18377,7 @@
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:1508"
+          "source": "src/server.ts:1494"
         }
       }
     },
@@ -18348,7 +18437,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/server.ts:1481",
+          "source": "src/server.ts:1467",
           "errorCodes": [
             "PERMISSION_DENIED"
           ]
@@ -18386,14 +18475,107 @@
                   "$ref": "#/components/schemas/HealthUnhealthy"
                 },
                 "example": {
-                  "status": "unhealthy"
+                  "status": "unhealthy",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "failed"
+                  }
                 }
               }
             }
           }
         },
         "x-catalyst": {
-          "source": "src/server.ts:839"
+          "source": "src/server.ts:825"
+        }
+      }
+    },
+    "/livez": {
+      "get": {
+        "operationId": "get_livez",
+        "summary": "GET /livez",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezOk"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HTTP 503 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivezShuttingDown"
+                },
+                "example": {
+                  "status": "shutting_down"
+                }
+              }
+            }
+          }
+        },
+        "x-catalyst": {
+          "source": "src/server.ts:821"
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "get_readyz",
+        "summary": "GET /readyz",
+        "tags": [
+          "Misc"
+        ],
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                },
+                "example": {
+                  "status": "ok",
+                  "redis": "ok",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "HTTP 503 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessUnhealthy"
+                },
+                "example": {
+                  "status": "unhealthy",
+                  "checks": {
+                    "database": "ok",
+                    "migrations": "pending"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-catalyst": {
+          "source": "src/server.ts:823"
         }
       }
     }
@@ -19525,6 +19707,18 @@
           "version": {
             "type": "string",
             "description": "Running panel version; the update dialog verifies the restarted backend against the requested release."
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "migrations": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -19538,6 +19732,120 @@
           "status": {
             "type": "string",
             "const": "unhealthy"
+          },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "migrations": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "LivezOk": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LivezShuttingDown": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "shutting_down"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Readiness": {
+        "type": "object",
+        "required": [
+          "status",
+          "redis",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok"
+          },
+          "redis": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "object",
+            "required": [
+              "database",
+              "migrations"
+            ],
+            "properties": {
+              "database": {
+                "type": "string",
+                "const": "ok"
+              },
+              "migrations": {
+                "type": "string",
+                "const": "ok"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReadinessUnhealthy": {
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unhealthy"
+          },
+          "checks": {
+            "type": "object",
+            "required": [
+              "database",
+              "migrations"
+            ],
+            "properties": {
+              "database": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "error"
+                ]
+              },
+              "migrations": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "failed",
+                  "pending",
+                  "error"
+                ]
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
