@@ -1,5 +1,6 @@
 import { Registry, Counter, Histogram, Gauge } from "@prometheus-io/client";
 import type { FastifyInstance } from "fastify";
+import crypto from "crypto";
 
 export class MetricsExporter {
 	readonly registry: Registry;
@@ -85,12 +86,71 @@ export function getMetrics(): MetricsExporter | undefined {
 	return metricsExporter;
 }
 
+/** Constant-time token comparison (hash both so length never leaks). */
+export function metricsTokenMatches(provided: string, expected: string): boolean {
+	const a = crypto.createHash("sha256").update(provided, "utf8").digest();
+	const b = crypto.createHash("sha256").update(expected, "utf8").digest();
+	return crypto.timingSafeEqual(a, b);
+}
+
+/** Read the scrape token from `X-Metrics-Token` or `Authorization: Bearer`. */
+export function extractMetricsToken(
+	headers: Record<string, string | string[] | undefined>,
+): string | null {
+	const direct = headers["x-metrics-token"];
+	const directValue = Array.isArray(direct) ? direct[0] : direct;
+	if (typeof directValue === "string" && directValue.trim()) return directValue.trim();
+	const authorization = headers["authorization"];
+	const authValue = Array.isArray(authorization) ? authorization[0] : authorization;
+	if (typeof authValue === "string") {
+		const match = /^Bearer\s+(.+)$/i.exec(authValue.trim());
+		if (match) return match[1].trim();
+	}
+	return null;
+}
+
+export interface MetricsAuthResult {
+	ok: boolean;
+	status?: 401 | 503;
+	reason?: string;
+}
+
+/**
+ * Gate /metrics behind METRICS_TOKEN (audit O3). Fail closed: when no token is
+ * configured the endpoint is disabled, and the token is only accepted from a
+ * header (never a query string, which ends up in proxy/access logs).
+ */
+export function isMetricsAuthorized(
+	headers: Record<string, string | string[] | undefined>,
+	expectedToken: string | undefined = process.env.METRICS_TOKEN,
+): MetricsAuthResult {
+	const expected = (expectedToken ?? "").trim();
+	if (!expected) {
+		return {
+			ok: false,
+			status: 503,
+			reason: "Metrics endpoint disabled: set METRICS_TOKEN to enable scraping",
+		};
+	}
+	const provided = extractMetricsToken(headers);
+	if (!provided || !metricsTokenMatches(provided, expected)) {
+		return { ok: false, status: 401, reason: "Unauthorized" };
+	}
+	return { ok: true };
+}
+
 export function registerMetricsEndpoint(app: FastifyInstance): void {
-	app.get("/metrics", { logLevel: "warn" }, async (_request, reply) => {
+	app.get("/metrics", { logLevel: "warn" }, async (request, reply) => {
+		const auth = isMetricsAuthorized(request.headers);
+		if (!auth.ok) {
+			if (auth.status === 401) {
+				reply.header("WWW-Authenticate", 'Bearer realm="metrics"');
+			}
+			return reply.status(auth.status ?? 401).send({ error: auth.reason });
+		}
 		const exporter = getMetrics();
 		if (!exporter) {
 			return reply.status(503).send({ error: "Metrics not initialized" });
-
 		}
 		const metrics = await exporter.getMetrics();
 		return reply.type("text/plain; version=0.0.4; charset=utf-8").send(metrics);

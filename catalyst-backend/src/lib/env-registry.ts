@@ -491,6 +491,10 @@ export const ENV_VAR_REGISTRY: readonly EnvVarSpec[] = [
 		min: 1,
 		description: "How long server/node metrics are retained.",
 	}),
+	base("METRICS_TOKEN", "performance", "secret", {
+		description:
+			"Scrape token for GET /metrics (sent as Authorization: Bearer <token> or X-Metrics-Token). When unset the endpoint is disabled.",
+	}),
 	base("AGENT_RELEASE_REPO", "performance", "string", {
 		default: "catalystctl/catalyst",
 		description: "GitHub repository used to fetch agent releases.",
