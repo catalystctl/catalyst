@@ -4,6 +4,7 @@ import { prisma } from "../../db.js";
 import { hasGrant } from "../../lib/permissions.js";
 import { canAccessServer, checkIsAdmin, collectUsedHostPortsByIp, enforceKeyScope, ensureNotSuspended, findPortConflict, parsePortValue, parseStoredPortBindings, shouldUseIpam, validateRequestBody } from './_helpers.js';
 import { apiError } from "../../lib/http-error";
+import { lockNodeAllocation } from "../../lib/db-lock.js";
 import { ErrorCodes } from "../../shared-types";
 
 /** Statuses that allow allocation changes. Stopped servers can always change allocations;
@@ -246,6 +247,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
       let updated;
       try {
         updated = await prisma.$transaction(async (tx) => {
+          await lockNodeAllocation(tx, server.nodeId);
           const fresh = await tx.server.findUnique({
             where: { id: serverId },
             select: { portBindings: true, primaryPort: true },
@@ -284,7 +286,7 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
             where: { id: serverId },
             data: { portBindings: txBindings },
           });
-        });
+        }, { maxWait: 10_000, timeout: 60_000 });
       } catch (err) {
         const msg = (err as Error)?.message || "";
         if (
@@ -410,31 +412,51 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.ALLOCATION_PRIMARY_IMMUTABLE, "Cannot remove primary allocation");
       }
 
-      const bindings = parseStoredPortBindings(server.portBindings);
-      if (!bindings[parsedContainerPort]) {
-        return apiError(reply, 404, ErrorCodes.ALLOCATION_NOT_FOUND, "Allocation not found");
+      // Port bindings are a JSON map: read-modify-write must happen inside the
+      // transaction under the node allocation lock, otherwise a concurrent
+      // add/remove overwrites the other's allocation (lost update).
+      let removedHostPort = 0;
+      let bindings: Record<number, number> = {};
+      try {
+        await prisma.$transaction(async (tx) => {
+          await lockNodeAllocation(tx, server.nodeId);
+          const fresh = await tx.server.findUnique({
+            where: { id: serverId },
+            select: { portBindings: true, primaryPort: true },
+          });
+          if (!fresh) throw new Error("Server not found");
+          const freshBindings = parseStoredPortBindings(fresh.portBindings);
+          if (!freshBindings[parsedContainerPort]) {
+            throw Object.assign(new Error("Allocation not found"), {
+              catalystCode: "ALLOCATION_NOT_FOUND",
+            });
+          }
+          const port = freshBindings[parsedContainerPort];
+          delete freshBindings[parsedContainerPort];
+          bindings = freshBindings;
+          removedHostPort = port;
+
+          await tx.server.update({
+            where: { id: serverId },
+            data: { portBindings: freshBindings },
+          });
+
+          // Release matching NodeAllocation(s) so the port returns to the free pool.
+          // Prefer exact host-port match; fall back to any still-linked row for this host port.
+          await tx.nodeAllocation.updateMany({
+            where: {
+              serverId,
+              port,
+            },
+            data: { serverId: null },
+          });
+        }, { maxWait: 10_000, timeout: 60_000 });
+      } catch (err: any) {
+        if (err?.catalystCode === "ALLOCATION_NOT_FOUND") {
+          return apiError(reply, 404, ErrorCodes.ALLOCATION_NOT_FOUND, "Allocation not found");
+        }
+        throw err;
       }
-
-      const removedHostPort = bindings[parsedContainerPort];
-
-      delete bindings[parsedContainerPort];
-
-      await prisma.$transaction(async (tx) => {
-        await tx.server.update({
-          where: { id: serverId },
-          data: { portBindings: bindings },
-        });
-
-        // Release matching NodeAllocation(s) so the port returns to the free pool.
-        // Prefer exact host-port match; fall back to any still-linked row for this host port.
-        await tx.nodeAllocation.updateMany({
-          where: {
-            serverId,
-            port: removedHostPort,
-          },
-          data: { serverId: null },
-        });
-      });
 
       const wsGateway = app.wsGateway;
 

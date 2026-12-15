@@ -10,6 +10,7 @@ import { SimpleCache } from "../../lib/cache.js";
 import { registerCacheStats } from "../../lib/cache.js";
 import { resolveUserPermissions } from "../../lib/permissions-catalog";
 import { hasGrant } from "../../lib/permissions.js";
+import { lockNodeAllocation } from "../../lib/db-lock.js";
 import { READ_PERMISSIONS } from "../../lib/permission-vocabulary.js";
 import { decideServerAccess } from "../../lib/server-access.js";
 import { publishCacheInvalidate, subscribeCacheInvalidations } from "../../lib/event-bus.js";
@@ -557,6 +558,17 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       if (!node) {
         return apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, "Node not found");
       }
+      // The server's location is the node's location. Reject a mismatched
+      // client-supplied value instead of persisting a drifting denormalization.
+      if (locationId && locationId !== node.locationId) {
+        return apiError(
+          reply,
+          400,
+          ErrorCodes.VALIDATION_ERROR,
+          "Server location must match the node's location",
+        );
+      }
+      const resolvedLocationId = node.locationId;
 
       // CPU pinning: canonicalise, then check it against this node's reported
       // CPU set and the allocation being created. Runs before any write, so a
@@ -722,6 +734,112 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       let server;
       try {
         server = await prisma.$transaction(async (tx) => {
+          // Serialize placement on this node: the capacity and host-port
+          // checks below are authoritative under the lock, so concurrent
+          // creates cannot both pass them and overcommit.
+          await lockNodeAllocation(tx, nodeId);
+          const lockedNode = await tx.node.findUnique({
+            where: { id: nodeId },
+            select: {
+              maxMemoryMb: true,
+              maxCpuCores: true,
+              memoryOverallocatePercent: true,
+              cpuOverallocatePercent: true,
+            },
+          });
+          if (!lockedNode) {
+            throw Object.assign(new Error("Node not found"), {
+              catalystCode: "NODE_NOT_FOUND",
+              statusCode: 404,
+            });
+          }
+          const existingServers = await tx.server.findMany({
+            where: { nodeId },
+            select: {
+              id: true,
+              allocatedCpuCores: true,
+              primaryPort: true,
+              primaryIp: true,
+              portBindings: true,
+              networkMode: true,
+              ...SERVER_CGROUP_MEMORY_SELECT,
+            },
+          });
+          const lockedMemory = sumCgroupMemoryMb(existingServers);
+          const lockedCpu = existingServers.reduce(
+            (sum, existing) => sum + (existing.allocatedCpuCores || 0),
+            0,
+          );
+          const lockedMaxMemory =
+            lockedNode.memoryOverallocatePercent === -1
+              ? Infinity
+              : Math.floor(lockedNode.maxMemoryMb * (1 + lockedNode.memoryOverallocatePercent / 100));
+          const lockedMaxCpu =
+            lockedNode.cpuOverallocatePercent === -1
+              ? Infinity
+              : lockedNode.maxCpuCores * (1 + lockedNode.cpuOverallocatePercent / 100);
+          if (lockedMemory + requiredMemory > lockedMaxMemory) {
+            const available =
+              lockedMaxMemory === Infinity
+                ? "unlimited"
+                : `${lockedMaxMemory - lockedMemory}MB`;
+            throw Object.assign(
+              new Error(`Insufficient memory. Available: ${available}, Required: ${requiredMemory}MB`),
+              {
+                catalystCode: "INSUFFICIENT_RESOURCES",
+                statusCode: 400,
+                params: { available, required: requiredMemory },
+              },
+            );
+          }
+          if (lockedCpu + allocatedCpuCores > lockedMaxCpu) {
+            const available =
+              lockedMaxCpu === Infinity
+                ? "unlimited"
+                : `${lockedMaxCpu - lockedCpu} cores`;
+            throw Object.assign(
+              new Error(`Insufficient CPU. Available: ${available}, Required: ${allocatedCpuCores} cores`),
+              {
+                catalystCode: "INSUFFICIENT_RESOURCES",
+                statusCode: 400,
+                params: { available, required: allocatedCpuCores },
+              },
+            );
+          }
+          if (!shouldUseIpam(desiredNetworkMode) && desiredNetworkMode !== "host") {
+            const lockedConflictPort = findPortConflict(
+              collectUsedHostPortsByIp(existingServers),
+              allocationId ? allocationIp : resolvedHostIp,
+              [
+                ...Object.values(resolvedPortBindings),
+                ...(allocationId && allocationPort ? [allocationPort] : []),
+              ],
+            );
+            if (lockedConflictPort) {
+              throw Object.assign(
+                new Error(`Port ${lockedConflictPort} is already in use on this node`),
+                {
+                  catalystCode: "PORT_CONFLICT",
+                  statusCode: 400,
+                  port: lockedConflictPort,
+                },
+              );
+            }
+          }
+          if (allocationId) {
+            const lockedAllocation = await tx.nodeAllocation.findUnique({
+              where: { id: allocationId },
+            });
+            if (!lockedAllocation || lockedAllocation.nodeId !== nodeId) {
+              throw Object.assign(new Error("Allocation not found"), {
+                catalystCode: "ALLOCATION_NOT_FOUND",
+                statusCode: 404,
+              });
+            }
+            if (lockedAllocation.serverId) {
+              throw new Error("ALLOCATION_TAKEN");
+            }
+          }
           const created = await tx.server.create({
             data: {
               uuid: uuidv4(),
@@ -729,7 +847,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
               description,
               templateId,
               nodeId,
-              locationId,
+              locationId: resolvedLocationId,
               ownerId: effectiveOwnerId,
               allocatedMemoryMb,
               allocatedCpuCores,
@@ -852,8 +970,24 @@ export async function serverCoreRoutes(app: FastifyInstance) {
           }
 
           return created;
-        });
+        }, { maxWait: 10_000, timeout: 60_000 });
       } catch (error: any) {
+        if (error?.catalystCode === "NODE_NOT_FOUND") {
+          return apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, "Node not found");
+        }
+        if (error?.catalystCode === "ALLOCATION_NOT_FOUND") {
+          return apiError(reply, 404, ErrorCodes.ALLOCATION_NOT_FOUND, "Allocation not found");
+        }
+        if (error?.catalystCode === "INSUFFICIENT_RESOURCES") {
+          return apiError(reply, 400, ErrorCodes.INSUFFICIENT_RESOURCES, error.message, {
+            params: error.params,
+          });
+        }
+        if (error?.catalystCode === "PORT_CONFLICT") {
+          return apiError(reply, 409, ErrorCodes.PORT_ALREADY_IN_USE, `Port ${error.port} is already in use on this node`, {
+            params: { port: error.port },
+          });
+        }
         if (error?.message === "ALLOCATION_TAKEN") {
           return apiError(reply, 409, ErrorCodes.ALLOCATION_ALREADY_ASSIGNED, "Allocation is no longer available");
         }
@@ -2270,6 +2404,133 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       let updated;
       try {
         updated = await prisma.$transaction(async (tx) => {
+          await lockNodeAllocation(tx, server.nodeId);
+          if (
+            allocatedMemoryMb !== undefined ||
+            allocatedCpuCores !== undefined ||
+            allocatedDiskMb !== undefined
+          ) {
+            const lockedNode = await tx.node.findUnique({
+              where: { id: server.nodeId },
+              select: {
+                maxMemoryMb: true,
+                maxCpuCores: true,
+                memoryOverallocatePercent: true,
+                cpuOverallocatePercent: true,
+              },
+            });
+            const freshSiblings = await tx.server.findMany({
+              where: { nodeId: server.nodeId, id: { not: serverId } },
+              select: {
+                id: true,
+                allocatedCpuCores: true,
+                allocatedDiskMb: true,
+                primaryPort: true,
+                portBindings: true,
+                networkMode: true,
+                ...SERVER_CGROUP_MEMORY_SELECT,
+              },
+            });
+            const lockedMemory = sumCgroupMemoryMb(freshSiblings);
+            const lockedCpu = freshSiblings.reduce(
+              (sum, existing) => sum + (existing.allocatedCpuCores || 0),
+              0,
+            );
+            const lockedDisk = freshSiblings.reduce(
+              (sum, existing) => sum + (existing.allocatedDiskMb || 0),
+              0,
+            );
+            const newMemory = allocatedMemoryMb ?? server.allocatedMemoryMb;
+            const newCpu = allocatedCpuCores ?? server.allocatedCpuCores;
+            const newDisk = allocatedDiskMb ?? server.allocatedDiskMb;
+            const lockedRequiredMemory = requestedCgroupMemoryMb(newMemory, {
+              startup: startupCommand ?? server.startupCommand ?? server.template.startup,
+              image: server.template.image,
+              environment: environment ?? server.environment,
+              templateFeatures: server.template.features as any,
+            });
+            const nodeLimits = lockedNode ?? server.node;
+            const lockedMaxMemory =
+              nodeLimits.memoryOverallocatePercent === -1
+                ? Infinity
+                : Math.floor(nodeLimits.maxMemoryMb * (1 + nodeLimits.memoryOverallocatePercent / 100));
+            const lockedMaxCpu =
+              nodeLimits.cpuOverallocatePercent === -1
+                ? Infinity
+                : nodeLimits.maxCpuCores * (1 + nodeLimits.cpuOverallocatePercent / 100);
+            if (lockedMemory + lockedRequiredMemory > lockedMaxMemory) {
+              const available =
+                lockedMaxMemory === Infinity
+                  ? "unlimited"
+                  : `${lockedMaxMemory - lockedMemory}MB`;
+              throw Object.assign(
+                new Error(`Insufficient memory. Available: ${available}`),
+                {
+                  catalystCode: "INSUFFICIENT_RESOURCES",
+                  statusCode: 400,
+                  params: { available },
+                },
+              );
+            }
+            if (lockedCpu + newCpu > lockedMaxCpu) {
+              const available =
+                lockedMaxCpu === Infinity
+                  ? "unlimited"
+                  : `${lockedMaxCpu - lockedCpu} cores`;
+              throw Object.assign(
+                new Error(`Insufficient CPU. Available: ${available}`),
+                {
+                  catalystCode: "INSUFFICIENT_RESOURCES",
+                  statusCode: 400,
+                  params: { available },
+                },
+              );
+            }
+            if (process.env.MAX_DISK_MB) {
+              const maxDisk = Number(process.env.MAX_DISK_MB);
+              if (Number.isFinite(maxDisk) && maxDisk > 0 && lockedDisk + newDisk > maxDisk) {
+                throw Object.assign(
+                  new Error(`Insufficient disk. Available: ${maxDisk - lockedDisk}MB`),
+                  {
+                    catalystCode: "INSUFFICIENT_RESOURCES",
+                    statusCode: 400,
+                    params: { available: maxDisk - lockedDisk },
+                  },
+                );
+              }
+            }
+          }
+          if (!shouldUseIpam(server.networkMode ?? undefined) && server.networkMode !== "host") {
+            const freshSiblings = await tx.server.findMany({
+              where: { nodeId: server.nodeId, id: { not: serverId } },
+              select: {
+                id: true,
+                primaryPort: true,
+                primaryIp: true,
+                portBindings: true,
+                networkMode: true,
+              },
+            });
+            const hostIp = resolvedHostIp ?? newAllocation?.ip ?? server.primaryIp ?? null;
+            const lockedConflictPort = findPortConflict(
+              collectUsedHostPortsByIp(freshSiblings, serverId),
+              hostIp,
+              [
+                ...Object.values(effectiveBindings),
+                ...(newAllocation?.port ? [newAllocation.port] : []),
+              ],
+            );
+            if (lockedConflictPort) {
+              throw Object.assign(
+                new Error(`Port ${lockedConflictPort} is already in use on this node`),
+                {
+                  catalystCode: "PORT_CONFLICT",
+                  statusCode: 409,
+                  port: lockedConflictPort,
+                },
+              );
+            }
+          }
           let nextPrimaryIp = server.primaryIp ?? null;
           let nextEnvironment = (resolvedUpdateEnvironment || server.environment) as Record<string, string>;
 
@@ -2368,10 +2629,20 @@ export async function serverCoreRoutes(app: FastifyInstance) {
           });
 
           return updatedServer;
-        });
+        }, { maxWait: 10_000, timeout: 60_000 });
       } catch (error: any) {
         if (error?.message === "ALLOCATION_TAKEN") {
           return apiError(reply, 409, ErrorCodes.ALLOCATION_ALREADY_ASSIGNED, "Allocation is no longer available");
+        }
+        if (error?.catalystCode === "INSUFFICIENT_RESOURCES") {
+          return apiError(reply, 400, ErrorCodes.INSUFFICIENT_RESOURCES, error.message, {
+            params: error.params,
+          });
+        }
+        if (error?.catalystCode === "PORT_CONFLICT") {
+          return apiError(reply, 409, ErrorCodes.PORT_ALREADY_IN_USE, `Port ${error.port} is already in use on this node`, {
+            params: { port: error.port },
+          });
         }
         throw error;
       }
@@ -2699,7 +2970,7 @@ export async function serverCoreRoutes(app: FastifyInstance) {
       await prisma.$transaction(async (tx) => {
         await releaseIpForServer(tx, serverId);
         await tx.server.delete({ where: { id: serverId } });
-      });
+      }, { maxWait: 10_000, timeout: 60_000 });
 
       // The server is gone — evict list payloads everywhere.
       clearServerListCache();

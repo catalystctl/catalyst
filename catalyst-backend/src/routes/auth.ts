@@ -880,7 +880,7 @@ export async function authRoutes(app: FastifyInstance) {
 
         // Delete the user
         await tx.user.delete({ where: { id: userId } });
-      });
+      }, { maxWait: 10_000, timeout: 60_000 });
 
       // Revoke all SFTP tokens
       await revokeSftpTokensForUser(userId);

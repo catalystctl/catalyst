@@ -3,6 +3,7 @@ import { prisma } from "../../db.js";
 import { createAuditLog } from '../../middleware/audit.js';
 import { DatabaseProvisioningError, dropDatabase, ensureDatabasePermission, generateSafeIdentifier, isValidDatabaseIdentifier, provisionDatabase, rotateDatabasePassword, toDatabaseIdentifier } from './_helpers.js';
 import { apiError } from "../../lib/http-error";
+import { lockAdvisoryTx } from "../../lib/db-lock.js";
 import { ErrorCodes } from "../../shared-types";
 
 export async function serverDatabasesRoutes(app: FastifyInstance) {
@@ -217,19 +218,50 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         return apiError(reply, 500, ErrorCodes.DATABASE_CREDENTIALS_INVALID, "Generated database password is too short");
       }
 
+      let provisioned = false;
       try {
-        await provisionDatabase(host, databaseName, databaseUsername, databasePassword);
-        const database = await prisma.serverDatabase.create({
-          data: {
-            serverId,
-            hostId,
-            name: databaseName,
-            username: databaseUsername,
-            // Encrypt at rest (backup-credentials AES-GCM pattern); one-time
-            // display below decrypts once, list endpoints never expose it.
-            password: (encryptSecretValue(databasePassword) ?? databasePassword) as string,
+        // Serialize the quota check + remote provisioning per server: two
+        // concurrent creates must not both pass the count check and exceed
+        // databaseAllocation, and a failed row insert must not orphan the
+        // remote database/user. The transaction holds an advisory lock and
+        // the compensating drop runs in the catch when anything fails.
+        const database = await prisma.$transaction(
+          async (tx) => {
+            await lockAdvisoryTx(tx, `database-alloc:${serverId}`);
+            const freshServer = await tx.server.findUnique({
+              where: { id: serverId },
+              select: { databaseAllocation: true },
+            });
+            const txLimit = freshServer?.databaseAllocation ?? 0;
+            if (!Number.isFinite(txLimit) || txLimit <= 0) {
+              throw Object.assign(
+                new Error("Database allocation disabled for this server"),
+                { catalystCode: "DATABASE_ALLOCATION_DISABLED", statusCode: 403 },
+              );
+            }
+            const txCount = await tx.serverDatabase.count({ where: { serverId } });
+            if (txCount >= txLimit) {
+              throw Object.assign(new Error("Database allocation limit reached"), {
+                catalystCode: "DATABASE_LIMIT_REACHED",
+                statusCode: 409,
+              });
+            }
+            await provisionDatabase(host, databaseName, databaseUsername, databasePassword);
+            provisioned = true;
+            return tx.serverDatabase.create({
+              data: {
+                serverId,
+                hostId,
+                name: databaseName,
+                username: databaseUsername,
+                // Encrypt at rest (backup-credentials AES-GCM pattern); one-time
+                // display below decrypts once, list endpoints never expose it.
+                password: (encryptSecretValue(databasePassword) ?? databasePassword) as string,
+              },
+            });
           },
-        });
+          { maxWait: 10_000, timeout: 60_000 },
+        );
 
         await createAuditLog(userId, {
           action: "database.create",
@@ -278,6 +310,17 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
           },
         });
       } catch (error: any) {
+        if (provisioned) {
+          // The remote database/user exists but the row was not persisted —
+          // drop it so it is never left orphaned outside the panel.
+          await dropDatabase(host, databaseName, databaseUsername).catch(() => {});
+        }
+        if (error?.catalystCode === "DATABASE_ALLOCATION_DISABLED") {
+          return apiError(reply, 403, ErrorCodes.DATABASE_ALLOCATION_DISABLED, error.message);
+        }
+        if (error?.catalystCode === "DATABASE_LIMIT_REACHED") {
+          return apiError(reply, 409, ErrorCodes.DATABASE_LIMIT_REACHED, error.message);
+        }
         if (error instanceof DatabaseProvisioningError) {
           return apiError(reply, error.statusCode, ErrorCodes.DATABASE_PROVISION_FAILED, error.message);
         }

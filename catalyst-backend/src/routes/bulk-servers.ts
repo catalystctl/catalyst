@@ -512,7 +512,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
           await prisma.$transaction(async (tx) => {
             await rip(tx, serverId);
             await tx.server.delete({ where: { id: serverId } });
-          });
+          }, { maxWait: 10_000, timeout: 60_000 });
 
           auditLogs.push({
             userId,

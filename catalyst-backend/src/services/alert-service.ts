@@ -8,6 +8,7 @@ import { captureSystemError } from '../services/error-logger';
 import { localeForEmail } from '../i18n/user-locale.js';
 import { getWsGateway, type WebSocketGateway } from '../websocket/gateway';
 import { withDistributedLock } from '../lib/distributed-lock';
+import { withPostgresAdvisoryLock } from '../lib/db-lock.js';
 import { alertScopeIssue, type AlertScopeIssue } from '../lib/alert-rule-scope.js';
 
 interface AlertConditions {
@@ -153,12 +154,29 @@ export class AlertService {
       // cycle when Redis is available. The TTL bounds the tick (25s) so a
       // crashed holder cannot wedge future cycles.
       await withDistributedLock('alert-evaluation-tick', 25_000, async () => {
-        const rules = await this.prisma.alertRule.findMany({
-          where: { enabled: true },
-          select: { id: true, userId: true, type: true, target: true, targetId: true, conditions: true, actions: true },
-        });
+        const evaluateAllRules = async () => {
+          const rules = await this.prisma.alertRule.findMany({
+            where: { enabled: true },
+            select: { id: true, userId: true, type: true, target: true, targetId: true, conditions: true, actions: true },
+          });
 
-        await runWithConcurrency(rules, 4, (rule) => this.evaluateRule(rule));
+          await runWithConcurrency(rules, 4, (rule) => this.evaluateRule(rule));
+        };
+        // Correctness guard that does not depend on Redis: the advisory lock
+        // is owned by Postgres, so multi-worker/multi-host deployments still
+        // run one evaluation tick even when Redis is down. A long evaluation
+        // renews the Redis lock above via its own heartbeat. Minimal prisma
+        // test doubles without $transaction keep the single-process path.
+        if (typeof (this.prisma as any).$transaction === 'function') {
+          await withPostgresAdvisoryLock(
+            this.prisma,
+            'alert-evaluation-tick',
+            evaluateAllRules,
+            { timeoutMs: 120_000 },
+          );
+        } else {
+          await evaluateAllRules();
+        }
       }, 0);
     } catch (error) {
       // Lock contention ("already held") is expected under multi-host
@@ -606,19 +624,30 @@ export class AlertService {
       return;
     }
 
-      const alert = await this.prisma.alert.create({
-        data: {
-          ruleId: data.ruleId,
-          userId: data.userId,
-          serverId: data.serverId,
-          nodeId: data.nodeId,
-        type: data.type,
-        severity: data.severity,
-        title: data.title,
-        message: data.message,
-        metadata: data.metadata || {},
-      },
-    });
+      let alert;
+      try {
+        alert = await this.prisma.alert.create({
+          data: {
+            ruleId: data.ruleId,
+            userId: data.userId,
+            serverId: data.serverId,
+            nodeId: data.nodeId,
+            type: data.type,
+            severity: data.severity,
+            title: data.title,
+            message: data.message,
+            metadata: data.metadata || {},
+          },
+        });
+      } catch (err: any) {
+        // Partial unique index Alert_active_dedupe_idx: a concurrent evaluation
+        // (multi-worker without Redis) already created this active alert.
+        if (err?.code === 'P2002') {
+          this.logger.debug(`Duplicate active alert suppressed (race): ${data.title}`);
+          return;
+        }
+        throw err;
+      }
 
     this.logger.info(`Alert created: ${alert.title} (${alert.id})`);
 

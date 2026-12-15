@@ -378,15 +378,21 @@ export const allocateIpForServer = async (
     while (value <= end) {
       const ip = formatIpv6(value);
       if (!reserved.has(ip) && !used.has(ip)) {
-        await prisma.ipAllocation.create({
-          data: {
-            poolId: pool.id,
-            serverId,
-            ip,
-          },
-        });
-        emitIpPoolUpdated(nodeId, pool.id);
-        return ip;
+        try {
+          await prisma.ipAllocation.create({
+            data: {
+              poolId: pool.id,
+              serverId,
+              ip,
+            },
+          });
+          emitIpPoolUpdated(nodeId, pool.id);
+          return ip;
+        } catch (err: any) {
+          // A concurrent allocation took this IP between the snapshot and the
+          // insert — try the next candidate instead of failing the request.
+          if (err?.code !== "P2002") throw err;
+        }
       }
       value += 1n;
     }
@@ -397,13 +403,18 @@ export const allocateIpForServer = async (
         continue;
       }
 
-      await prisma.ipAllocation.create({
-        data: {
-          poolId: pool.id,
-          serverId,
-          ip,
-        },
-      });
+      try {
+        await prisma.ipAllocation.create({
+          data: {
+            poolId: pool.id,
+            serverId,
+            ip,
+          },
+        });
+      } catch (err: any) {
+        if (err?.code === "P2002") continue;
+        throw err;
+      }
 
       emitIpPoolUpdated(nodeId, pool.id);
       return ip;

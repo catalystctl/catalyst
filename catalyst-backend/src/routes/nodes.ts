@@ -1068,11 +1068,13 @@ export async function nodeRoutes(app: FastifyInstance) {
 				cpuOverallocatePercent,
 				sftpPort,
 				sftpEnabled,
+				locationId,
 			} = request.body as {
 				name?: string;
 				description?: string;
 				hostname?: string;
 				publicAddress?: string;
+				locationId?: string;
 				maxMemoryMb?: number;
 				maxCpuCores?: number;
 				serverDataDir?: string;
@@ -1132,32 +1134,53 @@ export async function nodeRoutes(app: FastifyInstance) {
 				}
 			}
 
-			const updated = await prisma.node.update({
-				where: { id: nodeId },
-				data: {
-					name,
-					description,
-					hostname,
-					publicAddress,
-					maxMemoryMb,
-					maxCpuCores,
-					serverDataDir,
-					consoleLogDir,
-					cniDir,
-					cniBinDir,
-					cniDataDir,
-					cniResultsDir,
-					cniBridgeName,
-					cniBridgeSubnet,
-					systemdOverrideDir,
-					agentConfigPath,
-					agentReleaseRepo,
-					memoryOverallocatePercent,
-					cpuOverallocatePercent,
-					sftpPort,
-					sftpEnabled,
-				},
-			});
+			// Moving a node to another location also moves every server hosted on
+			// it, so Server.locationId stays the node's location.
+			let resolvedLocationId: string | undefined;
+			if (locationId !== undefined && locationId !== node.locationId) {
+				const location = await prisma.location.findUnique({ where: { id: locationId } });
+				if (!location) {
+					return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Location not found");
+				}
+				resolvedLocationId = locationId;
+			}
+
+			const updated = await prisma.$transaction(async (tx) => {
+				const next = await tx.node.update({
+					where: { id: nodeId },
+					data: {
+						name,
+						description,
+						hostname,
+						publicAddress,
+						maxMemoryMb,
+						maxCpuCores,
+						serverDataDir,
+						consoleLogDir,
+						cniDir,
+						cniBinDir,
+						cniDataDir,
+						cniResultsDir,
+						cniBridgeName,
+						cniBridgeSubnet,
+						systemdOverrideDir,
+						agentConfigPath,
+						agentReleaseRepo,
+						memoryOverallocatePercent,
+						cpuOverallocatePercent,
+						sftpPort,
+						sftpEnabled,
+						...(resolvedLocationId ? { locationId: resolvedLocationId } : {}),
+					},
+				});
+				if (resolvedLocationId) {
+					await tx.server.updateMany({
+						where: { nodeId },
+						data: { locationId: resolvedLocationId },
+					});
+				}
+				return next;
+			}, { maxWait: 10_000, timeout: 60_000 });
 
 			// SECURITY: never echo the node secret back — every GET route omits
 			// it via `omit: { secret: true }`; the update response must match.
@@ -1784,7 +1807,7 @@ export async function nodeRoutes(app: FastifyInstance) {
 					data: rows,
 					skipDuplicates: true,
 				});
-			});
+			}, { maxWait: 10_000, timeout: 60_000 });
 
 			pushNodeUpdated(app, nodeId, userId, "allocation_created");
 			pushAllocationEvent(app, "allocation_created", nodeId);

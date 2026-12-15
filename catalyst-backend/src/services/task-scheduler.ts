@@ -16,12 +16,16 @@ export class TaskScheduler {
   private taskExecutor?: TaskExecutor;
   private checkInterval?: ReturnType<typeof setInterval>;
   private runningTasks: Set<string>;
+  /** Lease TTL renewed by a heartbeat while a task runs. */
+  private readonly leaseMs: number;
 
   constructor(prisma: PrismaClient, logger: pino.Logger) {
     this.prisma = prisma;
     this.logger = logger;
     this.scheduledJobs = new Map();
     this.runningTasks = new Set();
+    const configured = Number(process.env.TASK_LEASE_MS);
+    this.leaseMs = Number.isFinite(configured) && configured > 0 ? configured : 60_000;
   }
 
   /**
@@ -163,10 +167,17 @@ export class TaskScheduler {
 
     this.runningTasks.add(task.id);
     const startedAt = new Date();
+    const lockOwner = `${process.pid}:${Math.random().toString(36).slice(2)}:${startedAt.getTime()}`;
+    const leaseUntil = () => new Date(Date.now() + this.leaseMs);
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
 
-    // Cross-path lock: node-cron and the minute check loop can both fire the same
-    // task in the same second. Claim via lastStatus so only one execution proceeds.
-    // Stale 'running' locks older than 15 minutes are reclaimable after a crash.
+    // Cross-path lock: node-cron and the minute check loop can both fire the
+    // same task in the same second, and multiple workers share the table.
+    // Claim a lease (lockedBy/lockedUntil) so only one execution proceeds; the
+    // heartbeat below renews it while the task runs, so a legitimate long
+    // backup/restore is never reclaimed as stale. Legacy rows without a lease
+    // keep the lastStatus=null/not-running fast path; a crashed 'running' row
+    // is reclaimable after the 15-minute stale window.
     const staleCutoff = new Date(Date.now() - 15 * 60 * 1000);
     try {
       const claimed = await this.prisma.scheduledTask.updateMany({
@@ -174,12 +185,18 @@ export class TaskScheduler {
           id: task.id,
           enabled: true,
           OR: [
-            { lastStatus: null },
-            { lastStatus: { not: 'running' } },
-            { lastStatus: 'running', updatedAt: { lt: staleCutoff } },
+            { lockedUntil: { lt: new Date() } },
+            {
+              lockedUntil: null,
+              OR: [
+                { lastStatus: null },
+                { lastStatus: { not: 'running' } },
+                { lastStatus: 'running', updatedAt: { lt: staleCutoff } },
+              ],
+            },
           ],
         },
-        data: { lastStatus: 'running' },
+        data: { lastStatus: 'running', lockedBy: lockOwner, lockedUntil: leaseUntil() },
       });
       if (claimed.count === 0) {
         this.logger.warn(
@@ -188,6 +205,15 @@ export class TaskScheduler {
         this.runningTasks.delete(task.id);
         return;
       }
+      heartbeat = setInterval(() => {
+        void this.prisma.scheduledTask
+          .updateMany({
+            where: { id: task.id, lockedBy: lockOwner },
+            data: { lockedUntil: leaseUntil() },
+          })
+          .catch(() => {});
+      }, Math.max(50, Math.floor(this.leaseMs / 3)));
+      heartbeat.unref?.();
     } catch (error) {
       this.logger.error(error, `Failed to claim task lock for ${task.id}`);
       captureSystemError({
@@ -243,6 +269,8 @@ export class TaskScheduler {
           runCount: { increment: 1 },
           lastStatus: 'success',
           lastError: null,
+          lockedBy: null,
+          lockedUntil: null,
         },
       });
 
@@ -282,6 +310,8 @@ export class TaskScheduler {
           runCount: { increment: 1 },
           lastStatus: 'failed',
           lastError: message,
+          lockedBy: null,
+          lockedUntil: null,
         },
       }).catch((updateError) => {
         this.logger.error(
@@ -305,6 +335,7 @@ export class TaskScheduler {
       }
       await this.updateNextRunTime(task.id, task.schedule, startedAt);
     } finally {
+      if (heartbeat) clearInterval(heartbeat);
       this.runningTasks.delete(task.id);
     }
   }

@@ -8,6 +8,7 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createAuditLog } from '../middleware/audit';
+import { captureSystemError } from '../services/error-logger';
 import { syncUserAdminRoleColumn } from '../auth';
 import {
   hasGrant,
@@ -119,7 +120,15 @@ async function emitRoleMembersPermissionsUpdated(app: FastifyInstance, roleId: s
     // Permission mutations change every member's admin tier — keep the
     // derived better-auth User.role column aligned (TARGET §2.10b).
     for (const member of members) {
-      await syncUserAdminRoleColumn(member.id).catch(() => {});
+      await syncUserAdminRoleColumn(member.id).catch((err) => {
+        captureSystemError({
+          level: 'warn',
+          component: 'RbacRoleSync',
+          message: 'Failed to sync derived User.role after role change',
+          stack: err instanceof Error ? err.stack : undefined,
+          metadata: { roleId, userId: member.id },
+        }).catch(() => {});
+      });
     }
   } catch { /* best-effort */ }
 }
@@ -529,7 +538,7 @@ export async function roleRoutes(
           await writePreparedRoleScope(tx, created.id, preparedScope);
         }
         return created;
-      });
+      }, { maxWait: 10_000, timeout: 60_000 });
 
       await createAuditLog(userId, {
         request,
@@ -667,7 +676,7 @@ export async function roleRoutes(
           await writePreparedRoleScope(tx, roleId, preparedScope);
         }
         return next;
-      });
+      }, { maxWait: 10_000, timeout: 60_000 });
 
       // Scoped access replace-all (role wizard step 3)
       const scopeChanged = preparedScope !== null;

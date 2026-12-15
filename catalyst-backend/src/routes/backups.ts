@@ -971,9 +971,9 @@ export async function backupRoutes(app: FastifyInstance) {
           stream.end();
           return reply;
         }
-        if (downloadHasher && !downloadHasher.matches()) {
+        if (downloadHasher && downloadChecksum && !downloadHasher.matches()) {
           throw new Error(
-            checksumMismatchMessage(downloadChecksum!, "different digest"),
+            checksumMismatchMessage(downloadChecksum, "different digest"),
           );
         }
         stream.end();

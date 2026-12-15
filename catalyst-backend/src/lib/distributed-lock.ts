@@ -16,9 +16,18 @@ else
   return 0
 end`;
 
+const RENEW_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("EXPIRE", KEYS[1], ARGV[2])
+else
+  return 0
+end`;
+
 export type DistributedLock = {
   key: string;
   token: string;
+  /** Extend the TTL while still the owner (compare-and-expire). */
+  renew: (ttlMs?: number) => Promise<boolean>;
   release: () => Promise<boolean>;
 };
 
@@ -50,6 +59,15 @@ export async function tryAcquireLock(
           lock: {
             key,
             token,
+            renew: async (renewMs: number = ttlMs): Promise<boolean> => {
+              try {
+                const ttl = Math.max(1, Math.ceil(renewMs / 1000));
+                const res = await client.evalSha<number>(RENEW_LUA, [key], [token, ttl]);
+                return res === 1;
+              } catch {
+                return false;
+              }
+            },
             release: async (): Promise<boolean> => {
               if (released) return false;
               released = true;
@@ -94,8 +112,8 @@ export async function acquireLock(
  * callers MUST pair it with a database-side atomic guard (conditional
  * updateMany / unique constraint) for correctness across instances.
  *
- * TTL caveat: there is no renewal. Keep the critical section well under
- * ttlMs or the lock expires mid-flight and a second owner may enter.
+ * The TTL is renewed every third of its lifetime while fn runs, so a long
+ * critical section does not silently lose the lock mid-flight.
  */
 export async function withDistributedLock<T>(
   name: string,
@@ -111,9 +129,15 @@ export async function withDistributedLock<T>(
     throw new Error(`Lock "${name}" already held`);
   }
   const lock = acquisition.lock;
+  const renewEvery = Math.max(1000, Math.floor(ttlMs / 3));
+  const renewTimer = setInterval(() => {
+    void lock.renew(ttlMs).catch(() => {});
+  }, renewEvery);
+  renewTimer.unref?.();
   try {
     return await fn();
   } finally {
+    clearInterval(renewTimer);
     await lock.release();
   }
 }

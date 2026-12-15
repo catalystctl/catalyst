@@ -1247,3 +1247,15 @@ model PluginCollectionItem {
 
   @@unique([pluginName, collectionName, docId])
 }
+
+// Durable idempotency claims used when Redis is unavailable in a multi-worker
+// deployment: a retried mutation routed to another worker must still be
+// recognised as a replay instead of being applied twice.
+model IdempotencyKey {
+  key       String   @id
+  value     String   @db.Text
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
