@@ -5,6 +5,11 @@
 
 set -euo pipefail
 
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "[catalyst-tune] ERROR: must be run as root (EUID=${EUID})." >&2
+  exit 1
+fi
+
 SYSCTL_CONF="/etc/sysctl.d/99-catalyst.conf"
 MODPROBE_LOOP="/etc/modprobe.d/loop.conf"
 MODPROBE_CONNTRACK="/etc/modprobe.d/catalyst.conf"
@@ -13,6 +18,14 @@ SERVICE_OVERRIDE="${SERVICE_OVERRIDE_DIR}/limits.conf"
 
 log() {
   echo "[catalyst-tune] $*"
+}
+
+warn() {
+  echo "[catalyst-tune] WARNING: $*" >&2
+}
+
+err() {
+  echo "[catalyst-tune] ERROR: $*" >&2
 }
 
 # ---------------------------------------------------------------------------
@@ -72,15 +85,80 @@ vm.swappiness = 10
 vm.vfs_cache_pressure = 50
 EOF
 
-log "Applying sysctl --system ..."
-sysctl --system >/dev/null 2>&1 || sysctl -p "${SYSCTL_CONF}" >/dev/null 2>&1
+# Netfilter conntrack and BBR keys only exist once their modules are loaded.
+log "Loading required kernel modules ..."
+if command -v modprobe >/dev/null 2>&1; then
+  for mod in nf_conntrack br_netfilter tcp_bbr; do
+    if ! modprobe "${mod}"; then
+      warn "modprobe ${mod} failed — dependent sysctl keys may not be available on this kernel."
+    fi
+  done
+else
+  warn "modprobe not found; skipping module load (dependent keys may be unavailable)."
+fi
+
+log "Applying ${SYSCTL_CONF} ..."
+sysctl_apply_failed=0
+sysctl_output="$(mktemp)"
+if sysctl --system >"${sysctl_output}" 2>&1; then
+  log "sysctl --system applied successfully."
+else
+  warn "sysctl --system reported errors:"
+  cat "${sysctl_output}" >&2
+  if sysctl -p "${SYSCTL_CONF}" >"${sysctl_output}" 2>&1; then
+    warn "Re-applied ${SYSCTL_CONF} successfully (other sysctl files had errors)."
+  else
+    cat "${sysctl_output}" >&2
+    sysctl_apply_failed=1
+  fi
+fi
+rm -f "${sysctl_output}"
+
+# Verification: every key we requested must read back exactly as configured.
+log "Verifying applied sysctl values ..."
+unapplied=0
+raw_line=""
+while IFS= read -r raw_line || [[ -n "${raw_line}" ]]; do
+  line="${raw_line%%#*}"
+  [[ -z "${line//[[:space:]]/}" ]] && continue
+  [[ "${line}" == *=* ]] || continue
+  key="${line%%=*}"
+  expected="${line#*=}"
+  key="$(printf '%s' "${key}" | tr -d '[:space:]')"
+  expected="$(printf '%s' "${expected}" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//')"
+  actual="$(sysctl -n "${key}" 2>/dev/null || true)"
+  actual="$(printf '%s' "${actual}" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//')"
+  if [[ -z "${actual}" || "${actual}" != "${expected}" ]]; then
+    err "${key}: expected '${expected}', got '${actual:-<unavailable>}'"
+    unapplied=$((unapplied + 1))
+  fi
+done < "${SYSCTL_CONF}"
+if [[ "${unapplied}" -gt 0 ]]; then
+  err "${unapplied} sysctl key(s) were not applied; refusing to report success."
+  exit 1
+fi
+if [[ "${sysctl_apply_failed}" -ne 0 ]]; then
+  err "sysctl failed to apply ${SYSCTL_CONF}."
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 2. Conntrack hashsize (must be >= max/8)
 # ---------------------------------------------------------------------------
 log "Setting conntrack hashsize ..."
-if [[ -w /sys/module/nf_conntrack/parameters/hashsize ]]; then
-  echo 524288 > /sys/module/nf_conntrack/parameters/hashsize || true
+HASHSIZE_PATH="/sys/module/nf_conntrack/parameters/hashsize"
+if [[ -e "${HASHSIZE_PATH}" ]]; then
+  if ! echo 524288 > "${HASHSIZE_PATH}"; then
+    err "failed to write conntrack hashsize to ${HASHSIZE_PATH}"
+    exit 1
+  fi
+  actual_hashsize="$(cat "${HASHSIZE_PATH}" 2>/dev/null || true)"
+  if [[ "${actual_hashsize}" != "524288" ]]; then
+    err "conntrack hashsize expected 524288, got '${actual_hashsize:-<unreadable>}'"
+    exit 1
+  fi
+else
+  warn "${HASHSIZE_PATH} not present; conntrack hashsize could not be verified."
 fi
 
 # Ensure module option persists across reboots
