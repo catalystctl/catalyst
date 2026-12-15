@@ -42,7 +42,9 @@
 	"scripts": {
 		"build": "tsc",
 		"dev": "tsc --watch",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"lint": "eslint src",
+		"test": "vitest run"
 	},
 	"dependencies": {
 		"zod": "^4.6.7"
@@ -59,11 +61,20 @@
 			"optional": true
 		}
 	},
+	"engines": {
+		"node": ">=22.0.0"
+	},
 	"devDependencies": {
-		"@types/node": "^26.6.12",
+		"@eslint/js": "~10.0.1",
+		"@types/node": "~22.20.8",
 		"@types/react": "^19.3.4",
+		"@typescript-eslint/eslint-plugin": "~8.76.0",
+		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "npm:typescript@^7.0.2",
 		"archiver": "^8.0.0",
-		"typescript": "npm:@typescript/typescript6@^6.0.2"
+		"eslint": "~10.17.0",
+		"globals": "~17.15.0",
+		"typescript": "npm:@typescript/typescript6@^6.0.2",
+		"vitest": "~5.1.2"
 	}
 }
