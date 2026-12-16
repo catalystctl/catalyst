@@ -38,11 +38,13 @@ describe('disabled power controls explain themselves', () => {
     expect(start).toHaveAttribute('title', 'controls.disabled.status');
   });
 
-  it('explains a stopped server cannot be stopped', () => {
+  it('offers Start as the one primary action on a stopped server', () => {
     renderControls('stopped');
-    const stop = screen.getByRole('button', { name: 'controls.stop' });
-    expect(stop).toBeDisabled();
-    expect(stop).toHaveAttribute('title', 'controls.disabled.status');
+    const start = screen.getByRole('button', { name: 'controls.start' });
+    expect(start).not.toBeDisabled();
+    // Stop/Restart/Kill live in the split-button menu, not as their own buttons.
+    expect(screen.queryByRole('button', { name: 'controls.stop' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'controls.morePower' })).toBeInTheDocument();
   });
 
   it('keeps an enabled control free of a disabled-reason tooltip', () => {

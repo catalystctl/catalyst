@@ -196,6 +196,8 @@
     "kill": "强制停止",
     "killConfirmMessage": "此操作将立即强制终止服务器进程，且不会保存数据，可能导致数据丢失。确定要继续吗？",
     "killConfirmTitle": "强制停止服务器？",
+    "morePower": "更多电源操作",
+    "power": "电源控制",
     "restart": "重启",
     "restarting": "重启中…",
     "serverKilled": "服务器已强制停止",

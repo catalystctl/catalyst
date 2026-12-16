@@ -214,6 +214,8 @@
     "kill": "Arrêter de force",
     "killConfirmMessage": "Le processus du serveur sera arrêté de force immédiatement et sans sauvegarde. Des données peuvent être perdues. Êtes-vous sûr ?",
     "killConfirmTitle": "Arrêter le serveur de force ?",
+    "morePower": "Autres actions d’alimentation",
+    "power": "Contrôles d’alimentation",
     "restart": "Redémarrer",
     "restarting": "Redémarrage…",
     "serverKilled": "Serveur arrêté de force",

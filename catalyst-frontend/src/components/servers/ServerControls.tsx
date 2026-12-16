@@ -8,11 +8,17 @@ import { optimisticInvalidate, patchServerListStatus } from '../../lib/queryUtil
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { agentApi } from '../../services/api/agent';
 import { getApiErrorCode } from '../../i18n/api-errors';
 import { serverStatusLabel } from '../../utils/constants';
 import type { Server, ServerStatus } from '../../types/server';
-import { Play, Square, RotateCw, OctagonX, Ban } from 'lucide-react';
+import { Play, Square, RotateCw, OctagonX, Ban, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -23,11 +29,14 @@ type Props = {
   compact?: boolean;
 };
 
-const OPTIMISTIC_STATUS: Record<string, ServerStatus> = {
+type PowerAction = 'start' | 'stop' | 'restart' | 'kill' | 'cancel-install';
+
+const OPTIMISTIC_STATUS: Record<PowerAction, ServerStatus> = {
   start: 'starting',
   stop: 'stopping',
   restart: 'starting',
   kill: 'stopping',
+  'cancel-install': 'stopped',
 };
 
 // 'unhealthy' (failed agent TCP probe) takes the same power actions as crashed/error.
@@ -36,11 +45,67 @@ const STOPPABLE: ServerStatus[] = ['running', 'starting', 'error', 'crashed', 'u
 const RESTARTABLE: ServerStatus[] = ['running', 'stopped', 'error', 'crashed', 'unhealthy'];
 const KILLABLE: ServerStatus[] = ['running', 'starting', 'stopping', 'error', 'crashed', 'unhealthy'];
 
+/** One mutation per power action, sharing the optimistic snapshot/rollback. */
+function usePowerAction(
+  serverId: string,
+  action: PowerAction,
+  opts: { onDone?: () => void; successText?: string; onErrorCode?: (err: unknown) => boolean } = {},
+) {
+  const queryClient = useQueryClient();
+  const call = {
+    start: serversApi.start,
+    stop: serversApi.stop,
+    restart: serversApi.restart,
+    kill: serversApi.kill,
+    'cancel-install': serversApi.cancelInstall,
+  }[action];
+
+  return useMutation({
+    mutationFn: () => call(serverId),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: qk.server(serverId) });
+      await queryClient.cancelQueries({ queryKey: qk.servers() });
+      const prev = queryClient.getQueryData<Server>(qk.server(serverId));
+      // Exact detail write — never prefix-match. A `{ ...srv }` updater on
+      // every `['servers', …]` query spreads Server[] into a non-array.
+      queryClient.setQueryData(qk.server(serverId), (srv: Server | undefined) =>
+        srv ? { ...srv, status: OPTIMISTIC_STATUS[action], lastExitCode: undefined } : srv,
+      );
+      patchServerListStatus(queryClient, serverId, OPTIMISTIC_STATUS[action]);
+      return prev;
+    },
+    onError: (err, _vars, prev) => {
+      if (prev) queryClient.setQueryData(qk.server(serverId), prev);
+      optimisticInvalidate(queryClient, qk.servers());
+      opts.onDone?.();
+      if (opts.onErrorCode?.(err)) return;
+      notifyError(err);
+    },
+    onSuccess: () => {
+      if (opts.successText) notifySuccess(opts.successText);
+      opts.onDone?.();
+    },
+    onSettled: () => {
+      optimisticInvalidate(queryClient, qk.server(serverId));
+      optimisticInvalidate(queryClient, qk.servers());
+      optimisticInvalidate(queryClient, qk.adminServers());
+    },
+  });
+}
+
+/** The action the primary button offers for the current state. */
+function primaryFor(status: ServerStatus, available: Set<PowerAction>): PowerAction | undefined {
+  if (status === 'installing' && available.has('cancel-install')) return 'cancel-install';
+  if (status === 'running' && available.has('stop')) return 'stop';
+  if ((status === 'starting' || status === 'stopping') && available.has('kill')) return 'kill';
+  if (STARTABLE.includes(status) && available.has('start')) return 'start';
+  return (['start', 'stop', 'restart', 'kill'] as PowerAction[]).find((a) => available.has(a));
+}
+
 function ServerControls({ serverId, status, permissions, compact = false }: Props) {
   const { t } = useTranslation('servers');
   const queryClient = useQueryClient();
-  const [showKillConfirm, setShowKillConfirm] = useState(false);
-  const [showCancelInstallConfirm, setShowCancelInstallConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<'kill' | 'cancel-install' | null>(null);
   // Node whose host networking must be enabled before this server can start.
   const [hostNetworkNodeId, setHostNetworkNodeId] = useState<string | null>(null);
 
@@ -53,45 +118,28 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
   // server.kill is its own capability; legacy server.stop grants stay
   // valid during the backend alias window (removal: wave 2).
   const canKill = hasWildcard || p.has('server.kill') || p.has('server.stop');
-  const canCancelInstall =
-    hasWildcard || p.has('server.install') || p.has('server.reinstall');
+  const canCancelInstall = hasWildcard || p.has('server.install') || p.has('server.reinstall');
 
-  async function snapshotAndOptimistic(nextStatus: ServerStatus) {
-    await queryClient.cancelQueries({ queryKey: qk.server(serverId) });
-    await queryClient.cancelQueries({ queryKey: qk.servers() });
-    const prevServer = queryClient.getQueryData<Server>(qk.server(serverId));
-    // Exact detail write — never prefix-match. A `{ ...srv }` updater on
-    // every `['servers', …]` query spreads Server[] into a non-array and
-    // the list page then renders empty until a hard refresh.
-    queryClient.setQueryData(qk.server(serverId), (srv: Server | undefined) =>
-      srv ? { ...srv, status: nextStatus, lastExitCode: undefined } : srv,
-    );
-    patchServerListStatus(queryClient, serverId, nextStatus);
-    return prevServer;
-  }
-
-  const start = useMutation({
-    mutationFn: () => serversApi.start(serverId),
-    onMutate: () => snapshotAndOptimistic(OPTIMISTIC_STATUS.start),
-    onError: (err, _vars, prev) => {
-      if (prev) queryClient.setQueryData(qk.server(serverId), prev);
-      optimisticInvalidate(queryClient, qk.servers());
-      // The node denies host networking: offer to enable it instead of a
-      // dead-end error. Requires node.update; the API answers 403 otherwise.
-      if (getApiErrorCode(err) === 'HOST_NETWORK_DISABLED') {
-        const srv = queryClient.getQueryData<Server>(qk.server(serverId));
-        if (srv?.nodeId) {
-          setHostNetworkNodeId(srv.nodeId);
-          return;
-        }
-      }
-      notifyError(err);
+  const start = usePowerAction(serverId, 'start', {
+    // The node denies host networking: offer to enable it instead of a
+    // dead-end error. Requires node.update; the API answers 403 otherwise.
+    onErrorCode: (err) => {
+      if (getApiErrorCode(err) !== 'HOST_NETWORK_DISABLED') return false;
+      const srv = queryClient.getQueryData<Server>(qk.server(serverId));
+      if (!srv?.nodeId) return false;
+      setHostNetworkNodeId(srv.nodeId);
+      return true;
     },
-    onSettled: () => {
-      optimisticInvalidate(queryClient, qk.server(serverId));
-      optimisticInvalidate(queryClient, qk.servers());
-      optimisticInvalidate(queryClient, qk.adminServers());
-    },
+  });
+  const stop = usePowerAction(serverId, 'stop');
+  const restart = usePowerAction(serverId, 'restart');
+  const kill = usePowerAction(serverId, 'kill', {
+    successText: t('controls.serverKilled'),
+    onDone: () => setConfirm(null),
+  });
+  const cancelInstall = usePowerAction(serverId, 'cancel-install', {
+    successText: t('controls.installCancelled'),
+    onDone: () => setConfirm(null),
   });
 
   const enableHostNetwork = useMutation({
@@ -109,76 +157,6 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
     },
   });
 
-  const stop = useMutation({
-    mutationFn: () => serversApi.stop(serverId),
-    onMutate: () => snapshotAndOptimistic(OPTIMISTIC_STATUS.stop),
-    onError: (err, _vars, prev) => {
-      if (prev) queryClient.setQueryData(qk.server(serverId), prev);
-      optimisticInvalidate(queryClient, qk.servers());
-      notifyError(err);
-    },
-    onSettled: () => {
-      optimisticInvalidate(queryClient, qk.server(serverId));
-      optimisticInvalidate(queryClient, qk.servers());
-      optimisticInvalidate(queryClient, qk.adminServers());
-    },
-  });
-
-  const restart = useMutation({
-    mutationFn: () => serversApi.restart(serverId),
-    onMutate: () => snapshotAndOptimistic(OPTIMISTIC_STATUS.restart),
-    onError: (err, _vars, prev) => {
-      if (prev) queryClient.setQueryData(qk.server(serverId), prev);
-      optimisticInvalidate(queryClient, qk.servers());
-      notifyError(err);
-    },
-    onSettled: () => {
-      optimisticInvalidate(queryClient, qk.server(serverId));
-      optimisticInvalidate(queryClient, qk.servers());
-      optimisticInvalidate(queryClient, qk.adminServers());
-    },
-  });
-
-  const kill = useMutation({
-    mutationFn: () => serversApi.kill(serverId),
-    onMutate: () => snapshotAndOptimistic(OPTIMISTIC_STATUS.kill),
-    onError: (err, _vars, prev) => {
-      if (prev) queryClient.setQueryData(qk.server(serverId), prev);
-      optimisticInvalidate(queryClient, qk.servers());
-      notifyError(err);
-      setShowKillConfirm(false);
-    },
-    onSettled: () => {
-      optimisticInvalidate(queryClient, qk.server(serverId));
-      optimisticInvalidate(queryClient, qk.servers());
-      optimisticInvalidate(queryClient, qk.adminServers());
-    },
-    onSuccess: () => {
-      notifySuccess(t('controls.serverKilled'));
-      setShowKillConfirm(false);
-    },
-  });
-
-  const cancelInstall = useMutation({
-    mutationFn: () => serversApi.cancelInstall(serverId),
-    onMutate: () => snapshotAndOptimistic('stopped'),
-    onError: (err, _vars, prev) => {
-      if (prev) queryClient.setQueryData(qk.server(serverId), prev);
-      optimisticInvalidate(queryClient, qk.servers());
-      notifyError(err);
-      setShowCancelInstallConfirm(false);
-    },
-    onSettled: () => {
-      optimisticInvalidate(queryClient, qk.server(serverId));
-      optimisticInvalidate(queryClient, qk.servers());
-      optimisticInvalidate(queryClient, qk.adminServers());
-    },
-    onSuccess: () => {
-      notifySuccess(t('controls.installCancelled'));
-      setShowCancelInstallConfirm(false);
-    },
-  });
-
   if (!canStart && !canStop && !canKill && !canCancelInstall) {
     return null;
   }
@@ -191,123 +169,83 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
     cancelInstall.isPending ||
     enableHostNetwork.isPending;
 
-  // A disabled power button used to say nothing about why (audit: "Start greyed
-  // out during install / offline"). Every disabled reason is spelled out in the
-  // button's tooltip, including the busy case while another action runs. The
-  // status is named with its localized label, never the raw enum value.
+  // Every disabled reason is spelled out in the tooltip, including the busy
+  // case. The status is named with its localized label, never the raw enum.
   const disabledReason = (applies: boolean, actionLabel: string): string | undefined => {
     if (busy) return t('controls.disabled.busy');
     if (!applies) return t('controls.disabled.status', { action: actionLabel, status: serverStatusLabel(t, status) });
     return undefined;
   };
 
-  const actions = [
+  type ActionDef = {
+    key: PowerAction;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    iconClass: string;
+    destructive: boolean;
+    applies: boolean;
+    pending: boolean;
+    onClick: () => void;
+  };
+
+  const defs: (ActionDef | false)[] = [
     canStart && {
       key: 'start',
-      show: true,
       label: start.isPending ? t('controls.starting') : t('controls.start'),
       icon: Play,
-      // Neutral until hover: the status LED and badge above already carry
-      // state, so a saturated fill here would be decorative.
-      variant: 'outline' as const,
       iconClass: 'text-muted-foreground hover:bg-success/10 hover:text-success',
-      disabled: busy || !STARTABLE.includes(status),
+      destructive: false,
       applies: STARTABLE.includes(status),
       pending: start.isPending,
-      title: disabledReason(STARTABLE.includes(status), t('controls.start')) ?? '',
       onClick: () => start.mutate(),
     },
     canStop && {
       key: 'stop',
-      show: true,
       label: stop.isPending ? t('controls.stopping') : t('controls.stop'),
       icon: Square,
-      variant: 'outline' as const,
       iconClass: 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
-      disabled: busy || !STOPPABLE.includes(status),
+      destructive: false,
       applies: STOPPABLE.includes(status),
       pending: stop.isPending,
-      title: disabledReason(STOPPABLE.includes(status), t('controls.stop')) ?? '',
       onClick: () => stop.mutate(),
     },
     canRestart && {
       key: 'restart',
-      show: true,
       label: restart.isPending ? t('controls.restarting') : t('controls.restart'),
       icon: RotateCw,
-      variant: 'outline' as const,
       iconClass: 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
-      disabled: busy || !RESTARTABLE.includes(status),
+      destructive: false,
       applies: RESTARTABLE.includes(status),
       pending: restart.isPending,
-      title: disabledReason(RESTARTABLE.includes(status), t('controls.restart')) ?? '',
       onClick: () => restart.mutate(),
     },
     canKill && {
       key: 'kill',
-      show: true,
       label: t('controls.kill'),
       icon: OctagonX,
-      variant: 'destructive' as const,
       iconClass: 'text-muted-foreground hover:bg-danger/10 hover:text-danger',
-      disabled: busy || !KILLABLE.includes(status),
+      destructive: true,
       applies: KILLABLE.includes(status),
       pending: kill.isPending,
-      title: disabledReason(KILLABLE.includes(status), t('controls.kill')) ?? '',
-      onClick: () => setShowKillConfirm(true),
+      onClick: () => setConfirm('kill'),
     },
     canCancelInstall && status === 'installing' && {
       key: 'cancel-install',
-      show: true,
       label: cancelInstall.isPending ? t('controls.cancelling') : t('controls.cancelInstall'),
       icon: Ban,
-      variant: 'destructive' as const,
       iconClass: 'text-muted-foreground hover:bg-danger/10 hover:text-danger',
-      disabled: busy,
+      destructive: true,
       applies: true,
       pending: cancelInstall.isPending,
-      title: busy ? t('controls.disabled.busy') : '',
-      onClick: () => setShowCancelInstallConfirm(true),
+      onClick: () => setConfirm('cancel-install'),
     },
-  ].filter(Boolean) as {
-    key: string;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    className?: string;
-    iconClass?: string;
-    variant?: 'secondary' | 'outline' | 'destructive';
-    disabled: boolean;
-    applies: boolean;
-    pending: boolean;
-    title: string;
-    onClick: () => void;
-  }[];
+  ];
+  const actions = defs.filter(Boolean) as ActionDef[];
 
-  return (
+  const dialogs = (
     <>
-      <div className={cn(compact ? 'flex items-center gap-0.5' : 'flex flex-wrap gap-1.5 text-mini')}>
-        {actions.filter((action) => !compact || action.applies).map((action) => {
-          const Icon = action.icon;
-          return (
-            <Button
-              key={action.key}
-              size={compact ? 'icon-sm' : 'sm'}
-              variant={compact ? 'ghost' : action.variant}
-              className={compact ? `${action.iconClass ?? ''} min-h-11 min-w-11 sm:h-6 sm:min-h-6 sm:w-6 sm:min-w-6 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 disabled:opacity-40` : action.className}
-              disabled={action.disabled}
-              aria-busy={action.pending}
-              aria-label={compact ? action.label : undefined}
-              title={action.disabled ? action.title : compact ? action.label : undefined}
-              onClick={action.onClick}
-            >
-              {compact ? <Icon className="h-3.5 w-3.5" /> : action.label}
-            </Button>
-          );
-        })}
-      </div>
-
       <ConfirmDialog
-        open={showKillConfirm}
+        open={confirm === 'kill'}
         title={t('controls.killConfirmTitle')}
         message={t('controls.killConfirmMessage')}
         confirmText={t('controls.kill')}
@@ -315,10 +253,10 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
         variant="danger"
         loading={kill.isPending}
         onConfirm={() => kill.mutate()}
-        onCancel={() => setShowKillConfirm(false)}
+        onCancel={() => setConfirm(null)}
       />
       <ConfirmDialog
-        open={showCancelInstallConfirm}
+        open={confirm === 'cancel-install'}
         title={t('controls.cancelInstallConfirmTitle')}
         message={t('controls.cancelInstallConfirmMessage')}
         confirmText={t('controls.cancelInstall')}
@@ -326,7 +264,7 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
         variant="danger"
         loading={cancelInstall.isPending}
         onConfirm={() => cancelInstall.mutate()}
-        onCancel={() => setShowCancelInstallConfirm(false)}
+        onCancel={() => setConfirm(null)}
       />
       <ConfirmDialog
         open={hostNetworkNodeId !== null}
@@ -339,6 +277,93 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
         onConfirm={() => hostNetworkNodeId && enableHostNetwork.mutate(hostNetworkNodeId)}
         onCancel={() => setHostNetworkNodeId(null)}
       />
+    </>
+  );
+
+  if (compact) {
+    return (
+      <>
+        <div className="flex items-center gap-0.5">
+          {actions.filter((a) => a.applies).map((action) => {
+            const Icon = action.icon;
+            const disabled = busy;
+            return (
+              <Button
+                key={action.key}
+                size="icon-sm"
+                variant="ghost"
+                className={`${action.iconClass} min-h-11 min-w-11 sm:h-6 sm:min-h-6 sm:w-6 sm:min-w-6 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 disabled:opacity-40`}
+                disabled={disabled}
+                aria-busy={action.pending}
+                aria-label={action.label}
+                title={disabled ? disabledReason(true, action.label) : action.label}
+                onClick={action.onClick}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </Button>
+            );
+          })}
+        </div>
+        {dialogs}
+      </>
+    );
+  }
+
+  const primaryKey = primaryFor(status, new Set(actions.map((a) => a.key)));
+  const primary = actions.find((a) => a.key === primaryKey) ?? actions[0];
+  const secondary = actions.filter((a) => a.key !== primary.key);
+  const PrimaryIcon = primary.icon;
+  const primaryDisabled = busy || !primary.applies;
+
+  return (
+    <>
+      <div className="inline-flex items-stretch text-mini" role="group" aria-label={t('controls.power')}>
+        <Button
+          size="sm"
+          variant={primary.destructive ? 'destructive' : 'outline'}
+          className={cn('gap-1.5', secondary.length > 0 && 'rounded-r-none')}
+          disabled={primaryDisabled}
+          aria-busy={primary.pending}
+          title={primaryDisabled ? disabledReason(primary.applies, primary.label) : undefined}
+          onClick={primary.onClick}
+        >
+          <PrimaryIcon className="h-3.5 w-3.5" aria-hidden />
+          {primary.label}
+        </Button>
+        {secondary.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="sm"
+                variant={primary.destructive ? 'destructive' : 'outline'}
+                className="-ml-px rounded-l-none px-1.5"
+                aria-label={t('controls.morePower')}
+              >
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {secondary.map((action) => {
+                const Icon = action.icon;
+                const disabled = busy || !action.applies;
+                return (
+                  <DropdownMenuItem
+                    key={action.key}
+                    disabled={disabled}
+                    title={disabled ? disabledReason(action.applies, action.label) : undefined}
+                    className={action.destructive ? 'text-danger focus:text-danger' : undefined}
+                    onSelect={action.onClick}
+                  >
+                    <Icon aria-hidden />
+                    {action.label}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {dialogs}
     </>
   );
 }

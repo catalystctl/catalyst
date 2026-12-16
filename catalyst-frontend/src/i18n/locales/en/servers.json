@@ -205,6 +205,8 @@
     "kill": "Kill",
     "killConfirmMessage": "This will force-terminate the server process immediately without saving. Data may be lost. Are you sure?",
     "killConfirmTitle": "Kill server?",
+    "morePower": "More power actions",
+    "power": "Power controls",
     "restart": "Restart",
     "restarting": "Restarting…",
     "serverKilled": "Server killed",
