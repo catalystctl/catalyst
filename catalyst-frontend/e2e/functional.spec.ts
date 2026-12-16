@@ -354,7 +354,8 @@ test.describe('Navigation', () => {
     // (dashboard/servers) are direct children of that height-constrained flex
     // column, so without `shrink-0` they collapsed to their text height while
     // the grouped rows — protected by their wrapper div — stayed 30px.
-    await page.setViewportSize({ width: 1280, height: 620 });
+    // Hubs collapse their pages, so the nav needs a shorter viewport to overflow.
+    await page.setViewportSize({ width: 1280, height: 420 });
     await navAndWait(page, '/dashboard');
 
     const nav = page.locator('aside nav').first();
@@ -1416,7 +1417,8 @@ test.describe('Keyboard Navigation', () => {
     await navAndWait(page, '/servers');
 
     // Find a dropdown/select trigger
-    const dropdownTrigger = page.locator(
+    // Scoped to the page: the sidebar's hub expand chevrons are not dropdowns.
+    const dropdownTrigger = page.locator('#main-content').locator(
       'button[aria-haspopup], [role="combobox"], button:has(svg.lucide-chevron-down)',
     ).first();
 
