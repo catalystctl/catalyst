@@ -102,3 +102,42 @@ export function buildGroups(t: TFunction): NavGroup[] {
     },
   ];
 }
+
+/**
+ * Sidebar hubs: one row per hub, member pages share a tab bar (HubTabs).
+ * Routes are unchanged, so deep links, the palette and tests still reach
+ * each page directly.
+ */
+export interface NavHub {
+  id: string;
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  members: NavLinkItem[];
+}
+
+export function buildHubs(t: TFunction): NavHub[] {
+  const byTo = new Map(buildGroups(t).flatMap((g) => g.links).map((l) => [l.to, l]));
+  const pick = (...tos: string[]) => tos.map((to) => byTo.get(to)!).filter(Boolean);
+  return [
+    { id: 'overview', to: '/admin', label: t('layout:nav.overview'), icon: BarChart3, members: pick('/admin') },
+    { id: 'nodes', to: '/admin/nodes', label: t('layout:nav.nodes'), icon: Network, members: pick('/admin/nodes') },
+    { id: 'templates', to: '/admin/templates', label: t('layout:nav.templates'), icon: FileText, members: pick('/admin/templates') },
+    { id: 'access', to: '/admin/users', label: t('layout:hubs.access'), icon: Users, members: pick('/admin/users', '/admin/roles', '/admin/api-keys') },
+    { id: 'settings', to: '/admin/system', label: t('layout:hubs.settings'), icon: Settings, members: pick('/admin/system', '/admin/database', '/admin/environment', '/admin/security', '/admin/theme-settings', '/admin/migration') },
+    { id: 'activity', to: '/admin/alerts', label: t('layout:hubs.activity'), icon: Activity, members: pick('/admin/alerts', '/admin/audit-logs', '/admin/system-errors') },
+    { id: 'plugins', to: '/admin/plugins', label: t('layout:nav.plugins'), icon: Plug, members: pick('/admin/plugins', '/admin/plugins/marketplace') },
+  ];
+}
+
+/** Hub whose member matches the pathname (longest member wins). */
+export function hubForPath(hubs: NavHub[], pathname: string): NavHub | undefined {
+  let best: { hub: NavHub; len: number } | undefined;
+  for (const hub of hubs) {
+    for (const m of hub.members) {
+      if (pathname !== m.to && !pathname.startsWith(`${m.to}/`)) continue;
+      if (!best || m.to.length > best.len) best = { hub, len: m.to.length };
+    }
+  }
+  return best?.hub;
+}

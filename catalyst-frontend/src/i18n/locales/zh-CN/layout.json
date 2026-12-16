@@ -15,6 +15,11 @@
     "sftp": "SFTP",
     "tasks": "任务"
   },
+  "hubs": {
+    "access": "访问控制",
+    "activity": "活动",
+    "settings": "设置"
+  },
   "nav": {
     "admin": "管理",
     "alerts": "告警",

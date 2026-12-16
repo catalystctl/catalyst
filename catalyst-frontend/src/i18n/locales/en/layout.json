@@ -15,6 +15,11 @@
     "sftp": "SFTP",
     "tasks": "Tasks"
   },
+  "hubs": {
+    "access": "Access",
+    "activity": "Activity",
+    "settings": "Settings"
+  },
   "nav": {
     "admin": "Admin",
     "alerts": "Alerts",

@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import Sidebar from './Sidebar';
 import Breadcrumbs from './Breadcrumbs';
+import HubTabs from './HubTabs';
 import FleetHeartbeat from './FleetHeartbeat';
 import DataFreshness from './DataFreshness';
 import { useServerStateUpdates } from '../../hooks/useServerStateUpdates';
@@ -260,6 +261,7 @@ function AppLayout() {
           className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 lg:px-6"
         >
           <div className="mx-auto flex h-full w-full max-w-[1600px] flex-col">
+            <HubTabs />
             <Outlet />
           </div>
         </div>

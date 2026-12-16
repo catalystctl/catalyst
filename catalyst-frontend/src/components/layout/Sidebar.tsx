@@ -31,7 +31,7 @@ import { cn } from '@/lib/utils';
 import { stripVersionPrefix } from '@/lib/version';
 import { StatusLed } from '../deck/primitives';
 import NavSectionsMenu from './NavSectionsMenu';
-import { buildGroups, buildMain, type NavLinkItem } from './navSections';
+import { buildGroups, buildHubs, buildMain, hubForPath, type NavLinkItem } from './navSections';
 
 /**
  * Navigation with two densities over one source of truth.
@@ -293,6 +293,11 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
 
   const adminLinks = ADMIN_PRIMARY.filter((link) => hasAnyPermission(permissions, [...link.perms]));
   const groups = visibleGroups(t, permissions);
+  const { pathname } = useLocation();
+  const hubs = buildHubs(t)
+    .map((hub) => ({ ...hub, members: hub.members.filter((m) => hasAnyPermission(permissions, m.permissions ?? [])) }))
+    .filter((hub) => hub.members.length > 0);
+  const activeHub = hubForPath(hubs, pathname);
   const activeTarget = useActiveTarget();
   const navRef = useRef<HTMLElement>(null);
   const [navScrolls, setNavScrolls] = useState(false);
@@ -414,18 +419,25 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
               {mainLinks.map((link) => (
                 <NavRow key={link.to} to={link.to} label={link.label} icon={link.icon} expanded active={isActive(link.to)} badge={badgeFor(link.to)} />
               ))}
-              {groups.map((group) => (
-                <div key={group.id} className="flex flex-col">
-                  <SectionLabel>{group.title}</SectionLabel>
-                  {group.links.map((link) => (
-                    <NavRow key={link.to} to={link.to} label={link.label} icon={link.icon} expanded active={isActive(link.to)} badge={badgeFor(link.to)} />
+              {hubs.length > 0 && (
+                <div className="flex flex-col">
+                  <SectionLabel>{t('layout:sections.administration')}</SectionLabel>
+                  {hubs.map((hub) => (
+                    <NavRow
+                      key={hub.id}
+                      to={hub.members[0].to}
+                      label={hub.label}
+                      icon={hub.icon}
+                      expanded
+                      active={activeHub?.id === hub.id}
+                      badge={hub.members.map((m) => badgeFor(m.to)).find(Boolean)}
+                    />
                   ))}
-                  {group.id === 'extensions' &&
-                    pluginRows.map((row) => (
-                      <NavRow key={row.to} to={row.to} label={row.label} icon={row.icon} expanded active={isActive(row.to)} badge={badgeFor(row.to)} />
-                    ))}
+                  {pluginRows.map((row) => (
+                    <NavRow key={row.to} to={row.to} label={row.label} icon={row.icon} expanded active={isActive(row.to)} badge={badgeFor(row.to)} />
+                  ))}
                 </div>
-              ))}
+              )}
             </>
           ) : (
             <>
