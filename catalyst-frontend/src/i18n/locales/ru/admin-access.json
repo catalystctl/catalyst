@@ -866,12 +866,10 @@
     "userId": "ID пользователя:",
     "usernameLabel": "Имя пользователя",
     "usernameSet": "Имя пользователя установлено",
-    "verifyEmailAction": "Подтвердите адрес электронной почты",
     "verifyEmailMenuItem": "Подтвердите адрес электронной почты",
     "verifyEmails": "Подтвердить электронную почту",
     "view": "Вид",
     "viewDescription": "Детали аккаунта и доступ.",
-    "viewDetails": "Подробнее",
     "viewTitle": "Данные пользователя",
     "wipeAll": "Удалить все",
     "wipeTwoFactor": "Удалить 2FA"

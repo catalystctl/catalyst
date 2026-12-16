@@ -12,11 +12,9 @@ import {
  ArrowUpDown,
  Trash2,
  Shield,
- Mail,
  X,
  Ban,
  CheckCircle,
- MoreHorizontal,
  KeyRound,
  Fingerprint,
  ShieldCheck,
@@ -49,13 +47,6 @@ import {
  SelectTrigger,
  SelectValue,
 } from '../../components/ui/select';
-import {
- DropdownMenu,
- DropdownMenuContent,
- DropdownMenuItem,
- DropdownMenuSeparator,
- DropdownMenuTrigger,
-} from '../../components/ui/dropdown-menu';
 import { useAdminRoles, useAdminServers, useAdminUsers } from '../../hooks/useAdmin';
 import { adminApi } from '../../services/api/admin';
 import { notifyError, notifySuccess } from '../../utils/notify';
@@ -78,6 +69,7 @@ import {
 import { FormSection } from '@/components/ui/form-section';
 import { generatePassword, copyToClipboard, GRID } from '../../components/admin/users/userHelpers.js';
 import { RoleChip, ServerChip, SummaryList } from '../../components/admin/users/UserChips.js';
+import UserRow from '../../components/admin/users/UserRow';
 
 
 
@@ -997,234 +989,41 @@ function UsersPage() {
  {usersVirtualizer.getVirtualItems().map((item) => {
  const user = filteredUsers[item.index];
  if (!user) return null;
- const isSelected = selectedIds.includes(user.id);
- const isActiveView = viewingUser?.id === user.id;
- const roleNames = user.roles.length > 0
- ? user.roles.map((role) => roleLabel(t, role.name)).join(', ')
- : '—';
- const statusLabel = user.banned
- ? t('users.statusBanned')
- : user.emailVerified
- ? t('users.statusActive')
- : t('users.statusUnverified');
- const statusClass = user.banned
- ? 'text-danger'
- : user.emailVerified
- ? 'text-success'
- : 'text-warning';
-
- return (
- <div
- key={item.key}
- ref={usersVirtualizer.measureElement}
- data-index={item.index}
- role="presentation"
- className="absolute left-0 right-0"
- style={{ transform: `translateY(${item.start}px)` }}
- >
- <div
- role="listitem"
- onClick={() => startView(user)}
- className={cn(
- GRID,
- 'group cursor-pointer py-1.5 pl-3 pr-3 transition-colors hover:bg-surface-1/40',
- (isSelected || isActiveView) && 'bg-primary/5',
- )}
- >
- {/* identity */}
- <div className="flex min-w-0 items-center gap-2">
- <label
- className="-m-2 flex shrink-0 cursor-pointer items-center justify-center p-2"
- onClick={(e) => e.stopPropagation()}
- >
- <input
- type="checkbox"
- checked={isSelected}
- onChange={() =>
- setSelectedIds((prev) =>
- prev.includes(user.id)
- ? prev.filter((id) => id !== user.id)
- : [...prev, user.id],
- )
- }
- onClick={(e) => e.stopPropagation()}
- className="h-3.5 w-3.5 shrink-0 rounded-sm border-border bg-card text-primary"
- />
- </label>
- <StatusLed
- tone={user.banned ? 'alarm' : user.emailVerified ? 'go' : 'hazard'}
- pulse={!user.banned && user.emailVerified}
- />
- <div className="flex min-w-0 flex-col leading-tight">
- <button
- type="button"
- onClick={(event) => {
- // Row click opens the user too; stop the bubble so it fires once.
- event.stopPropagation();
- startView(user);
- }}
- className="truncate rounded-sm text-left font-display text-data font-semibold tracking-tight text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
- title={user.username}
- >
- {user.username}
- </button>
- <span className="flex min-w-0 items-center gap-2 text-micro text-muted-foreground">
- <Mail className="h-3 w-3 shrink-0" />
- <span className="truncate" title={user.email}>{user.email}</span>
- <span className="hidden truncate font-mono opacity-60 sm:inline" title={user.id}>{user.id}</span>
- <span className="hidden shrink-0 sm:inline">
- {t('users.createdOn', { date: formatDate(user.createdAt) })}
- </span>
- {user.twoFactorEnabled && (
- <span className="hidden shrink-0 items-center gap-1 lg:flex">
- <ShieldCheck className="h-3 w-3 text-success" />
- {t('users.twoFactorShort')}
- </span>
- )}
- {(user.passkeys?.length ?? 0) > 0 && (
- <span className="hidden shrink-0 items-center gap-1 lg:flex">
- <Fingerprint className="h-3 w-3 text-success" />
- {t('users.keyCount', { count: user.passkeys?.length ?? 0 })}
- </span>
- )}
- <span className={cn('shrink-0 uppercase @4xl:hidden', statusClass)}>{statusLabel}</span>
- </span>
- </div>
- </div>
-
- {/* role */}
- <span className="hidden min-w-0 justify-self-end @4xl:flex">
- {user.roles.length > 0 ? (
- <span className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground" title={roleNames}>
- <Shield className="h-3 w-3 shrink-0" />
- <span className="truncate">{roleNames}</span>
- </span>
- ) : (
- <span className="text-micro text-muted-foreground/40">—</span>
- )}
- </span>
-
- {/* status */}
- <span className="hidden min-w-0 justify-self-end @4xl:flex">
- <span className={cn('truncate text-micro uppercase', statusClass)}>{statusLabel}</span>
- </span>
-
- {/* actions */}
- <span className="col-span-full flex shrink-0 items-center justify-start gap-1 @md:col-auto @md:justify-end">
- {user.banned ? (
- <button
- className="flex h-8 w-8 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-success/50 hover:text-success disabled:pointer-events-none disabled:opacity-30"
- onClick={(e) => { e.stopPropagation(); handleBulkUnban([user.id], user.username); }}
- disabled={banMutation.isPending || unbanMutation.isPending}
- title={t('users.unban')}
- >
- <CheckCircle className="h-3.5 w-3.5" />
- </button>
- ) : (
- <button
- className="flex h-8 w-8 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-destructive/50 hover:text-destructive disabled:pointer-events-none disabled:opacity-30"
- onClick={(e) => { e.stopPropagation(); handleBulkBan([user.id], user.username); }}
- disabled={banMutation.isPending || unbanMutation.isPending}
- title={t('users.ban')}
- >
- <Ban className="h-3.5 w-3.5" />
- </button>
- )}
- {!user.emailVerified && (
- <button
- className="flex h-8 w-8 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-success/50 hover:text-success disabled:pointer-events-none disabled:opacity-30"
- onClick={(e) => { e.stopPropagation(); verifyEmailMutation.mutate(user.id); }}
- disabled={verifyEmailMutation.isPending}
- title={t('users.verifyEmailAction')}
- >
- <MailCheck className="h-3.5 w-3.5" />
- </button>
- )}
-
- <button
- className="flex h-8 w-8 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
- onClick={(e) => { e.stopPropagation(); startView(user); }}
- title={t('users.viewDetails')}
- >
- <Eye className="h-3.5 w-3.5" />
- </button>
- <DropdownMenu>
- <DropdownMenuTrigger asChild>
- <button
- className="flex h-8 w-8 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
- title={t('users.more')}
- onClick={(e) => e.stopPropagation()}
- >
- <MoreHorizontal className="h-3.5 w-3.5" />
- </button>
- </DropdownMenuTrigger>
- <DropdownMenuContent align="end">
- <DropdownMenuItem onClick={() => startView(user)} className="gap-2 text-mini">
- <Eye className="h-3.5 w-3.5" />
- {t('users.view')}
- </DropdownMenuItem>
- <DropdownMenuSeparator />
- <DropdownMenuItem
- onClick={() => startQuickRoles(user)}
- disabled={quickRolesMutation.isPending}
- className="gap-2 text-mini"
- >
- <Shield className="h-3.5 w-3.5" />
- {t('users.changeRoles')}
- </DropdownMenuItem>
- <DropdownMenuItem
- onClick={() => handleEditUser(user)}
- disabled={updateMutation.isPending}
- className="gap-2 text-mini"
- >
- <Pencil className="h-3.5 w-3.5" />
- {t('common:actions.edit')}
- </DropdownMenuItem>
- <DropdownMenuSeparator />
- {user.banned ? (
- <DropdownMenuItem
- onClick={() => handleBulkUnban([user.id], user.username)}
- disabled={banMutation.isPending || unbanMutation.isPending}
- className="gap-2 text-mini text-success"
- >
- <CheckCircle className="h-3.5 w-3.5" />
- {t('users.unban')}
- </DropdownMenuItem>
- ) : (
- <DropdownMenuItem
- onClick={() => handleBulkBan([user.id], user.username)}
- disabled={banMutation.isPending || unbanMutation.isPending}
- className="gap-2 text-mini text-destructive"
- >
- <Ban className="h-3.5 w-3.5" />
- {t('users.ban')}
- </DropdownMenuItem>
- )}
- {!user.emailVerified && (
- <DropdownMenuItem
- onClick={() => verifyEmailMutation.mutate(user.id)}
- disabled={verifyEmailMutation.isPending}
- className="gap-2 text-mini text-success"
- >
- <MailCheck className="h-3.5 w-3.5" />
- {t('users.verifyEmailMenuItem')}
- </DropdownMenuItem>
- )}
- <DropdownMenuSeparator />
- <DropdownMenuItem
- onClick={() => setDeletingUser({ id: user.id, username: user.username })}
- disabled={deleteMutation.isPending}
- className="gap-2 text-mini text-destructive"
- >
- <Trash2 className="h-3.5 w-3.5" />
- {t('common:actions.delete')}
- </DropdownMenuItem>
- </DropdownMenuContent>
- </DropdownMenu>
- </span>
- </div>
- </div>
- );
+  return (
+    <div
+      key={item.key}
+      ref={usersVirtualizer.measureElement}
+      data-index={item.index}
+      role="listitem"
+      className="absolute left-0 right-0"
+      style={{ transform: `translateY(${item.start}px)` }}
+    >
+      <UserRow
+        user={user}
+        selected={selectedIds.includes(user.id)}
+        active={viewingUser?.id === user.id}
+        onToggleSelect={() =>
+          setSelectedIds((prev) =>
+            prev.includes(user.id) ? prev.filter((id) => id !== user.id) : [...prev, user.id],
+          )
+        }
+        onView={() => startView(user)}
+        onQuickRoles={() => startQuickRoles(user)}
+        onEdit={() => handleEditUser(user)}
+        onBan={() => handleBulkBan([user.id], user.username)}
+        onUnban={() => handleBulkUnban([user.id], user.username)}
+        onVerifyEmail={() => verifyEmailMutation.mutate(user.id)}
+        onDelete={() => setDeletingUser({ id: user.id, username: user.username })}
+        busy={{
+          ban: banMutation.isPending || unbanMutation.isPending,
+          verify: verifyEmailMutation.isPending,
+          roles: quickRolesMutation.isPending,
+          edit: updateMutation.isPending,
+          delete: deleteMutation.isPending,
+        }}
+      />
+    </div>
+  );
  })}
  </div>
  ) : (

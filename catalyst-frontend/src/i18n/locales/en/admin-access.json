@@ -786,12 +786,10 @@
     "userId": "User ID:",
     "usernameLabel": "Username",
     "usernameSet": "Username set",
-    "verifyEmailAction": "Verify email",
     "verifyEmailMenuItem": "Verify Email",
     "verifyEmails": "Verify Emails",
     "view": "View",
     "viewDescription": "Account details and access.",
-    "viewDetails": "View details",
     "viewTitle": "User details",
     "wipeAll": "Wipe all",
     "wipeTwoFactor": "Wipe 2FA"

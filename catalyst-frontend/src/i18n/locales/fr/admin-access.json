@@ -826,12 +826,10 @@
     "userId": "ID de l’utilisateur :",
     "usernameLabel": "Nom d’utilisateur",
     "usernameSet": "Nom d’utilisateur défini",
-    "verifyEmailAction": "Vérifier l’e-mail",
     "verifyEmailMenuItem": "Vérifier l’e-mail",
     "verifyEmails": "Vérifier les e-mails",
     "view": "Voir",
     "viewDescription": "Détails et accès du compte.",
-    "viewDetails": "Voir les détails",
     "viewTitle": "Détails de l’utilisateur",
     "wipeAll": "Tout effacer",
     "wipeTwoFactor": "Effacer la 2FA"

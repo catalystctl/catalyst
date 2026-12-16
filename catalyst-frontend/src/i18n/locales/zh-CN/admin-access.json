@@ -746,12 +746,10 @@
     "userId": "用户 ID：",
     "usernameLabel": "用户名",
     "usernameSet": "用户名已设置",
-    "verifyEmailAction": "验证邮箱",
     "verifyEmailMenuItem": "验证邮箱",
     "verifyEmails": "验证邮箱",
     "view": "查看",
     "viewDescription": "账号详情和访问权限。",
-    "viewDetails": "查看详情",
     "viewTitle": "用户详情",
     "wipeAll": "全部清除",
     "wipeTwoFactor": "清除两步验证"
