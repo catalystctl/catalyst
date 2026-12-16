@@ -92,6 +92,8 @@ test.describe('main pane scrolls from its side gutters', () => {
     // tab body has to scroll, which is the behaviour under test.
     await page.setViewportSize({ width: 2400, height: 560 });
     await openPane(page, '/servers/demo-server-1/admin');
+    // The workspace header renders once the server query resolves.
+    await page.locator('#main-content h1').first().waitFor({ state: 'visible' });
 
     // The tab area owns the scrolling here — the shell's scroller fits the
     // viewport, which is exactly why a shell-only fix would not be enough.
