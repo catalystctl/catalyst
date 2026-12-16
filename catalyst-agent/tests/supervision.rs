@@ -96,3 +96,22 @@ async fn panicking_subsystem_is_caught_and_restarted() {
     let result = tokio::time::timeout(Duration::from_secs(2), handle).await;
     assert!(matches!(result, Ok(Ok(()))));
 }
+
+/// Supervision restarts panicked subsystems, which only works with unwinding.
+/// `panic = "abort"` in the release profile would kill the agent on any panic.
+#[test]
+fn release_profile_keeps_panic_unwind() {
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+        .expect("read Cargo.toml");
+    let value: toml::Table = toml::from_str(&manifest).expect("parse Cargo.toml");
+    let panic = value
+        .get("profile")
+        .and_then(|p| p.get("release"))
+        .and_then(|r| r.get("panic"))
+        .and_then(|v| v.as_str());
+    assert_ne!(
+        panic,
+        Some("abort"),
+        "release profile must not abort on panic"
+    );
+}

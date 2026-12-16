@@ -2605,8 +2605,27 @@ impl WebSocketHandler {
             }
         }
 
+        self.forget_server_state(&[server_id, server_uuid]).await;
+
         info!("Server {} deleted successfully", server_id);
         Ok(())
+    }
+
+    /// Drop every in-memory per-server entry so deleted servers do not leak
+    /// map entries for the agent's lifetime. A caller still holding a
+    /// `server_lock` Arc keeps a valid mutex; only the map entry goes.
+    pub(crate) async fn forget_server_state(&self, ids: &[&str]) {
+        for id in ids.iter().filter(|id| !id.is_empty()) {
+            self.auto_restart_configs.write().await.remove(*id);
+            self.restart_trackers.write().await.remove(*id);
+            self.start_server_messages.write().await.remove(*id);
+            self.server_ports.write().await.remove(*id);
+            self.server_health_state.write().await.remove(*id);
+            if let Ok(mut offsets) = self.log_stream_offsets.lock() {
+                offsets.remove(*id);
+            }
+            self.server_locks.write().await.remove(*id);
+        }
     }
 
     /// Post-start liveness check that requires affirmative evidence (#440).

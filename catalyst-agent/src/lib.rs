@@ -52,6 +52,7 @@ pub use websocket_handler::WebSocketHandler;
 use supervision::supervise;
 
 /// Catalyst Agent - Main application state
+#[derive(Clone)]
 pub struct CatalystAgent {
     pub config: Arc<AgentConfig>,
     pub runtime: Arc<ContainerdRuntime>,
@@ -122,42 +123,9 @@ impl CatalystAgent {
         ));
 
         // Give layers without WS access (runtime manager, file tunnel) a way to
-        // route non-fatal errors into the panel's System Errors page. The sink
-        // keeps a Weak ref so it never creates a reference cycle.
-        {
-            let ws_weak = Arc::downgrade(&ws_handler);
-            runtime.set_error_sink(Arc::new(
-                move |level: crate::error_reporter::ErrorLevel,
-                      component: String,
-                      message: String,
-                      metadata: Option<serde_json::Value>| {
-                    if let Some(handler) = ws_weak.upgrade() {
-                        tokio::spawn(async move {
-                            handler
-                                .report_error(level, &component, &message, None, metadata)
-                                .await;
-                        });
-                    }
-                },
-            ));
-        }
-        {
-            let ws_weak = Arc::downgrade(&ws_handler);
-            file_tunnel.set_error_sink(Arc::new(
-                move |level: crate::error_reporter::ErrorLevel,
-                      component: String,
-                      message: String,
-                      metadata: Option<serde_json::Value>| {
-                    if let Some(handler) = ws_weak.upgrade() {
-                        tokio::spawn(async move {
-                            handler
-                                .report_error(level, &component, &message, None, metadata)
-                                .await;
-                        });
-                    }
-                },
-            ));
-        }
+        // route non-fatal errors into the panel's System Errors page.
+        runtime.set_error_sink(ws_error_sink(&ws_handler));
+        file_tunnel.set_error_sink(ws_error_sink(&ws_handler));
 
         Ok(Self {
             config,
@@ -270,7 +238,7 @@ impl CatalystAgent {
         }
 
         {
-            let agent = self.clone_refs();
+            let agent = self.clone();
             let shutdown = shutdown_rx.resubscribe();
             join_set.spawn(async move {
                 agent.start_health_monitoring(shutdown).await;
@@ -443,17 +411,24 @@ impl CatalystAgent {
             }
         }
     }
+}
 
-    fn clone_refs(&self) -> Self {
-        Self {
-            config: self.config.clone(),
-            runtime: self.runtime.clone(),
-            ws_handler: self.ws_handler.clone(),
-            file_manager: self.file_manager.clone(),
-            file_tunnel: self.file_tunnel.clone(),
-            storage_manager: self.storage_manager.clone(),
-            backend_connected: self.backend_connected.clone(),
-            metrics: self.metrics.clone(),
-        }
-    }
+/// Error sink forwarding to the WS handler. Holds a `Weak` ref so it never
+/// creates a reference cycle with the handler.
+fn ws_error_sink(ws_handler: &Arc<WebSocketHandler>) -> error_reporter::ErrorSink {
+    let ws_weak = Arc::downgrade(ws_handler);
+    Arc::new(
+        move |level: error_reporter::ErrorLevel,
+              component: String,
+              message: String,
+              metadata: Option<serde_json::Value>| {
+            if let Some(handler) = ws_weak.upgrade() {
+                tokio::spawn(async move {
+                    handler
+                        .report_error(level, &component, &message, None, metadata)
+                        .await;
+                });
+            }
+        },
+    )
 }

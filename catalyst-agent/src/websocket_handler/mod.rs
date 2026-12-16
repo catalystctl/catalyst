@@ -1173,6 +1173,9 @@ pub struct WebSocketHandler {
     pub(crate) inflight_slots: Arc<Semaphore>,
     /// SEC-H-05: per-connection task set aborted on teardown.
     pub(crate) connection_tasks: Arc<tokio::sync::Mutex<tokio::task::JoinSet<()>>>,
+    /// State-mutating operations (power, delete, backup, restore, resize,
+    /// update). Agent-lifetime: a WS disconnect must not cancel them mid-way.
+    pub(crate) operation_tasks: Arc<tokio::sync::Mutex<tokio::task::JoinSet<()>>>,
 }
 
 // LOCK ORDERING (must be respected to prevent deadlocks):
@@ -1237,6 +1240,7 @@ impl Clone for WebSocketHandler {
             server_locks: self.server_locks.clone(),
             inflight_slots: self.inflight_slots.clone(),
             connection_tasks: self.connection_tasks.clone(),
+            operation_tasks: self.operation_tasks.clone(),
         }
     }
 }
@@ -1304,7 +1308,29 @@ impl WebSocketHandler {
             server_locks: Arc::new(RwLock::new(HashMap::new())),
             inflight_slots: Arc::new(Semaphore::new(MAX_INFLIGHT_COMMANDS)),
             connection_tasks: Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new())),
+            operation_tasks: Arc::new(tokio::sync::Mutex::new(tokio::task::JoinSet::new())),
         }
+    }
+
+    /// Spawn a state-mutating operation that must survive WS reconnects.
+    /// Finished tasks are reaped here so the set does not grow unbounded.
+    pub(crate) async fn spawn_operation<F>(&self, task: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let mut set = self.operation_tasks.lock().await;
+        while set.try_join_next().is_some() {}
+        set.spawn(task);
+    }
+
+    /// Per-server lock keyed by the message's `serverId` (or `serverUuid`).
+    pub(crate) async fn server_lock_for_msg(&self, msg: &Value) -> Arc<tokio::sync::Mutex<()>> {
+        let id = msg
+            .get("serverId")
+            .or_else(|| msg.get("serverUuid"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        self.server_lock(id).await
     }
 
     /// SEC-H-01: per-server mutex covering validate->mutate->exec.
@@ -2626,7 +2652,7 @@ impl WebSocketHandler {
                 // inline stalled every other server's inbound control traffic.
                 let handler = self.clone();
                 let msg = msg.clone();
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     let _inflight_slot = _slot;
                     if let Err(e) = handler.handle_server_control(&msg).await {
                         error!("Error in server_control handler: {}", e);
@@ -2640,7 +2666,8 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             Some("install_server") => {
                 self.dispatch_install_operation(
@@ -2694,15 +2721,9 @@ impl WebSocketHandler {
             Some("start_server") => {
                 let handler = self.clone();
                 let msg = msg.clone();
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     let request_id = msg["requestId"].as_str().map(|s| s.to_string());
                     let server_id = msg["serverId"]
@@ -2733,7 +2754,8 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             Some("stop_server") => {
                 let request_id = msg["requestId"].as_str().map(|s| s.to_string());
@@ -2804,15 +2826,9 @@ impl WebSocketHandler {
             Some("restart_server") => {
                 let handler = self.clone();
                 let msg = msg.clone();
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     let request_id = msg["requestId"].as_str().map(|s| s.to_string());
                     let Some(server_uuid) = msg["serverUuid"].as_str() else {
@@ -2932,7 +2948,8 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             Some("delete_server") => {
                 // Spawned: delete walks the whole server directory tree
@@ -2940,15 +2957,9 @@ impl WebSocketHandler {
                 // execution stalled every other server's control traffic.
                 let handler = self.clone();
                 let msg = msg.clone();
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     let server_uuid = msg["serverUuid"].as_str().unwrap_or("");
                     let server_id = msg["serverId"].as_str().unwrap_or(server_uuid);
@@ -2964,7 +2975,8 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             Some("console_input") => {
                 // Kept inline (with the 5s-bounded stdin write) because
@@ -2978,25 +2990,20 @@ impl WebSocketHandler {
                 // encoded) must not stall the shared read loop.
                 let handler = self.clone();
                 let msg = msg.clone();
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     if let Err(e) = handler.handle_file_operation(&msg).await {
                         warn!("file_operation handler failed: {}", e);
                     }
-                });
+                })
+                .await;
             }
             Some("create_backup") => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_create_backup(&msg, &write).await {
                         error!("Error in handle_create_backup handler: {}", e);
@@ -3010,21 +3017,16 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             Some("restore_backup") => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_restore_backup(&msg, &write).await {
                         error!("Error in handle_restore_backup handler: {}", e);
@@ -3043,7 +3045,8 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             // download_backup streams a potentially multi-GB archive chunk by
             // chunk; resize_storage can run an unmount/fsck/resize cycle lasting
@@ -3054,20 +3057,15 @@ impl WebSocketHandler {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_delete_backup(&msg, &write).await {
                         warn!("delete_backup handler failed: {}", e);
                     }
-                });
+                })
+                .await;
             }
             Some("download_backup_start") => {
                 let handler = self.clone();
@@ -3075,13 +3073,7 @@ impl WebSocketHandler {
                 let write = Arc::clone(write);
                 self.connection_tasks.lock().await.spawn(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_download_backup_start(&msg, &write).await {
                         warn!("download_backup_start handler failed: {}", e);
@@ -3094,13 +3086,7 @@ impl WebSocketHandler {
                 let write = Arc::clone(write);
                 self.connection_tasks.lock().await.spawn(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_download_backup(&msg, &write).await {
                         warn!("download_backup handler failed: {}", e);
@@ -3118,13 +3104,7 @@ impl WebSocketHandler {
                 let write = Arc::clone(write);
                 self.connection_tasks.lock().await.spawn(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_start_backup_stream(&msg, &write).await {
                         error!("Error in handle_start_backup_stream handler: {}", e);
@@ -3156,13 +3136,7 @@ impl WebSocketHandler {
                 let write = Arc::clone(write);
                 self.connection_tasks.lock().await.spawn(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_finish_restore_stream(&msg, &write).await {
                         warn!("finish_restore_stream handler failed: {}", e);
@@ -3173,15 +3147,9 @@ impl WebSocketHandler {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_clone_server_files(&msg, &write).await {
                         error!("Error in handle_clone_server_files handler: {}", e);
@@ -3195,7 +3163,8 @@ impl WebSocketHandler {
                             )
                             .await;
                     }
-                });
+                })
+                .await;
             }
             Some("clone_preflight") => {
                 let handler = self.clone();
@@ -3213,20 +3182,15 @@ impl WebSocketHandler {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg
-                        .get("serverId")
-                        .or_else(|| msg.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg).await;
                     let _guard = __lock.lock().await;
                     if let Err(e) = handler.handle_resize_storage(&msg, &write).await {
                         warn!("resize_storage handler failed: {}", e);
                     }
-                });
+                })
+                .await;
             }
             Some("resume_console") => self.resume_console(&msg).await?,
             Some("request_immediate_stats") => {
@@ -3278,15 +3242,9 @@ impl WebSocketHandler {
                     let _ = send_ws_with_timeout(&write, Message::Text(payload.to_string().into()))
                         .await;
                 }
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     // SEC-H-01: per-server lock across validate->mutate->exec.
-                    let __srv = msg_clone
-                        .get("serverId")
-                        .or_else(|| msg_clone.get("serverUuid"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let __lock = handler.server_lock(&__srv).await;
+                    let __lock = handler.server_lock_for_msg(&msg_clone).await;
                     let _guard = __lock.lock().await;
                     let updater = crate::updater::AgentUpdater::new(&handler.config);
                     // SEC-H-11: panel may request allowDowngrade; audited in updater.
@@ -3418,7 +3376,8 @@ impl WebSocketHandler {
                             .await;
                         }
                     }
-                });
+                })
+                .await;
             }
             Some("agent_update_status") => {
                 let state = self.agent_update_state.read().await.clone();
@@ -3716,7 +3675,7 @@ impl WebSocketHandler {
                 let handler_clone = self.clone();
                 let write = Arc::clone(write);
                 let msg_clone = msg.clone();
-                self.connection_tasks.lock().await.spawn(async move {
+                self.spawn_operation(async move {
                     let path = if config_path.as_os_str().is_empty() {
                         PathBuf::from("/opt/catalyst-agent/config.toml")
                     } else {
@@ -3839,7 +3798,8 @@ impl WebSocketHandler {
                         }),
                     };
                     let _ = send_ws_with_timeout(&write, Message::Text(response.to_string().into())).await;
-                });
+                })
+                .await;
             }
             Some("set_host_network") => self.handle_set_host_network(&msg, write).await?,
             Some("update_network") => self.handle_update_network(&msg, write).await?,
@@ -6219,5 +6179,152 @@ mod read_tail_tests {
         tokio::fs::write(&path, "a\nb\nc\nd\n").await.unwrap();
         let tail = read_tail(path.to_str().unwrap(), 2).await.unwrap();
         assert_eq!(tail, "c\nd");
+    }
+}
+
+#[cfg(test)]
+mod operation_lifetime_tests {
+    use super::*;
+    use crate::config::{
+        AgentPathsConfig, ContainerdConfig, LoggingConfig, NetworkingConfig, ServerConfig,
+        SftpConfigSection,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn handler(dir: &std::path::Path) -> WebSocketHandler {
+        let d = dir.to_path_buf();
+        let config = Arc::new(AgentConfig {
+            server: ServerConfig {
+                backend_url: "ws://127.0.0.1:1".into(),
+                node_id: "n".into(),
+                api_key: "k".into(),
+                hostname: "h".into(),
+                data_dir: d.clone(),
+                max_connections: 1,
+                console_log_dir: d.join("console"),
+            },
+            containerd: ContainerdConfig {
+                socket_path: d.join("c.sock"),
+                namespace: "catalyst".into(),
+                cni_dir: d.join("cni"),
+                cni_bin_dir: d.join("cni-bin"),
+                cni_data_dir: d.join("cni-data"),
+                cni_results_dir: d.join("cni-results"),
+                cni_bridge_name: "catalyst0".into(),
+                cni_bridge_subnet: "10.42.0.0/16".into(),
+                allow_host_network: false,
+                systemd_override_dir: d.join("systemd"),
+            },
+            networking: NetworkingConfig::default(),
+            logging: LoggingConfig {
+                level: "info".into(),
+                format: "text".into(),
+            },
+            agent: AgentPathsConfig::default(),
+            sftp: SftpConfigSection::default(),
+        });
+        let runtime = Arc::new(
+            ContainerdRuntime::test_stub(crate::ContainerdRuntimeConfig {
+                socket_path: config.containerd.socket_path.clone(),
+                namespace: "catalyst".into(),
+                dns_servers: config.networking.dns_servers.clone(),
+                console_log_dir: config.server.console_log_dir.clone(),
+                cni_results_dir: config.containerd.cni_results_dir.clone(),
+                cni_data_dir: config.containerd.cni_data_dir.clone(),
+                cni_dir: config.containerd.cni_dir.clone(),
+                cni_bin_dir: config.containerd.cni_bin_dir.clone(),
+                cni_bridge_name: "catalyst0".into(),
+                cni_bridge_subnet: "10.42.0.0/16".into(),
+                allow_host_network: false,
+            })
+            .expect("stub"),
+        );
+        WebSocketHandler::new(
+            config,
+            runtime,
+            Arc::new(FileManager::new(d.clone())),
+            Arc::new(StorageManager::new(d)),
+            Arc::new(RwLock::new(false)),
+        )
+    }
+
+    #[tokio::test]
+    async fn operations_survive_connection_task_abort() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = handler(dir.path());
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        h.spawn_operation(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            flag.store(true, Ordering::SeqCst);
+        })
+        .await;
+        // What a WS disconnect does.
+        h.connection_tasks.lock().await.abort_all();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            done.load(Ordering::SeqCst),
+            "operation was cancelled by disconnect"
+        );
+    }
+
+    #[tokio::test]
+    async fn spawn_operation_reaps_finished_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = handler(dir.path());
+        for _ in 0..50 {
+            h.spawn_operation(async {}).await;
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        h.spawn_operation(async {}).await;
+        assert!(h.operation_tasks.lock().await.len() <= 2);
+    }
+
+    #[tokio::test]
+    async fn server_lock_for_msg_keys_by_server_id_then_uuid() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = handler(dir.path());
+        let by_id = h
+            .server_lock_for_msg(&serde_json::json!({"serverId": "a", "serverUuid": "b"}))
+            .await;
+        assert!(Arc::ptr_eq(&by_id, &h.server_lock("a").await));
+        let by_uuid = h
+            .server_lock_for_msg(&serde_json::json!({"serverUuid": "b"}))
+            .await;
+        assert!(Arc::ptr_eq(&by_uuid, &h.server_lock("b").await));
+    }
+
+    #[tokio::test]
+    async fn forget_server_state_clears_every_per_server_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = handler(dir.path());
+        let _lock = h.server_lock("srv").await;
+        h.server_ports
+            .write()
+            .await
+            .insert("srv".into(), ("c".into(), 25565));
+        h.server_health_state
+            .write()
+            .await
+            .insert("srv".into(), true);
+        h.start_server_messages
+            .write()
+            .await
+            .insert("srv".into(), Value::Null);
+        h.log_stream_offsets
+            .lock()
+            .unwrap()
+            .insert("srv".into(), (1, 2));
+        h.server_lock("other").await;
+
+        h.forget_server_state(&["srv", ""]).await;
+
+        assert!(!h.server_locks.read().await.contains_key("srv"));
+        assert!(h.server_locks.read().await.contains_key("other"));
+        assert!(h.server_ports.read().await.is_empty());
+        assert!(h.server_health_state.read().await.is_empty());
+        assert!(h.start_server_messages.read().await.is_empty());
+        assert!(h.log_stream_offsets.lock().unwrap().is_empty());
     }
 }

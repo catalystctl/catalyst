@@ -63,8 +63,16 @@ async fn main() -> AgentResult<()> {
         std::process::exit(if usable { 0 } else { 1 });
     }
 
-    let config_path = parse_config_path(&cli_args);
-    let config_path = config_path.as_deref().unwrap_or("./config.toml");
+    let explicit_config = parse_config_path(&cli_args);
+    // An explicit --config that does not exist is an operator error; falling
+    // through to env/default configs would silently run with other settings.
+    if let Some(path) = explicit_config.as_deref()
+        && !std::path::Path::new(path).exists()
+    {
+        eprintln!("Config file passed with --config does not exist: {}", path);
+        std::process::exit(2);
+    }
+    let config_path = explicit_config.as_deref().unwrap_or("./config.toml");
     // Load config first so logging level/format can be applied.
     // Do not silently fall back to env if an explicit config file exists but is invalid.
     // Resolution order:

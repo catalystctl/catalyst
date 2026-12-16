@@ -53,7 +53,9 @@ opt-level = 3
 # (codegen-units = 1) for negligible runtime gain over thin.
 lto = "thin"
 codegen-units = 16
-panic = "abort"
+# Keep the default `panic = "unwind"`: supervision.rs restarts subsystems on
+# panic (catch_unwind / JoinError::is_panic). With "abort" any panic in a
+# spawned task kills the whole agent and takes the node offline.
 strip = true
 overflow-checks = true
 
