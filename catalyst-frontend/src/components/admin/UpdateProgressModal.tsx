@@ -408,7 +408,13 @@ export default function UpdateProgressModal({
   // `completed` means the new backend is up — the update is no longer running.
   // An unconfirmed durable verdict ends the wait too: the update is not going
   // to finish, so the admin must be able to dismiss the dialog.
-  const starting = phase === 'idle' && !panelBack && !resultUnconfirmed;
+  // Once the update has been seen running, a later `idle` is the restarted
+  // backend's fresh state, not "not started yet" — it must not block closing.
+  const [sawRunning, setSawRunning] = useState(false);
+  const isRunningPhase = open && (phase === 'pulling' || phase === 'restarting');
+  if (isRunningPhase && !sawRunning) setSawRunning(true);
+  if (!open && sawRunning) setSawRunning(false);
+  const starting = phase === 'idle' && !panelBack && !resultUnconfirmed && !sawRunning;
   const running = phase === 'pulling' || phase === 'restarting' || starting;
   // Once the panel is verifiably answering with the WRONG release the wait is
   // over (nothing more will happen), so the admin can dismiss the dialog.

@@ -120,8 +120,10 @@ export default function UpdateNotification() {
 
  const handleDismissChoice = useCallback((scope: DismissScope) => {
  setShowDismissModal(false);
+ // Hide immediately; the localStorage flags only take effect on later renders.
+ if (scope) setSessionDismissed(true);
  if (scope === 'session') {
- setSessionDismissed(true);
+ // session-only: nothing persisted
  } else if (scope === 'version') {
  setVersionDismissed(latestVersion);
  } else if (scope === 'global') {
@@ -152,8 +154,8 @@ export default function UpdateNotification() {
  const visible =
    (canUpdate || previewUpdate) &&
    (updateData?.updateAvailable || previewUpdate) &&
-   (previewUpdate ||
-     (!sessionDismissed && !isGloballyDismissed() && !isVersionDismissed(latestVersion)));
+   !sessionDismissed &&
+   (previewUpdate || (!isGloballyDismissed() && !isVersionDismissed(latestVersion)));
 
  return (
  <>
