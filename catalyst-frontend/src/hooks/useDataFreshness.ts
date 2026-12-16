@@ -80,21 +80,30 @@ export function useQueryFreshness(queryKey?: QueryKey): QueryFreshness {
   // F9/F18: subscribe once per semantic key (hashed, not array identity) and
   // close over this render's queryKey — no render-phase ref write, and the
   // listener is torn down only when the key actually changes. (A cache event
-  // can fire synchronously during another component's render, so this callback
-  // must stay a plain function rather than an effect event.)
+  // can fire synchronously during another component's render, so the update
+  // is deferred to a microtask.)
   const subscribeKey = queryKey ? JSON.stringify(queryKey) : '';
   useEffect(() => {
     const sync = (event?: QueryCacheNotifyEvent) => {
       const changedKey = event && 'query' in event ? (event.query?.queryKey as QueryKey | undefined) : undefined;
       if (queryKey && changedKey && !partialMatchKey(changedKey, queryKey)) return;
-      setState((previous) => {
-        const next = read();
-        return previous.updatedAt === next.updatedAt && previous.isFetching === next.isFetching ? previous : next;
+      // A query added by another component's render notifies synchronously;
+      // a microtask keeps this setState out of that render phase.
+      queueMicrotask(() => {
+        if (!alive) return;
+        setState((previous) => {
+          const next = read();
+          return previous.updatedAt === next.updatedAt && previous.isFetching === next.isFetching ? previous : next;
+        });
       });
     };
+    let alive = true;
     const unsub = queryClient.getQueryCache().subscribe(sync);
     sync();
-    return unsub;
+    return () => {
+      alive = false;
+      unsub();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the hashed key (F9)
   }, [subscribeKey]);
 

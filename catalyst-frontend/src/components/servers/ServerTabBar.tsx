@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MoreHorizontal } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -105,7 +105,9 @@ export default function ServerTabBar({
   // so this query never fetches — it just reads whatever that key already holds.
   const { data: modSummary } = useQuery<{ updates?: number }>({
     queryKey: modUpdatesSummaryKey(serverId ?? ''),
-    enabled: false,
+    // skipToken: read-only cache subscription; never fetches, and an
+    // invalidation no longer logs "No queryFn was passed".
+    queryFn: skipToken,
   });
   const modUpdateCount = useMemo(() => {
     const value = Number(modSummary?.updates ?? 0);

@@ -8,12 +8,17 @@ import type { ServerNavTab } from '../ServerTabBar';
 let queryResult: { data: unknown } = { data: undefined };
 let queryKeys: unknown[][] = [];
 
-vi.mock('@tanstack/react-query', () => ({
-  useQuery: (options: { queryKey: readonly unknown[]; enabled?: boolean }) => {
-    queryKeys.push([...options.queryKey]);
-    return { data: options.enabled === false ? queryResult.data : undefined };
-  },
-}));
+vi.mock('@tanstack/react-query', () => {
+  const skipToken = Symbol('skipToken');
+  return {
+    skipToken,
+    // A skipToken query is a read-only cache subscription: it never fetches.
+    useQuery: (options: { queryKey: readonly unknown[]; queryFn?: unknown }) => {
+      queryKeys.push([...options.queryKey]);
+      return { data: options.queryFn === skipToken ? queryResult.data : undefined };
+    },
+  };
+});
 
 import ServerTabBar from '../ServerTabBar';
 

@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('useQueryFreshness subscription stability (F9)', () => {
-  it('does not re-subscribe when a freshly allocated query key is passed on rerender', () => {
+  it('does not re-subscribe when a freshly allocated query key is passed on rerender', async () => {
     const subscribe = vi.spyOn(queryClient.getQueryCache(), 'subscribe');
     const serverId = 'server-1';
 
@@ -41,7 +41,8 @@ describe('useQueryFreshness subscription stability (F9)', () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
 
     // The single live subscription still tracks cache updates.
-    act(() => {
+    // The state update is deferred to a microtask; async act flushes it.
+    await act(async () => {
       queryClient.setQueryData(['servers', serverId, 'activity'], { ok: true });
     });
     expect(result.current.updatedAt).toBeGreaterThan(0);
