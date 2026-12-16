@@ -21,7 +21,8 @@ import TabHeader from '../../components/servers/tabs/TabHeader';
 import { Sun, Moon, RotateCcw, Check, Save, Shield, AlertTriangle, Info, Wand2, Shuffle, Eye, Palette, Download, Upload, Copy } from 'lucide-react';
 import { CPU_PREVIEW_PERCENT, CPU_PREVIEW_CORES, DEFAULTS, THEME_SECTION_IDS, SECTION_TAB, TABS, tabLabel, presetName, presetDescription, hashSection } from '../../components/theme/themeSettingsHelpers.js';
 import type { TabId, ThemeSectionId } from '../../components/theme/themeSettingsHelpers.js';
-import { ColorPicker, Swatch, PanelSectionHeader, ElevationPreview } from '../../components/theme/ThemeSettingsParts.js';
+import { ColorPicker, PanelSectionHeader, ElevationPreview } from '../../components/theme/ThemeSettingsParts.js';
+import PalettePreview from '../../components/theme/PalettePreview';
 
 
 
@@ -855,124 +856,7 @@ function ThemeSettingsPage() {
  </div>
  </div>
 
- {/* Generated palette preview */}
- {generatedPalette && (
- <div className="space-y-4 rounded-sm border border-border/30 bg-surface-1/50 p-3">
- {/* Brand */}
- <div>
- <p className="mb-2 type-overline">
- {t('theme.brand')}
- </p>
- <div className="grid grid-cols-3 gap-3">
- {[
- { label: t('theme.primary'), color: generatedPalette.primaryColor },
- { label: t('theme.secondary'), color: generatedPalette.secondaryColor },
- { label: t('theme.accent'), color: generatedPalette.accentColor },
- ].map(({ label, color }) => (
- <div key={label}>
- <Swatch color={color} />
- <p className="mt-1.5 text-center text-micro font-medium text-muted-foreground">
- {label}
- </p>
- <p className="text-center font-mono text-micro text-muted-foreground/70">
- {color}
- </p>
- </div>
- ))}
- </div>
- </div>
-
- {/* Semantic */}
- <div>
- <p className="mb-2 type-overline">
- {t('theme.semantic')}
- </p>
- <div className="flex flex-wrap gap-2">
- {(
- [
- { label: t('theme.success'), key: 'successColor' as const },
- { label: t('theme.warning'), key: 'warningColor' as const },
- { label: t('theme.danger'), key: 'dangerColor' as const },
- { label: t('theme.info'), key: 'infoColor' as const },
- ] as const
- ).map(({ label, key }) => (
- <span
- key={label}
- className="inline-flex items-center gap-1.5 rounded-sm px-2 py-0.5 text-mini font-medium text-foreground"
- style={{
- backgroundColor: `${generatedPalette.themeColors[key]}18`,
- }}
- >
- <span
- className="h-1.5 w-1.5 rounded-full"
- style={{ backgroundColor: generatedPalette.themeColors[key] }}
- />
- {label}
- </span>
- ))}
- </div>
- </div>
-
- {/* Dark surfaces */}
- <div>
- <p className="mb-2 type-overline">
- {t('theme.darkSurfaces')}
- </p>
- <div className="rounded-sm border border-border/30 bg-surface-0 p-3">
- <div className="flex gap-1">
- {[
- { label: 'BG', key: 'darkBackground' as const },
- { label: 'Card', key: 'darkCard' as const },
- { label: 'S1', key: 'darkSurface1' as const },
- { label: 'S2', key: 'darkSurface2' as const },
- { label: 'S3', key: 'darkSurface3' as const },
- { label: 'Bdr', key: 'darkBorder' as const },
- { label: 'FG', key: 'darkForeground' as const },
- { label: 'Mt', key: 'darkMuted' as const },
- ].map(({ label, key }) => (
- <div key={key} className="flex-1">
- <Swatch color={generatedPalette.themeColors[key]!} label={label} />
- </div>
- ))}
- </div>
- </div>
- </div>
-
- {/* Light surfaces */}
- <div>
- <p className="mb-2 type-overline">
- {t('theme.lightSurfaces')}
- </p>
- <div className="rounded-sm border border-border/30 p-3">
- <div className="flex gap-1">
- {[
- { label: 'BG', key: 'lightBackground' as const },
- { label: 'Card', key: 'lightCard' as const },
- { label: 'S1', key: 'lightSurface1' as const },
- { label: 'S2', key: 'lightSurface2' as const },
- { label: 'S3', key: 'lightSurface3' as const },
- { label: 'Bdr', key: 'lightBorder' as const },
- { label: 'FG', key: 'lightForeground' as const },
- { label: 'Mt', key: 'lightMuted' as const },
- ].map(({ label, key }) => (
- <div key={key} className="flex-1">
- <Swatch color={generatedPalette.themeColors[key]!} label={label} />
- </div>
- ))}
- </div>
- </div>
- </div>
-
- <button
- type="button"
- onClick={handleApplyPalette}
- className="flex h-8 w-full items-center justify-center gap-2 rounded-sm bg-primary px-3 text-mini font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
- >
- <Wand2 className="h-4 w-4" />
- {t('theme.applyPalette')}
- </button>
- </div>
- )}
+ {generatedPalette && <PalettePreview palette={generatedPalette} onApply={handleApplyPalette} />}
  </div>
  );
  };
