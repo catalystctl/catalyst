@@ -71,7 +71,7 @@ export default defineConfig(async ({ mode }) => {
       apply: 'build',
       generateBundle(_options, bundle) {
         const budgets: Array<{ pattern: RegExp; maxBytes: number; label: string }> = [
-          { pattern: /^assets\/index-[^/]+\.js$/, maxBytes: 1_300_000, label: 'entry (index)' },
+          { pattern: /^assets\/index-[^/]+\.js$/, maxBytes: 1_100_000, label: 'entry (index)' },
           { pattern: /^assets\/ServerDetailsPage-[^/]+\.js$/, maxBytes: 350_000, label: 'ServerDetailsPage' },
         ];
         const failures: string[] = [];

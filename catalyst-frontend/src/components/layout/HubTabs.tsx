@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { useAuthStore } from '../../stores/authStore';
 import { hasAnyPermission } from '../auth/ProtectedRoute';
 import { buildHubs, hubForPath } from './navSections';
+import { prefetchRoute } from '../../lib/routePrefetch';
 
 /** Tab bar shared by the member pages of one sidebar hub. */
 export default function HubTabs() {
@@ -31,6 +32,8 @@ export default function HubTabs() {
             key={m.to}
             to={m.to}
             aria-current={isActive ? 'page' : undefined}
+            onMouseEnter={() => prefetchRoute(m.to)}
+            onFocus={() => prefetchRoute(m.to)}
             className={cn(
               '-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-data transition-colors',
               isActive

@@ -21,6 +21,7 @@ import {
 import { useAuthStore } from '../../stores/authStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { prefetchRoute } from '../../lib/routePrefetch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { usePluginTabs } from '../../plugins/hooks';
@@ -159,7 +160,7 @@ function NavRow({
     // (/admin and /admin/plugins both prefix /admin/plugins/marketplace); the
     // `active` prop below already resolves the one longest-match destination.
     return (
-      <NavLink to={to} end aria-current={active ? 'page' : undefined} className={className}>
+      <NavLink to={to} end aria-current={active ? 'page' : undefined} className={className} onMouseEnter={() => prefetchRoute(to)} onFocus={() => prefetchRoute(to)}>
         {body}
       </NavLink>
     );
@@ -168,7 +169,7 @@ function NavRow({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <NavLink to={to} end aria-label={badge ? `${label} · ${badge.value}` : label} className={className}>
+        <NavLink to={to} end aria-label={badge ? `${label} · ${badge.value}` : label} className={className} onMouseEnter={() => prefetchRoute(to)} onFocus={() => prefetchRoute(to)}>
           {body}
         </NavLink>
       </TooltipTrigger>

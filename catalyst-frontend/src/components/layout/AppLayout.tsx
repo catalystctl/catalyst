@@ -14,11 +14,11 @@ import { usePanelBranding } from '../../hooks/usePanelBranding';
 import { useCmdK } from '../../hooks/useKeyboardShortcut';
 import { Menu, X, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import UpdateNotification from '../shared/UpdateNotification';
+const UpdateNotification = lazy(() => import('../shared/UpdateNotification'));
 import EnvRestartNotice from './EnvRestartNotice';
 import EulaPrompt from '../servers/EulaPrompt';
-import UploadProgressIndicator from '../files/UploadProgressIndicator';
-import DownloadProgressIndicator from '../files/DownloadProgressIndicator';
+const UploadProgressIndicator = lazy(() => import('../files/UploadProgressIndicator'));
+const DownloadProgressIndicator = lazy(() => import('../files/DownloadProgressIndicator'));
 import { showsDemoChrome } from '../../demo/isDemo';
 import { usePaneWheelScroll } from '../../hooks/usePaneWheelScroll';
 
@@ -249,7 +249,7 @@ function AppLayout() {
             </header>
             {/* In the shell flow, directly under the marquee: a fixed flyout here
                 overlapped the marquee/search and clipped page primary actions. */}
-            <UpdateNotification />
+            <Suspense fallback={null}><UpdateNotification /></Suspense>
           </div>
         </div>
         {/* The page scroller spans the whole pane, gutters included — a wheel
@@ -275,8 +275,8 @@ function AppLayout() {
       <EnvRestartNotice />
       <EulaPrompt />
       <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col gap-2 lg:bottom-6 lg:right-6">
-        <UploadProgressIndicator />
-        <DownloadProgressIndicator />
+        <Suspense fallback={null}><UploadProgressIndicator /></Suspense>
+        <Suspense fallback={null}><DownloadProgressIndicator /></Suspense>
       </div>
     </div>
   );

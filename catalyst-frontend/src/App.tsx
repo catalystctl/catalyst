@@ -19,9 +19,9 @@ import { useAuthStore } from './stores/authStore';
 import { useStreamRecovery } from './hooks/useStreamRecovery';
 
 import LoginPage from './pages/auth/LoginPage';
-import RegisterPage from './pages/auth/RegisterPage';
-import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
-import ResetPasswordPage from './pages/auth/ResetPasswordPage';
+const RegisterPage = lazy(() => import('./pages/auth/RegisterPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
 
 /** Lazy loads: not on the first-paint path (F2). */
 const InvitesPage = lazy(() => import('./pages/InvitesPage'));
@@ -34,7 +34,7 @@ const ApiKeysPage = lazy(() =>
 );
 
 // Lazy-loaded pages for code splitting — reduces initial bundle size
-// Auth pages stay eager so the login screen renders instantly
+// LoginPage stays eager so the login screen renders instantly
 const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage'));
 const ServersPage = lazy(() => import('./pages/servers/ServersPage'));
 const ServerDetailsPage = lazy(() => import('./pages/servers/ServerDetailsPage'));
@@ -326,9 +326,9 @@ function App() {
  <Routes>
  <Route path="/setup" element={<Suspense fallback={<PageFallback />}><SetupPage /></Suspense>} />
  <Route path="/login" element={<LoginPage />} />
- <Route path="/register" element={<RegisterPage />} />
- <Route path="/forgot-password" element={<ForgotPasswordPage />} />
- <Route path="/reset-password" element={<ResetPasswordPage />} />
+ <Route path="/register" element={<Suspense fallback={<PageFallback />}><RegisterPage /></Suspense>} />
+ <Route path="/forgot-password" element={<Suspense fallback={<PageFallback />}><ForgotPasswordPage /></Suspense>} />
+ <Route path="/reset-password" element={<Suspense fallback={<PageFallback />}><ResetPasswordPage /></Suspense>} />
  {/* 2FA is handled inline on LoginPage (totp dialog) — keep a redirect for old links */}
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="*" element={<Navigate to="/setup" replace />} />
@@ -351,9 +351,9 @@ function App() {
  <PluginProvider>
  <Routes>
  <Route path="/login" element={<LoginPage />} />
- <Route path="/register" element={<RegisterPage />} />
- <Route path="/forgot-password" element={<ForgotPasswordPage />} />
- <Route path="/reset-password" element={<ResetPasswordPage />} />
+ <Route path="/register" element={<Suspense fallback={<PageFallback />}><RegisterPage /></Suspense>} />
+ <Route path="/forgot-password" element={<Suspense fallback={<PageFallback />}><ForgotPasswordPage /></Suspense>} />
+ <Route path="/reset-password" element={<Suspense fallback={<PageFallback />}><ResetPasswordPage /></Suspense>} />
  {/* 2FA is handled inline on LoginPage (totp dialog) — keep a redirect for old links */}
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="*" element={<SessionCheckFailedPage />} />
@@ -374,9 +374,9 @@ function App() {
 
  {/* Auth pages — rendered immediately for fast login */}
  <Route path="/login" element={<LoginPage />} />
- <Route path="/register" element={<RegisterPage />} />
- <Route path="/forgot-password" element={<ForgotPasswordPage />} />
- <Route path="/reset-password" element={<ResetPasswordPage />} />
+ <Route path="/register" element={<Suspense fallback={<PageFallback />}><RegisterPage /></Suspense>} />
+ <Route path="/forgot-password" element={<Suspense fallback={<PageFallback />}><ForgotPasswordPage /></Suspense>} />
+ <Route path="/reset-password" element={<Suspense fallback={<PageFallback />}><ResetPasswordPage /></Suspense>} />
  {/* 2FA is handled inline on LoginPage (totp dialog) — keep a redirect for old links */}
  <Route path="/two-factor" element={<Navigate to="/login" replace />} />
  <Route path="/invites/:token" element={<Suspense fallback={<PageFallback />}><InvitesPage /></Suspense>} />
