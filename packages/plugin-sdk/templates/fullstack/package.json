@@ -1,6 +1,6 @@
 {
 	"name": "{{pluginName}}",
-	"version": "1.96.2",
+	"version": "1.97.0",
 	"description": "{{description}}",
 	"type": "module",
 	"scripts": {
