@@ -5879,7 +5879,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:778",
+          "source": "src/routes/auth.ts:777",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -5948,7 +5948,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:224",
+          "source": "src/routes/auth.ts:223",
           "errorCodes": [
             "VALIDATION_ERROR",
             "RATE_LIMITED",
@@ -5995,7 +5995,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:381",
+          "source": "src/routes/auth.ts:380",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -6084,7 +6084,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:425",
+          "source": "src/routes/auth.ts:424",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -6130,7 +6130,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:503",
+          "source": "src/routes/auth.ts:502",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_USERNAME",
@@ -6175,7 +6175,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:760",
+          "source": "src/routes/auth.ts:759",
           "aliasOf": "/api/v1/auth/profile/api-keys"
         },
         "deprecated": true,
@@ -6242,7 +6242,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:681",
+          "source": "src/routes/auth.ts:680",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6286,7 +6286,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:617",
+          "source": "src/routes/auth.ts:616",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6327,7 +6327,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:665",
+          "source": "src/routes/auth.ts:664",
           "aliasOf": "/api/v1/auth/profile/avatar"
         },
         "deprecated": true,
@@ -6373,7 +6373,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:833",
+          "source": "src/routes/auth.ts:832",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_CREDENTIALS",
@@ -6420,7 +6420,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:708",
+          "source": "src/routes/auth.ts:707",
           "aliasOf": "/api/v1/auth/profile/export",
           "responseOpaque": true
         },
@@ -6462,7 +6462,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:588",
+          "source": "src/routes/auth.ts:587",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -6514,7 +6514,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:461",
+          "source": "src/routes/auth.ts:460",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_ONLY_SIGN_IN_METHOD",
@@ -6586,7 +6586,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:101",
+          "source": "src/routes/auth.ts:100",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_REGISTRATION_FAILED"
@@ -6621,7 +6621,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:805",
+          "source": "src/routes/auth.ts:804",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_RESET_TOKEN"
@@ -12742,8 +12742,8 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
-              "default": 50
+              "default": 50,
+              "description": "Page size; values above 100 are clamped to 100 (pre-1.96.1 clients send 500)."
             }
           },
           {
@@ -15534,7 +15534,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/sse-events.ts:121",
+          "source": "src/routes/sse-events.ts:119",
           "errorCodes": [
             "ACCOUNT_BANNED",
             "ACCOUNT_LOCKED",
@@ -20581,7 +20581,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:467",
+          "source": "src/routes/setup.ts:466",
           "errorCodes": [
             "SETUP_ALREADY_COMPLETED",
             "VALIDATION_ERROR",
@@ -20628,7 +20628,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:269",
+          "source": "src/routes/setup.ts:268",
           "errorCodes": [
             "SETUP_TOKEN_NOT_CONFIGURED",
             "SETUP_TOKEN_REQUIRED",
@@ -20662,7 +20662,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:193",
+          "source": "src/routes/setup.ts:192",
           "aliasOf": "/api/v1/setup/status",
           "responseOpaque": true
         },
@@ -27239,7 +27239,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:778",
+          "source": "src/routes/auth.ts:777",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27306,7 +27306,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:224",
+          "source": "src/routes/auth.ts:223",
           "errorCodes": [
             "VALIDATION_ERROR",
             "RATE_LIMITED",
@@ -27352,7 +27352,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:381",
+          "source": "src/routes/auth.ts:380",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -27438,7 +27438,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:425",
+          "source": "src/routes/auth.ts:424",
           "errorCodes": [
             "AUTH_USER_NOT_FOUND"
           ],
@@ -27482,7 +27482,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:503",
+          "source": "src/routes/auth.ts:502",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_USERNAME",
@@ -27525,7 +27525,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:760",
+          "source": "src/routes/auth.ts:759",
           "canonical": true
         }
       }
@@ -27590,7 +27590,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:681",
+          "source": "src/routes/auth.ts:680",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27633,7 +27633,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:617",
+          "source": "src/routes/auth.ts:616",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27672,7 +27672,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:665",
+          "source": "src/routes/auth.ts:664",
           "canonical": true
         }
       }
@@ -27716,7 +27716,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:833",
+          "source": "src/routes/auth.ts:832",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_CREDENTIALS",
@@ -27762,7 +27762,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:708",
+          "source": "src/routes/auth.ts:707",
           "canonical": true,
           "responseOpaque": true
         }
@@ -27803,7 +27803,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:588",
+          "source": "src/routes/auth.ts:587",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -27853,7 +27853,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:461",
+          "source": "src/routes/auth.ts:460",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_ONLY_SIGN_IN_METHOD",
@@ -27923,7 +27923,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:101",
+          "source": "src/routes/auth.ts:100",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_REGISTRATION_FAILED"
@@ -27957,7 +27957,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/auth.ts:805",
+          "source": "src/routes/auth.ts:804",
           "errorCodes": [
             "VALIDATION_ERROR",
             "AUTH_INVALID_RESET_TOKEN"
@@ -33946,8 +33946,8 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
-              "default": 50
+              "default": 50,
+              "description": "Page size; values above 100 are clamped to 100 (pre-1.96.1 clients send 500)."
             }
           },
           {
@@ -36700,7 +36700,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/sse-events.ts:121",
+          "source": "src/routes/sse-events.ts:119",
           "errorCodes": [
             "ACCOUNT_BANNED",
             "ACCOUNT_LOCKED",
@@ -41661,7 +41661,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:467",
+          "source": "src/routes/setup.ts:466",
           "errorCodes": [
             "SETUP_ALREADY_COMPLETED",
             "VALIDATION_ERROR",
@@ -41706,7 +41706,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:269",
+          "source": "src/routes/setup.ts:268",
           "errorCodes": [
             "SETUP_TOKEN_NOT_CONFIGURED",
             "SETUP_TOKEN_REQUIRED",
@@ -41739,7 +41739,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/setup.ts:193",
+          "source": "src/routes/setup.ts:192",
           "canonical": true,
           "responseOpaque": true
         }

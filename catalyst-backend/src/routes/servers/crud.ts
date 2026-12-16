@@ -22,7 +22,7 @@ export async function crudRoutes(app: FastifyInstance) {
   // Supports ?page &limit &withMetrics=1 (default page 1 / limit 50, max 100)
   app.get(
     "/",
-    { schema: { summary: "List accessible servers", description: "List accessible servers with page/limit pagination.", tags: ["Core"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 }, withMetrics: { type: "string" }, metrics: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
+    { schema: { summary: "List accessible servers", description: "List accessible servers with page/limit pagination.", tags: ["Core"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, default: 50, description: "Page size; values above 100 are clamped to 100 (pre-1.96.1 clients send 500)." }, withMetrics: { type: "string" }, metrics: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
       const query = request.query as { page?: number; limit?: number; withMetrics?: string; metrics?: string };

@@ -221,7 +221,17 @@ describe('GET / (non-admin UNION path)', () => {
     const second = await app.inject({ method: 'GET', url: '/api/servers?limit=100&page=2' });
     expect(JSON.parse(second.body).data).toHaveLength(20);
 
-    for (const query of ['limit=101', 'limit=500', 'page=abc', 'page=0']) {
+    // Pre-1.96.1 panels send limit=500; clamp instead of rejecting so a stale
+    // browser bundle still loads the list after an upgrade.
+    for (const query of ['limit=101', 'limit=500']) {
+      const clamped = await app.inject({ method: 'GET', url: `/api/servers?${query}` });
+      expect(clamped.statusCode, query).toBe(200);
+      const clampedBody = JSON.parse(clamped.body);
+      expect(clampedBody.data, query).toHaveLength(100);
+      expect(clampedBody.pagination, query).toMatchObject({ page: 1, limit: 100, total: 120, totalPages: 2 });
+    }
+
+    for (const query of ['page=abc', 'page=0']) {
       const bad = await app.inject({ method: 'GET', url: `/api/servers?${query}` });
       expect(bad.statusCode, query).toBe(400);
       expect(JSON.parse(bad.body).statusCode).toBe(400);
