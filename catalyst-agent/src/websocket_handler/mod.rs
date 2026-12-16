@@ -1247,6 +1247,8 @@ impl Clone for WebSocketHandler {
 
 mod backup;
 mod console;
+#[cfg(test)]
+mod dispatch_contract;
 mod monitoring;
 mod server_lifecycle;
 
@@ -6293,6 +6295,42 @@ mod operation_lifetime_tests {
             .server_lock_for_msg(&serde_json::json!({"serverUuid": "b"}))
             .await;
         assert!(Arc::ptr_eq(&by_uuid, &h.server_lock("b").await));
+    }
+
+    async fn seed_server(h: &WebSocketHandler, id: &str) {
+        h.server_lock(id).await;
+        h.server_ports
+            .write()
+            .await
+            .insert(id.into(), ("c".into(), 25565));
+        h.server_health_state.write().await.insert(id.into(), true);
+        h.start_server_messages
+            .write()
+            .await
+            .insert(id.into(), Value::Null);
+        h.log_stream_offsets
+            .lock()
+            .unwrap()
+            .insert(id.into(), (1, 2));
+    }
+
+    #[tokio::test]
+    async fn stop_clears_runtime_state_but_keeps_lock_and_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = handler(dir.path());
+        seed_server(&h, "srv").await;
+        seed_server(&h, "other").await;
+
+        h.clear_stopped_server_state("srv").await;
+
+        assert!(!h.server_ports.read().await.contains_key("srv"));
+        assert!(!h.server_health_state.read().await.contains_key("srv"));
+        assert!(!h.start_server_messages.read().await.contains_key("srv"));
+        // Still a live server: lock and console offsets survive a stop.
+        assert!(h.server_locks.read().await.contains_key("srv"));
+        assert!(h.log_stream_offsets.lock().unwrap().contains_key("srv"));
+        // Other servers untouched.
+        assert!(h.server_ports.read().await.contains_key("other"));
     }
 
     #[tokio::test]

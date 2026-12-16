@@ -2357,11 +2357,7 @@ impl WebSocketHandler {
                 server_id
             );
             self.stop_monitor_task(server_id).await;
-            self.auto_restart_configs.write().await.remove(server_id);
-            self.restart_trackers.write().await.remove(server_id);
-            self.start_server_messages.write().await.remove(server_id);
-            self.server_ports.write().await.remove(server_id);
-            self.server_health_state.write().await.remove(server_id);
+            self.clear_stopped_server_state(server_id).await;
             self.emit_server_state_update(server_id, "stopped", None, None, None)
                 .await?;
             return Ok(());
@@ -2373,11 +2369,7 @@ impl WebSocketHandler {
 
         self.stop_monitor_task(server_id).await;
         // Clean up auto-restart state since the stop is intentional
-        self.auto_restart_configs.write().await.remove(server_id);
-        self.restart_trackers.write().await.remove(server_id);
-        self.start_server_messages.write().await.remove(server_id);
-        self.server_ports.write().await.remove(server_id);
-        self.server_health_state.write().await.remove(server_id);
+        self.clear_stopped_server_state(server_id).await;
 
         if self
             .runtime
@@ -2611,16 +2603,22 @@ impl WebSocketHandler {
         Ok(())
     }
 
+    /// State dropped on an intentional stop. The server still exists, so its
+    /// lock and console log offsets are kept (see forget_server_state).
+    pub(crate) async fn clear_stopped_server_state(&self, server_id: &str) {
+        self.auto_restart_configs.write().await.remove(server_id);
+        self.restart_trackers.write().await.remove(server_id);
+        self.start_server_messages.write().await.remove(server_id);
+        self.server_ports.write().await.remove(server_id);
+        self.server_health_state.write().await.remove(server_id);
+    }
+
     /// Drop every in-memory per-server entry so deleted servers do not leak
     /// map entries for the agent's lifetime. A caller still holding a
     /// `server_lock` Arc keeps a valid mutex; only the map entry goes.
     pub(crate) async fn forget_server_state(&self, ids: &[&str]) {
         for id in ids.iter().filter(|id| !id.is_empty()) {
-            self.auto_restart_configs.write().await.remove(*id);
-            self.restart_trackers.write().await.remove(*id);
-            self.start_server_messages.write().await.remove(*id);
-            self.server_ports.write().await.remove(*id);
-            self.server_health_state.write().await.remove(*id);
+            self.clear_stopped_server_state(id).await;
             if let Ok(mut offsets) = self.log_stream_offsets.lock() {
                 offsets.remove(*id);
             }

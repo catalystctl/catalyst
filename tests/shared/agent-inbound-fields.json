@@ -1,0 +1,275 @@
+{
+  "_comment": "Fields each inbound panel->agent message type is read for by the agent dispatcher (transitively through helpers). Source of truth for the typed PanelMessage migration; dispatch_contract tests keep it in sync with websocket_handler/mod.rs.",
+  "messages": {
+    "accept_eula": [
+      "serverId",
+      "serverUuid"
+    ],
+    "agent_config": [
+      "requestId"
+    ],
+    "agent_config_update": [
+      "allow_unsafe",
+      "requestId"
+    ],
+    "agent_logs": [
+      "lines",
+      "requestId"
+    ],
+    "agent_status": [
+      "requestId"
+    ],
+    "agent_update_status": [
+      "requestId"
+    ],
+    "allocation_added": [
+      "containerIp",
+      "hostPort",
+      "protocol",
+      "serverId",
+      "serverUuid"
+    ],
+    "allocation_removed": [
+      "containerIp",
+      "hostPort",
+      "protocol",
+      "remainingPortBindings",
+      "serverId",
+      "serverUuid"
+    ],
+    "backup_stream_flow": [
+      "paused",
+      "requestId"
+    ],
+    "cancel_install_server": [
+      "serverId",
+      "serverUuid"
+    ],
+    "clone_preflight": [
+      "requestId",
+      "serverId",
+      "sourceServerUuid",
+      "targetServerDataDir"
+    ],
+    "clone_server_files": [
+      "requestId",
+      "serverId",
+      "serverUuid",
+      "sourceServerUuid",
+      "targetServerUuid"
+    ],
+    "console_input": [
+      "data",
+      "serverId"
+    ],
+    "create_backup": [
+      "backupId",
+      "backupName",
+      "backupPath",
+      "encryptionKey",
+      "serverDir",
+      "serverId",
+      "serverUuid"
+    ],
+    "create_network": [
+      "cidr",
+      "gateway",
+      "interface",
+      "networkName",
+      "rangeEnd",
+      "rangeStart",
+      "requestId"
+    ],
+    "decline_eula": [
+      "serverId",
+      "serverUuid"
+    ],
+    "delete_backup": [
+      "backupPath",
+      "serverId",
+      "serverUuid"
+    ],
+    "delete_network": [
+      "networkName",
+      "requestId"
+    ],
+    "delete_server": [
+      "serverId",
+      "serverUuid"
+    ],
+    "download_backup": [
+      "backupPath",
+      "requestId",
+      "serverId",
+      "serverUuid"
+    ],
+    "download_backup_start": [
+      "backupPath",
+      "requestId",
+      "serverId",
+      "serverUuid"
+    ],
+    "error": [
+      "error",
+      "retryAfterSeconds"
+    ],
+    "file_operation": [
+      "data",
+      "offset",
+      "path",
+      "requestId",
+      "serverId",
+      "serverUuid",
+      "to"
+    ],
+    "file_upload_limit": [
+      "maxUploadBytes"
+    ],
+    "finish_restore_stream": [
+      "requestId",
+      "serverUuid"
+    ],
+    "install_server": [
+      "serverId",
+      "serverUuid"
+    ],
+    "kill_server": [
+      "requestId",
+      "serverId",
+      "serverUuid"
+    ],
+    "node_handshake_response": [
+      "auth_tag",
+      "hmac",
+      "maxUploadBytes",
+      "nonce"
+    ],
+    "ping": [
+      "requestId"
+    ],
+    "prepare_restore_stream": [
+      "requestId",
+      "serverDir",
+      "serverUuid"
+    ],
+    "rebuild_server": [
+      "serverId",
+      "serverUuid"
+    ],
+    "reinstall_server": [
+      "serverId",
+      "serverUuid"
+    ],
+    "request_immediate_stats": [
+      "serverId"
+    ],
+    "resize_storage": [
+      "allocatedDiskMb",
+      "serverId",
+      "serverUuid"
+    ],
+    "restart_agent": [
+      "requestId"
+    ],
+    "restart_server": [
+      "allocatedCpuCores",
+      "allocatedDiskMb",
+      "allocatedMemoryMb",
+      "allocatedSwapMb",
+      "ioWeight",
+      "networkMode",
+      "portBindings",
+      "primaryPort",
+      "requestId",
+      "serverId",
+      "serverUuid",
+      "template"
+    ],
+    "restore_backup": [
+      "backupId",
+      "backupPath",
+      "checksum",
+      "encryptionKey",
+      "serverDir",
+      "serverId",
+      "serverUuid"
+    ],
+    "resume_console": [
+      "serverId",
+      "serverUuid"
+    ],
+    "server_control": [
+      "action",
+      "allocatedCpuCores",
+      "allocatedDiskMb",
+      "allocatedMemoryMb",
+      "allocatedSwapMb",
+      "dockerImage",
+      "image",
+      "ioWeight",
+      "networkMode",
+      "portBindings",
+      "primaryPort",
+      "serverId",
+      "serverUuid",
+      "startupCommand",
+      "suspended",
+      "template"
+    ],
+    "set_host_network": [
+      "enabled",
+      "requestId"
+    ],
+    "start_backup_stream": [
+      "requestId",
+      "serverId",
+      "serverUuid"
+    ],
+    "start_server": [
+      "allocatedCpuCores",
+      "allocatedDiskMb",
+      "allocatedMemoryMb",
+      "allocatedSwapMb",
+      "ioWeight",
+      "networkMode",
+      "portBindings",
+      "primaryPort",
+      "requestId",
+      "serverId",
+      "serverUuid",
+      "template"
+    ],
+    "stop_server": [
+      "requestId",
+      "serverId",
+      "serverUuid"
+    ],
+    "update_agent": [
+      "allow_downgrade",
+      "requestId",
+      "serverUuid"
+    ],
+    "update_network": [
+      "cidr",
+      "gateway",
+      "interface",
+      "networkName",
+      "oldName",
+      "rangeEnd",
+      "rangeStart",
+      "requestId"
+    ],
+    "upload_backup_chunk": [
+      "data",
+      "requestId"
+    ],
+    "upload_backup_complete": [
+      "requestId"
+    ],
+    "upload_backup_start": [
+      "backupPath",
+      "requestId",
+      "serverId"
+    ]
+  }
+}
