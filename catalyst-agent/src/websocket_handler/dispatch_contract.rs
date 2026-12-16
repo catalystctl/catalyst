@@ -22,27 +22,28 @@ fn inventory() -> serde_json::Map<String, Value> {
         .clone()
 }
 
-/// Message types matched by the main dispatcher in mod.rs.
+/// Kinds the dispatcher matches. The match is exhaustive over
+/// PanelMessageKind (no `_` arm), so this list is what the agent handles.
 fn dispatch_arms() -> BTreeSet<String> {
-    let src = SOURCES[0];
-    let start = src
-        .find("match msg[\"type\"].as_str() {")
-        .expect("dispatcher match");
-    let end = src
-        .find("async fn handle_server_control")
-        .expect("end of dispatcher");
-    let mut arms = BTreeSet::new();
-    // Arms sit at exactly 12 spaces; deeper `Some("...")` are values in bodies.
-    for line in src[start..end].lines() {
-        if let Some(rest) = line.strip_prefix("            Some(\"")
-            && let Some(name) = rest.split('"').next()
-            && !name.is_empty()
-            && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-        {
-            arms.insert(name.to_string());
-        }
+    super::PanelMessageKind::ALL
+        .iter()
+        .map(|k| k.as_str().to_string())
+        .collect()
+}
+
+#[test]
+fn every_kind_round_trips_and_unknown_is_explicit() {
+    for k in super::PanelMessageKind::ALL {
+        assert_eq!(super::PanelMessageKind::parse(k.as_str()), *k);
     }
-    arms
+    assert_eq!(
+        super::PanelMessageKind::parse("not_a_real_type"),
+        super::PanelMessageKind::Unknown
+    );
+    assert_eq!(
+        super::PanelMessageKind::parse(""),
+        super::PanelMessageKind::Unknown
+    );
 }
 
 #[test]

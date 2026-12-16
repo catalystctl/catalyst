@@ -141,8 +141,9 @@ fn every_schema_message_has_a_fixture_and_is_handled_by_agent() {
         let marker = format!("\"{message_type}\"");
         if direction == "backend->agent" {
             // Every panel->agent command must be a match arm in the dispatcher.
-            assert!(
-                DISPATCHER_SOURCE.contains(&marker),
+            assert_ne!(
+                super::PanelMessageKind::parse(message_type),
+                super::PanelMessageKind::Unknown,
                 "agent dispatcher does not handle {message_type}"
             );
         } else {

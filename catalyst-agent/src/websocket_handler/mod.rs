@@ -1246,6 +1246,8 @@ impl Clone for WebSocketHandler {
 }
 
 mod backup;
+mod panel_message;
+use panel_message::PanelMessageKind;
 mod console;
 #[cfg(test)]
 mod dispatch_contract;
@@ -2639,8 +2641,9 @@ impl WebSocketHandler {
             }
         };
 
-        match msg["type"].as_str() {
-            Some("server_control") if msg["action"].as_str() == Some("install") => {
+        let kind = PanelMessageKind::parse(msg["type"].as_str().unwrap_or(""));
+        match kind {
+            PanelMessageKind::ServerControl if msg["action"].as_str() == Some("install") => {
                 self.dispatch_install_operation(
                     msg.clone(),
                     server_lifecycle::InstallOperation::Install,
@@ -2648,7 +2651,7 @@ impl WebSocketHandler {
                 )
                 .await;
             }
-            Some("server_control") => {
+            PanelMessageKind::ServerControl => {
                 // Spawned: start/stop/kill/restart can block for up to 30s
                 // (restart waits for the container to stop), and running it
                 // inline stalled every other server's inbound control traffic.
@@ -2671,7 +2674,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("install_server") => {
+            PanelMessageKind::InstallServer => {
                 self.dispatch_install_operation(
                     msg.clone(),
                     server_lifecycle::InstallOperation::Install,
@@ -2679,7 +2682,7 @@ impl WebSocketHandler {
                 )
                 .await;
             }
-            Some("reinstall_server") => {
+            PanelMessageKind::ReinstallServer => {
                 self.dispatch_install_operation(
                     msg.clone(),
                     server_lifecycle::InstallOperation::Reinstall,
@@ -2687,7 +2690,7 @@ impl WebSocketHandler {
                 )
                 .await;
             }
-            Some("cancel_install_server") => {
+            PanelMessageKind::CancelInstallServer => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 // Cancellation must outlive the connection and cannot take the
@@ -2712,7 +2715,7 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("rebuild_server") => {
+            PanelMessageKind::RebuildServer => {
                 self.dispatch_install_operation(
                     msg.clone(),
                     server_lifecycle::InstallOperation::Rebuild,
@@ -2720,7 +2723,7 @@ impl WebSocketHandler {
                 )
                 .await;
             }
-            Some("start_server") => {
+            PanelMessageKind::StartServer => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 self.spawn_operation(async move {
@@ -2759,7 +2762,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("stop_server") => {
+            PanelMessageKind::StopServer => {
                 let request_id = msg["requestId"].as_str().map(|s| s.to_string());
                 let server_uuid = msg["serverUuid"]
                     .as_str()
@@ -2794,7 +2797,7 @@ impl WebSocketHandler {
                     }
                 }
             }
-            Some("kill_server") => {
+            PanelMessageKind::KillServer => {
                 let request_id = msg["requestId"].as_str().map(|s| s.to_string());
                 let server_uuid = msg["serverUuid"]
                     .as_str()
@@ -2825,7 +2828,7 @@ impl WebSocketHandler {
                     }
                 }
             }
-            Some("restart_server") => {
+            PanelMessageKind::RestartServer => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 self.spawn_operation(async move {
@@ -2953,7 +2956,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("delete_server") => {
+            PanelMessageKind::DeleteServer => {
                 // Spawned: delete walks the whole server directory tree
                 // (unmount + recursive removal) and can take minutes; inline
                 // execution stalled every other server's control traffic.
@@ -2980,14 +2983,14 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("console_input") => {
+            PanelMessageKind::ConsoleInput => {
                 // Kept inline (with the 5s-bounded stdin write) because
                 // console commands are order-sensitive: spawning would let a
                 // blocked command be overtaken by later ones. The bounded
                 // write caps the worst-case read-loop delay.
                 self.handle_console_input(&msg).await?
             }
-            Some("file_operation") => {
+            PanelMessageKind::FileOperation => {
                 // Spawned: a "read" of a large file (up to 500 MB, base64
                 // encoded) must not stall the shared read loop.
                 let handler = self.clone();
@@ -2999,7 +3002,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("create_backup") => {
+            PanelMessageKind::CreateBackup => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3022,7 +3025,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("restore_backup") => {
+            PanelMessageKind::RestoreBackup => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3055,7 +3058,7 @@ impl WebSocketHandler {
             // minutes; finish_restore_stream awaits a full tar extraction.
             // Spawned so none of them stall every other server's control
             // traffic behind one slow storage operation.
-            Some("delete_backup") => {
+            PanelMessageKind::DeleteBackup => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3069,7 +3072,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("download_backup_start") => {
+            PanelMessageKind::DownloadBackupStart => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3082,7 +3085,7 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("download_backup") => {
+            PanelMessageKind::DownloadBackup => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3095,12 +3098,16 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("upload_backup_start") => self.handle_upload_backup_start(&msg, write).await?,
-            Some("upload_backup_chunk") => self.handle_upload_backup_chunk(&msg, write).await?,
-            Some("upload_backup_complete") => {
+            PanelMessageKind::UploadBackupStart => {
+                self.handle_upload_backup_start(&msg, write).await?
+            }
+            PanelMessageKind::UploadBackupChunk => {
+                self.handle_upload_backup_chunk(&msg, write).await?
+            }
+            PanelMessageKind::UploadBackupComplete => {
                 self.handle_upload_backup_complete(&msg, write).await?
             }
-            Some("start_backup_stream") => {
+            PanelMessageKind::StartBackupStream => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3122,16 +3129,16 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("backup_stream_flow") => {
+            PanelMessageKind::BackupStreamFlow => {
                 // Fast, allocation-free: just flips the stream's flow gate.
                 if let Err(e) = self.handle_backup_stream_flow(&msg).await {
                     warn!("backup_stream_flow handler failed: {}", e);
                 }
             }
-            Some("prepare_restore_stream") => {
+            PanelMessageKind::PrepareRestoreStream => {
                 self.handle_prepare_restore_stream(&msg, write).await?
             }
-            Some("finish_restore_stream") => {
+            PanelMessageKind::FinishRestoreStream => {
                 // Spawned: awaits tar extraction of up to MAX_BACKUP_UPLOAD_BYTES.
                 let handler = self.clone();
                 let msg = msg.clone();
@@ -3145,7 +3152,7 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("clone_server_files") => {
+            PanelMessageKind::CloneServerFiles => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3168,7 +3175,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("clone_preflight") => {
+            PanelMessageKind::ClonePreflight => {
                 let handler = self.clone();
                 let msg = msg.clone();
                 let write = Arc::clone(write);
@@ -3178,7 +3185,7 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("resize_storage") => {
+            PanelMessageKind::ResizeStorage => {
                 // Spawned: shrink path can run an unmount + e2fsck cycle with a
                 // 1-hour timeout; inline execution froze all control traffic.
                 let handler = self.clone();
@@ -3194,8 +3201,8 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("resume_console") => self.resume_console(&msg).await?,
-            Some("request_immediate_stats") => {
+            PanelMessageKind::ResumeConsole => self.resume_console(&msg).await?,
+            PanelMessageKind::RequestImmediateStats => {
                 let target = msg["serverId"].as_str();
                 info!(
                     target = target.unwrap_or("all"),
@@ -3205,7 +3212,7 @@ impl WebSocketHandler {
                     warn!("Failed to send immediate stats: {}", e);
                 }
             }
-            Some("update_agent") => {
+            PanelMessageKind::UpdateAgent => {
                 let target_version = msg
                     .get("targetVersion")
                     .and_then(|v| v.as_str())
@@ -3381,7 +3388,7 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("agent_update_status") => {
+            PanelMessageKind::AgentUpdateStatus => {
                 let state = self.agent_update_state.read().await.clone();
                 let (status, progress, target_version, error, started_at) = match state {
                     Some(s) => (
@@ -3406,7 +3413,7 @@ impl WebSocketHandler {
                 let _ =
                     send_ws_with_timeout(write, Message::Text(response.to_string().into())).await;
             }
-            Some("agent_status") => {
+            PanelMessageKind::AgentStatus => {
                 let config_path = self.config.agent.config_path.clone();
                 let sftp_port = self.config.sftp.port;
                 // SFTP enabled state: config `[sftp] enabled` with SFTP_ENABLED override.
@@ -3470,8 +3477,8 @@ impl WebSocketHandler {
                     let _ = send_ws_with_timeout(&write, Message::Text(response.to_string().into())).await;
                 });
             }
-            Some("create_network") => self.handle_create_network(&msg, write).await?,
-            Some("restart_agent") => {
+            PanelMessageKind::CreateNetwork => self.handle_create_network(&msg, write).await?,
+            PanelMessageKind::RestartAgent => {
                 info!("Received restart_agent command from backend");
                 let msg_clone = msg.clone();
                 let handler = self.clone();
@@ -3497,7 +3504,7 @@ impl WebSocketHandler {
                     }
                 });
             }
-            Some("ping") => {
+            PanelMessageKind::Ping => {
                 let write = Arc::clone(write);
                 let msg_clone = msg.clone();
                 self.connection_tasks.lock().await.spawn(async move {
@@ -3510,7 +3517,7 @@ impl WebSocketHandler {
                         send_ws_with_timeout(&write, Message::Text(pong.to_string().into())).await;
                 });
             }
-            Some("agent_logs") => {
+            PanelMessageKind::AgentLogs => {
                 let lines =
                     clamp_agent_log_lines(msg.get("lines").and_then(|v| v.as_u64()).unwrap_or(200));
                 let (since, until) = parse_log_time_window(&msg);
@@ -3629,7 +3636,7 @@ impl WebSocketHandler {
                             .await;
                 });
             }
-            Some("agent_config") => {
+            PanelMessageKind::AgentConfig => {
                 let config_path = self.config.agent.config_path.clone();
                 let write = Arc::clone(write);
                 let msg_clone = msg.clone();
@@ -3660,7 +3667,7 @@ impl WebSocketHandler {
                             .await;
                 });
             }
-            Some("agent_config_update") => {
+            PanelMessageKind::AgentConfigUpdate => {
                 let config_path = self.config.agent.config_path.clone();
                 let audit_config_path = config_path.clone();
                 let content = msg
@@ -3803,14 +3810,14 @@ impl WebSocketHandler {
                 })
                 .await;
             }
-            Some("set_host_network") => self.handle_set_host_network(&msg, write).await?,
-            Some("update_network") => self.handle_update_network(&msg, write).await?,
-            Some("delete_network") => self.handle_delete_network(&msg, write).await?,
-            Some("allocation_added") => self.handle_allocation_added(&msg).await?,
-            Some("allocation_removed") => self.handle_allocation_removed(&msg).await?,
-            Some("accept_eula") => self.handle_eula_response(&msg, true).await?,
-            Some("decline_eula") => self.handle_eula_response(&msg, false).await?,
-            Some("node_handshake_response") => {
+            PanelMessageKind::SetHostNetwork => self.handle_set_host_network(&msg, write).await?,
+            PanelMessageKind::UpdateNetwork => self.handle_update_network(&msg, write).await?,
+            PanelMessageKind::DeleteNetwork => self.handle_delete_network(&msg, write).await?,
+            PanelMessageKind::AllocationAdded => self.handle_allocation_added(&msg).await?,
+            PanelMessageKind::AllocationRemoved => self.handle_allocation_removed(&msg).await?,
+            PanelMessageKind::AcceptEula => self.handle_eula_response(&msg, true).await?,
+            PanelMessageKind::DeclineEula => self.handle_eula_response(&msg, false).await?,
+            PanelMessageKind::NodeHandshakeResponse => {
                 // SEC-C-01: the regular handshake happens in `await_handshake`
                 // before this loop starts. A duplicate response is verified
                 // again; a failed one is a SecurityViolation that closes the
@@ -3837,13 +3844,13 @@ impl WebSocketHandler {
                 self.apply_panel_upload_limit(&msg);
                 self.set_backend_connected(true).await;
             }
-            Some("file_upload_limit") => {
+            PanelMessageKind::FileUploadLimit => {
                 self.apply_panel_upload_limit(&msg);
             }
-            Some("error") => {
+            PanelMessageKind::Error => {
                 self.handle_panel_error(&msg).await;
             }
-            _ => {
+            PanelMessageKind::Unknown => {
                 warn!("Unknown message type: {}", msg["type"]);
             }
         }
