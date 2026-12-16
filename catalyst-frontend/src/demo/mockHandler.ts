@@ -287,6 +287,24 @@ export function handleDemoRequest(
   if (path === '/api/admin/update/settings') return { handled: true, data: { enabled: false, autoTrigger: false, intervalMs: 3600000, configured: true } };
   if (path === '/api/admin/update/check') return { handled: true, data: { currentVersion: '1.58.1', latestVersion: '1.58.1', updateAvailable: false, lastCheckedAt: now(), releaseUrl: null, isDocker: false } };
   if (path === '/api/admin/update/state') return { handled: true, data: { state: 'idle', message: null, startedAt: null, updatedAt: null, logs: [] } };
+  if (path === '/api/admin/environment/restart-status') {
+    return { handled: true, data: ok({ restartRequired: false, changedKeys: [], strategy: 'standalone' }) };
+  }
+  if (path === '/api/admin/environment') {
+    const entry = (key: string, title: string, value: string) => ({
+      key, title, category: 'general', type: 'string', editable: true, secret: false,
+      restartRequired: false, changedSinceBoot: false, source: 'environment', value,
+      isSet: true, hasOverride: false, default: null,
+    });
+    return {
+      handled: true,
+      data: ok({
+        restartRequired: false,
+        changedKeys: [],
+        entries: [entry('APP_NAME', 'Panel name', 'Catalyst Demo'), entry('LOG_LEVEL', 'Log level', 'info')],
+      }),
+    };
+  }
   if (path === '/api/admin/api-keys') return { handled: true, data: ok([]) };
   if (path === '/api/roles/presets') return { handled: true, data: ok([]) };
   if (path === '/api/roles') return { handled: true, data: ok(demoRoles) };

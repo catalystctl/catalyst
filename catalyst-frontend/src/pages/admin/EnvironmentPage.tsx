@@ -37,6 +37,8 @@ import { notifyError, notifySuccess } from '../../utils/notify';
 import ConfirmDialog from '../../components/shared/ConfirmDialog';
 import type { EnvCategory, EnvEntry } from '../../types/admin';
 
+const NO_ENTRIES: EnvEntry[] = [];
+
 const CATEGORY_ORDER: EnvCategory[] = [
   'general',
   'urls',
@@ -375,8 +377,9 @@ function EnvironmentPage() {
     });
   };
 
+  const allEntries = Array.isArray(overview?.entries) ? overview.entries : NO_ENTRIES;
   const entries = useMemo(() => {
-    const list = overview?.entries ?? [];
+    const list = allEntries;
     const needle = query.trim().toLowerCase();
     return list.filter((entry) => {
       if (category !== 'all' && entry.category !== category) return false;
@@ -387,7 +390,7 @@ function EnvironmentPage() {
         (entry.description ?? '').toLowerCase().includes(needle)
       );
     });
-  }, [overview?.entries, query, category]);
+  }, [allEntries, query, category]);
 
   const groups = useMemo(() => {
     const byCategory = new Map<EnvCategory, EnvEntry[]>();
@@ -402,7 +405,7 @@ function EnvironmentPage() {
     }));
   }, [entries]);
 
-  const overriddenCount = (overview?.entries ?? []).filter((entry) => entry.hasOverride).length;
+  const overriddenCount = allEntries.filter((entry) => entry.hasOverride).length;
 
   return (
     <div className="space-y-5">
