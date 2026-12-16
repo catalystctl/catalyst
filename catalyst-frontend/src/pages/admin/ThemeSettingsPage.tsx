@@ -414,7 +414,9 @@ function ThemeSettingsPage() {
  // ── Save ──
  const updateMutation = useMutation({
  mutationFn: (payload: any) => adminApi.updateThemeSettings(payload),
- onSuccess: (data) => {
+ onSuccess: (response, payload) => {
+ // An empty response (demo mode, older backends) still applies what was sent.
+ const data = response ?? payload;
  const savedColors = (data.metadata as any)?.themeColors as ThemeColors | undefined;
  applyThemeSettings(
  {
