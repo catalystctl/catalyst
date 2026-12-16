@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, Suspense } from 'react';
+import { useServerDatabaseMutations } from '../../hooks/useServerDatabaseMutations';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router';
 import { Terminal, AlertTriangle, Copy, Plug } from 'lucide-react';
@@ -15,7 +16,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
 import { serversApi } from '../../services/api/servers';
 import { nodesApi } from '../../services/api/nodes';
-import { databasesApi } from '../../services/api/databases';
 import { tasksApi } from '../../services/api/tasks';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';
@@ -420,75 +420,12 @@ function ServerDetailsPage() {
  notifyError(error),
  });
 
- const createDatabaseMutation = useMutation({
- mutationFn: () => {
- if (!server?.id) {
- reportSystemError({ level: 'error', component: 'ServerDetailsPage', message: 'Server not loaded', metadata: { context: 'createDatabaseMutation' } });
- throw new Error('Server not loaded');
- }
- if (!databaseHostId) {
- reportSystemError({ level: 'error', component: 'ServerDetailsPage', message: 'Database host required', metadata: { context: 'createDatabaseMutation' } });
- throw new Error('Database host required');
- }
- return databasesApi.create(server.id, {
+ const { create: createDatabaseMutation, rotate: rotateDatabaseMutation, remove: deleteDatabaseMutation } =
+ useServerDatabaseMutations(server?.id, {
  hostId: databaseHostId,
- name: databaseName.trim() || undefined,
- });
- },
- onSuccess: (created) => {
- setDatabaseName('');
- if (created?.password) setRevealedDatabaseCredentials(created);
- notifySuccess(t('details.databaseCreated'));
- },
- onSettled: () => {
- if (server?.id)
- queryClient.invalidateQueries({
- queryKey: qk.serverDatabases(server.id),
- });
- },
- onError: (error: unknown) =>
- notifyError(error),
- });
-
- const rotateDatabaseMutation = useMutation({
- mutationFn: (databaseId: string) => {
- if (!server?.id) {
- reportSystemError({ level: 'error', component: 'ServerDetailsPage', message: 'Server not loaded', metadata: { context: 'rotateDatabaseMutation' } });
- throw new Error('Server not loaded');
- }
- return databasesApi.rotatePassword(server.id, databaseId);
- },
- onSuccess: (rotated) => {
- if (rotated?.password) setRevealedDatabaseCredentials(rotated);
- notifySuccess(t('details.databasePasswordRotated'));
- },
- onSettled: () => {
- if (server?.id)
- queryClient.invalidateQueries({
- queryKey: qk.serverDatabases(server.id),
- });
- },
- onError: (error: unknown) =>
- notifyError(error),
- });
-
- const deleteDatabaseMutation = useMutation({
- mutationFn: (databaseId: string) => {
- if (!server?.id) {
- reportSystemError({ level: 'error', component: 'ServerDetailsPage', message: 'Server not loaded', metadata: { context: 'deleteDatabaseMutation' } });
- throw new Error('Server not loaded');
- }
- return databasesApi.remove(server.id, databaseId);
- },
- onSuccess: () => notifySuccess(t('details.databaseDeleted')),
- onSettled: () => {
- if (server?.id)
- queryClient.invalidateQueries({
- queryKey: qk.serverDatabases(server.id),
- });
- },
- onError: (error: unknown) =>
- notifyError(error),
+ name: databaseName,
+ onCreated: () => setDatabaseName(''),
+ onCredentials: setRevealedDatabaseCredentials,
  });
 
  const suspendMutation = useMutation({
