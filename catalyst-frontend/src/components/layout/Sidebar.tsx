@@ -85,7 +85,9 @@ function NavRow({
   expanded,
   active,
   badge,
+  reserveTrailing = false,
 }: {
+  reserveTrailing?: boolean;
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -109,6 +111,8 @@ function NavRow({
     // A raised neutral row with the signal colour reduced to a marker and the
     // icon: a full-width magenta fill made the current page look like a button.
     active && 'bg-surface-2 text-foreground',
+    // Room for an overlaid trailing control (hub expand chevron).
+    expanded && reserveTrailing && 'pr-8',
   );
 
   const body = (
@@ -440,6 +444,7 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
                             // Expanded hubs mark the exact member row instead.
                             active={!open && activeHub?.id === hub.id}
                             badge={open ? undefined : hub.members.map((m) => badgeFor(m.to)).find(Boolean)}
+                            reserveTrailing={multi}
                           />
                           {multi && (
                             <button
