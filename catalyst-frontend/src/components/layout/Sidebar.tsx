@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Server,
   Network,
+  ChevronDown,
   Users,
   Bell,
   Ticket,
@@ -22,6 +23,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useThemeStore } from '../../stores/themeStore';
 import { hasAnyPermission } from '../auth/ProtectedRoute';
 import { prefetchRoute } from '../../lib/routePrefetch';
+import { useExpandedHubs } from './useExpandedHubs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { usePluginTabs } from '../../plugins/hooks';
@@ -299,6 +301,7 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
     .map((hub) => ({ ...hub, members: hub.members.filter((m) => hasAnyPermission(permissions, m.permissions ?? [])) }))
     .filter((hub) => hub.members.length > 0);
   const activeHub = hubForPath(hubs, pathname);
+  const expandedHubs = useExpandedHubs();
   const activeTarget = useActiveTarget();
   const navRef = useRef<HTMLElement>(null);
   const [navScrolls, setNavScrolls] = useState(false);
@@ -423,17 +426,44 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
               {hubs.length > 0 && (
                 <div className="flex flex-col">
                   <SectionLabel>{t('layout:sections.administration')}</SectionLabel>
-                  {hubs.map((hub) => (
-                    <NavRow
-                      key={hub.id}
-                      to={hub.members[0].to}
-                      label={hub.label}
-                      icon={hub.icon}
-                      expanded
-                      active={activeHub?.id === hub.id}
-                      badge={hub.members.map((m) => badgeFor(m.to)).find(Boolean)}
-                    />
-                  ))}
+                  {hubs.map((hub) => {
+                    const multi = hub.members.length > 1;
+                    const open = multi && expandedHubs.isExpanded(hub.id);
+                    return (
+                      <div key={hub.id} className="flex flex-col">
+                        <div className="relative flex items-center">
+                          <NavRow
+                            to={hub.members[0].to}
+                            label={hub.label}
+                            icon={hub.icon}
+                            expanded
+                            // Expanded hubs mark the exact member row instead.
+                            active={!open && activeHub?.id === hub.id}
+                            badge={open ? undefined : hub.members.map((m) => badgeFor(m.to)).find(Boolean)}
+                          />
+                          {multi && (
+                            <button
+                              type="button"
+                              onClick={() => expandedHubs.toggle(hub.id)}
+                              aria-expanded={open}
+                              aria-label={open ? t('layout:hubs.collapse', { hub: hub.label }) : t('layout:hubs.expand', { hub: hub.label })}
+                              title={open ? t('layout:hubs.collapse', { hub: hub.label }) : t('layout:hubs.expand', { hub: hub.label })}
+                              className="absolute right-1 flex h-6 w-6 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-3 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                              <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-180')} />
+                            </button>
+                          )}
+                        </div>
+                        {open && (
+                          <div className="ml-4 flex flex-col border-l border-border/50 pl-1">
+                            {hub.members.map((m) => (
+                              <NavRow key={m.to} to={m.to} label={m.label} icon={m.icon} expanded active={isActive(m.to)} badge={badgeFor(m.to)} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                   {pluginRows.map((row) => (
                     <NavRow key={row.to} to={row.to} label={row.label} icon={row.icon} expanded active={isActive(row.to)} badge={badgeFor(row.to)} />
                   ))}

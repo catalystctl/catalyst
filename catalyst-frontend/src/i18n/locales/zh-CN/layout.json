@@ -18,6 +18,8 @@
   "hubs": {
     "access": "访问控制",
     "activity": "活动",
+    "collapse": "收起 {{hub}} 页面",
+    "expand": "在侧边栏中显示 {{hub}} 页面",
     "settings": "设置"
   },
   "nav": {

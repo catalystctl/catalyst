@@ -18,6 +18,8 @@
   "hubs": {
     "access": "Accès",
     "activity": "Activité",
+    "collapse": "Masquer les pages {{hub}}",
+    "expand": "Afficher les pages {{hub}} dans la barre latérale",
     "settings": "Paramètres"
   },
   "nav": {

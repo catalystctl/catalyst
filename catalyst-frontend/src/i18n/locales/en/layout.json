@@ -18,6 +18,8 @@
   "hubs": {
     "access": "Access",
     "activity": "Activity",
+    "collapse": "Collapse {{hub}} pages",
+    "expand": "Show {{hub}} pages in sidebar",
     "settings": "Settings"
   },
   "nav": {
