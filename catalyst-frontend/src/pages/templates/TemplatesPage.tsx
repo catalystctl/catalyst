@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
+
+/** Fixed height of the sticky "Select all" header (matches h-[30px]). */
+const LIST_HEADER_HEIGHT = 30;
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import {
@@ -609,12 +612,16 @@ function TemplatesPage({ hideHeader }: Props) {
   // popping in and out while scrolling. Rows are one line by construction
   // (name/author/image/description all truncate), so a fixed height is stable.
   // Overscan keeps a screenful mounted ahead of the viewport either way.
+  const showListHeader = !isLoading && canWrite && !hideHeader;
   const virtualizer = useVirtualizer({
     count: listItems.length,
     getScrollElement: () => rowsRef.current,
     estimateSize: (index) => (listItems[index]?.kind === 'header' ? 31 : 47),
     overscan: 12,
     getItemKey: (index) => listItems[index]?.key ?? index,
+    // The sticky column header sits in flow above the absolutely positioned
+    // rows; start them below it so the first row is not hidden.
+    paddingStart: showListHeader ? LIST_HEADER_HEIGHT : 0,
   });
   const virtualItems = virtualizer.getVirtualItems();
   const totalSize = virtualizer.getTotalSize();
@@ -877,8 +884,8 @@ function TemplatesPage({ hideHeader }: Props) {
           className="max-h-[calc(100dvh-24rem)]"
         >
           {/* One column header shared by the grouped and flat views */}
-          {!isLoading && canWrite && !hideHeader && (
-            <DataListHeader gridClass={TEMPLATE_GRID}>
+          {showListHeader && (
+            <DataListHeader gridClass={TEMPLATE_GRID} className="h-[30px]">
               <label className="-m-2 flex cursor-pointer items-center justify-center p-2">
                 <input
                   type="checkbox"
