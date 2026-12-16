@@ -112,12 +112,19 @@ node_id = "$node_id"
 api_key = "$api_key"
 hostname = "chaos-test-node"
 data_dir = "$datadir"
+max_connections = 100
+
+[containerd]
+socket_path = "/run/containerd/containerd.sock"
+namespace = "catalyst"
 
 [logging]
 level = "info"
 format = "json"
 EOF
-    CATALYST_CONFIG_PATH="$cfg" "$AGENT_BIN" > "$WORK_DIR/agent-${node_id}.log" 2>&1 &
+    # config.env exports BACKEND_URL (HTTP) for curl; the agent treats it as an
+    # override of backend_url, so hand the agent the WebSocket URL instead.
+    BACKEND_URL="$BACKEND_WS_URL" CATALYST_CONFIG_PATH="$cfg" "$AGENT_BIN" > "$WORK_DIR/agent-${node_id}.log" 2>&1 &
     local pid=$!
     AGENT_PIDS+=("$pid")
     echo "$pid"
