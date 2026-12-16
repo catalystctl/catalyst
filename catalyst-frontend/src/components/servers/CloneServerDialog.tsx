@@ -12,7 +12,7 @@ import { adminApi } from '../../services/api/admin';
 import { useAccessibleNodes } from '../../hooks/useNodes';
 import { useAuthStore } from '../../stores/authStore';
 import { notifyError, notifySuccess } from '../../utils/notify';
-import { getApiErrorCode, getLocalizedErrorMessage } from '../../i18n/api-errors';
+import { getApiErrorCode } from '../../i18n/api-errors';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import Combobox from '@/components/ui/combobox';
@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/dialog';
 import { BracketLabel } from '@/components/deck/primitives';
 import { FormSection } from '@/components/ui/form-section';
+import { useNodeAllocations } from './useNodeAllocations';
 import type { CloneMode, ClonePlan, Server } from '../../types/server';
 
 /** Deck field chrome — 4px radius, 32px control height, mini type ramp. */
@@ -138,10 +139,11 @@ function CloneServerDialog({ server, disabled = false }: Props) {
   const [includeInstalledMods, setIncludeInstalledMods] = useState(false);
 
   // Load available allocations for the selected node when the mode uses them.
-  const [availableAllocations, setAvailableAllocations] = useState<
-    Array<{ id: string; ip: string; port: number; alias?: string | null }>
-  >([]);
-  const [allocLoadError, setAllocLoadError] = useState<string | null>(null);
+  const { free: availableAllocations, error: allocLoadError } = useNodeAllocations(
+    nodeId,
+    ALLOCATION_MODES.has(networkMode),
+    open ? 1 : 0,
+  );
 
   const [prevAllocDeps, setPrevAllocDeps] = useState({ nodeId, networkMode, open });
   if (
@@ -151,43 +153,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
   ) {
     setPrevAllocDeps({ nodeId, networkMode, open });
     setAllocationId('');
-    if (!nodeId || !ALLOCATION_MODES.has(networkMode)) {
-      setAvailableAllocations([]);
-      setAllocLoadError(null);
-    } else {
-      setAllocLoadError(null);
-    }
   }
-
-  useEffect(() => {
-    if (!nodeId || !ALLOCATION_MODES.has(networkMode)) {
-      return;
-    }
-    let active = true;
-    nodesApi
-      .allocations(nodeId)
-      .then((allocations) => {
-        if (!active) return;
-        setAvailableAllocations(
-          allocations
-            .filter((allocation: any) => !allocation.serverId)
-            .map((allocation: any) => ({
-              id: allocation.id,
-              ip: allocation.ip,
-              port: allocation.port,
-              alias: allocation.alias,
-            })),
-        );
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setAvailableAllocations([]);
-        setAllocLoadError(getLocalizedErrorMessage(error));
-      });
-    return () => {
-      active = false;
-    };
-  }, [nodeId, networkMode, open]);
 
   // Reset form only when dialog transitions from closed → open
   const prevOpenRef = useRef(false);

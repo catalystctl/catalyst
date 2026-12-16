@@ -15,6 +15,7 @@ import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { FormSection } from '@/components/ui/form-section';
+import { useNodeAllocations } from './useNodeAllocations';
 import { serversApi } from '../../services/api/servers';
 import { useTemplate, useTemplates } from '../../hooks/useTemplates';
 import { useNodes, useAccessibleNodes } from '../../hooks/useNodes';
@@ -108,14 +109,12 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   const [macvlanInterface, setMacvlanInterface] = useState('');
   const [primaryIp, setPrimaryIp] = useState('');
   const [allocationId, setAllocationId] = useState('');
-  const [availableAllocations, setAvailableAllocations] = useState<
-    Array<{ id: string; ip: string; port: number; alias?: string | null }>
-  >([]);
-  const [allocLoadError, setAllocLoadError] = useState<string | null>(null);
   const [allocRefreshKey, setAllocRefreshKey] = useState(0);
-  const [nodeAllocations, setNodeAllocations] = useState<
-    Array<{ id: string; ip: string; port: number; serverId?: string | null }>
-  >([]);
+  const {
+    free: availableAllocations,
+    all: nodeAllocations,
+    error: allocLoadError,
+  } = useNodeAllocations(nodeId, networkMode === 'host', allocRefreshKey);
   const [nodeIpPools, setNodeIpPools] = useState<
     Array<{ id: string; networkName: string; cidr: string; availableCount: number }>
   >([]);
@@ -330,53 +329,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   ) {
     setPrevAllocDeps({ nodeId, networkMode, allocRefreshKey });
     setAllocationId('');
-    if (!nodeId || networkMode !== 'host') {
-      setAvailableAllocations([]);
-      setAllocLoadError(null);
-    } else {
-      setAllocLoadError(null);
-    }
   }
-
-  useEffect(() => {
-    if (!nodeId || networkMode !== 'host') {
-      return;
-    }
-    let active = true;
-    nodesApi
-      .allocations(nodeId)
-      .then((allocations) => {
-        if (!active) return;
-        // Every allocation on the node (not only the free ones): the inline
-        // allocation creator suggests the next free port from this pool.
-        setNodeAllocations(
-          allocations.map((allocation) => ({
-            id: allocation.id,
-            ip: allocation.ip,
-            port: allocation.port,
-            serverId: allocation.serverId ?? null,
-          })),
-        );
-        setAvailableAllocations(
-          allocations
-            .filter((allocation) => !allocation.serverId)
-            .map((allocation) => ({
-              id: allocation.id,
-              ip: allocation.ip,
-              port: allocation.port,
-              alias: allocation.alias,
-            })),
-        );
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setAvailableAllocations([]);
-        setAllocLoadError(getLocalizedErrorMessage(error));
-      });
-    return () => {
-      active = false;
-    };
-  }, [nodeId, networkMode, allocRefreshKey]);
 
   // Auto-select an allocation the operator just created inline: the list
   // refreshed under them, so picking it by hand would be the second click the
