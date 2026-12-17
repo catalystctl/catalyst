@@ -294,7 +294,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "catalyst-agent"
-version = "1.98.2"
+version = "1.99.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
