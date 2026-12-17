@@ -203,6 +203,12 @@ expect_absent "$REPO_ROOT/catalyst-docker/docker-compose.host-update.yml" 'CATAL
 expect "$REPO_ROOT/catalyst-docker/docker-compose.host-update.yml" 'CATALYST_UPDATE_SOCKET_GROUP_ID:?' \
     "S1: host-update overlay requires the socket gid"
 expect "$HOST_UPDATE/install.sh" 'must not be gid 0' "S1: host-update install rejects gid 0"
+expect "$HOST_UPDATE/install.sh" 'install -d -m 0700 "$STATE_DIR"' "S12: host-update install creates the state dir for ReadWritePaths"
+for upd_unit in catalyst-update@.service catalyst-update-apply.service; do
+    expect "$HOST_UPDATE/$upd_unit" \
+        'ReadWritePaths=/var/lib/catalyst-update /run/catalyst-update-state /tmp /usr/local/lib/catalyst-update /etc/systemd/system /etc/tmpfiles.d' \
+        "S12: $upd_unit can refresh its own service files under ProtectSystem=strict"
+done
 expect_absent "$HOST_SVC" '"release"[[:space:]]*:' "S6: host service no longer parses a client release"
 expect "$HOST_SVC" '{"action":"update"}' "S6: host service accepts only the exact update request"
 expect_absent "$HOST_SVC" 'tail -n 5' "S8: failure frames carry no raw log output"

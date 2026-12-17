@@ -35,11 +35,12 @@ SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_AUDIT_WRITE
 AmbientCapabilities=
-# Only the state dir, the compose tree, temp space
-# and the container-engine socket are writable under ProtectSystem=strict.
-# The install drop-in appends the operator's compose directory (backups now
-# live under the state dir, so the compose parent is no longer writable).
+# Only the state dir, the service's own files (for --refresh after an update),
+# temp space and the container-engine socket are writable under
+# ProtectSystem=strict. The install drop-in appends the operator's compose
+# directory (backups now live under the state dir, so the compose parent is no
+# longer writable).
 # NOTE: write access to the engine socket is root-equivalent; this hardening
 # limits accidents. The security boundary is the strict request parser,
 # root-owned inputs and verified releases (review S12).
-ReadWritePaths=/var/lib/catalyst-update /run/catalyst-update-state /tmp -/run/docker.sock -/var/run/docker.sock
+ReadWritePaths=/var/lib/catalyst-update /run/catalyst-update-state /tmp /usr/local/lib/catalyst-update /etc/systemd/system /etc/tmpfiles.d -/run/docker.sock -/var/run/docker.sock

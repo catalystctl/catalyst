@@ -90,6 +90,10 @@ done
 install_files() {
     local f tmp
     install -d -m 0755 "$INSTALL_DIR"
+    # The units mount /var/lib/catalyst-update read-write under
+    # ProtectSystem=strict; systemd refuses to spawn them (226/NAMESPACE) when
+    # a ReadWritePaths entry does not exist yet.
+    install -d -m 0700 "$STATE_DIR"
     tmp="$(mktemp "${INSTALL_DIR}/.svc.XXXXXX")"
     install -m 0755 "${HERE}/catalyst-update-service.sh" "$tmp"
     mv -f "$tmp" "${INSTALL_DIR}/catalyst-update-service.sh"   # atomic; safe mid-run
@@ -98,8 +102,11 @@ install_files() {
         install -m 0644 "${HERE}/${f}" "$tmp"
         mv -f "$tmp" "${UNIT_DIR}/${f}"
     done
-    printf 'd /run/catalyst-update-state 0755 root root -\n' > /etc/tmpfiles.d/catalyst-update.conf
-    systemd-tmpfiles --create /etc/tmpfiles.d/catalyst-update.conf 2>/dev/null || install -d -m 0755 /run/catalyst-update-state
+    printf 'd /run/catalyst-update-state 0755 root root -\nd /var/lib/catalyst-update 0700 root root -\n' > /etc/tmpfiles.d/catalyst-update.conf
+    systemd-tmpfiles --create /etc/tmpfiles.d/catalyst-update.conf 2>/dev/null || {
+        install -d -m 0755 /run/catalyst-update-state
+        install -d -m 0700 "$STATE_DIR"
+    }
 }
 
 if [[ "$ACTION" == "refresh" ]]; then
