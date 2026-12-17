@@ -884,7 +884,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:466",
+          "source": "src/routes/admin/settings-misc.ts:476",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -940,7 +940,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:518",
+          "source": "src/routes/admin/settings-misc.ts:528",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_LOCKOUT_NOT_FOUND",
@@ -2708,7 +2708,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:559",
+          "source": "src/routes/admin/settings-misc.ts:569",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -2751,9 +2751,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:594",
+          "source": "src/routes/admin/settings-misc.ts:604",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "CREDENTIAL_ENCRYPTION_KEY_MISSING",
             "VALIDATION_ERROR"
           ],
           "bodyUndocumented": true,
@@ -3071,7 +3072,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:686",
+          "source": "src/routes/admin/settings-misc.ts:700",
           "aliasOf": "/api/v1/admin/settings/file-tunnel-upload-limit"
         },
         "deprecated": true,
@@ -13448,7 +13449,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/network.ts:355",
+          "source": "src/routes/servers/network.ts:370",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -13516,7 +13517,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/network.ts:507",
+          "source": "src/routes/servers/network.ts:522",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -21189,7 +21190,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:141",
+          "source": "src/routes/templates.ts:148",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21235,7 +21236,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:247",
+          "source": "src/routes/templates.ts:254",
           "errorCodes": [
             "VALIDATION_ERROR",
             "TEMPLATE_NAME_TAKEN"
@@ -21293,7 +21294,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:217",
+          "source": "src/routes/templates.ts:224",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND",
             "NOT_FOUND"
@@ -21351,7 +21352,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:386",
+          "source": "src/routes/templates.ts:393",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND",
             "VALIDATION_ERROR",
@@ -21411,7 +21412,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:535",
+          "source": "src/routes/templates.ts:542",
           "errorCodes": [
             "TEMPLATE_IN_USE",
             "NOT_FOUND"
@@ -21425,7 +21426,7 @@
       "post": {
         "operationId": "post_api_templates_import_defaults",
         "summary": "Import the default templates",
-        "description": "Deprecated alias of /api/v1/templates/import-defaults. Import the Catalyst-maintained default template set, using a designated Pterodactyl egg where the repository names one.",
+        "description": "Deprecated alias of /api/v1/templates/import-defaults. Import Catalyst-maintained templates and fall back to the remaining Pterodactyl eggs; a curated manifest overrides the automatic set.",
         "tags": [
           "Templates"
         ],
@@ -21464,7 +21465,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:748",
+          "source": "src/routes/templates.ts:754",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_IN_PROGRESS",
@@ -21519,7 +21520,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:575",
+          "source": "src/routes/templates.ts:582",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_INVALID_FORMAT",
@@ -21578,7 +21579,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:694",
+          "source": "src/routes/templates.ts:701",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "VALIDATION_ERROR",
@@ -22420,7 +22421,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:466",
+          "source": "src/routes/admin/settings-misc.ts:476",
           "errorCodes": [
             "PERMISSION_DENIED",
             "VALIDATION_ERROR"
@@ -22475,7 +22476,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:518",
+          "source": "src/routes/admin/settings-misc.ts:528",
           "errorCodes": [
             "PERMISSION_DENIED",
             "ADMIN_LOCKOUT_NOT_FOUND",
@@ -24184,7 +24185,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:559",
+          "source": "src/routes/admin/settings-misc.ts:569",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -24225,9 +24226,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:594",
+          "source": "src/routes/admin/settings-misc.ts:604",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "CREDENTIAL_ENCRYPTION_KEY_MISSING",
             "VALIDATION_ERROR"
           ],
           "bodyUndocumented": true,
@@ -24534,7 +24536,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/admin/settings-misc.ts:686",
+          "source": "src/routes/admin/settings-misc.ts:700",
           "canonical": true
         }
       }
@@ -34681,7 +34683,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/network.ts:355",
+          "source": "src/routes/servers/network.ts:370",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -34748,7 +34750,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/network.ts:507",
+          "source": "src/routes/servers/network.ts:522",
           "errorCodes": [
             "SERVER_NOT_FOUND",
             "PERMISSION_DENIED",
@@ -42293,7 +42295,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:141",
+          "source": "src/routes/templates.ts:148",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42338,7 +42340,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:247",
+          "source": "src/routes/templates.ts:254",
           "errorCodes": [
             "VALIDATION_ERROR",
             "TEMPLATE_NAME_TAKEN"
@@ -42395,7 +42397,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:217",
+          "source": "src/routes/templates.ts:224",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND",
             "NOT_FOUND"
@@ -42452,7 +42454,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:386",
+          "source": "src/routes/templates.ts:393",
           "errorCodes": [
             "TEMPLATE_NOT_FOUND",
             "VALIDATION_ERROR",
@@ -42511,7 +42513,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:535",
+          "source": "src/routes/templates.ts:542",
           "errorCodes": [
             "TEMPLATE_IN_USE",
             "NOT_FOUND"
@@ -42524,7 +42526,7 @@
       "post": {
         "operationId": "v1_post_api_templates_import_defaults",
         "summary": "Import the default templates",
-        "description": "Import the Catalyst-maintained default template set, using a designated Pterodactyl egg where the repository names one.",
+        "description": "Import Catalyst-maintained templates and fall back to the remaining Pterodactyl eggs; a curated manifest overrides the automatic set.",
         "tags": [
           "Templates"
         ],
@@ -42563,7 +42565,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:748",
+          "source": "src/routes/templates.ts:754",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_IN_PROGRESS",
@@ -42617,7 +42619,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:575",
+          "source": "src/routes/templates.ts:582",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "IMPORT_INVALID_FORMAT",
@@ -42675,7 +42677,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/templates.ts:694",
+          "source": "src/routes/templates.ts:701",
           "errorCodes": [
             "NEST_NOT_FOUND",
             "VALIDATION_ERROR",
