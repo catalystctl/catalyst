@@ -235,7 +235,7 @@ Contributor and operator references stay in this repo:
 | Task Scheduling | ✅ Stable |
 | Alerting | ✅ Stable |
 | Agent (Rust, containerd) | ✅ Stable |
-| Testing | ✅ 268 backend and 190 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
+| Testing | ✅ 269 backend and 191 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
 | Container Deployment | ✅ Docker Compose, Podman Compose |
 | v2 (Scaling, CLI, Mobile) | 🔮 Planned |
 

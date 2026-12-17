@@ -6,7 +6,7 @@ import {ServerStateMachine} from "../services/state-machine.js";
 import {type RelayFlowState} from "./relay-flow-control.js";
 import {acknowledgeAgentCommand, onFanoutResubscribed, subscribeAgentCommand, subscribeFanout, type FanoutEvent} from "../lib/event-bus.js";
 import {config, isSuspensionEnforced} from "../config.js";
-import {type AdminSseSubscriber, CappedMap, type ClientConnection, type ConnectedAgent, type DiscoveredContainer, type GlobalSseSubscriber, OUTBOXABLE_TYPES, POWER_OUTBOX_COMMANDS, type PendingAgentRequest, resolveConsoleOutputByteLimit} from './gateway-shared.js';
+import {type AdminSseSubscriber, CappedMap, type ClientConnection, type ConnectedAgent, DESIRED_RUNNING_STATES, type DiscoveredContainer, type GlobalSseSubscriber, type NodeReconcileContext, OUTBOXABLE_TYPES, POWER_OUTBOX_COMMANDS, type PendingAgentRequest, resolveConsoleOutputByteLimit} from './gateway-shared.js';
 import type {} from './gateway-api.js';
 
 
@@ -688,6 +688,47 @@ export class GatewayBase {
 
   // Discovered containers on nodes (for auto-import of existing servers)
   protected discoveredContainers = new Map<string, DiscoveredContainer[]>();
+  // nodeId → desired running set captured at agent (re)connect, consumed by
+  // the first server_state_sync_complete. See NodeReconcileContext.
+  protected readonly pendingReconcile = new Map<string, NodeReconcileContext>();
+
+  /**
+   * Capture which servers on a node should be running at the moment its agent
+   * (re)connects. Runs during the connection handshake — before the agent can
+   * emit its reconciliation frames — so the initial `server_state_sync` pass
+   * cannot erase the desired state by reporting exited containers as stopped.
+   *
+   * Suspended servers are excluded when suspension is enforced. A failed query
+   * leaves no context (the legacy reconciliation path still applies).
+   */
+  async captureReconnectDesiredState(nodeId: string): Promise<void> {
+    this.pendingReconcile.delete(nodeId);
+    try {
+      const servers = await this.prisma.server.findMany({
+        where: { nodeId, status: { in: [...DESIRED_RUNNING_STATES] } },
+        select: { id: true, status: true, suspendedAt: true },
+      });
+      const desiredRunning = new Set<string>();
+      const desiredStatus = new Map<string, string>();
+      for (const server of servers) {
+        if (isSuspensionEnforced() && server.suspendedAt) continue;
+        desiredRunning.add(server.id);
+        desiredStatus.set(server.id, server.status);
+      }
+      this.pendingReconcile.set(nodeId, { desiredRunning, desiredStatus, states: new Map() });
+      if (desiredRunning.size > 0) {
+        this.logger.debug(
+          { nodeId, count: desiredRunning.size },
+          "Captured desired running servers for reconnect reconciliation",
+        );
+      }
+    } catch (err) {
+      this.logger.error(
+        { err, nodeId },
+        "Failed to capture desired running servers for reconnect reconciliation",
+      );
+    }
+  }
   // discovered_servers_updated admin-event throttle: at most 1 emit / 2s per
   // node; a trailing timer reports the latest count after a burst.
   protected readonly discoveredEmitLastAt = new Map<string, number>();

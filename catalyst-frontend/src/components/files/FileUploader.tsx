@@ -22,11 +22,23 @@ type Props = {
    * the same place and share the global progress/cancel path (#415).
    */
   onUpload: (files: DroppedFile[], onProgress?: ProgressFn, signal?: AbortSignal) => void;
+  /**
+   * Called before an upload starts; resolve false to abort it (e.g. the user
+   * declined to replace existing files). Omitted means upload immediately.
+   */
+  confirmOverwrite?: (files: DroppedFile[]) => Promise<boolean>;
   onClose: () => void;
   inModal?: boolean;
 };
 
-export default function FileUploader({ path, isUploading, onUpload, onClose, inModal = false }: Props) {
+export default function FileUploader({
+  path,
+  isUploading,
+  onUpload,
+  confirmOverwrite,
+  onClose,
+  inModal = false,
+}: Props) {
   const { t } = useTranslation('server-tabs');
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -36,8 +48,13 @@ export default function FileUploader({ path, isUploading, onUpload, onClose, inM
   // Displayed as `relativeDir/name` so a folder upload reads like the tree it lands as.
   const [fileNames, setFileNames] = useState<string[]>([]);
 
-  const handleFiles = (dropped: DroppedFile[]) => {
+  const handleFiles = async (dropped: DroppedFile[]) => {
     if (!dropped.length) return;
+    if (confirmOverwrite && !(await confirmOverwrite(dropped))) {
+      if (filesInputRef.current) filesInputRef.current.value = '';
+      if (folderInputRef.current) folderInputRef.current.value = '';
+      return;
+    }
     setFileNames(dropped.map(displayPath));
     setFileProgress({});
     const controller = new AbortController();
@@ -109,7 +126,7 @@ export default function FileUploader({ path, isUploading, onUpload, onClose, inM
           setIsDragActive(false);
           // Keep each file's relative folder — the same shape a drop on the
           // file list produces (#415).
-          void collectDroppedFiles(e.dataTransfer).then(handleFiles);
+          void collectDroppedFiles(e.dataTransfer).then((dropped) => void handleFiles(dropped));
         }}
       >
         <Upload className={`mb-2 h-5 w-5 ${isDragActive ? 'text-primary' : 'text-muted-foreground/50'}`} />
@@ -123,7 +140,7 @@ export default function FileUploader({ path, isUploading, onUpload, onClose, inM
             type="file"
             multiple
             className="hidden"
-            onChange={(e) => handleFiles(withRelativeDirs(Array.from(e.target.files ?? [])))}
+            onChange={(e) => void handleFiles(withRelativeDirs(Array.from(e.target.files ?? [])))}
           />
           {/* Chromium-only folder picking: every file arrives with its
               webkitRelativePath, which withRelativeDirs turns into relativeDir. */}
@@ -134,7 +151,7 @@ export default function FileUploader({ path, isUploading, onUpload, onClose, inM
             className="hidden"
             {...({ webkitdirectory: '' } as Record<string, string>)}
             data-testid="folder-picker-input"
-            onChange={(e) => handleFiles(withRelativeDirs(Array.from(e.target.files ?? [])))}
+            onChange={(e) => void handleFiles(withRelativeDirs(Array.from(e.target.files ?? [])))}
           />
           <button
             type="button"

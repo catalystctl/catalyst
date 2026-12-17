@@ -837,6 +837,7 @@ export class GatewayRouting extends GatewayClient {
           this.terminateSocket(agent.socket);
           this.agents.delete(nodeId);
         this.agentUpdateSent.delete(nodeId);
+          this.pendingReconcile.delete(nodeId);
           // Full disconnect cleanup — the socket's own onClose handler will
           // early-return (its map entry is already gone), so the reap must do
           // everything the close path would have done.

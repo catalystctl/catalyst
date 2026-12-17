@@ -175,6 +175,11 @@ function FileManagerImpl({
   const [archiveName, setArchiveName] = useState('archive.tar.gz');
   const [decompressTarget, setDecompressTarget] = useState(path);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Existing target files the current upload would replace; non-null while the
+  // overwrite confirmation dialog is open. The resolver settles the promise a
+  // pending drop/selection is awaiting.
+  const [overwriteConflicts, setOverwriteConflicts] = useState<string[] | null>(null);
+  const overwriteResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
   const [permissionsEntry, setPermissionsEntry] = useState<FileEntry | null>(null);
   const [permissionsValue, setPermissionsValue] = useState('');
   const [permissionsError, setPermissionsError] = useState<string | null>(null);
@@ -243,6 +248,16 @@ function FileManagerImpl({
   }
   useEffect(() => {
     setDecompressTarget(path);
+  }, [path]);
+
+  // Navigating away abandons an unresolved overwrite prompt instead of letting
+  // it confirm an upload into the folder the user just left.
+  useEffect(() => {
+    const resolve = overwriteResolverRef.current;
+    if (!resolve) return;
+    overwriteResolverRef.current = null;
+    setOverwriteConflicts(null);
+    resolve(false);
   }, [path]);
 
   // Filter files by search
@@ -593,6 +608,66 @@ function FileManagerImpl({
     setIsFileDropActive(false);
   }, []);
 
+  const resolveOverwrite = useCallback((confirmed: boolean) => {
+    const resolve = overwriteResolverRef.current;
+    overwriteResolverRef.current = null;
+    setOverwriteConflicts(null);
+    resolve?.(confirmed);
+  }, []);
+
+  /**
+   * Uploading over an existing file used to replace it silently. Compare the
+   * picked files with the entries already in every destination directory
+   * (the current listing for the open folder, a listing fetch for nested
+   * folders created by a folder drop) and return the target paths that would
+   * be overwritten.
+   */
+  const findUploadConflicts = useCallback(
+    async (dropped: DroppedFile[]): Promise<string[]> => {
+      const currentPath = normalizePath(path);
+      const listings = new Map<string, Set<string>>();
+      listings.set(currentPath, new Set(files.map((entry) => entry.name)));
+      const conflicts: string[] = [];
+      for (const batch of groupByTargetDir(dropped, path)) {
+        const target = normalizePath(batch.targetPath);
+        let existing = listings.get(target);
+        if (!existing) {
+          try {
+            const listing = await filesApi.list(serverId, target);
+            existing = new Set((listing?.files ?? []).map((entry) => entry.name));
+          } catch {
+            // A missing directory has nothing to overwrite.
+            existing = new Set();
+          }
+          listings.set(target, existing);
+        }
+        const prefix =
+          target === currentPath
+            ? ''
+            : `${target.slice(currentPath === '/' ? 1 : currentPath.length).replace(/^\/+/, '')}/`;
+        for (const file of batch.files) {
+          if (!existing.has(file.name)) continue;
+          const label = `${prefix}${file.name}`;
+          if (!conflicts.includes(label)) conflicts.push(label);
+        }
+      }
+      return conflicts;
+    },
+    [files, path, serverId],
+  );
+
+  const confirmOverwrite = useCallback(
+    async (dropped: DroppedFile[]): Promise<boolean> => {
+      const conflicts = await findUploadConflicts(dropped);
+      if (!conflicts.length) return true;
+      return await new Promise<boolean>((resolve) => {
+        overwriteResolverRef.current = resolve;
+        setOverwriteConflicts(conflicts);
+      });
+    },
+    [findUploadConflicts],
+  );
+
   /**
    * Shared by both upload entry points (#415): a drop on the file list and a
    * drop/pick inside the Upload dialog. Each relative folder becomes one batch
@@ -601,12 +676,13 @@ function FileManagerImpl({
    */
   const uploadDropped = useCallback(
     async (dropped: DroppedFile[]) => {
+      if (!(await confirmOverwrite(dropped))) return;
       await uploadMutation.mutateAsync({
         files: dropped.map((item) => item.file),
         batches: groupByTargetDir(dropped, path),
       });
     },
-    [path, uploadMutation],
+    [confirmOverwrite, path, uploadMutation],
   );
 
   const handleExplorerDragEnter = useCallback(
@@ -1571,6 +1647,7 @@ function FileManagerImpl({
             <FileUploader
               path={path}
               isUploading={uploadMutation.isPending}
+              confirmOverwrite={confirmOverwrite}
               onUpload={(dropped, onProgress, signal) => {
                 // Same grouping as a drop on the list (#415). `mutate` (not
                 // mutateAsync) because the uploader fires this without
@@ -1589,6 +1666,42 @@ function FileManagerImpl({
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setShowUpload(false)}>
               {t('common:actions.close')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Overwrite confirmation — uploading never silently replaces a file */}
+      <Dialog
+        open={overwriteConflicts !== null}
+        onOpenChange={(open) => {
+          if (!open) resolveOverwrite(false);
+        }}
+      >
+        <DialogContent size="sm">
+          <DialogHeader>
+            <DialogTitle>
+              {t('files.manager.overwriteTitle', { count: overwriteConflicts?.length ?? 0 })}
+            </DialogTitle>
+            <DialogDescription>
+              {t('files.manager.overwriteDescription', { count: overwriteConflicts?.length ?? 0 })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            <ul className="max-h-48 space-y-1 overflow-y-auto text-mini">
+              {(overwriteConflicts ?? []).map((name) => (
+                <li key={name} className="truncate font-mono text-foreground" title={name}>
+                  {name}
+                </li>
+              ))}
+            </ul>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => resolveOverwrite(false)}>
+              {t('common:actions.cancel')}
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => resolveOverwrite(true)}>
+              {t('files.manager.overwriteConfirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

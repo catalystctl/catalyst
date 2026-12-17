@@ -117,4 +117,55 @@ describe('FileUploader folder handling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common:actions.cancel' }));
     expect(signal.aborted).toBe(true);
   });
+
+  it('does not start the upload when the overwrite prompt is declined', async () => {
+    const onUpload = vi.fn();
+    const confirmOverwrite = vi.fn().mockResolvedValue(false);
+    render(
+      <FileUploader
+        path="/server"
+        isUploading={false}
+        onUpload={onUpload}
+        confirmOverwrite={confirmOverwrite}
+        onClose={vi.fn()}
+        inModal
+      />,
+    );
+
+    const file = new File(['x'], 'motd.txt');
+    fireEvent.change(screen.getByTestId('folder-picker-input'), {
+      target: { files: [file] },
+    });
+
+    await waitFor(() =>
+      expect(confirmOverwrite).toHaveBeenCalledWith([{ file, relativeDir: '' }]),
+    );
+    expect(onUpload).not.toHaveBeenCalled();
+    expect(screen.queryByTitle('motd.txt')).not.toBeInTheDocument();
+  });
+
+  it('starts the upload after the overwrite prompt is accepted', async () => {
+    const onUpload = vi.fn();
+    const confirmOverwrite = vi.fn().mockResolvedValue(true);
+    render(
+      <FileUploader
+        path="/server"
+        isUploading={false}
+        onUpload={onUpload}
+        confirmOverwrite={confirmOverwrite}
+        onClose={vi.fn()}
+        inModal
+      />,
+    );
+
+    const file = new File(['x'], 'motd.txt');
+    fireEvent.change(screen.getByTestId('folder-picker-input'), {
+      target: { files: [file] },
+    });
+
+    await waitFor(() => expect(onUpload).toHaveBeenCalledTimes(1));
+    expect(confirmOverwrite).toHaveBeenCalledTimes(1);
+    const [dropped] = onUpload.mock.calls[0] as [DroppedFile[]];
+    expect(dropped).toEqual([{ file, relativeDir: '' }]);
+  });
 });

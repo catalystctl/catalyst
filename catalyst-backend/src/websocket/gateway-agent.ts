@@ -12,7 +12,7 @@ import {captureSystemError} from "../services/error-logger.js";
 
 import {isSuspensionEnforced} from "../config.js";
 import {sanitizeMetric, sanitizeIntMetric, parseSplitDiskIo, toStatBlockIo, sanitizeIntMetricOrNull, toByteCounterBig, toStatByteCounter, sanitizeBatchTimestamp} from "./gateway-utils.js";
-import {AGENT_PROTOCOL_MAJOR, HEARTBEAT_PERSIST_THROTTLE_MS, INT4_MAX} from './gateway-shared.js';
+import {AGENT_PROTOCOL_MAJOR, HEARTBEAT_PERSIST_THROTTLE_MS, INT4_MAX, type NodeReconcileContext} from './gateway-shared.js';
 import {GatewayConnection} from './gateway-connection.js';
 import type {} from './gateway-api.js';
 import {GatewayBase} from './gateway-base.js';
@@ -62,7 +62,7 @@ interface GatewayMessageHandlersRefs {
   handleBackupCompleteMessage(nodeId: string, message: unknown): Promise<void>;
   handleBackupRestoreCompleteMessage(nodeId: string, message: unknown): Promise<void>;
   handleBackupRestoreFailedMessage(nodeId: string, message: unknown): Promise<void>;
-  handleServerStateSyncCompleteMessage(nodeId: string, message: unknown): Promise<void>;
+  handleServerStateSyncCompleteMessage(nodeId: string, message: unknown, context?: NodeReconcileContext): Promise<void>;
   handleServerFilesChangedMessage(nodeId: string, message: unknown): Promise<void>;
   handleAgentErrorReportMessage(nodeId: string, message: unknown): Promise<void>;
 }
@@ -1247,6 +1247,29 @@ export class GatewayAgent extends GatewayConnection {
       } else if (message.type === "server_state_sync") {
         // State reconciliation from agent - updates status to match actual container state
         // Container name is the server ID (CUID), not the UUID field
+        //
+        // Reconnect reconciliation: record this server's reported state and,
+        // for servers that were running when the node dropped, defer any
+        // non-running status write until server_state_sync_complete decides
+        // whether to restore it. This runs synchronously (before any await) so
+        // the later complete frame is guaranteed to see every sync frame that
+        // preceded it on the socket, regardless of async interleaving.
+        const reconcileCtx = this.pendingReconcile.get(nodeId);
+        const syncServerId = typeof message.serverUuid === "string" ? message.serverUuid : "";
+        if (reconcileCtx && syncServerId && reconcileCtx.desiredRunning.has(syncServerId)) {
+          reconcileCtx.states.set(syncServerId, {
+            state: typeof message.state === "string" ? message.state : "",
+            exitCode: typeof message.exitCode === "number" ? message.exitCode : undefined,
+            timestamp: typeof message.timestamp === "number" ? message.timestamp : undefined,
+          });
+          if (message.state !== ServerState.RUNNING) {
+            this.logger.info(
+              { nodeId, serverId: syncServerId, state: message.state },
+              "Deferring state sync for reconnecting server until reconciliation completes",
+            );
+            return;
+          }
+        }
         this.logger.info(
           { serverId: message.serverUuid, state: message.state, containerId: message.containerId },
           "Received state sync message"
@@ -1355,7 +1378,12 @@ export class GatewayAgent extends GatewayConnection {
           }
         }
       } else if (message.type === "server_state_sync_complete") {
-        await (this as unknown as GatewayMessageHandlersRefs).handleServerStateSyncCompleteMessage(nodeId, message);
+        // Claim the reconnect context synchronously: every state-sync frame
+        // sent before this one was recorded synchronously above, and any frame
+        // arriving after this point belongs to a later periodic pass.
+        const reconcileCtx = this.pendingReconcile.get(nodeId);
+        if (reconcileCtx) this.pendingReconcile.delete(nodeId);
+        await (this as unknown as GatewayMessageHandlersRefs).handleServerStateSyncCompleteMessage(nodeId, message, reconcileCtx);
       } else if (message.type === "backup_failed") {
         await (this as unknown as GatewayMessageHandlersRefs).handleBackupFailedMessage(nodeId, message);
       } else if (message.type === "backup_complete") {

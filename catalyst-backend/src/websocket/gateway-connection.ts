@@ -202,6 +202,7 @@ export class GatewayConnection extends GatewayBase {
         }
         this.agents.delete(agentKey());
         this.agentUpdateSent.delete(agentKey());
+        this.pendingReconcile.delete(agentKey());
         // Update WebSocket connection count metric
         this.updateConnectionMetrics();
         // Fail-fast any commands still awaiting an ack from this agent instead
@@ -371,6 +372,9 @@ export class GatewayConnection extends GatewayBase {
       timestamp: Date.now(),
     });
     this.logger.info(`Agent connected: ${node.id} (${node.hostname})`);
+    // Must complete before node_handshake_response is sent: the agent starts
+    // its state reconciliation only after receiving the handshake response.
+    await this.captureReconnectDesiredState(node.id);
     const security = await getSecuritySettings();
     // SEC-C-01: echo the agent's nonce with the keyed tag when it asked for
     // proof; legacy agents (no nonce) keep the previous response shape.

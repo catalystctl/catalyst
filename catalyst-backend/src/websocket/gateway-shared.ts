@@ -1,6 +1,7 @@
 
 
 import {config} from "../config.js";
+import {ServerState} from "../shared-types.js";
 
 
 
@@ -65,6 +66,39 @@ export interface ConnectedAgent {
   /** SEC-C-01: nonce echo + tag to send in node_handshake_response. */
   handshakeNonce?: string;
   handshakeAuthTag?: string;
+}
+
+/**
+ * Server states which mean "the operator wants this server running".
+ *
+ * Captured when an agent (re)connects and used by the first reconciliation pass
+ * to decide which servers to restart after a node outage / reboot. `STOPPING`
+ * is deliberately absent: a server the operator was stopping must stay stopped.
+ */
+export const DESIRED_RUNNING_STATES = new Set<string>([
+  ServerState.RUNNING,
+  ServerState.STARTING,
+  ServerState.UNHEALTHY,
+]);
+
+/** One state-sync frame recorded during the initial reconnect reconciliation. */
+export interface ReconcileStateSyncEntry {
+  state: string;
+  exitCode?: number;
+  timestamp?: number;
+}
+
+/**
+ * Per-node state captured when the agent connects, consumed by the first
+ * `server_state_sync_complete`. Lets the panel remember which servers were
+ * running before the node went down even though the agent's first state sync
+ * (sent before completion) reports their containers as stopped/crashed.
+ */
+export interface NodeReconcileContext {
+  desiredRunning: Set<string>;
+  /** DB status captured at connect; a change means the operator acted since. */
+  desiredStatus: Map<string, string>;
+  states: Map<string, ReconcileStateSyncEntry>;
 }
 
 /** One unregistered container discovered on a node (auto-import candidates). */

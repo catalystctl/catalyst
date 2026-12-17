@@ -1,10 +1,13 @@
 import { ServerState } from "../shared-types.js";
 import { buildServerStartMessage } from "../services/start-message.js";
+import type { StartMessageServerRow } from "../services/start-message.js";
 import { parseStoredPortBindings } from "../lib/template-runtime.js";
 import { captureSystemError } from "../services/error-logger.js";
 import { backupEncryptionContradicted, markBackupCompletedMetadata, mergeBackupMetadata } from "../lib/backup-progress.js";
 import { isSuspensionEnforced } from "../config.js";
 import { GatewayApi } from './gateway-api.js';
+import { DESIRED_RUNNING_STATES, type NodeReconcileContext, type ReconcileStateSyncEntry } from './gateway-shared.js';
+import { ServerStateMachine } from '../services/state-machine.js';
 import type { WebSocketGateway } from './gateway.js';
 
 type AgentMessage = any;
@@ -577,18 +580,31 @@ export class GatewayMessageHandlers extends GatewayApi {
     });
   }
 
-  async handleServerStateSyncCompleteMessage(nodeId: string, message: AgentMessage): Promise<void> {
+  async handleServerStateSyncCompleteMessage(
+    nodeId: string,
+    message: AgentMessage,
+    reconcileCtx?: NodeReconcileContext,
+  ): Promise<void> {
     // Reconciliation completed - check for servers that should exist but weren't found
     if (!message.nodeId || message.nodeId !== nodeId) {
       this.logger.warn({ nodeId, messageNodeId: message.nodeId }, "server_state_sync_complete node mismatch");
       return;
     }
-    const foundContainers = Array.isArray(message.foundContainers) 
-      ? new Set(message.foundContainers) 
-      : new Set();
+    const foundContainers = new Set<string>(
+      Array.isArray(message.foundContainers) ? message.foundContainers : [],
+    );
+    // Newer agents classify containers by affirmative liveness; absent fields
+    // (older agents) fall back to the deferred sync states recorded for the
+    // reconnect snapshot plus the legacy missing-container check.
+    const runningContainers = Array.isArray(message.runningContainers)
+      ? new Set<string>(message.runningContainers)
+      : null;
+    const stoppedContainers = Array.isArray(message.stoppedContainers)
+      ? new Set<string>(message.stoppedContainers)
+      : null;
 
     this.logger.debug(
-      { nodeId, foundCount: foundContainers.size },
+      { nodeId, foundCount: foundContainers.size, reconnect: Boolean(reconcileCtx) },
       "Received state sync completion"
     );
 
@@ -613,86 +629,110 @@ export class GatewayMessageHandlers extends GatewayApi {
         id: true, nodeId: true, status: true, suspendedAt: true,
         uuid: true, name: true,
         template: true, node: true, allocatedMemoryMb: true, allocatedCpuCores: true,
-        allocatedDiskMb: true, allocatedSwapMb: true, ioWeight: true, primaryPort: true,
+        allocatedDiskMb: true, allocatedSwapMb: true, ioWeight: true, cpuAffinity: true,
+        primaryPort: true,
         primaryIp: true, portBindings: true, networkMode: true, environment: true,
         startupCommand: true, restartPolicy: true, maxCrashCount: true,
       }
     });
 
-    // Check which servers are missing (container not found)
     for (const server of serversOnNode) {
       // Skip suspended servers
       if (isSuspensionEnforced() && server.suspendedAt) {
         continue;
       }
 
+      const inSnapshot = reconcileCtx?.desiredRunning.has(server.id) ?? false;
+      const syncEntry = reconcileCtx?.states.get(server.id);
       // Container name is server.id (CUID), not server.uuid
-      if (!foundContainers.has(server.id)) {
-        // A missing container for a previously running server indicates a
-        // node reboot. Replay its persisted start configuration; an
-        // intentional stop remains represented by STOPPED and is skipped.
-        if (server.status === ServerState.RUNNING) {
-          const { message: replayMessage, hostNetworkIpError } = buildServerStartMessage({
-            type: "start_server",
-            server,
-            portBindings: parseStoredPortBindings(server.portBindings),
-            autoRestart: {
-              enabled: server.restartPolicy !== "never",
-              delay: 10,
-              maxRestarts: server.maxCrashCount ?? 5,
-              windowSecs: 60,
-            },
-          });
-          if (hostNetworkIpError) {
-            this.logger.warn(
-              { serverId: server.id, nodeId: server.nodeId, error: hostNetworkIpError },
-              "Replaying start without CATALYST_NETWORK_IP: invalid host network IP"
-            );
-          }
-          const sent = await this.sendToAgent(server.nodeId, replayMessage);
-          if (sent) {
-            this.logger.info({ serverId: server.id }, "Restoring server after node reconnect");
-            await this.prisma.serverLog.create({
-              data: {
-                serverId: server.id,
-                stream: "system",
-                data: "[State Sync] Container missing after node reconnect; start command sent to restore running state",
-              },
-            });
-          } else {
-            this.logger.warn({ serverId: server.id }, "Could not restore server after node reconnect");
-          }
-          continue;
-        }
+      const containerMissing = !foundContainers.has(server.id);
+      const containerRunning =
+        (runningContainers?.has(server.id) ?? false) ||
+        syncEntry?.state === ServerState.RUNNING;
+      const containerStopped =
+        (stoppedContainers?.has(server.id) ?? false) ||
+        syncEntry?.state === ServerState.STOPPED ||
+        syncEntry?.state === ServerState.CRASHED;
+      const desiredNow = DESIRED_RUNNING_STATES.has(server.status);
+      const statusUnchangedSinceCapture =
+        reconcileCtx?.desiredStatus.get(server.id) === server.status;
 
-        // Server should exist but container wasn't found - mark as stopped
-        this.logger.info(
-          { serverId: server.id, uuid: server.uuid, previousStatus: server.status },
-          "Marking missing server as stopped during reconciliation"
+      // A server that was running when its node went down must come back even
+      // when containerd still lists its container (in Exited state) after a
+      // power outage — missing OR affirmatively stopped both count. Unknown
+      // liveness (container exists, neither running nor stopped reported) is
+      // left untouched to avoid double-starting a live container. A status
+      // change since capture (operator stop/start, buffered crash report)
+      // disqualifies the snapshot restore so we never override a newer action.
+      if (
+        inSnapshot &&
+        desiredNow &&
+        statusUnchangedSinceCapture &&
+        !containerRunning &&
+        (containerMissing || containerStopped)
+      ) {
+        await this.restoreServerAfterReconnect(
+          server as unknown as StartMessageServerRow & { nodeId: string; status: string },
+          containerMissing ? "missing" : "stopped",
         );
-
-        await this.prisma.server.update({
-          where: { id: server.id },
-          data: { status: ServerState.STOPPED }
-        });
-
-        await this.prisma.serverLog.create({
-          data: {
-            serverId: server.id,
-            stream: "system",
-            data: `[State Sync] Container not found during reconciliation, marked as stopped`
-          }
-        });
-
-        // Notify clients
-        await this.routeToClients(server.id, {
-          type: "server_state_update",
-          serverId: server.id,
-          state: ServerState.STOPPED,
-          timestamp: Date.now(),
-        });
-        await this.broadcastZeroedResourceStats(server.id).catch(() => {});
+        continue;
       }
+
+      // Apply the state sync deferred while the initial reconciliation was in
+      // flight (e.g. the agent reported the server running, which the guarded
+      // transitional check would otherwise skip for STARTING).
+      if (syncEntry && (syncEntry.state === ServerState.RUNNING || !containerRunning)) {
+        await this.applyReconcileStateSync(server, syncEntry);
+      }
+
+      if (!containerMissing) {
+        continue;
+      }
+
+      if (containerRunning) {
+        // Inconsistent report (missing but flagged running): trust the
+        // affirmative running signal instead of marking it stopped.
+        continue;
+      }
+
+      // A missing container for a previously running server with no reconnect
+      // snapshot (periodic reconcile) indicates external removal — replay its
+      // persisted start configuration; an intentional stop stays STOPPED.
+      if (server.status === ServerState.RUNNING) {
+        await this.restoreServerAfterReconnect(
+          server as unknown as StartMessageServerRow & { nodeId: string; status: string },
+          "missing",
+        );
+        continue;
+      }
+
+      // Server should exist but container wasn't found - mark as stopped
+      this.logger.info(
+        { serverId: server.id, uuid: server.uuid, previousStatus: server.status },
+        "Marking missing server as stopped during reconciliation"
+      );
+
+      await this.prisma.server.update({
+        where: { id: server.id },
+        data: { status: ServerState.STOPPED }
+      });
+
+      await this.prisma.serverLog.create({
+        data: {
+          serverId: server.id,
+          stream: "system",
+          data: `[State Sync] Container not found during reconciliation, marked as stopped`
+        }
+      });
+
+      // Notify clients
+      await this.routeToClients(server.id, {
+        type: "server_state_update",
+        serverId: server.id,
+        state: ServerState.STOPPED,
+        timestamp: Date.now(),
+      });
+      await this.broadcastZeroedResourceStats(server.id).catch(() => {});
     }
 
     // Prune discovered containers cache to only include containers
@@ -703,6 +743,118 @@ export class GatewayMessageHandlers extends GatewayApi {
     this.setDiscoveredContainers(nodeId, stillPresent);
     if (stillPresent.length !== discovered.length) {
       this.logger.debug({ nodeId, pruned: discovered.length - stillPresent.length }, 'Pruned stale discovered containers');
+    }
+  }
+
+  /**
+   * Replay the persisted start configuration for a server that was running
+   * before its node went offline. `reason` distinguishes a container that is
+   * completely absent from one that containerd still lists in Exited state
+   * (the normal state after a host power loss).
+   */
+  private async restoreServerAfterReconnect(
+    server: StartMessageServerRow & { nodeId: string; status: string },
+    reason: "missing" | "stopped",
+  ): Promise<void> {
+    const { message: replayMessage, hostNetworkIpError } = buildServerStartMessage({
+      type: "start_server",
+      server,
+      portBindings: parseStoredPortBindings(server.portBindings),
+      autoRestart: {
+        enabled: server.restartPolicy !== "never",
+        delay: 10,
+        maxRestarts: server.maxCrashCount ?? 5,
+        windowSecs: 60,
+      },
+    });
+    if (hostNetworkIpError) {
+      this.logger.warn(
+        { serverId: server.id, nodeId: server.nodeId, error: hostNetworkIpError },
+        "Replaying start without CATALYST_NETWORK_IP: invalid host network IP"
+      );
+    }
+    const sent = await this.sendToAgent(server.nodeId, replayMessage);
+    if (sent) {
+      this.logger.info(
+        { serverId: server.id, reason },
+        "Restoring server after node reconnect",
+      );
+      await this.prisma.serverLog.create({
+        data: {
+          serverId: server.id,
+          stream: "system",
+          data:
+            reason === "missing"
+              ? "[State Sync] Container missing after node reconnect; start command sent to restore running state"
+              : "[State Sync] Container was not running after node reconnect; start command sent to restore running state",
+        },
+      });
+    } else {
+      this.logger.warn(
+        { serverId: server.id, reason },
+        "Could not restore server after node reconnect",
+      );
+    }
+  }
+
+  /**
+   * Apply a state-sync frame that was deferred during the initial reconnect
+   * reconciliation. Mirrors the normal server_state_sync write path, with one
+   * addition: STARTING → RUNNING is accepted because a server that recovered
+   * to running during the handshake must not stay stuck in STARTING (STARTING
+   * is guarded as transitional for periodic syncs).
+   */
+  private async applyReconcileStateSync(
+    server: { id: string; status: string },
+    entry: ReconcileStateSyncEntry,
+  ): Promise<void> {
+    if (!entry.state || server.status === entry.state) return;
+    const from = server.status as ServerState;
+    const to = entry.state as ServerState;
+    if (
+      ServerStateMachine.isTransitioning(from) &&
+      !(from === ServerState.STARTING && to === ServerState.RUNNING)
+    ) {
+      this.logger.warn(
+        { serverId: server.id, from: server.status, to: entry.state },
+        "Deferred state sync ignored: server is in a guarded transitional state",
+      );
+      return;
+    }
+    const transition = ServerStateMachine.validateTransition(from, to);
+    if (!transition.allowed) {
+      this.logger.info(
+        { serverId: server.id, from: server.status, to: entry.state },
+        "Deferred state sync forced reconciliation (overriding state machine)",
+      );
+    }
+    this.logger.info(
+      { serverId: server.id, oldStatus: server.status, newStatus: entry.state },
+      "State reconciliation: applying deferred state sync",
+    );
+    const updateData: { status: string; lastExitCode?: number } = { status: entry.state };
+    if (typeof entry.exitCode === "number") {
+      updateData.lastExitCode = entry.exitCode;
+    }
+    await this.prisma.server.update({
+      where: { id: server.id },
+      data: updateData,
+    });
+    await this.prisma.serverLog.create({
+      data: {
+        serverId: server.id,
+        stream: "system",
+        data: `[State Sync] Status reconciled to ${entry.state}`,
+      },
+    });
+    await this.routeToClients(server.id, {
+      type: "server_state_update",
+      serverId: server.id,
+      state: entry.state,
+      timestamp: entry.timestamp ?? Date.now(),
+    });
+    if (entry.state !== ServerState.RUNNING) {
+      await this.broadcastZeroedResourceStats(server.id).catch(() => {});
     }
   }
 

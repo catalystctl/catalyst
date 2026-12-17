@@ -1,6 +1,7 @@
 //! Health reporting, resource stats, reconciliation, and event monitoring.
 
 use super::*;
+use crate::runtime_manager::ContainerInfo;
 
 struct HostStats {
     cpu_percent: f32,
@@ -151,6 +152,38 @@ pub(crate) fn reconcile_state(
     }
 }
 
+/// Split managed containers into the three lists reported by
+/// `server_state_sync_complete`.
+///
+/// `found` keeps every managed container (the historical `foundContainers`
+/// field). `running` and `stopped` carry only affirmative liveness answers so
+/// the panel can tell a container left in Exited state by a host power outage
+/// from a live one. `Unknown` (failed task lookup) stays in `found` only and
+/// must never be treated as stopped.
+pub(crate) fn classify_reconcile_containers(
+    containers: &[ContainerInfo],
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut found = Vec::new();
+    let mut running = Vec::new();
+    let mut stopped = Vec::new();
+    for container in containers {
+        if !container.managed {
+            continue;
+        }
+        let name = normalize_container_name(&container.names);
+        if name.is_empty() {
+            continue;
+        }
+        found.push(name.clone());
+        match container.liveness {
+            ContainerLiveness::Running => running.push(name),
+            ContainerLiveness::Stopped => stopped.push(name),
+            ContainerLiveness::Unknown => {}
+        }
+    }
+    (found, running, stopped)
+}
+
 /// Wire label for the scope of a server's network counters (#444).
 ///
 /// `None` (the key is omitted) means the counters are this server's own.
@@ -216,22 +249,12 @@ impl WebSocketHandler {
 
         let container_count = containers.iter().filter(|c| c.managed).count();
 
-        // Build map of running containers by name/ID
-        let mut running_containers = HashSet::new();
-        let mut found_uuids = Vec::new();
-        for container in &containers {
-            if !container.managed {
-                continue;
-            }
-            let container_name = normalize_container_name(&container.names);
-            if container_name.is_empty() {
-                continue;
-            }
-            found_uuids.push(container_name.clone());
-            if container.status.contains("Up") {
-                running_containers.insert(container_name);
-            }
-        }
+        // found_uuids keeps every managed container for compatibility; the
+        // running/stopped lists carry affirmative liveness so the panel can
+        // restore previously-running servers whose container still exists in
+        // Exited state after a power outage.
+        let (found_uuids, running_uuids, stopped_uuids) =
+            classify_reconcile_containers(&containers);
 
         // Report state for all known containers
         for container in &containers {
@@ -284,12 +307,16 @@ impl WebSocketHandler {
             ty: &'static str,
             nodeId: &'a str,
             foundContainers: &'a [String],
+            runningContainers: &'a [String],
+            stoppedContainers: &'a [String],
             timestamp: i64,
         }
         let complete_msg = ServerStateSyncComplete {
             ty: "server_state_sync_complete",
             nodeId: &self.config.server.node_id,
             foundContainers: &found_uuids,
+            runningContainers: &running_uuids,
+            stoppedContainers: &stopped_uuids,
             timestamp: crate::clock::now_millis(),
         };
         let complete_text = serde_json::to_string(&complete_msg).unwrap_or_default();
@@ -1075,5 +1102,35 @@ mod reconcile_state_tests {
         assert_eq!(ContainerLiveness::Running.is_running(), Some(true));
         assert_eq!(ContainerLiveness::Stopped.is_running(), Some(false));
         assert_eq!(ContainerLiveness::Unknown.is_running(), None);
+    }
+
+    #[test]
+    fn reconcile_complete_lists_separate_liveness_buckets() {
+        use super::classify_reconcile_containers;
+        use crate::runtime_manager::ContainerInfo;
+        use std::collections::HashMap;
+
+        let info = |name: &str, liveness: ContainerLiveness, managed: bool| ContainerInfo {
+            id: name.trim_start_matches('/').to_string(),
+            names: name.to_string(),
+            managed,
+            status: String::new(),
+            command: String::new(),
+            image: String::new(),
+            labels: HashMap::new(),
+            liveness,
+            exit_code: None,
+        };
+        let containers = vec![
+            info("/server-a", ContainerLiveness::Running, true),
+            info("/server-b", ContainerLiveness::Stopped, true),
+            info("/server-c", ContainerLiveness::Unknown, true),
+            info("/server-d", ContainerLiveness::Running, false),
+            info("/", ContainerLiveness::Running, true),
+        ];
+        let (found, running, stopped) = classify_reconcile_containers(&containers);
+        assert_eq!(found, vec!["server-a", "server-b", "server-c"]);
+        assert_eq!(running, vec!["server-a"]);
+        assert_eq!(stopped, vec!["server-b"]);
     }
 }
