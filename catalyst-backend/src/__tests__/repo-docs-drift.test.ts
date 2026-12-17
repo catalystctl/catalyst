@@ -144,7 +144,7 @@ describe('host-update README', () => {
 	it('describes the truncated update log accurately', () => {
 		const readme = read('catalyst-docker', 'host-update', 'README.md');
 		const script = read('catalyst-docker', 'host-update', 'catalyst-update-service.sh');
-		expect(script).toContain(': > "$logger_file"');
+		expect(script).toContain(': > "$LOG_FILE"');
 		expect(readme).toContain('truncated at the start');
 		expect(readme).not.toContain('appended to `/var/lib/catalyst-update/update.log`');
 	});

@@ -1,4 +1,9 @@
 # =============================================================================
+# DEPRECATED: mounts the Docker socket (host root) into the backend. No longer
+# installed or recommended; it will be removed in a later release. Migrate with:
+#   sudo bash install.sh --update --auto-update=both
+# =============================================================================
+# =============================================================================
 # Catalyst — Panel self-update overlay (OPT-IN, NOT the default)
 #
 # Usage:
