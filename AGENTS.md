@@ -112,6 +112,7 @@ non-trivial, all of them:
 - Any change to `catalyst-backend/prisma/schema.prisma` (new column, table, index or enum) must ship with a committed migration under `catalyst-backend/prisma/migrations/` in the same change, generated with `pnpm --filter catalyst-backend run db:migrate`.
 - Containers only run `prisma migrate deploy` at startup (`catalyst-backend/docker-entrypoint.sh`); it applies committed migration files and never diffs `schema.prisma`. A schema change without a migration is invisible to customers' databases, and their backend fails at runtime (a missing `SystemSetting.defaultLocale` column once broke login with HTTP 500).
 - Never edit or delete an already-applied migration; add a new one instead.
+- Exception: a migration that shipped broken and blocks every later one by failing on existing data (e.g. `20261215050000_data_layer_constraints_and_lifecycle` failing on pre-1.97 `Backup.metadata`) must be fixed in place — no new migration can run before it succeeds. Make every statement re-runnable (`IF NOT EXISTS`, guarded `DO` blocks, `COALESCE` around nullable JSON): Prisma runs migration statements outside a transaction, so a mid-way failure leaves the earlier ones committed, and `migrate resolve --rolled-back` followed by a redeploy must complete. `migrate deploy` ignores checksum changes on applied rows; `migrate dev` on a database that applied the old checksum needs a reset.
 
 ## Local environment
 
