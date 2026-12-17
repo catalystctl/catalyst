@@ -6051,7 +6051,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:567",
+          "source": "src/routes/server-inline.ts:571",
           "aliasOf": "/api/v1/auth/oauth-providers"
         },
         "deprecated": true
@@ -6712,7 +6712,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:655",
+          "source": "src/routes/server-inline.ts:659",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21103,7 +21103,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:580",
+          "source": "src/routes/server-inline.ts:584",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21626,7 +21626,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:509",
+          "source": "src/routes/server-inline.ts:513",
           "aliasOf": "/api/v1/theme-settings/public"
         },
         "deprecated": true
@@ -21668,6 +21668,12 @@
                     },
                     "isDocker": {
                       "type": "boolean"
+                    },
+                    "canTriggerUpdate": {
+                      "type": "boolean"
+                    },
+                    "updateMode": {
+                      "type": "string"
                     }
                   }
                 }
@@ -27414,7 +27420,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:567",
+          "source": "src/routes/server-inline.ts:571",
           "canonical": true
         }
       }
@@ -28054,7 +28060,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:655",
+          "source": "src/routes/server-inline.ts:659",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42178,7 +42184,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:580",
+          "source": "src/routes/server-inline.ts:584",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42692,7 +42698,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:509",
+          "source": "src/routes/server-inline.ts:513",
           "canonical": true
         }
       }
@@ -42733,6 +42739,12 @@
                     },
                     "isDocker": {
                       "type": "boolean"
+                    },
+                    "canTriggerUpdate": {
+                      "type": "boolean"
+                    },
+                    "updateMode": {
+                      "type": "string"
                     }
                   }
                 }
