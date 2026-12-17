@@ -132,9 +132,8 @@ export const templatesApi = {
     return data.data;
   },
   /**
-   * Import the Catalyst-maintained default set (#451): one recommended
-   * template per game, from the templates repository where Catalyst maintains
-   * it and from the designated Pterodactyl egg otherwise.
+   * Import Catalyst-maintained templates first, then the remaining Pterodactyl
+   * eggs. A valid curated manifest remains an explicit override (#451).
    */
   importDefaults: async (options?: { nestId?: string }) => {
     const data = await apiClient.post<ApiResponse<BatchImportResult>>(

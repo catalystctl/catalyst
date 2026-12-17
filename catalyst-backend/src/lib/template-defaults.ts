@@ -1,13 +1,13 @@
 /**
  * "Current Defaults" (issue #451).
  *
- * The panel recommends one template per game. Where Catalyst maintains that
- * template it comes from `catalystctl/catalyst-templates`; where it does not,
- * the default set points at the specific upstream Pterodactyl egg for that
- * entry. Both halves of that list live in the templates repository so a
- * template and its designated replacement are reviewed together.
+ * A valid `templates.json` manifest is a curated override for operators who
+ * want to import a specific set. Without one, the import contains every
+ * Catalyst-maintained egg followed by the remaining upstream Pterodactyl eggs.
+ * The phased importer gives Catalyst preference when both repositories provide
+ * the same template.
  *
- * The repository may publish a manifest at `templates.json`:
+ * The optional manifest has this shape:
  *
  *   {
  *     "version": 1,
@@ -16,10 +16,6 @@
  *       { "source": "pterodactyl", "path": "games/sandbox/fabric/egg-fabric.json" }
  *     ]
  *   }
- *
- * Without a manifest the whole Catalyst-maintained set (every `egg-*.json` in
- * the repository) is the default set: that is what exists today, and it keeps
- * the import useful before the first manifest is written.
  */
 import type { EggEntry, TemplateImportSource } from "./template-import.js";
 
@@ -64,25 +60,42 @@ export function parseDefaultsManifest(manifest: unknown): EggEntry[] {
 	return entries;
 }
 
-/**
- * Every Catalyst-maintained egg in the repository, used when no manifest is
- * published. Sorted so two runs report the same order.
- */
-export function discoverCatalystDefaults(treePaths: readonly string[]): EggEntry[] {
+function discoverEggEntries(
+	treePaths: readonly string[],
+	source: TemplateImportSource,
+	repo: string,
+): EggEntry[] {
 	return treePaths
 		.filter(isEggPath)
 		.sort((a, b) => a.localeCompare(b))
-		.map((path) => ({ source: "catalyst" as const, repo: CATALYST_TEMPLATES_REPO, path }));
+		.map((path) => ({ source, repo, path }));
 }
 
-/** The default set: the manifest when the repository publishes one. */
+/** Every Catalyst-maintained egg, sorted for deterministic imports. */
+export function discoverCatalystDefaults(treePaths: readonly string[]): EggEntry[] {
+	return discoverEggEntries(treePaths, "catalyst", CATALYST_TEMPLATES_REPO);
+}
+
+/** Every upstream egg available as a fallback, sorted for deterministic imports. */
+export function discoverPterodactylDefaults(treePaths: readonly string[]): EggEntry[] {
+	return discoverEggEntries(treePaths, "pterodactyl", DEFAULT_EGGS_REPO);
+}
+
+/**
+ * Use a valid curated manifest when present. Otherwise return Catalyst eggs
+ * first and the complete upstream fallback set second.
+ */
 export function resolveDefaultEntries(
 	manifest: unknown,
 	treePaths: readonly string[],
+	pterodactylTreePaths: readonly string[] = [],
 ): EggEntry[] {
 	const fromManifest = parseDefaultsManifest(manifest);
 	if (fromManifest.length > 0) return fromManifest;
-	return discoverCatalystDefaults(treePaths);
+	return [
+		...discoverCatalystDefaults(treePaths),
+		...discoverPterodactylDefaults(pterodactylTreePaths),
+	];
 }
 
 /** The repositories an entry list touches, so each tree is fetched once. */

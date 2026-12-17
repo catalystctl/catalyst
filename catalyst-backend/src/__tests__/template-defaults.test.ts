@@ -3,17 +3,21 @@ import {
 	CATALYST_TEMPLATES_REPO,
 	DEFAULT_EGGS_REPO,
 	discoverCatalystDefaults,
+	discoverPterodactylDefaults,
 	isEggPath,
 	parseDefaultsManifest,
 	reposFor,
 	resolveDefaultEntries,
 } from '../lib/template-defaults.js';
-import { summarizeImport, type TemplateImportOutcome } from '../lib/template-import.js';
+import {
+	summarizeImport,
+	templatePreferenceKey,
+	type TemplateImportOutcome,
+} from '../lib/template-import.js';
 
-// "Current Defaults" (issue #451): one import for the set of templates the
-// panel recommends. Catalyst-maintained entries come from the templates
-// repository; an entry it does not maintain points at a specific upstream
-// Pterodactyl egg, and the import reports which source each entry used.
+// "Current Defaults" (issue #451): Catalyst-maintained entries are preferred,
+// with upstream Pterodactyl eggs filling the remainder unless a curated
+// manifest explicitly selects a set. Every result reports its source.
 
 const tree = [
 	'README.md',
@@ -110,9 +114,18 @@ describe('resolveDefaultEntries', () => {
 		]);
 	});
 
-	it('falls back to the Catalyst-maintained set without a usable manifest', () => {
-		expect(resolveDefaultEntries(null, tree)).toEqual(discoverCatalystDefaults(tree));
-		expect(resolveDefaultEntries({ defaults: [] }, tree)).toEqual(discoverCatalystDefaults(tree));
+	it('combines Catalyst and upstream eggs without a usable manifest', () => {
+		const upstreamTree = [
+			'minecraft/java/paper/egg-paper.json',
+			'minecraft/java/fabric/egg-fabric.json',
+			'README.md',
+		];
+		const expected = [
+			...discoverCatalystDefaults(tree),
+			...discoverPterodactylDefaults(upstreamTree),
+		];
+		expect(resolveDefaultEntries(null, tree, upstreamTree)).toEqual(expected);
+		expect(resolveDefaultEntries({ defaults: [] }, tree, upstreamTree)).toEqual(expected);
 	});
 
 	it('lists the repositories it will fetch, once each', () => {
@@ -124,6 +137,14 @@ describe('resolveDefaultEntries', () => {
 			],
 		});
 		expect(reposFor(entries)).toEqual([CATALYST_TEMPLATES_REPO, DEFAULT_EGGS_REPO]);
+	});
+});
+
+describe('templatePreferenceKey', () => {
+	it('matches case, spacing, and Catalyst replacement name variants', () => {
+		expect(templatePreferenceKey('Enshrouded (Catalyst)')).toBe(templatePreferenceKey('enshrouded'));
+		expect(templatePreferenceKey('VanillaCord')).toBe(templatePreferenceKey('vanilla cord'));
+		expect(templatePreferenceKey('Paper')).not.toBe(templatePreferenceKey('Fabric'));
 	});
 });
 

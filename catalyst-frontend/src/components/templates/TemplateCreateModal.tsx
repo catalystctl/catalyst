@@ -590,9 +590,8 @@ function TemplateCreateModal() {
  setBatchImportLoading(true);
  setBatchImportResult(null);
  try {
- // One import for the set the panel recommends (#451): the Catalyst-
- // maintained version of each template, or the Pterodactyl egg the
- // templates repository designates for an entry it does not maintain.
+ // Import Catalyst-maintained templates first, then the remaining
+ // Pterodactyl eggs. A valid curated manifest remains an explicit override.
  const result = await templatesApi.importDefaults();
  setBatchImportResult(result ?? null);
  if (result) {

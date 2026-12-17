@@ -143,6 +143,7 @@ describe('POST /api/templates/import-defaults (#451)', () => {
 				{ path: `games/sandbox/fabric-${tag}/README.md`, content: '## How players join\n\nShare the address.' },
 				{ path: 'games/sandbox/notes.md', content: 'not an egg' },
 			],
+			[DEFAULT_EGGS_REPO]: [],
 		});
 
 		const { status, body } = await importDefaults();
@@ -176,6 +177,7 @@ describe('POST /api/templates/import-defaults (#451)', () => {
 			],
 			[DEFAULT_EGGS_REPO]: [
 				{ path: `games/sandbox/fabric-${tag}/egg-fabric.json`, content: JSON.stringify(egg(pteroName)) },
+				{ path: 'minecraft/java/paper/egg-paper.json', content: JSON.stringify(egg(`Defaults Unlisted ${tag}`)) },
 			],
 		});
 
@@ -195,6 +197,7 @@ describe('POST /api/templates/import-defaults (#451)', () => {
 			[CATALYST_TEMPLATES_REPO]: [
 				{ path: `games/sandbox/fabric-${tag}/egg-fabric.json`, content: JSON.stringify(egg(name)) },
 			],
+			[DEFAULT_EGGS_REPO]: [],
 		});
 		await prisma.serverTemplate.create({
 			data: {
@@ -218,6 +221,89 @@ describe('POST /api/templates/import-defaults (#451)', () => {
 		expect(body.data.skippedEntries).toEqual([
 			{ name, source: 'catalyst', path: `games/sandbox/fabric-${tag}/egg-fabric.json` },
 		]);
+	});
+
+	it('imports Catalyst first and fills the remainder from Pterodactyl', async () => {
+		const tag = nanoid(5);
+		const sharedName = `Defaults Shared ${tag}`;
+		const paperName = `Defaults Paper ${tag}`;
+		const catalystPath = `games/sandbox/fabric-${tag}/egg-fabric.json`;
+		const upstreamSharedPath = 'minecraft/java/fabric/egg-fabric.json';
+		const upstreamPaperPath = 'minecraft/java/paper/egg-paper.json';
+		stubGithub({
+			[CATALYST_TEMPLATES_REPO]: [
+				{
+					path: catalystPath,
+					content: JSON.stringify({ ...egg(sharedName), description: 'Catalyst version' }),
+				},
+			],
+			[DEFAULT_EGGS_REPO]: [
+				{
+					path: upstreamSharedPath,
+					content: JSON.stringify({ ...egg(sharedName), description: 'Upstream version' }),
+				},
+				{ path: upstreamPaperPath, content: JSON.stringify(egg(paperName)) },
+			],
+		});
+
+		const { status, body } = await importDefaults();
+		expect(status).toBe(200);
+		expect(body.data).toMatchObject({ total: 3, imported: 2, skipped: 1, failed: 0 });
+		expect(body.data.importedEntries).toEqual([
+			{ name: sharedName, source: 'catalyst', path: catalystPath },
+			{ name: paperName, source: 'pterodactyl', path: upstreamPaperPath },
+		]);
+		expect(body.data.skippedEntries).toEqual([
+			{ name: sharedName, source: 'pterodactyl', path: upstreamSharedPath },
+		]);
+		const stored = await prisma.serverTemplate.findUnique({ where: { name: sharedName } });
+		expect(stored?.description).toBe('Catalyst version');
+	});
+
+	it('prefers a Catalyst replacement with a trailing Catalyst name marker', async () => {
+		const tag = nanoid(5);
+		const upstreamName = `Defaults Enshrouded ${tag}`;
+		const catalystName = `${upstreamName} (Catalyst)`;
+		const catalystPath = `games/survival/enshrouded-${tag}/egg-enshrouded-catalyst.json`;
+		const upstreamPath = 'enshrouded/egg-enshrouded.json';
+		stubGithub({
+			[CATALYST_TEMPLATES_REPO]: [
+				{ path: catalystPath, content: JSON.stringify(egg(catalystName)) },
+			],
+			[DEFAULT_EGGS_REPO]: [
+				{ path: upstreamPath, content: JSON.stringify(egg(upstreamName)) },
+			],
+		});
+
+		const { status, body } = await importDefaults();
+		expect(status).toBe(200);
+		expect(body.data).toMatchObject({ total: 2, imported: 1, skipped: 1, failed: 0 });
+		expect(body.data.importedEntries).toEqual([
+			{ name: catalystName, source: 'catalyst', path: catalystPath },
+		]);
+		expect(body.data.skippedEntries).toEqual([
+			{ name: upstreamName, source: 'pterodactyl', path: upstreamPath },
+		]);
+		expect(await prisma.serverTemplate.findUnique({ where: { name: upstreamName } })).toBeNull();
+	});
+
+	it('reports an upstream tree failure while still importing Catalyst', async () => {
+		const tag = nanoid(5);
+		const name = `Defaults Catalyst Only ${tag}`;
+		const catalystPath = `games/sandbox/fabric-${tag}/egg-fabric.json`;
+		stubGithub({
+			[CATALYST_TEMPLATES_REPO]: [
+				{ path: catalystPath, content: JSON.stringify(egg(name)) },
+			],
+		});
+
+		const { status, body } = await importDefaults();
+		expect(status).toBe(207);
+		expect(body.data).toMatchObject({ total: 2, imported: 1, failed: 1 });
+		expect(body.data.failedEggs[0]).toMatchObject({
+			egg: DEFAULT_EGGS_REPO,
+			source: 'pterodactyl',
+		});
 	});
 
 	it('reports a partial failure with 207 when one entry cannot be fetched', async () => {

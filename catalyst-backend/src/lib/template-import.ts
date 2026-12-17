@@ -2,9 +2,9 @@
  * Template imports from a GitHub repository (issues #450, #451).
  *
  * Two callers share this: the "Import All" Pterodactyl egg importer, and the
- * "Current Defaults" import that takes the Catalyst-maintained set
- * (catalystctl/catalyst-templates) and, for an entry the default set
- * designates, the specific upstream Pterodactyl egg it names.
+ * "Current Defaults" import that prefers Catalyst-maintained templates before
+ * filling the remainder from upstream Pterodactyl eggs. A curated manifest can
+ * still select a specific set.
  *
  * One imported egg results in one `TemplateImportOutcome`, so both callers can
  * report per-entry status and source instead of a bare count.
@@ -36,6 +36,18 @@ const BRANCH = "main";
 /** Concurrency cap: GitHub's unauthenticated budget and the DB both care. */
 const BATCH_SIZE = 5;
 
+/**
+ * Key used only to prefer a Catalyst template over an upstream duplicate.
+ * Database uniqueness still uses the exact template name.
+ */
+export function templatePreferenceKey(name: string): string {
+	return name
+		.trim()
+		.replace(/\s*\(catalyst\)\s*$/i, "")
+		.toLowerCase()
+		.replace(/[\s_-]+/g, "");
+}
+
 /** Derive the nest category from the first directory of an egg's path. */
 function categoryOf(path: string): string | undefined {
 	return path.split("/")[0]?.replace(/_/g, " ") || undefined;
@@ -44,7 +56,11 @@ function categoryOf(path: string): string | undefined {
 /** Import one repository egg, keeping a README beside it as the overview. */
 export async function importEggFromRepository(
 	entry: EggEntry,
-	options: { nestId?: string | null; treePaths?: readonly string[] } = {},
+	options: {
+		nestId?: string | null;
+		treePaths?: readonly string[];
+		preferredTemplateNames?: ReadonlySet<string>;
+	} = {},
 ): Promise<TemplateImportOutcome> {
 	const treePaths = options.treePaths ?? [];
 	let eggData: Record<string, any>;
@@ -93,6 +109,10 @@ export async function importEggFromRepository(
 		return { status: "failed", egg: eggName, source: entry.source, path: entry.path, errors: safeResult.errors };
 	}
 	const converted = safeResult.result;
+
+	if (options.preferredTemplateNames?.has(templatePreferenceKey(converted.name))) {
+		return { status: "skipped", name: converted.name, source: entry.source, path: entry.path };
+	}
 
 	try {
 		const existing = await prisma.serverTemplate.findUnique({ where: { name: converted.name } });
@@ -163,7 +183,11 @@ export async function importEggFromRepository(
 /** Import a list of eggs, a few at a time, preserving entry order in results. */
 export async function importEggEntries(
 	entries: readonly EggEntry[],
-	options: { nestId?: string | null; treePathsByRepo?: Record<string, readonly string[]> } = {},
+	options: {
+		nestId?: string | null;
+		treePathsByRepo?: Record<string, readonly string[]>;
+		preferredTemplateNames?: ReadonlySet<string>;
+	} = {},
 ): Promise<TemplateImportOutcome[]> {
 	const results: TemplateImportOutcome[] = [];
 	for (let i = 0; i < entries.length; i += BATCH_SIZE) {
@@ -173,12 +197,45 @@ export async function importEggEntries(
 				importEggFromRepository(entry, {
 					nestId: options.nestId,
 					treePaths: options.treePathsByRepo?.[entry.repo],
+					preferredTemplateNames: options.preferredTemplateNames,
 				}),
 			),
 		);
 		results.push(...batchResults);
 	}
 	return results;
+}
+
+/**
+ * Import Catalyst entries before considering fallback entries. Names claimed by
+ * Catalyst are skipped upstream, including case/space variants and a trailing
+ * "(Catalyst)" marker. Fetch failures do not claim a name because no template
+ * name was available; validation and database failures do claim it.
+ */
+export async function importDefaultEggEntries(
+	entries: readonly EggEntry[],
+	options: { nestId?: string | null; treePathsByRepo?: Record<string, readonly string[]> } = {},
+): Promise<TemplateImportOutcome[]> {
+	const catalystEntries = entries.filter((entry) => entry.source === "catalyst");
+	const fallbackEntries = entries.filter((entry) => entry.source !== "catalyst");
+	const catalystResults = await importEggEntries(catalystEntries, options);
+	const preferredTemplateNames = new Set(
+		catalystResults.flatMap((result) => {
+			if (
+				result.status === "failed" &&
+				!result.errors.some((error) => error.code !== "FETCH_FAILED")
+			) {
+				return [];
+			}
+			const name = result.status === "failed" ? result.egg : result.name;
+			return name ? [templatePreferenceKey(name)] : [];
+		}),
+	);
+	const fallbackResults = await importEggEntries(fallbackEntries, {
+		...options,
+		preferredTemplateNames,
+	});
+	return [...catalystResults, ...fallbackResults];
 }
 
 /** Total/summary shape both import routes return. */

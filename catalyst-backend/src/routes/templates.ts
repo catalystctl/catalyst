@@ -9,11 +9,18 @@ import {
 } from "../lib/github-repo.js";
 import { normalizeOverview } from "../lib/template-overview.js";
 import { withExplicitRuntimePolicy } from "../lib/runtime-policy-defaults.js";
-import { importEggEntries, summarizeImport } from "../lib/template-import.js";
+import {
+	importDefaultEggEntries,
+	importEggEntries,
+	summarizeImport,
+} from "../lib/template-import.js";
+import type { TemplateImportOutcome } from "../lib/template-import.js";
 import {
 	CATALYST_TEMPLATES_REPO,
+	DEFAULT_EGGS_REPO,
 	DEFAULTS_MANIFEST_PATH,
 	isEggPath,
+	parseDefaultsManifest,
 	reposFor,
 	resolveDefaultEntries,
 } from "../lib/template-defaults.js";
@@ -742,12 +749,11 @@ export async function templateRoutes(app: FastifyInstance) {
 		},
 	);
 
-	// Import the Catalyst-maintained default set (#451). The templates
-	// repository may designate an upstream Pterodactyl egg for an entry it does
-	// not maintain itself; every entry reports which source it came from.
+	// Import Catalyst-maintained templates first, then the remaining upstream
+	// Pterodactyl eggs. A valid curated manifest remains an explicit override.
 	app.post(
 		"/import-defaults",
-		{ schema: { summary: "Import the default templates", description: "Import the Catalyst-maintained default template set, using a designated Pterodactyl egg where the repository names one.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Import the default templates", description: "Import Catalyst-maintained templates and fall back to the remaining Pterodactyl eggs; a curated manifest overrides the automatic set.", tags: ["Templates"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const has = ensurePermission(request, reply, "template.create");
 			if (!has) return reply;
@@ -783,8 +789,26 @@ export async function templateRoutes(app: FastifyInstance) {
 					}
 				}
 
-				const entries = resolveDefaultEntries(manifest, catalystTree);
+				const manifestEntries = parseDefaultsManifest(manifest);
+				const needsPterodactylTree =
+					manifestEntries.length === 0 ||
+					manifestEntries.some((entry) => entry.source === "pterodactyl");
+				let pterodactylTree: string[] = [];
+				let pterodactylTreeFailed = false;
+				let pterodactylTreeErrorMessage = "";
+				if (needsPterodactylTree) {
+					try {
+						pterodactylTree = await listRepositoryFiles(DEFAULT_EGGS_REPO);
+					} catch (err: any) {
+						pterodactylTreeFailed = true;
+						pterodactylTreeErrorMessage = err?.message ?? String(err);
+						request.log.warn({ err, repo: DEFAULT_EGGS_REPO }, "Failed to fetch the fallback egg repository tree");
+					}
+				}
+
+				const entries = resolveDefaultEntries(manifest, catalystTree, pterodactylTree);
 				const treePathsByRepo: Record<string, readonly string[]> = { [CATALYST_TEMPLATES_REPO]: catalystTree };
+				if (needsPterodactylTree) treePathsByRepo[DEFAULT_EGGS_REPO] = pterodactylTree;
 				for (const repo of reposFor(entries)) {
 					if (treePathsByRepo[repo]) continue;
 					try {
@@ -796,10 +820,24 @@ export async function templateRoutes(app: FastifyInstance) {
 					}
 				}
 
-				const results = await importEggEntries(entries, {
+				const results: TemplateImportOutcome[] = await importDefaultEggEntries(entries, {
 					nestId: nestId || null,
 					treePathsByRepo,
 				});
+				if (manifestEntries.length === 0 && pterodactylTreeFailed) {
+					results.push({
+						status: "failed",
+						egg: DEFAULT_EGGS_REPO,
+						source: "pterodactyl",
+						path: "",
+						errors: [{
+							code: "FETCH_FAILED",
+							message: `Failed to fetch fallback egg list from GitHub: ${pterodactylTreeErrorMessage}`,
+							field: "",
+							severity: "error",
+						}],
+					});
+				}
 				return sendImportResult(request, reply, summarizeImport(results), "Default template import complete");
 			} finally {
 				batchImportInFlight = false;
