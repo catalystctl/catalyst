@@ -24,6 +24,7 @@
 #   bash update.sh --from /path/to/repo         # update from a local tree
 #   bash update.sh --compose-dir ~/catalyst-docker  # target another install
 #   bash update.sh --restore BACKUP_DIR         # restore a previous backup
+#   bash update.sh --no-backup --no-db-dump     # host update service owns backups
 #
 # Exit codes: 0 ok, 1 failure, 130 interrupted.
 # =============================================================================
@@ -315,6 +316,8 @@ usage() {
 
 # ── Args ─────────────────────────────────────────────────────────────────────
 MODE="update"
+NO_BACKUP=false
+NO_DB_DUMP=false
 FROM_DIR=""
 DRY_RUN=false
 RESTORE_DIR=""
@@ -327,6 +330,8 @@ while [[ $# -gt 0 ]]; do
         --version)     REQUESTED_VERSION="${2:?--version needs a value}"; shift 2 ;;
         --compose-dir) UPDATE_COMPOSE_DIR="${2:?--compose-dir needs a directory}"; shift 2 ;;
         --restore)     MODE="restore"; RESTORE_DIR="${2:?--restore needs a backup directory}"; shift 2 ;;
+        --no-backup)   NO_BACKUP=true; shift ;;
+        --no-db-dump)  NO_DB_DUMP=true; shift ;;
         *)             err "Unknown option: $1"; usage ;;
     esac
 done
@@ -336,6 +341,17 @@ done
 # --compose-dir matches diagnose.sh's convention for remote/old installs.
 COMPOSE_DIR="${UPDATE_COMPOSE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 cd "$COMPOSE_DIR"
+
+# Share the host update service lock (review S14) so a manual run cannot race
+# a timer or panel-triggered update. The host service already holds it when it
+# calls us (CATALYST_UPDATE_LOCK_HELD=1).
+if [[ "${CATALYST_UPDATE_LOCK_HELD:-0}" != "1" && -d /var/lib/catalyst-update && -w /var/lib/catalyst-update ]]; then
+    exec 9>/var/lib/catalyst-update/update.lock
+    if ! flock -n 9; then
+        err "Another Catalyst update is running (host update service). Try again later."
+        exit 1
+    fi
+fi
 
 # ── Restore mode: copy a backup back over the live directory ─────────────────
 if [[ "$MODE" == "restore" ]]; then
@@ -581,6 +597,11 @@ fi
 # ── Backup the current directory ─────────────────────────────────────────────
 TS="$(date +%Y%m%d-%H%M%S)"
 BACKUP_DIR="${COMPOSE_DIR}/../catalyst-docker-backup-${TS}"
+if $NO_BACKUP; then
+    # The host update service owns the snapshot (review D9); skip ours.
+    BACKUP_DIR="(managed by the host update service)"
+    info "Stack backup skipped (--no-backup)"
+else
 step "Backing up current files"
 # 0700: the backup contains .env and the database dump (secrets) (audit D2).
 install -d -m 0700 "$BACKUP_DIR"
@@ -589,6 +610,7 @@ cp -a "$COMPOSE_DIR/." "$BACKUP_DIR/"
 # .env holds secrets — never leave the backup copy more permissive than the original
 chmod --reference="$COMPOSE_DIR/.env" "$BACKUP_DIR/.env" 2>/dev/null || chmod 600 "$BACKUP_DIR/.env" 2>/dev/null || true
 ok "$BACKUP_DIR"
+fi
 
 # Prune old stack backups (audit D2/P3): keep the newest BACKUP_KEEP dirs only.
 prune_old_backups() {
@@ -641,8 +663,12 @@ take_db_dump() {
     fi
 }
 
-take_db_dump
-prune_old_backups "$(dirname "$COMPOSE_DIR")" "$BACKUP_KEEP"
+if ! $NO_DB_DUMP && ! $NO_BACKUP; then
+    take_db_dump
+fi
+if ! $NO_BACKUP; then
+    prune_old_backups "$(dirname "$COMPOSE_DIR")" "$BACKUP_KEEP"
+fi
 
 # ── Apply: copy new files over, skipping preserved ones ──────────────────────
 step "Updating files"
