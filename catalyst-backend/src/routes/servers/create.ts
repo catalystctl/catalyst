@@ -650,6 +650,24 @@ export async function createRoutes(app: FastifyInstance) {
             return updated as typeof created;
           }
 
+          // Manual ports (no allocation picked): still reserve any free
+          // NodeAllocation rows for those host ports, or the allocation list
+          // keeps offering them to other servers. Ports without a row are bare.
+          if (!shouldUseIpam(desiredNetworkMode)) {
+            const manualHostPorts = Object.values(resolvedPortBindings);
+            if (manualHostPorts.length > 0) {
+              await tx.nodeAllocation.updateMany({
+                where: {
+                  nodeId,
+                  serverId: null,
+                  port: { in: manualHostPorts },
+                  ...(resolvedHostIp ? { ip: { in: [resolvedHostIp, '0.0.0.0'] } } : {}),
+                },
+                data: { serverId: created.id },
+              });
+            }
+          }
+
           if (shouldUseIpam(desiredNetworkMode)) {
             const allocatedIp = await allocateIpForServer(tx, {
               nodeId,

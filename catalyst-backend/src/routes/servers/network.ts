@@ -216,11 +216,11 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
       }
 
       // When claiming a NodeAllocation, host-port ownership is already tracked there.
-      // Keep free-form conflict checks for legacy hostPort posts on bridge (non-IPAM).
+      // Typed host ports (bridge or host mode, non-IPAM) still need a conflict
+      // check against sibling servers: host mode shares the node's port space.
       if (
         !claimedAllocationId &&
-        !shouldUseIpam(server.networkMode ?? undefined) &&
-        server.networkMode !== "host"
+        !shouldUseIpam(server.networkMode ?? undefined)
       ) {
         const siblingServers = await prisma.server.findMany({
           where: {
@@ -279,6 +279,21 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
             if (claim.count === 0) {
               throw new Error("Allocation is already assigned to another server");
             }
+          } else if (!shouldUseIpam(server.networkMode ?? undefined)) {
+            // Typed host port: reserve a matching NodeAllocation row if one
+            // exists, so the allocation list stops offering it elsewhere.
+            const ipFilter = server.primaryIp ? { ip: { in: [server.primaryIp, "0.0.0.0"] } } : {};
+            const taken = await tx.nodeAllocation.findFirst({
+              where: { nodeId: server.nodeId, port: hostPort, serverId: { notIn: [serverId] }, NOT: { serverId: null }, ...ipFilter },
+              select: { id: true },
+            });
+            if (taken) {
+              throw new Error("Allocation is already assigned to another server");
+            }
+            await tx.nodeAllocation.updateMany({
+              where: { nodeId: server.nodeId, port: hostPort, serverId: null, ...ipFilter },
+              data: { serverId },
+            });
           }
 
           txBindings[containerPort] = hostPort;
@@ -562,10 +577,17 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.ALLOCATION_NOT_FOUND, "Allocation not found");
       }
 
-      const updated = await prisma.server.update({
-        where: { id: serverId },
-        data: { primaryPort: parsedContainerPort },
+      // Re-check inside a transaction: a concurrent delete of this binding
+      // must not leave primaryPort pointing at a removed port.
+      const updated = await prisma.$transaction(async (tx) => {
+        await lockNodeAllocation(tx, server.nodeId);
+        const fresh = await tx.server.findUnique({ where: { id: serverId }, select: { portBindings: true } });
+        if (!fresh || !parseStoredPortBindings(fresh.portBindings)[parsedContainerPort]) return null;
+        return tx.server.update({ where: { id: serverId }, data: { primaryPort: parsedContainerPort } });
       });
+      if (!updated) {
+        return apiError(reply, 404, ErrorCodes.ALLOCATION_NOT_FOUND, "Allocation not found");
+      }
 
       const wsGateway = app.wsGateway;
       // 3-scope broadcast: admin + global + per-server stream.
