@@ -79,7 +79,7 @@ describe("host update protocol", () => {
 	});
 
 	it("reports unavailable when no socket is mounted", async () => {
-		const result = await requestHostUpdate({ release: "v1.94.0", socketPath: "/nonexistent/x.sock" });
+		const result = await requestHostUpdate({ socketPath: "/nonexistent/x.sock" });
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
 			expect(result.state).toBe("unavailable");
@@ -99,11 +99,10 @@ describe("host update protocol", () => {
 		});
 		const frames: string[] = [];
 		const result = await requestHostUpdate({
-			release: "v1.94.0",
 			socketPath,
 			onFrame: (frame) => frames.push(frame.phase),
 		});
-		expect(JSON.parse(request)).toEqual({ action: "update", release: "v1.94.0" });
+		expect(JSON.parse(request)).toEqual({ action: "update" });
 		expect(frames).toEqual(["accepted", "pulling", "restarting"]);
 		// The connection drops when the service recreates this container.
 		expect(result.ok).toBe(true);
@@ -116,7 +115,7 @@ describe("host update protocol", () => {
 			socket.write('{"status":"failed","message":"pull failed"}\n');
 			socket.end();
 		});
-		const result = await requestHostUpdate({ release: "v1.94.0", socketPath });
+		const result = await requestHostUpdate({ socketPath });
 		expect(result.ok).toBe(false);
 		if (!result.ok) {
 			expect(result.state).toBe("failed");
@@ -143,8 +142,8 @@ describe("performUpdate prefers the host update service", () => {
 
 		const result = await performUpdate(undefined, { targetVersion: "v1.94.0" });
 
-		// The requested release is normalized (the tag form is rebuilt by the service).
-		expect(JSON.parse(request)).toEqual({ action: "update", release: "1.94.0" });
+		// The host resolves the release; the backend never sends one (review S6).
+		expect(JSON.parse(request)).toEqual({ action: "update" });
 		expect(result.success).toBe(true);
 		expect(getUpdateState().state).toBe("restarting");
 	});

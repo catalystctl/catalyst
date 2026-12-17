@@ -9,6 +9,12 @@ Accept=yes
 SocketMode=0660
 DirectoryMode=0750
 RemoveOnStop=yes
+# Security review S7: bound concurrent requests and connection floods. The
+# service also holds a lock and enforces a cooldown between update attempts.
+MaxConnections=4
+MaxConnectionsPerSource=2
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=10
 
 [Install]
 WantedBy=sockets.target

@@ -27,8 +27,7 @@ services:
     # matching supplementary group (the entrypoint keeps supplementary groups
     # when it drops privileges).
     group_add:
-      - "${CATALYST_UPDATE_SOCKET_GROUP_ID:-0}"
+      - "${CATALYST_UPDATE_SOCKET_GROUP_ID:?set CATALYST_UPDATE_SOCKET_GROUP_ID in .env (host-update/install.sh writes it)}"
     environment:
       # Tells the backend which service to call instead of the Docker socket.
       CATALYST_UPDATE_SERVICE_SOCKET: /run/catalyst-update/update.sock
-      AUTO_UPDATE_ENABLED: "true"

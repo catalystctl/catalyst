@@ -8,10 +8,10 @@
 # files and arguments are chosen here, by the operator-owned stack.
 #
 # Protocol (one request line in, newline-delimited status frames out):
-#   <- {"action":"update","release":"v1.94.0"}   (release optional)
+#   <- {"action":"update"}   (exactly this; any other key is rejected — review S6)
 #   -> {"status":"accepted"}
 #   -> {"status":"pulling"|"restarting"|"progress","message":"..."}
-#   -> {"status":"completed","release":"..."} | {"status":"failed","message":"..."}
+#   -> {"status":"completed"} | {"status":"failed","message":"<fixed, stage-based text>"}
 #
 # systemd runs one instance per connection (Accept=yes), stdin/stdout bound to
 # the accepted socket, so this script handles exactly one request.
@@ -99,17 +99,16 @@ resolve_compose_files() {
     fi
 }
 
+# Request parsing (security review S6): at most 1 KiB, read within 5 s, one
+# JSON object whose ONLY key is "action" with the value "update". The backend
+# can no longer choose a release; the host resolves it.
 request=""
-IFS= read -r request || true
+request="$(timeout 5 head -c 1025 2>/dev/null | head -n 1)" || true
 [[ -n "$request" ]] || fail "empty request"
-
-action="$(printf '%s' "$request" | sed -n 's/.*"action"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
-release="$(printf '%s' "$request" | sed -n 's/.*"release"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
-
-[[ "$action" == "update" ]] || fail "unsupported action"
-if [[ -n "$release" ]] && ! valid_release "$release"; then
-    fail "unsupported release reference"
-fi
+(( ${#request} <= 1024 )) || fail "request too large"
+compact="${request//[[:space:]]/}"
+[[ "$compact" == '{"action":"update"}' ]] || fail "unsupported request"
+release=""
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     COMPOSE_CMD=(docker compose)
@@ -150,9 +149,8 @@ run_step() { # run_step <label> <cmd...>
     log "${label}: $*"
     frame progress message "$label"
     if ! "$@" >>"$logger_file" 2>&1; then
-        local tail_line
-        tail_line="$(tail -n 5 "$logger_file" | tr '\n' ' ')"
-        fail "${label} failed: ${tail_line}"
+        # Never echo raw command output to the client (review S8).
+        fail "${label} failed; see ${logger_file} on the host"
     fi
 }
 
@@ -202,6 +200,51 @@ backup_database() {
     log "Database backup saved to ${dump_file}"
     prune_old_dumps
 }
+
+# Security review S2: root executes update.sh and reads .env / compose files
+# (a compose file can bind-mount /). Each must be root-owned and not
+# group/world-writable, and so must every parent directory.
+assert_root_owned() { # assert_root_owned <path>
+    local path="$1" owner mode
+    while :; do
+        [[ -e "$path" ]] || { path="$(dirname "$path")"; continue; }
+        owner="$(stat -c '%u' "$path")"
+        mode="$(stat -c '%a' "$path")"
+        if [[ "$owner" != "0" ]]; then
+            fail "refusing to run: ${path} must be owned by root"
+        fi
+        if (( (8#$mode & 8#022) != 0 )); then
+            fail "refusing to run: ${path} must not be group/world-writable"
+        fi
+        [[ "$path" == "/" ]] && break
+        path="$(dirname "$path")"
+    done
+}
+for checked in "$UPDATE_SCRIPT" "${COMPOSE_DIR}/.env" "${COMPOSE_FILES[@]}"; do
+    [[ -e "$checked" ]] && assert_root_owned "$checked"
+done
+
+# Security review S7/S14: one update at a time (shared with update.sh and the
+# timer), plus a cooldown so a client cannot loop snapshot + dump + restart.
+LOCK_FILE="${STATE_DIR}/update.lock"
+COOLDOWN_SECONDS="${CATALYST_UPDATE_COOLDOWN_SECONDS:-600}"
+exec 9>"$LOCK_FILE"
+flock -n 9 || fail "another update is already running"
+last_attempt_file="${STATE_DIR}/last-attempt"
+if [[ -f "$last_attempt_file" ]]; then
+    last="$(cat "$last_attempt_file" 2>/dev/null || echo 0)"
+    [[ "$last" =~ ^[0-9]+$ ]] || last=0
+    if (( $(date +%s) - last < COOLDOWN_SECONDS )); then
+        fail "rate limited: wait before requesting another update"
+    fi
+fi
+date +%s > "$last_attempt_file"
+
+# Refuse to start a dump on a nearly full disk (review S7).
+avail_kb="$(df -Pk "$STATE_DIR" | awk 'NR==2 {print $4}')"
+if [[ "$avail_kb" =~ ^[0-9]+$ ]] && (( avail_kb < 1048576 )); then
+    fail "less than 1 GiB free in ${STATE_DIR}; update aborted"
+fi
 
 frame accepted
 log "Update request received (release: ${release:-installed release})"

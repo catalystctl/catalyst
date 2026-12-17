@@ -198,6 +198,17 @@ else
 fi
 expect "$HOST_UPDATE/install.sh" 'systemd_escape' "A6/D4: host-update install escapes unit values"
 expect "$HOST_UPDATE/install.sh" '--compose-files' "A5: host-update install persists the overlay list"
+expect_absent "$REPO_ROOT/catalyst-docker/docker-compose.host-update.yml" 'CATALYST_UPDATE_SOCKET_GROUP_ID:-0' \
+    "S1: host-update overlay never falls back to gid 0"
+expect "$REPO_ROOT/catalyst-docker/docker-compose.host-update.yml" 'CATALYST_UPDATE_SOCKET_GROUP_ID:?' \
+    "S1: host-update overlay requires the socket gid"
+expect "$HOST_UPDATE/install.sh" 'must not be gid 0' "S1: host-update install rejects gid 0"
+expect_absent "$HOST_SVC" '"release"[[:space:]]*:' "S6: host service no longer parses a client release"
+expect "$HOST_SVC" '{"action":"update"}' "S6: host service accepts only the exact update request"
+expect_absent "$HOST_SVC" 'tail -n 5' "S8: failure frames carry no raw log output"
+expect "$HOST_SVC" 'flock -n' "S7/S14: host service holds an update lock"
+expect "$HOST_SVC" 'assert_root_owned' "S2: host service refuses non-root-owned inputs"
+expect "$HOST_UPDATE/catalyst-update.socket" 'MaxConnections=' "S7: update socket bounds connections"
 expect "$HOST_UPDATE/README.md" 'truncated' "P3: host-update README matches the truncated log behaviour"
 expect_absent "$HOST_UPDATE/README.md" 'appended to `/var/lib/catalyst-update/update.log`' \
     "P3: host-update README no longer claims the log is appended"

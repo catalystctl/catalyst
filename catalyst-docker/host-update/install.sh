@@ -66,6 +66,32 @@ fi
 
 getent group "$SOCKET_GROUP" >/dev/null 2>&1 || groupadd --system "$SOCKET_GROUP"
 
+# Security review S1: the backend joins this group via group_add. Never let it
+# be root (gid 0) or the docker group (root-equivalent through the daemon).
+SOCKET_GID="$(getent group "$SOCKET_GROUP" | cut -d: -f3)"
+if [[ -z "$SOCKET_GID" || "$SOCKET_GID" == "0" ]]; then
+    echo "Refusing socket group '${SOCKET_GROUP}' (gid ${SOCKET_GID:-unknown}): must not be gid 0." >&2
+    exit 1
+fi
+DOCKER_GID="$(getent group docker | cut -d: -f3 || true)"
+if [[ -n "$DOCKER_GID" && "$SOCKET_GID" == "$DOCKER_GID" ]] || [[ "$SOCKET_GROUP" == "docker" ]]; then
+    echo "Refusing the docker group as the socket group: it is root-equivalent." >&2
+    exit 1
+fi
+
+# Persist the GID for docker-compose.host-update.yml (it refuses to start
+# without it rather than falling back to gid 0).
+ENV_FILE="${COMPOSE_DIR}/.env"
+touch "$ENV_FILE"
+if grep -q '^CATALYST_UPDATE_SOCKET_GROUP_ID=' "$ENV_FILE"; then
+    tmp_env="$(mktemp "${COMPOSE_DIR}/.env.XXXXXX")"
+    sed "s/^CATALYST_UPDATE_SOCKET_GROUP_ID=.*/CATALYST_UPDATE_SOCKET_GROUP_ID=${SOCKET_GID}/" "$ENV_FILE" > "$tmp_env"
+    chmod --reference="$ENV_FILE" "$tmp_env"
+    mv -f "$tmp_env" "$ENV_FILE"
+else
+    printf 'CATALYST_UPDATE_SOCKET_GROUP_ID=%s\n' "$SOCKET_GID" >> "$ENV_FILE"
+fi
+
 install -d -m 0755 "$INSTALL_DIR"
 install -m 0755 "${HERE}/catalyst-update-service.sh" "${INSTALL_DIR}/catalyst-update-service.sh"
 install -m 0644 "${HERE}/catalyst-update@.service" "${UNIT_DIR}/catalyst-update@.service"

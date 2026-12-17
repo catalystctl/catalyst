@@ -1026,7 +1026,6 @@ export async function performUpdate(
 		);
 
 		const result = await requestHostUpdate({
-			release: targetVersion,
 			onFrame: (frame) => {
 				if (frame.phase === "pulling") setUpdateState("pulling", frame.message);
 				if (frame.phase === "restarting") setUpdateState("restarting", frame.message);

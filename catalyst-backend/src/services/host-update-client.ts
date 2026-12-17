@@ -11,7 +11,7 @@
  * Protocol (newline-delimited JSON over a UNIX stream socket, one line per
  * frame). The backend sends one request and the service streams status frames:
  *
- *   -> {"action":"update","release":"v1.94.0"}
+ *   -> {"action":"update"}   (the host resolves the release; review S6)
  *   <- {"status":"accepted"}
  *   <- {"status":"progress","message":"..."}
  *   <- {"status":"pulling"} | {"status":"restarting"}
@@ -98,7 +98,6 @@ export function parseHostUpdateFrame(line: string): HostUpdateFrame | null {
 }
 
 export interface HostUpdateRequest {
-	release: string | null;
 	socketPath?: string;
 	timeoutMs?: number;
 	onFrame?: (frame: HostUpdateFrame) => void;
@@ -178,10 +177,7 @@ export async function requestHostUpdate(options: HostUpdateRequest): Promise<Hos
 		socket.setEncoding("utf8");
 		socket.on("connect", () => {
 			socket.write(
-				`${JSON.stringify({
-					action: "update",
-					...(options.release ? { release: options.release } : {}),
-				})}\n`,
+`${JSON.stringify({ action: "update" })}\n`,
 			);
 		});
 		socket.on("data", (chunk: string) => {
