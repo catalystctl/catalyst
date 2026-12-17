@@ -226,6 +226,9 @@ services:
       # Interpolated so LOG_LEVEL in .env actually reaches pino (O6).
       # Panel-side SystemSetting overrides also require a container restart.
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Host update mode written by host-update/install.sh (off|host-timer|
+      # host-socket|host-both). Read-only capability reporting; no socket here.
+      CATALYST_UPDATE_MODE: ${CATALYST_UPDATE_MODE:-off}
       # Container-internal listen port. The frontend nginx upstream follows it
       # (BACKEND_INTERNAL_PORT is also passed to the frontend service below).
       PORT: ${BACKEND_INTERNAL_PORT:-3000}

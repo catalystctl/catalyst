@@ -65,6 +65,7 @@ RELEASE_MANIFEST_FILE=""
 RELEASE_MANIFEST_NAME="install-manifest.json"
 STACK_COMMIT=""
 STACK_ARCHIVE_VERIFIED=false
+AUTO_UPDATE_MODE=""
 
 # ── Parse arguments ──────────────────────────────────────────────────────────
 usage() {
@@ -76,6 +77,9 @@ usage() {
     echo "  --uninstall                    Remove the Catalyst Docker stack"
     echo "  --update                       Update stack files in ./catalyst-docker (keeps .env)"
     echo "  --reconfigure                  Re-run the .env configuration prompts"
+    echo "  --auto-update=MODE             Host-managed panel updates: off|timer|socket|both"
+    echo "                                 (both = panel Trigger Update + daily host timer;"
+    echo "                                 never mounts the Docker socket into the backend)"
     echo "  --set KEY=VALUE                Set a .env variable (repeatable; applied on"
     echo "                                 top of prompts/defaults, wins over the environment)"
     echo "  --env-file FILE                Read KEY=VALUE overrides from FILE (applied"
@@ -120,6 +124,12 @@ while [[ $# -gt 0 ]]; do
             ;;
         --reconfigure)
             FORCE_RECONFIGURE=true
+            shift
+            ;;
+        --auto-update=*)
+            AUTO_UPDATE_MODE="${1#--auto-update=}"
+            case "$AUTO_UPDATE_MODE" in off|timer|socket|both) ;; *)
+                echo "--auto-update must be off, timer, socket or both" >&2; exit 1 ;; esac
             shift
             ;;
         --set)
@@ -1778,7 +1788,7 @@ phase_configure() {
     if [[ -f "${COMPOSE_DIR}/docker-compose.yml" ]]; then
         chmod 644 "${COMPOSE_DIR}/docker-compose.yml" 2>/dev/null || true
     fi
-    for cfg in docker-compose.caddy.yml docker-compose.traefik.yml docker-compose.test.yml docker-compose.auto-update.yml; do
+    for cfg in docker-compose.caddy.yml docker-compose.traefik.yml docker-compose.test.yml docker-compose.host-update.yml; do
         if [[ -f "${COMPOSE_DIR}/${cfg}" ]]; then
             chmod 644 "${COMPOSE_DIR}/${cfg}" 2>/dev/null || true
         fi
@@ -2109,6 +2119,33 @@ phase_update() {
     fi
 }
 
+# Host-managed panel updates (no Docker socket in the backend).
+phase_host_update() {
+    local dir="$1" mode="$AUTO_UPDATE_MODE"
+    local installer="${dir}/host-update/install.sh"
+    if [[ -z "$mode" && "$MODE" != "update" && "$NON_INTERACTIVE" != "true" && "$TTY_UNAVAILABLE" != "true" ]]; then
+        if command -v systemctl >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
+            if confirm "Enable managed panel updates (Trigger Update button + automatic daily host timer)?" y; then
+                mode="both"
+            fi
+        fi
+    fi
+    if [[ -z "$mode" ]]; then
+        # --update with no flag: refresh an already-installed service, keep its config.
+        if [[ "$MODE" == "update" && -f /etc/catalyst-update/config && -f "$installer" ]]; then
+            run bash "$installer" --refresh || warn "Host update service refresh failed; it keeps the previous files"
+        fi
+        return 0
+    fi
+    if [[ "$mode" != "off" ]]; then
+        command -v systemctl >/dev/null 2>&1 || { warn "systemd not found: host-managed updates are unsupported here; update with update.sh"; return 0; }
+        [[ "$(id -u)" -eq 0 ]] || { warn "Run as root to install the host update service (sudo bash install.sh --update --auto-update=${mode})"; return 0; }
+    fi
+    [[ -f "$installer" ]] || { warn "host-update/install.sh missing in ${dir}; update the stack files first"; return 0; }
+    step "Host update service (${mode})"
+    run bash "$installer" --mode "$mode" --compose-dir "$dir"
+}
+
 main() {
     print_banner
     init_tty
@@ -2126,6 +2163,7 @@ main() {
 
     if [[ "$MODE" == "update" ]]; then
         phase_update
+        phase_host_update "${PWD}/${TARGET_DIR}"
         exit 0
     fi
 
@@ -2137,6 +2175,7 @@ main() {
     phase_download
     phase_configure
     phase_pin_release
+    phase_host_update "$COMPOSE_DIR"
     print_summary
 
     log "Install completed successfully"
