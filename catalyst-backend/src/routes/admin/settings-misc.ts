@@ -423,8 +423,18 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
           where: { id: 'default' },
           select: { metadata: true },
         });
+        const existingMeta =
+          existingTheme?.metadata && typeof existingTheme.metadata === 'object' && !Array.isArray(existingTheme.metadata)
+            ? (existingTheme.metadata as Record<string, unknown>)
+            : {};
+        // Merge top-level keys: the theme page only sends themeColors, and a
+        // wholesale replace would drop oidcProviders written by /oidc-config.
+        const incomingMeta =
+          metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+            ? { ...existingMeta, ...(metadata as Record<string, unknown>) }
+            : metadata;
         updateData.metadata = mergeThemeMetadataOidcSecrets(
-          metadata,
+          incomingMeta,
           existingTheme?.metadata ?? null,
         );
       }
@@ -626,6 +636,10 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
           if (config.clientSecret.trim().length === 0) {
             delete existing.clientSecret;
           } else if (!isMaskedSecretInput(config.clientSecret)) {
+            const { isCredentialEncryptionConfigured } = await import('../../services/backup-credentials.js');
+            if (!isCredentialEncryptionConfigured()) {
+              return apiError(reply, 400, ErrorCodes.CREDENTIAL_ENCRYPTION_KEY_MISSING, 'OIDC client secrets cannot be stored: BACKUP_CREDENTIALS_ENCRYPTION_KEY is not configured');
+            }
             // Only update if not masked; store encrypted at rest.
             existing.clientSecret = encryptAtRest(config.clientSecret.trim()) as string;
           }
