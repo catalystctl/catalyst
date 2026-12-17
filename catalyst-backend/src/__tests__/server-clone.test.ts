@@ -111,7 +111,7 @@ async function createServer(nodeId: string, overrides: Record<string, any> = {})
   return server;
 }
 
-function buildTestApp() {
+function buildTestApp(gateway: Record<string, unknown> = {}) {
   const app = Fastify({ logger: false });
   app.decorate('authenticate', async (request: any) => {
     request.user = {
@@ -128,6 +128,7 @@ function buildTestApp() {
     sendToAgent: async () => true,
     requestFromAgent: async () => ({ success: true }),
     relayBackupStream: async () => {},
+    ...gateway,
   } as any);
   app.decorate('webhookService', {
     serverCreated: async () => {},
@@ -756,6 +757,56 @@ describe('POST /:serverId/clone/:cloneId/retry', () => {
     expect(logs.some((log) => log.data.includes('Retrying the file copy'))).toBe(true);
 
     await app.close();
+  });
+
+  it('does not raise an unhandled rejection when the clone row is deleted mid-copy', async () => {
+    const source = await createServer(nodeAId);
+    const cloneServer = await createServer(nodeAId, { status: 'stopped' });
+    await storeCloneProvenance(cloneServer.id, {
+      sourceId: source.id,
+      targetNodeId: nodeAId,
+      mode: 'full',
+    });
+
+    let markStarted!: () => void;
+    const copyStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let releaseCopy!: (value: unknown) => void;
+    const app = buildTestApp({
+      requestFromAgent: () => {
+        markStarted();
+        return new Promise((resolve) => {
+          releaseCopy = resolve;
+        });
+      },
+    });
+    await app.register(serverRoutes, { prefix: '/api/servers' });
+
+    const accepted = await app.inject({
+      method: 'POST',
+      url: `/api/servers/${source.id}/clone/${cloneServer.id}/retry`,
+    });
+    expect(accepted.statusCode).toBe(202);
+    await copyStarted;
+
+    // The operator deletes the half-made clone while the agent copy is still
+    // running; the fire-and-forget failure handler then has no row to update.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await prisma.server.delete({ where: { id: cloneServer.id } });
+      releaseCopy({ success: false, error: 'agent copy failed' });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      await app.close();
+    }
+
+    expect(unhandled).toEqual([]);
   });
 });
 

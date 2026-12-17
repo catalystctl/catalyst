@@ -191,18 +191,24 @@ async function runCloneFileCopy(args: {
       details: { mode: 'full', bytes: result.bytes, durationMs: Date.now() - startedAt },
     });
   } catch (err: any) {
-    // Keep the row so the user can inspect, retry or delete it.
-    await prisma.server.update({
-      where: { id: cloneServerId },
-      data: { status: ServerState.STOPPED },
-    });
-    await prisma.serverLog.create({
-      data: {
-        serverId: cloneServerId,
-        stream: 'system',
-        data: `File copy failed: ${err.message}. The server was created but files were not copied. Retry or delete it.`,
-      },
-    });
+    // Keep the row so the user can inspect, retry or delete it. The row may
+    // already be gone (deleted while the copy ran), and this runs fire-and-
+    // forget: an unhandled rejection here would take the backend down.
+    try {
+      await prisma.server.update({
+        where: { id: cloneServerId },
+        data: { status: ServerState.STOPPED },
+      });
+      await prisma.serverLog.create({
+        data: {
+          serverId: cloneServerId,
+          stream: 'system',
+          data: `File copy failed: ${err.message}. The server was created but files were not copied. Retry or delete it.`,
+        },
+      });
+    } catch {
+      // Clone row deleted during the copy — nothing left to mark.
+    }
 
     const failGateway = (app as any).wsGateway;
     routeLifecycleToClients(failGateway, cloneServerId, {
