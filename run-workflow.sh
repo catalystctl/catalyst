@@ -1020,6 +1020,10 @@ step_deploy_verify() {
   if ! run_step "${step_name}_suite" bash tests/33-deploy-config.test.sh; then
     overall_exit=1
   fi
+  echo -e "  ${C_BOLD}[deploy] Running host update service suite (tests/35)...${C_RESET}"
+  if ! run_step "${step_name}_host_update" bash tests/35-host-update.test.sh; then
+    overall_exit=1
+  fi
 
   local end_ms; end_ms=$(now_ms)
   local delta_ms=$(( end_ms - STEP_STARTS["$step_name"] ))

@@ -844,6 +844,8 @@ jobs:
           persist-credentials: false
       - name: Run deploy configuration regression suite
         run: bash tests/33-deploy-config.test.sh
+      - name: Run host update service regression suite
+        run: bash tests/35-host-update.test.sh
 
   # ──────────────────────────────────────────────────────────────────────────────
   # Job 7: Compose Smoke Test
