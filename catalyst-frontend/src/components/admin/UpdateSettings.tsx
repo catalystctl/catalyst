@@ -32,6 +32,7 @@ import { formatVersionTag, isVersionBehind } from '@/lib/version';
 import { adminApi } from '../../services/api/admin';
 import { nodesApi } from '../../services/api/nodes';
 import { notifyError, notifySuccess } from '../../utils/notify';
+import type { UpdateLevel } from '../../types/admin';
 import UpdateProgressModal from './UpdateProgressModal';
 
 /** Poll cadences the UI offers; the backend accepts any value in its range. */
@@ -71,6 +72,7 @@ export default function UpdateSettings() {
   const { t } = useTranslation('admin');
   const queryClient = useQueryClient();
   const [progressOpen, setProgressOpen] = useState(false);
+  const [selectedLevel, setSelectedLevel] = useState<UpdateLevel | null>(null);
 
   const { data: status, isLoading } = useQuery({
     queryKey: qk.adminUpdateStatus(),
@@ -115,11 +117,16 @@ export default function UpdateSettings() {
   });
 
   const triggerMutation = useMutation({
-    mutationFn: adminApi.triggerUpdate,
+    mutationFn: (level?: UpdateLevel) => adminApi.triggerUpdate(level),
     onSuccess: (result) => {
       // Modal is already open (opened on click so logs stream from the start);
       // the backend state endpoint reports pull/restart progress or the failure.
-      if (!result.success) {
+      if (result.success && result.started === false) {
+        // The host answered up-to-date and recreated nothing: close the
+        // progress modal and show its message instead of waiting for a restart.
+        setProgressOpen(false);
+        notifySuccess(result.message);
+      } else if (!result.success) {
         notifyError(result.message || t('update.toast.failed'));
       }
     },
@@ -127,11 +134,36 @@ export default function UpdateSettings() {
       queryClient.invalidateQueries({ queryKey: qk.adminUpdateStatus() });
     },
     onError: (error: unknown) => {
+      setProgressOpen(false);
       notifyError(error);
     },
   });
 
-  const canTrigger = Boolean(status?.canTriggerUpdate && status?.updateAvailable);
+  // ── Update level options (patch / minor / major) ─────────────────────
+  // The host resolves the concrete release; the panel only picks how far the
+  // update may go. A major update is never selected implicitly.
+  const targets = status?.availableUpdates;
+  const hasLevels = targets !== undefined;
+  const defaultLevel: UpdateLevel | null = targets
+    ? targets.patch
+      ? 'patch'
+      : targets.minor
+        ? 'minor'
+        : null
+    : null;
+  const effectiveLevel = selectedLevel ?? defaultLevel;
+  const selectedTarget = hasLevels
+    ? effectiveLevel
+      ? targets?.[effectiveLevel] ?? null
+      : null
+    : status?.latestVersion ?? null;
+  const canTrigger = Boolean(
+    status?.canTriggerUpdate && (hasLevels ? selectedTarget : status?.updateAvailable),
+  );
+  const currentParts = (status?.currentVersion ?? '').replace(/^v/i, '').split('.');
+  const minorVersionLine =
+    currentParts.length >= 2 ? `${currentParts[0]}.${currentParts[1]}.x` : '';
+  const majorVersionLine = currentParts.length >= 1 ? `${currentParts[0]}.x` : '';
   // The host timer owns automation: switches are read-only (no PUT is sent).
   const hostManaged = settings?.editable === false || status?.managedByHost === true;
 
@@ -226,7 +258,7 @@ export default function UpdateSettings() {
             disabled={isLoading || triggerMutation.isPending || !canTrigger}
             onClick={() => {
               setProgressOpen(true);
-              triggerMutation.mutate();
+              triggerMutation.mutate(effectiveLevel ?? undefined);
             }}
           >
             {triggerMutation.isPending ? (
@@ -351,6 +383,57 @@ export default function UpdateSettings() {
           </>
         )}
       </div>
+
+      {/* ── Update target level (patch / minor / major) ── */}
+      {!isLoading && targets && (
+        <div className="space-y-2 rounded-sm border border-border/50 px-3 py-2.5">
+          <div className="space-y-0.5">
+            <div className="text-mini font-medium text-foreground">{t('update.options.title')}</div>
+            <p className="text-micro text-muted-foreground">{t('update.options.description')}</p>
+          </div>
+          <div role="radiogroup" aria-label={t('update.options.title')} className="grid gap-1.5">
+            {(['patch', 'minor', 'major'] as const).map((level) => {
+              const target = targets[level];
+              const active = effectiveLevel === level;
+              const label =
+                level === 'patch'
+                  ? t('update.options.patch.label')
+                  : level === 'minor'
+                    ? t('update.options.minor.label')
+                    : t('update.options.major.label');
+              const description =
+                level === 'patch'
+                  ? t('update.options.patch.description', { version: minorVersionLine })
+                  : level === 'minor'
+                    ? t('update.options.minor.description', { version: majorVersionLine })
+                    : t('update.options.major.description');
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={!target || !status?.canTriggerUpdate}
+                  onClick={() => setSelectedLevel(level)}
+                  className={`flex items-center justify-between gap-3 rounded-sm border px-3 py-2 text-left transition-colors ${
+                    active
+                      ? 'border-primary/50 bg-primary/5'
+                      : 'border-border/40 bg-surface-1/40 hover:bg-surface-2'
+                  } disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <span className="min-w-0">
+                    <span className="block text-mini font-medium text-foreground">{label}</span>
+                    <span className="block text-micro text-muted-foreground">{description}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-mini tabular-nums text-foreground">
+                    {target ? formatVersionTag(target) : t('update.options.unavailable')}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* ── Panel update automation ── */}
       <div className="space-y-3 rounded-sm border border-border/50 px-3 py-2.5">

@@ -142,6 +142,23 @@
     "never": "从未",
     "new": "新版本",
     "ok": "正常",
+    "options": {
+      "description": "选择更新可以到达的范围。主机服务会解析并验证发布版本。",
+      "major": {
+        "description": "最新发布，包括新的大版本。",
+        "label": "主要版本更新"
+      },
+      "minor": {
+        "description": "{{version}} 系列的最新发布 — 新功能，无破坏性大版本变更。",
+        "label": "次要版本更新"
+      },
+      "patch": {
+        "description": "{{version}} 系列的最新发布 — 仅包含修复。",
+        "label": "补丁更新"
+      },
+      "title": "更新版本",
+      "unavailable": "没有更新的发布"
+    },
     "progress": {
       "complete": "更新完成",
       "completeDescription": "面板已重新上线。正在重新加载新版本…",

@@ -479,7 +479,7 @@ export async function registerServerInlineRoutes(app: FastifyInstance, deps: Ser
 
 
 	// Update status (authenticated; restart probe uses /health for liveness).
-	app.get("/api/update/check", { schema: { summary: "Check for a panel update", tags: ["Updates"], response: { 200: { type: "object", required: ["currentVersion", "latestVersion", "updateAvailable", "isDocker"], properties: { currentVersion: { type: "string" }, latestVersion: { type: ["string", "null"] }, updateAvailable: { type: "boolean" }, isDocker: { type: "boolean" }, canTriggerUpdate: { type: "boolean" }, updateMode: { type: "string" } } } } }, preHandler: [(app as any).authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
+	app.get("/api/update/check", { schema: { summary: "Check for a panel update", tags: ["Updates"], response: { 200: { type: "object", required: ["currentVersion", "latestVersion", "updateAvailable", "isDocker"], properties: { currentVersion: { type: "string" }, latestVersion: { type: ["string", "null"] }, updateAvailable: { type: "boolean" }, isDocker: { type: "boolean" }, canTriggerUpdate: { type: "boolean" }, updateMode: { type: "string" }, availableUpdates: { type: "object", properties: { patch: { type: ["string", "null"] }, minor: { type: ["string", "null"] }, major: { type: ["string", "null"] } } } } } } }, preHandler: [(app as any).authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
 		// Panel update state is admin-only information (admin.read tier).
 		const perms: string[] = request.user?.permissions ?? [];
 		if (!hasGrant(perms, "admin.read")) {
@@ -503,6 +503,7 @@ export async function registerServerInlineRoutes(app: FastifyInstance, deps: Ser
 			currentVersion: fresh.currentVersion,
 			latestVersion: fresh.latestVersion,
 			updateAvailable: fresh.updateAvailable,
+			availableUpdates: fresh.availableUpdates,
 			isDocker: fresh.isDocker,
 		});
 	});

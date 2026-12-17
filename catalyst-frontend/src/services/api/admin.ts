@@ -25,6 +25,7 @@ import type {
   UpdateStatusResponse,
   UpdateSettingsResponse,
   UpdateStateResponse,
+  UpdateLevel,
   DatabaseHostPingResult,
   DbStatusResult,
   EnvOverview,
@@ -508,14 +509,20 @@ export const adminApi = {
     const data = await apiClient.get<UpdateStateResponse>('/api/admin/update/state');
     return data;
   },
-  triggerUpdate: async () => {
+  triggerUpdate: async (level?: UpdateLevel) => {
     // The backend awaits the full image pull before responding, which takes
     // minutes — far past the client's default 15s timeout. Without a long
     // timeout the request aborts mid-pull and shows a spurious failure even
     // though the update keeps running (progress streams via updateState).
-    const data = await apiClient.post<{ success: boolean; message: string }>(
+    // `level` restricts how far the update may go; omitted keeps host policy.
+    const data = await apiClient.post<{
+      success: boolean;
+      message: string;
+      /** False when the host answered up-to-date without recreating containers. */
+      started?: boolean;
+    }>(
       '/api/admin/update/trigger',
-      undefined,
+      level ? { level } : {},
       { timeoutMs: 10 * 60 * 1000 },
     );
     return data;

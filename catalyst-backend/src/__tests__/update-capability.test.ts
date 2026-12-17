@@ -89,4 +89,31 @@ describe("host state handling", () => {
 	it("returns null when the socket is missing", async () => {
 		expect(await requestHostUpdateStatus("/nonexistent/x.sock", 200)).toBeNull();
 	});
+
+	it("shares one host probe across concurrent callers", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cap-"));
+		dirs.push(dir);
+		const socketPath = path.join(dir, "update.sock");
+		let probes = 0;
+		const server = net.createServer((socket) => {
+			socket.once("data", (chunk) => {
+				probes += 1;
+				if (chunk.toString().trim() === '{"action":"status"}') {
+					socket.end(`${JSON.stringify({ status: "state", mode: "both" })}\n`);
+				} else socket.end();
+			});
+		});
+		servers.push(server);
+		await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+		const env = { ...noDocker, CATALYST_UPDATE_SERVICE_SOCKET: socketPath };
+		const [a, b] = await Promise.all([
+			resolveUpdateCapability(env),
+			resolveUpdateCapability(env),
+		]);
+
+		expect(a.updateMode).toBe("host-both");
+		expect(b.updateMode).toBe("host-both");
+		expect(probes).toBe(1);
+	});
 });

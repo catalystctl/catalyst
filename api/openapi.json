@@ -3602,7 +3602,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:183",
+          "source": "src/routes/update.ts:185",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3647,7 +3647,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:75",
+          "source": "src/routes/update.ts:77",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3695,7 +3695,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:104",
+          "source": "src/routes/update.ts:106",
           "errorCodes": [
             "PERMISSION_DENIED",
             "UPDATE_SETTINGS_MANAGED_BY_HOST",
@@ -3742,7 +3742,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:260",
+          "source": "src/routes/update.ts:287",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3786,7 +3786,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:42",
+          "source": "src/routes/update.ts:43",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3800,7 +3800,7 @@
       "post": {
         "operationId": "post_api_admin_update_trigger",
         "summary": "Trigger a panel update",
-        "description": "Deprecated alias of /api/v1/admin/update/trigger. Trigger update (update.trigger; admin.write/* still pass via hasGrant\nimplications).",
+        "description": "Deprecated alias of /api/v1/admin/update/trigger. Trigger update (update.trigger; admin.write/* still pass via hasGrant\nimplications). Optional `level` restricts how far the update may go:\npatch (same major.minor), minor (same major) or major (latest overall).\nThe host service still resolves and verifies the actual release.",
         "tags": [
           "Updates"
         ],
@@ -3835,9 +3835,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:204",
+          "source": "src/routes/update.ts:209",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "VALIDATION_ERROR",
             "UPDATE_UNAVAILABLE",
             "UPDATE_FAILED"
           ],
@@ -6051,7 +6052,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:571",
+          "source": "src/routes/server-inline.ts:572",
           "aliasOf": "/api/v1/auth/oauth-providers"
         },
         "deprecated": true
@@ -6712,7 +6713,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:659",
+          "source": "src/routes/server-inline.ts:660",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21103,7 +21104,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:584",
+          "source": "src/routes/server-inline.ts:585",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -21626,7 +21627,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:513",
+          "source": "src/routes/server-inline.ts:514",
           "aliasOf": "/api/v1/theme-settings/public"
         },
         "deprecated": true
@@ -21674,6 +21675,29 @@
                     },
                     "updateMode": {
                       "type": "string"
+                    },
+                    "availableUpdates": {
+                      "type": "object",
+                      "properties": {
+                        "patch": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "minor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "major": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -25022,7 +25046,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:183",
+          "source": "src/routes/update.ts:185",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25066,7 +25090,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:75",
+          "source": "src/routes/update.ts:77",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25113,7 +25137,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:104",
+          "source": "src/routes/update.ts:106",
           "errorCodes": [
             "PERMISSION_DENIED",
             "UPDATE_SETTINGS_MANAGED_BY_HOST",
@@ -25159,7 +25183,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:260",
+          "source": "src/routes/update.ts:287",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25202,7 +25226,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:42",
+          "source": "src/routes/update.ts:43",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25215,7 +25239,7 @@
       "post": {
         "operationId": "v1_post_api_admin_update_trigger",
         "summary": "Trigger a panel update",
-        "description": "Trigger update (update.trigger; admin.write/* still pass via hasGrant\nimplications).",
+        "description": "Trigger update (update.trigger; admin.write/* still pass via hasGrant\nimplications). Optional `level` restricts how far the update may go:\npatch (same major.minor), minor (same major) or major (latest overall).\nThe host service still resolves and verifies the actual release.",
         "tags": [
           "Updates"
         ],
@@ -25250,9 +25274,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:204",
+          "source": "src/routes/update.ts:209",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "VALIDATION_ERROR",
             "UPDATE_UNAVAILABLE",
             "UPDATE_FAILED"
           ],
@@ -27420,7 +27445,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:571",
+          "source": "src/routes/server-inline.ts:572",
           "canonical": true
         }
       }
@@ -28060,7 +28085,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:659",
+          "source": "src/routes/server-inline.ts:660",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42184,7 +42209,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:584",
+          "source": "src/routes/server-inline.ts:585",
           "errorCodes": [
             "VALIDATION_ERROR"
           ],
@@ -42698,7 +42723,7 @@
         },
         "security": [],
         "x-catalyst": {
-          "source": "src/routes/server-inline.ts:513",
+          "source": "src/routes/server-inline.ts:514",
           "canonical": true
         }
       }
@@ -42745,6 +42770,29 @@
                     },
                     "updateMode": {
                       "type": "string"
+                    },
+                    "availableUpdates": {
+                      "type": "object",
+                      "properties": {
+                        "patch": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "minor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "major": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
                     }
                   }
                 }

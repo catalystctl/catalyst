@@ -50,6 +50,7 @@ GH_BIN="${CATALYST_UPDATE_GH_BIN:-gh}"
 
 ACTION="serve"
 TRIGGER="socket"
+LEVEL=""
 case "${1:-}" in
     --apply)  ACTION="apply"; TRIGGER="timer" ;;
     --status) ACTION="status" ;;
@@ -155,6 +156,9 @@ if [[ "$ACTION" == "serve" ]]; then
     compact="${request//[[:space:]]/}"
     case "$compact" in
         '{"action":"update"}') ;;
+        '{"action":"update","level":"patch"}') LEVEL="patch" ;;
+        '{"action":"update","level":"minor"}') LEVEL="minor" ;;
+        '{"action":"update","level":"major"}') LEVEL="major" ;;
         '{"action":"status"}')
             load_state
             body="$(state_json 1)"
@@ -254,26 +258,84 @@ curl_github() { # S10: token is read from a 0600 file and passed via stdin, neve
     fi
 }
 
-release_json="$(curl_github "https://api.github.com/repos/${REPO}/releases/latest" 2>>"$LOG_FILE")" ||
-    finish failed "Could not reach GitHub to check for a new release" preflight
-tag="$(printf '%s' "$release_json" | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
-published="$(printf '%s' "$release_json" | sed -n 's/^[[:space:]]*"published_at":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
-printf '%s' "$release_json" | grep -Eq '"(draft|prerelease)":[[:space:]]*true' && tag=""
-TARGET="$(semver_core "$tag")" || TARGET=""
-[[ -n "$TARGET" ]] || finish failed "The latest release is not a stable version" preflight
+# ── Release selection (S4/S6: only the host picks the target) ───────────────
+# The releases LIST (not /latest) so an explicit level can stay on a version
+# line: patch = same major.minor, minor = same major, major = newest overall.
+# GitHub's pretty-printed JSON is parsed with awk (no jq on a minimal host);
+# only published stable semver tags become candidates.
+parse_stable_releases() {
+    awk '
+      function qval(line) { split(line, a, "\""); return a[4] }
+      function bval(line) { split(line, a, ":"); return a[2] }
+      /^[[:space:]]*"tag_name":[[:space:]]*"/ { tag = qval($0); draft = ""; pre = ""; next }
+      /^[[:space:]]*"draft":/ { draft = bval($0); gsub(/[[:space:],]/, "", draft); next }
+      /^[[:space:]]*"prerelease":/ { pre = bval($0); gsub(/[[:space:],]/, "", pre); next }
+      /^[[:space:]]*"published_at":[[:space:]]*"/ {
+        if (tag != "" && draft == "false" && pre == "false") print tag "\t" qval($0)
+        tag = ""; draft = ""; pre = ""
+      }
+    '
+}
+
+releases_json=""
+fetch_attempt=0
+while :; do
+    fetch_attempt=$((fetch_attempt + 1))
+    if releases_json="$(curl_github "https://api.github.com/repos/${REPO}/releases?per_page=100" 2>>"$LOG_FILE")" &&
+       [[ "$releases_json" =~ ^[[:space:]]*\[ ]]; then
+        break
+    fi
+    releases_json=""
+    (( fetch_attempt >= 3 )) && finish failed "Could not read the release list from GitHub" preflight
+    sleep 2
+done
+
+candidates=()
+while IFS=$'\t' read -r rtag rpub; do
+    [[ -n "$rtag" ]] || continue
+    rv="$(semver_core "$rtag")" || continue
+    candidates+=("${rv}"$'\t'"${rtag}"$'\t'"${rpub}")
+done < <(printf '%s\n' "$releases_json" | parse_stable_releases)
+(( ${#candidates[@]} > 0 )) || finish failed "The latest release is not a stable version" preflight
+
+current_major="${CURRENT%%.*}"
+current_rest="${CURRENT#*.}"
+current_minor="${current_rest%%.*}"
+best_patch=""; best_minor=""; best_major=""
+best_patch_pub=""; best_minor_pub=""; best_major_pub=""
+while IFS=$'\t' read -r rv rtag rpub; do
+    version_gt "$rv" "$CURRENT" || continue
+    rmajor="${rv%%.*}"; rrest="${rv#*.}"; rminor="${rrest%%.*}"
+    if [[ -z "$best_major" ]]; then best_major="$rv"; best_major_pub="$rpub"; fi
+    if [[ -z "$best_minor" && "$rmajor" == "$current_major" ]]; then best_minor="$rv"; best_minor_pub="$rpub"; fi
+    if [[ -z "$best_patch" && "$rmajor" == "$current_major" && "$rminor" == "$current_minor" ]]; then best_patch="$rv"; best_patch_pub="$rpub"; fi
+done < <(printf '%s\n' "${candidates[@]}" | LC_ALL=C sort -t $'\t' -k1,1 -V -r)
+
+case "$LEVEL" in
+    patch) TARGET="$best_patch"; published="$best_patch_pub"
+           upmsg="Already running the latest patch release for ${current_major}.${current_minor} (${CURRENT})" ;;
+    minor) TARGET="$best_minor"; published="$best_minor_pub"
+           upmsg="Already running the latest release in the ${current_major}.x line (${CURRENT})" ;;
+    major) TARGET="$best_major"; published="$best_major_pub"
+           upmsg="Already running the latest release (${CURRENT})" ;;
+    *)     TARGET="$best_major"; published="$best_major_pub"
+           upmsg="Already running the latest release (${CURRENT})" ;;
+esac
 
 CHECK_AT="$RUN_STARTED"; CHECK_CURRENT="$CURRENT"; CHECK_LATEST="$TARGET"
 CHECK_PUBLISHED="$published"; CHECK_REASON=""
 RUN_FROM="$CURRENT"; RUN_TARGET="$TARGET"
 
-if ! version_gt "$TARGET" "$CURRENT"; then
+if [[ -z "$TARGET" ]]; then
     CHECK_OUTCOME="up-to-date"
-    finish up-to-date "Already running the latest release (${CURRENT})"
+    finish up-to-date "$upmsg"
 fi
-# S5: major bumps need host opt-in on both triggers.
-if [[ "${TARGET%%.*}" != "${CURRENT%%.*}" && "$ALLOW_MAJOR" != "1" ]]; then
+# S5: an automatic/unqualified request must not cross a major boundary without
+# the host opt-in. An explicit level=major from the panel is the admin's own
+# consent and bypasses this gate.
+if [[ -z "$LEVEL" && "${TARGET%%.*}" != "${CURRENT%%.*}" && "$ALLOW_MAJOR" != "1" ]]; then
     CHECK_OUTCOME="deferred"; CHECK_REASON="major"
-    finish deferred "Release ${TARGET} is a major upgrade; enable it on the host (CATALYST_UPDATE_ALLOW_MAJOR=1)"
+    finish deferred "Release ${TARGET} is a major upgrade; select the major update in the panel or enable CATALYST_UPDATE_ALLOW_MAJOR=1 on the host"
 fi
 if [[ "$TRIGGER" == "timer" && "$MIN_AGE_HOURS" =~ ^[0-9]+$ && "$MIN_AGE_HOURS" -gt 0 ]]; then
     pub_epoch="$(date -d "$published" +%s 2>/dev/null || echo 0)"
@@ -300,7 +362,7 @@ fi
 
 frame accepted from "$CURRENT" target "$TARGET"
 RUN_STATUS="pulling"; save_state
-log "Updating ${CURRENT} -> ${TARGET} (trigger ${TRIGGER}); compose files: ${COMPOSE_FILES[*]}"
+log "Updating ${CURRENT} -> ${TARGET} (trigger ${TRIGGER}${LEVEL:+, level ${LEVEL}}); compose files: ${COMPOSE_FILES[*]}"
 
 # ── Snapshot (D9, S16) ──────────────────────────────────────────────────────
 TS="$(date -u +%Y%m%dT%H%M%SZ)"

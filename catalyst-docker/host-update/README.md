@@ -33,13 +33,18 @@ Options: `--schedule daily|weekly`, `--schedule-time HH:MM` (default 04:00),
 
 ## Policy (`/etc/catalyst-update/config`, root-owned 0600)
 
-- The host resolves the latest stable GitHub release. The panel cannot choose a
-  version; there is no downgrade path.
+- The host resolves the target from published stable GitHub releases (tags
+  `vX.Y.Z`, drafts and prereleases ignored). The panel can only ask for an
+  update LEVEL, never a concrete version: `patch` (newest release on the same
+  major.minor line), `minor` (newest release on the same major line) or `major`
+  (newest release overall). There is no downgrade path.
 - The current version comes from host-owned pins (`CATALYST_INSTALL_VERSION` in
   `.env`), never from the backend.
 - Timer runs skip a release younger than `CATALYST_UPDATE_MIN_AGE_HOURS` (24).
   Manual triggers bypass this.
-- Major upgrades need `CATALYST_UPDATE_ALLOW_MAJOR=1`, for both triggers.
+- Automatic/unqualified updates need `CATALYST_UPDATE_ALLOW_MAJOR=1` to cross a
+  major boundary. An explicit `level: "major"` request from the panel is the
+  admin's own opt-in and bypasses that gate for the manual run only.
 - A target that failed is not retried by the timer for 6 hours. Panel triggers
   have a cooldown (`CATALYST_UPDATE_COOLDOWN_SECONDS`, 600).
 - Release attestation (`CATALYST_UPDATE_VERIFY_ATTESTATION`): `auto` (default)
@@ -65,10 +70,15 @@ Options: `--schedule daily|weekly`, `--schedule-time HH:MM` (default 04:00),
 ## Protocol
 
 ```
--> {"action":"update"} | {"action":"status"}     (≤ 1 KiB, any other key rejected)
+-> {"action":"update"} | {"action":"update","level":"patch|minor|major"}
+   | {"action":"status"}     (≤ 1 KiB; any other key or value rejected)
 <- accepted / progress / pulling / restarting / completed / up-to-date
    deferred / busy / failed (fixed messages, never raw command output)
 ```
+
+The socket accepts concurrent clients but bounds starts (trigger limit) so a
+status-polling panel cannot lock it out; `host-update/install.sh` resets a
+previously failed socket before re-enabling it.
 
 ## Security model
 

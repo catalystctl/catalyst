@@ -414,10 +414,20 @@ export interface RoleUsersResponse {
   permissions: string[];
 }
 
+export type UpdateLevel = 'patch' | 'minor' | 'major';
+
+export interface UpdateTargets {
+  patch: string | null;
+  minor: string | null;
+  major: string | null;
+}
+
 export interface UpdateStatusResponse {
   currentVersion: string;
-  latestVersion: string;
+  latestVersion: string | null;
   updateAvailable: boolean;
+  /** Best available target per update level (null when no newer release). */
+  availableUpdates?: UpdateTargets;
   lastCheckedAt: string | null;
   releaseUrl: string | null;
   isDocker: boolean;

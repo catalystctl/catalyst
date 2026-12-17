@@ -146,6 +146,23 @@
     "never": "Never",
     "new": "New",
     "ok": "OK",
+    "options": {
+      "description": "Choose how far the update may go. The host service resolves and verifies the release.",
+      "major": {
+        "description": "Newest release overall, including a new major version.",
+        "label": "Major update"
+      },
+      "minor": {
+        "description": "Newest release in the {{version}} line — new features, no breaking major changes.",
+        "label": "Minor update"
+      },
+      "patch": {
+        "description": "Newest release on {{version}} — fixes only.",
+        "label": "Patch update"
+      },
+      "title": "Update version",
+      "unavailable": "No newer release"
+    },
     "progress": {
       "complete": "Update complete",
       "completeDescription": "The panel is back online. Reloading into the new version…",

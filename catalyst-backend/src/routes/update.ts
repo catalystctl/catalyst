@@ -17,6 +17,7 @@ import {
 } from '../services/auto-update-settings.js';
 import { createAuditLog } from '../middleware/audit.js';
 import { resolveUpdateCapability, invalidateUpdateCapability } from '../services/update-capability.js';
+import type { UpdateLevel } from '../lib/update-levels.js';
 import { hasGrant } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
@@ -58,6 +59,7 @@ export async function updateRoutes(app: FastifyInstance) {
 				currentVersion: status.currentVersion,
 				latestVersion: status.latestVersion,
 				updateAvailable: status.updateAvailable,
+				availableUpdates: status.availableUpdates,
 				lastCheckedAt: status.lastCheckedAt,
 				releaseUrl: status.releaseUrl,
 				isDocker: status.isDocker,
@@ -192,6 +194,7 @@ export async function updateRoutes(app: FastifyInstance) {
 				currentVersion: status.currentVersion,
 				latestVersion: status.latestVersion,
 				updateAvailable: status.updateAvailable,
+				availableUpdates: status.availableUpdates,
 				lastCheckedAt: status.lastCheckedAt,
 				releaseUrl: status.releaseUrl,
 				isDocker: status.isDocker,
@@ -200,13 +203,31 @@ export async function updateRoutes(app: FastifyInstance) {
 	);
 
 	// Trigger update (update.trigger; admin.write/* still pass via hasGrant
-	// implications).
+	// implications). Optional `level` restricts how far the update may go:
+	// patch (same major.minor), minor (same major) or major (latest overall).
+	// The host service still resolves and verifies the actual release.
 	app.post(
 		'/trigger',
 		{ schema: { summary: 'Trigger a panel update', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 409: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!checkPerm(request, 'update.trigger')) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Update trigger permission required');
+			}
+
+			// Strict optional body: only {"level":"patch|minor|major"}.
+			const rawBody = (request.body ?? {}) as unknown;
+			let level: UpdateLevel | undefined;
+			if (rawBody !== null && typeof rawBody !== 'object') {
+				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Request body must be a JSON object');
+			}
+			for (const [key, value] of Object.entries((rawBody as Record<string, unknown>) ?? {})) {
+				if (key !== 'level') {
+					return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, `Unexpected field: ${key}`);
+				}
+				if (value !== 'patch' && value !== 'minor' && value !== 'major') {
+					return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'level must be patch, minor or major');
+				}
+				level = value;
 			}
 
 			const capability = await resolveUpdateCapability(process.env, { useCache: false });
@@ -224,27 +245,33 @@ export async function updateRoutes(app: FastifyInstance) {
 			let status = getUpdateStatus();
 			// The attempt records the release it is applying, and the next
 			// process compares against it before reporting completion. Refresh
-			// the check first when the cached status has no release yet.
-			if (!status.latestVersion) {
+			// the check first when the cached status has no release or is stale
+			// (a stale latestVersion would record the wrong target).
+			if (!status.latestVersion || isCacheStale(status)) {
 				try {
 					status = await checkForUpdate(app.log);
 				} catch {
 					/* keep the cached status */
 				}
 			}
+			const targetVersion = level
+				? (status.availableUpdates?.[level] ?? null)
+				: status.latestVersion;
 			const result = await performUpdate(app.log, {
-				targetVersion: status.latestVersion,
+				targetVersion,
+				level,
 			});
 			await createAuditLog(request.user.userId, {
 				action: result.success ? 'panel.update.triggered' : 'panel.update.failed',
 				resource: 'system',
 				request,
-				details: { mode: capability.updateMode, target: status.latestVersion ?? null },
+				details: { mode: capability.updateMode, target: targetVersion ?? null, level: level ?? null },
 			});
 			if (result.success) {
 				return reply.send({
 					success: true,
 					message: result.message,
+					started: result.started !== false,
 				});
 			}
 			return reply.status(400).send({

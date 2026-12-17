@@ -150,6 +150,23 @@
     "never": "Jamais",
     "new": "Nouvelle",
     "ok": "OK",
+    "options": {
+      "description": "Choisissez jusqu'où la mise à jour peut aller. Le service hôte résout et vérifie la version publiée.",
+      "major": {
+        "description": "Dernière version disponible, y compris une nouvelle version majeure.",
+        "label": "Mise à jour majeure"
+      },
+      "minor": {
+        "description": "Dernière version de la branche {{version}} — nouvelles fonctionnalités, sans changement majeur incompatible.",
+        "label": "Mise à jour mineure"
+      },
+      "patch": {
+        "description": "Dernière version de la branche {{version}} — correctifs uniquement.",
+        "label": "Mise à jour corrective"
+      },
+      "title": "Version de mise à jour",
+      "unavailable": "Aucune version plus récente"
+    },
     "progress": {
       "complete": "Mise à jour terminée",
       "completeDescription": "Le panneau est de nouveau en ligne. Rechargement vers la nouvelle version…",

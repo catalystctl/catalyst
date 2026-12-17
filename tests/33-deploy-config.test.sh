@@ -204,6 +204,9 @@ expect "$REPO_ROOT/catalyst-docker/docker-compose.host-update.yml" 'CATALYST_UPD
     "S1: host-update overlay requires the socket gid"
 expect "$HOST_UPDATE/install.sh" 'must not be gid 0' "S1: host-update install rejects gid 0"
 expect "$HOST_UPDATE/install.sh" 'install -d -m 0700 "$STATE_DIR"' "S12: host-update install creates the state dir for ReadWritePaths"
+expect "$HOST_UPDATE/install.sh" 'systemctl reset-failed catalyst-update.socket' "S12: host-update install recovers a failed socket"
+expect "$HOST_SVC" '{"action":"update","level":"minor"}' "S6: host service accepts the exact level values"
+expect "$HOST_UPDATE/catalyst-update.socket" 'TriggerLimitBurst=600' "S7: socket trigger limit leaves room for status polling"
 for upd_unit in catalyst-update@.service catalyst-update-apply.service; do
     expect "$HOST_UPDATE/$upd_unit" \
         'ReadWritePaths=/var/lib/catalyst-update /run/catalyst-update-state /tmp /usr/local/lib/catalyst-update /etc/systemd/system /etc/tmpfiles.d' \

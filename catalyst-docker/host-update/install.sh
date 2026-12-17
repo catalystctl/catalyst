@@ -248,6 +248,9 @@ if [[ "$legacy_list" == *docker-compose.auto-update.yml* ]]; then
 fi
 
 systemctl daemon-reload
+# A previous socket that died (e.g. trigger-limit-hit) stays failed until
+# reset; reset failed state before enabling so an upgrade recovers it.
+systemctl reset-failed catalyst-update.socket catalyst-update.timer catalyst-update-apply.service 2>/dev/null || true
 case "$MODE" in
     both)   systemctl enable --now catalyst-update.socket catalyst-update.timer ;;
     socket) systemctl enable --now catalyst-update.socket; systemctl disable --now catalyst-update.timer 2>/dev/null || true ;;

@@ -6,12 +6,12 @@ const mocks = vi.hoisted(() => {
     status: any;
     settings: any;
     nodes: any[];
-    calls: { saveSettings: any[]; setNodeAutoUpdate: any[]; check: number };
+    calls: { saveSettings: any[]; setNodeAutoUpdate: any[]; check: number; trigger: any[] };
   } = {
     status: undefined,
     settings: undefined,
     nodes: [],
-    calls: { saveSettings: [], setNodeAutoUpdate: [], check: 0 },
+    calls: { saveSettings: [], setNodeAutoUpdate: [], check: 0, trigger: [] },
   };
   return { store };
 });
@@ -28,7 +28,10 @@ vi.mock('../../../services/api/admin', () => ({
       mocks.store.calls.check += 1;
       return mocks.store.status;
     },
-    triggerUpdate: async () => ({ success: true, message: 'ok' }),
+    triggerUpdate: async (level?: string) => {
+      mocks.store.calls.trigger.push(level);
+      return { success: true, message: 'ok', started: true };
+    },
     setNodeAutoUpdate: async (nodeIds: string[], enabled: boolean) => {
       mocks.store.calls.setNodeAutoUpdate.push({ nodeIds, enabled });
       return { success: true, data: { updated: nodeIds.length, enabled } };
@@ -118,7 +121,7 @@ beforeEach(() => {
     configured: true,
   };
   mocks.store.nodes = [NODE_OFF, NODE_ON];
-  mocks.store.calls = { saveSettings: [], setNodeAutoUpdate: [], check: 0 };
+  mocks.store.calls = { saveSettings: [], setNodeAutoUpdate: [], check: 0, trigger: [] };
 });
 
 describe('UpdateSettings node auto-update selection', () => {
@@ -200,5 +203,81 @@ describe('UpdateSettings panel automation', () => {
     await waitFor(() => {
       expect(mocks.store.calls.check).toBe(1);
     });
+  });
+});
+
+describe('UpdateSettings update levels', () => {
+  const withLevels = (availableUpdates: Record<string, string | null>) => {
+    mocks.store.status = {
+      ...mocks.store.status,
+      currentVersion: '1.98.1',
+      latestVersion: 'v2.0.0',
+      updateAvailable: true,
+      canTriggerUpdate: true,
+      availableUpdates,
+    };
+  };
+
+  it('offers patch, minor and major targets and defaults to the safest one', async () => {
+    withLevels({ patch: 'v1.98.2', minor: 'v1.99.0', major: 'v2.0.0' });
+    render(<UpdateSettings />);
+
+    expect(await screen.findByRole('radio', { name: /Patch update/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByRole('radio', { name: /Minor update/ })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    expect(screen.getByRole('radio', { name: /Major update/ })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    expect(screen.getByText('v1.98.2')).toBeInTheDocument();
+    expect(screen.getByText('v1.99.0')).toBeInTheDocument();
+    expect(screen.getAllByText('v2.0.0').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('sends the chosen level when triggering an update', async () => {
+    withLevels({ patch: 'v1.98.2', minor: 'v1.99.0', major: 'v2.0.0' });
+    render(<UpdateSettings />);
+
+    fireEvent.click(await screen.findByRole('radio', { name: /Minor update/ }));
+    expect(screen.getByRole('radio', { name: /Minor update/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Trigger Update/ }));
+
+    await waitFor(() => {
+      expect(mocks.store.calls.trigger).toEqual(['minor']);
+    });
+  });
+
+  it('never selects a major-only update implicitly', async () => {
+    withLevels({ patch: null, minor: null, major: 'v2.0.0' });
+    render(<UpdateSettings />);
+
+    const major = await screen.findByRole('radio', { name: /Major update/ });
+    expect(major).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('radio', { name: /Patch update/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Trigger Update/ })).toBeDisabled();
+
+    fireEvent.click(major);
+    expect(major).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /Trigger Update/ }));
+
+    await waitFor(() => {
+      expect(mocks.store.calls.trigger).toEqual(['major']);
+    });
+  });
+
+  it('marks a level without a newer release as unavailable', async () => {
+    withLevels({ patch: null, minor: 'v1.99.0', major: 'v2.0.0' });
+    render(<UpdateSettings />);
+
+    expect(await screen.findByRole('radio', { name: /Patch update/ })).toBeDisabled();
+    expect(screen.getAllByText('No newer release').length).toBeGreaterThanOrEqual(1);
   });
 });

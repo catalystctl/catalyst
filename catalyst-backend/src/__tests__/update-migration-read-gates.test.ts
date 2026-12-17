@@ -87,6 +87,28 @@ describe('update routes — reads move to admin.read', () => {
   });
 });
 
+describe('update trigger body validation', () => {
+  it('rejects an unknown update level before touching the host or network', async () => {
+    currentPerms = ['admin.write'];
+    expect(
+      await inject(registerUpdate, 'POST', '/api/admin/update/trigger', { level: 'wild' }),
+    ).toBe(400);
+  });
+
+  it('rejects extra fields on the trigger body', async () => {
+    currentPerms = ['admin.write'];
+    expect(
+      await inject(registerUpdate, 'POST', '/api/admin/update/trigger', {
+        level: 'minor',
+        release: 'v1.0.0',
+      }),
+    ).toBe(400);
+    expect(
+      await inject(registerUpdate, 'POST', '/api/admin/update/trigger', { target: 'v1.0.0' }),
+    ).toBe(400);
+  });
+});
+
 describe('migration routes — reads move to admin.read', () => {
   it.each([
     ['admin.read', ['admin.read']],

@@ -23,6 +23,7 @@
  */
 import fs from "fs";
 import net from "net";
+import type { UpdateLevel } from "../lib/update-levels.js";
 
 export const DEFAULT_UPDATE_SOCKET = "/run/catalyst-update/update.sock";
 
@@ -32,7 +33,10 @@ export type HostUpdatePhase =
 	| "restarting"
 	| "completed"
 	| "failed"
-	| "progress";
+	| "progress"
+	| "up-to-date"
+	| "busy"
+	| "deferred";
 
 export interface HostUpdateFrame {
 	phase: HostUpdatePhase;
@@ -41,7 +45,7 @@ export interface HostUpdateFrame {
 }
 
 export type HostUpdateResult =
-	| { ok: true; state: "restarting" | "completed"; message: string }
+	| { ok: true; state: "restarting" | "completed" | "up-to-date"; message: string }
 	| { ok: false; state: "failed"; message: string }
 	| { ok: false; state: "unavailable"; message: string };
 
@@ -71,6 +75,9 @@ const PHASES: ReadonlySet<string> = new Set<HostUpdatePhase>([
 	"completed",
 	"failed",
 	"progress",
+	"up-to-date",
+	"busy",
+	"deferred",
 ]);
 
 /** Parse one protocol line; null for anything that is not a known frame. */
@@ -100,6 +107,8 @@ export function parseHostUpdateFrame(line: string): HostUpdateFrame | null {
 export interface HostUpdateRequest {
 	socketPath?: string;
 	timeoutMs?: number;
+	/** How far the update may go; omitted keeps the host's default policy. */
+	level?: UpdateLevel;
 	onFrame?: (frame: HostUpdateFrame) => void;
 }
 
@@ -165,6 +174,22 @@ export async function requestHostUpdate(options: HostUpdateRequest): Promise<Hos
 					message: frame.message ?? "Update completed",
 				});
 			}
+			if (frame.phase === "up-to-date") {
+				finish({
+					ok: true,
+					state: "up-to-date",
+					message: frame.message ?? "Already running the latest release",
+				});
+			}
+			if (frame.phase === "busy" || frame.phase === "deferred") {
+				finish({
+					ok: false,
+					state: "failed",
+					message:
+						frame.message ??
+						"The host update service could not start the update",
+				});
+			}
 			if (frame.phase === "failed") {
 				finish({
 					ok: false,
@@ -177,7 +202,11 @@ export async function requestHostUpdate(options: HostUpdateRequest): Promise<Hos
 		socket.setEncoding("utf8");
 		socket.on("connect", () => {
 			socket.write(
-`${JSON.stringify({ action: "update" })}\n`,
+				`${JSON.stringify(
+					options.level
+						? { action: "update", level: options.level }
+						: { action: "update" },
+				)}\n`,
 			);
 		});
 		socket.on("data", (chunk: string) => {

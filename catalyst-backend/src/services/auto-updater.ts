@@ -23,6 +23,12 @@ import {
 	hostUpdateSocketPath,
 	requestHostUpdate,
 } from "./host-update-client.js";
+import {
+	computeReleaseTargets,
+	emptyUpdateTargets,
+	type UpdateLevel,
+	type UpdateTargets,
+} from "../lib/update-levels.js";
 import { getWsGateway } from "../websocket/gateway.js";
 
 export { getCurrentVersion };
@@ -31,6 +37,8 @@ export interface UpdateStatus {
 	currentVersion: string;
 	latestVersion: string | null;
 	updateAvailable: boolean;
+	/** Best available target per update level (patch/minor/major), or null. */
+	availableUpdates: UpdateTargets;
 	releaseUrl: string | null;
 	publishedAt: string | null;
 	lastCheckedAt: string | null;
@@ -442,6 +450,7 @@ let cachedStatus: UpdateStatus = {
 	currentVersion: getCurrentVersion(),
 	latestVersion: null,
 	updateAvailable: false,
+	availableUpdates: emptyUpdateTargets(),
 	releaseUrl: null,
 	publishedAt: null,
 	lastCheckedAt: null,
@@ -477,18 +486,35 @@ export async function checkForUpdate(logger?: any): Promise<UpdateStatus> {
 	const settings = await getAutoUpdateSettings();
 
 	try {
+		// The release LIST (not /latest) so the panel can offer patch/minor/major
+		// target choices; the newest stable entry is still the "latest" release.
 		const response = await fetch(
-			"https://api.github.com/repos/catalystctl/catalyst/releases/latest",
+			"https://api.github.com/repos/catalystctl/catalyst/releases?per_page=100",
 			{ signal: AbortSignal.timeout(10_000) },
 		);
 		if (!response.ok) {
 			throw new Error(`GitHub API returned ${response.status}`);
 		}
-		const data = (await response.json()) as any;
+		const data = await response.json();
+		if (!Array.isArray(data)) {
+			throw new Error("GitHub API returned an unexpected release list");
+		}
 
-		const latestVersion = data.tag_name ? String(data.tag_name) : null;
-		const releaseUrl = data.html_url ? String(data.html_url) : null;
-		const publishedAt = data.published_at ? String(data.published_at) : null;
+		const { latestVersion, targets: availableUpdates } = computeReleaseTargets(
+			currentVersion,
+			data,
+		);
+		const latestRelease = latestVersion
+			? (data as Array<Record<string, unknown>>).find(
+					(release) => release && release.tag_name === latestVersion,
+				)
+			: undefined;
+		const releaseUrl = latestRelease?.html_url
+			? String(latestRelease.html_url)
+			: null;
+		const publishedAt = latestRelease?.published_at
+			? String(latestRelease.published_at)
+			: null;
 
 		const updateAvailable =
 			latestVersion !== null &&
@@ -504,6 +530,7 @@ export async function checkForUpdate(logger?: any): Promise<UpdateStatus> {
 			currentVersion,
 			latestVersion,
 			updateAvailable,
+			availableUpdates,
 			releaseUrl,
 			publishedAt,
 			lastCheckedAt: new Date().toISOString(),
@@ -542,6 +569,7 @@ export async function checkForUpdate(logger?: any): Promise<UpdateStatus> {
 			currentVersion,
 			latestVersion: null,
 			updateAvailable: false,
+			availableUpdates: emptyUpdateTargets(),
 			releaseUrl: null,
 			publishedAt: null,
 			lastCheckedAt: new Date().toISOString(),
@@ -997,10 +1025,12 @@ export async function performUpdate(
 		error?: (obj: unknown, msg?: string) => void;
 		warn?: (msg: string) => void;
 	},
-	options: { targetVersion?: string | null } = {},
+	options: { targetVersion?: string | null; level?: UpdateLevel } = {},
 ): Promise<{
 	success: boolean;
 	message: string;
+	/** False when no containers were recreated (e.g. the host found nothing newer). */
+	started?: boolean;
 }> {
 	const inDocker =
 		process.env.AUTO_UPDATE_FORCE_DOCKER === "true" || isDocker();
@@ -1015,18 +1045,22 @@ export async function performUpdate(
 	// the operation, so the backend never needs the Docker socket. When it is
 	// installed we use it even if a socket happens to be mounted.
 	if (hostUpdateServiceAvailable()) {
+		const level = options.level;
 		const targetVersion = normalizeReleaseVersion(
 			options.targetVersion ?? cachedStatus.latestVersion,
 		);
 		setUpdateState("pulling", "Asking the host update service to update this installation…");
 		appendUpdateLog(`Host update service: ${hostUpdateSocketPath()}`);
-		appendUpdateLog(`Target release: ${targetVersion ?? "latest"}`);
+		appendUpdateLog(
+			`Target release: ${targetVersion ?? "latest"}${level ? ` (${level} level)` : ""}`,
+		);
 		const attempt = beginUpdateAttempt(targetVersion);
 		appendUpdateLog(
 			`Attempt: ${attempt?.attemptId ?? "not recorded (state dir not writable)"}`,
 		);
 
 		const result = await requestHostUpdate({
+			level,
 			onFrame: (frame) => {
 				if (frame.phase === "pulling") setUpdateState("pulling", frame.message);
 				if (frame.phase === "restarting") setUpdateState("restarting", frame.message);
@@ -1035,6 +1069,13 @@ export async function performUpdate(
 		});
 
 		if (result.ok) {
+			if (result.state === "up-to-date") {
+				ensureUpdateStateDir();
+				clearUpdateAttempt();
+				setUpdateState("idle", result.message);
+				appendUpdateLog(result.message);
+				return { success: true, message: result.message, started: false };
+			}
 			// setUpdateState("restarting") records the durable attempt the next
 			// process reads at boot (#393).
 			setUpdateState(

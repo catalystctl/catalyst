@@ -136,10 +136,15 @@ export default function UpdateNotification() {
  setTriggering(true);
  try {
  const result = await adminApi.triggerUpdate();
- if (!result.success) {
+ if (result.success && result.started === false) {
+ // Host answered up-to-date without recreating anything.
+ setShowProgressModal(false);
+ notifySuccess(result.message);
+ } else if (!result.success) {
  notifyError(result.message || t('updateNotification.triggerFailed'));
  }
  } catch (err: unknown) {
+ setShowProgressModal(false);
  notifyError(err);
  } finally {
  setTriggering(false);

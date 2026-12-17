@@ -27,11 +27,17 @@ export interface UpdateCapability {
 }
 
 const MAX_STATE_BYTES = 8 * 1024;
-const CACHE_MS = 5_000;
+// The host service is socket-activated (Accept=yes): every status probe spawns
+// one process instance. Polling it on every admin request used to trip
+// systemd's trigger limit (10 starts/min) and kill the socket, so the resolved
+// capability is cached longer and concurrent callers share one probe.
+const CACHE_MS = 30_000;
 let cache: { at: number; value: UpdateCapability } | null = null;
+let inFlight: Promise<UpdateCapability> | null = null;
 
 export function invalidateUpdateCapability(): void {
 	cache = null;
+	inFlight = null;
 }
 
 /** Strip a host state frame down to string scalars (defence against odd input). */
@@ -106,47 +112,62 @@ export async function resolveUpdateCapability(
 	env: Record<string, string | undefined> = process.env,
 	options: { useCache?: boolean } = {},
 ): Promise<UpdateCapability> {
-	if (options.useCache !== false && cache && Date.now() - cache.at < CACHE_MS) return cache.value;
-	const declared = (env.CATALYST_UPDATE_MODE ?? "off").trim();
-	let value: UpdateCapability;
+	const useCache = options.useCache !== false;
+	if (useCache && cache && Date.now() - cache.at < CACHE_MS) return cache.value;
+	if (useCache && inFlight) return inFlight;
 
-	if (hostUpdateServiceAvailable(hostUpdateSocketPath(env))) {
-		const state = await requestHostUpdateStatus(hostUpdateSocketPath(env));
-		const hostMode = state?.mode ?? declared.replace(/^host-/, "");
-		const updateMode: UpdateMode = hostMode === "socket" ? "host-socket" : "host-both";
-		value = {
-			updateMode,
-			canTriggerUpdate: true,
-			managedByHost: updateMode === "host-both",
-			updateUnavailableReason: null,
-			hostUpdate: state,
-		};
-	} else if (declared === "host-timer") {
-		value = {
-			updateMode: "host-timer",
-			canTriggerUpdate: false,
-			managedByHost: true,
-			updateUnavailableReason:
-				"Automatic updates are managed by the host timer. Manual updates run on the server (bash update.sh).",
-			hostUpdate: null,
-		};
-	} else if (legacyDockerSocketMounted(env)) {
-		value = {
-			updateMode: "docker-socket",
-			canTriggerUpdate: true,
-			managedByHost: false,
-			updateUnavailableReason: null,
-			hostUpdate: null,
-		};
-	} else {
-		value = {
-			updateMode: "disabled",
-			canTriggerUpdate: false,
-			managedByHost: false,
-			updateUnavailableReason: `Panel updates are not configured. ${HOW_TO}`,
-			hostUpdate: null,
-		};
-	}
-	cache = { at: Date.now(), value };
-	return value;
+	const probe = async (): Promise<UpdateCapability> => {
+		const declared = (env.CATALYST_UPDATE_MODE ?? "off").trim();
+		let value: UpdateCapability;
+
+		if (hostUpdateServiceAvailable(hostUpdateSocketPath(env))) {
+			const state = await requestHostUpdateStatus(hostUpdateSocketPath(env));
+			const hostMode = state?.mode ?? declared.replace(/^host-/, "");
+			const updateMode: UpdateMode = hostMode === "socket" ? "host-socket" : "host-both";
+			value = {
+				updateMode,
+				canTriggerUpdate: true,
+				managedByHost: updateMode === "host-both",
+				updateUnavailableReason: null,
+				hostUpdate: state,
+			};
+		} else if (declared === "host-timer") {
+			value = {
+				updateMode: "host-timer",
+				canTriggerUpdate: false,
+				managedByHost: true,
+				updateUnavailableReason:
+					"Automatic updates are managed by the host timer. Manual updates run on the server (bash update.sh).",
+				hostUpdate: null,
+			};
+		} else if (legacyDockerSocketMounted(env)) {
+			value = {
+				updateMode: "docker-socket",
+				canTriggerUpdate: true,
+				managedByHost: false,
+				updateUnavailableReason: null,
+				hostUpdate: null,
+			};
+		} else {
+			value = {
+				updateMode: "disabled",
+				canTriggerUpdate: false,
+				managedByHost: false,
+				updateUnavailableReason: `Panel updates are not configured. ${HOW_TO}`,
+				hostUpdate: null,
+			};
+		}
+		return value;
+	};
+
+	if (!useCache) return probe();
+	inFlight = probe()
+		.then((value) => {
+			cache = { at: Date.now(), value };
+			return value;
+		})
+		.finally(() => {
+			inFlight = null;
+		});
+	return inFlight;
 }

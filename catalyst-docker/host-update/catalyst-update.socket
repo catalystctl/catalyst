@@ -13,8 +13,13 @@ RemoveOnStop=yes
 # service also holds a lock and enforces a cooldown between update attempts.
 MaxConnections=4
 MaxConnectionsPerSource=2
+# The backend probes status through this socket every capability-cache TTL
+# (30 s), and a panel page may add a few more probes; 10 starts/min tripped
+# the limit and left the socket failed indefinitely (updates then failed with
+# ECONNRESET). Keep a flood bound (protection against connection storms) but
+# leave room for normal polling and retries.
 TriggerLimitIntervalSec=60
-TriggerLimitBurst=10
+TriggerLimitBurst=600
 
 [Install]
 WantedBy=sockets.target

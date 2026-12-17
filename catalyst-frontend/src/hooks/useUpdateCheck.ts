@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { qk } from '../lib/queryKeys';
 import apiClient from '../services/api/client';
+import type { UpdateTargets } from '../types/admin';
 
 export interface UpdateCheckResponse {
   currentVersion: string;
-  latestVersion: string;
+  latestVersion: string | null;
   updateAvailable: boolean;
+  availableUpdates?: UpdateTargets;
   isDocker: boolean;
   canTriggerUpdate?: boolean;
   updateMode?: string;

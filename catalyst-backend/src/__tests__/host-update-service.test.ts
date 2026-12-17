@@ -74,6 +74,12 @@ describe("host update protocol", () => {
 			parseHostUpdateFrame('{"status":"failed","message":"boom"}'),
 		).toMatchObject({ phase: "failed", message: "boom" });
 		expect(parseHostUpdateFrame('{"status":"run-anything"}')).toBeNull();
+		expect(parseHostUpdateFrame('{"status":"up-to-date","message":"latest"}')).toMatchObject({
+			phase: "up-to-date",
+			message: "latest",
+		});
+		expect(parseHostUpdateFrame('{"status":"busy"}')).toMatchObject({ phase: "busy" });
+		expect(parseHostUpdateFrame('{"status":"deferred"}')).toMatchObject({ phase: "deferred" });
 		expect(parseHostUpdateFrame("not json")).toBeNull();
 		expect(parseHostUpdateFrame("")).toBeNull();
 	});
@@ -122,6 +128,38 @@ describe("host update protocol", () => {
 			expect(result.message).toBe("pull failed");
 		}
 	});
+
+	it("sends the requested level and reports an up-to-date answer", async () => {
+		let request = "";
+		const socketPath = await startService((socket, line) => {
+			request = line;
+			socket.write(
+				'{"status":"up-to-date","message":"Already running the latest patch release for 1.99.x (1.99.2)"}\n',
+			);
+			socket.end();
+		});
+		const result = await requestHostUpdate({ socketPath, level: "patch" });
+		expect(JSON.parse(request)).toEqual({ action: "update", level: "patch" });
+		expect(result).toEqual({
+			ok: true,
+			state: "up-to-date",
+			message: "Already running the latest patch release for 1.99.x (1.99.2)",
+		});
+	});
+
+	it("reports busy and deferred frames as failures with the host message", async () => {
+		for (const [frame, message] of [
+			["busy", "Another update is already running"],
+			["deferred", "Release 2.0.0 is a major upgrade"],
+		]) {
+			const socketPath = await startService((socket) => {
+				socket.write(`{"status":"${frame}","message":"${message}"}\n`);
+				socket.end();
+			});
+			const result = await requestHostUpdate({ socketPath });
+			expect(result).toEqual({ ok: false, state: "failed", message });
+		}
+	});
 });
 
 describe("performUpdate prefers the host update service", () => {
@@ -146,6 +184,28 @@ describe("performUpdate prefers the host update service", () => {
 		expect(JSON.parse(request)).toEqual({ action: "update" });
 		expect(result.success).toBe(true);
 		expect(getUpdateState().state).toBe("restarting");
+	});
+
+	it("forwards the update level and handles an up-to-date host answer", async () => {
+		let request = "";
+		const socketPath = await startService((socket, line) => {
+			request = line;
+			socket.write(
+				'{"status":"up-to-date","message":"Already running the latest patch release for 1.99.x (1.99.2)"}\n',
+			);
+			socket.end();
+		});
+		process.env.CATALYST_UPDATE_SERVICE_SOCKET = socketPath;
+		delete process.env.DOCKER_SOCKET_PATH;
+
+		const result = await performUpdate(undefined, {
+			targetVersion: "v1.99.3",
+			level: "patch",
+		});
+
+		expect(JSON.parse(request)).toEqual({ action: "update", level: "patch" });
+		expect(result).toMatchObject({ success: true, started: false });
+		expect(getUpdateState().state).toBe("idle");
 	});
 
 	it("does not fall back to the Docker socket when the service is broken", async () => {
