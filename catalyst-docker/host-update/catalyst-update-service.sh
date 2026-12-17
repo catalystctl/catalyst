@@ -1,273 +1,373 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Catalyst — host update service (socket-activated)
+# Catalyst — host update service
 #
-# Gives the panel an Update button WITHOUT mounting /var/run/docker.sock into
-# the web-facing backend (issue #437). The backend may only ask for one
-# operation — "update this installation" — and read its progress; the command,
-# files and arguments are chosen here, by the operator-owned stack.
+# One root-owned updater with two triggers, so the backend never needs
+# /var/run/docker.sock (issue #437):
+#   --serve   one request on the systemd socket (panel "Trigger Update")
+#   --apply   catalyst-update.timer (automatic updates)
+#   --status  print the sanitized public state as JSON
 #
-# Protocol (one request line in, newline-delimited status frames out):
-#   <- {"action":"update"}   (exactly this; any other key is rejected — review S6)
-#   -> {"status":"accepted"}
-#   -> {"status":"pulling"|"restarting"|"progress","message":"..."}
-#   -> {"status":"completed"} | {"status":"failed","message":"<fixed, stage-based text>"}
+# Socket protocol (one request line in, newline-delimited frames out):
+#   <- {"action":"update"} | {"action":"status"}   (any other key is rejected)
+#   -> {"status":"accepted","from":"1.97.1","target":"1.97.2"}
+#   -> {"status":"progress"|"pulling"|"restarting","message":"..."}
+#   -> {"status":"completed","target":"..."} | {"status":"up-to-date"}
+#   -> {"status":"busy"|"deferred"|"failed","message":"<fixed text>"}
+#   -> {"status":"state", ...public state...}       (status action)
 #
-# systemd runs one instance per connection (Accept=yes), stdin/stdout bound to
-# the accepted socket, so this script handles exactly one request.
-#
-# Compose overlays (audit A5): the ordered compose file list comes from
-# CATALYST_COMPOSE_FILES (colon-separated, persisted by install.sh), then
-# AUTO_UPDATE_DOCKER_COMPOSE_PATH (env or .env, comma-separated), then
-# COMPOSE_FILE (colon-separated, Compose convention), then the base
-# docker-compose.yml. Every file is passed with its own -f in order, so a TLS
-# overlay (or docker-compose.host-update.yml itself) is not dropped on Update.
-#
-# Install: see install.sh next to this file (or the README).
+# Security model (plan §14): the host — never the backend — chooses the target
+# release and reads the current version from host-owned pins (S4). Every input
+# root executes must be root-owned (S2). Release provenance is verified (S3).
+# Frames carry fixed messages, never raw command output (S8).
 # =============================================================================
 set -euo pipefail
+trap '' PIPE  # the backend container is recreated mid-run; keep going (trap list)
 
+CONFIG_FILE="/etc/catalyst-update/config"
+if [[ -z "${CATALYST_COMPOSE_DIR:-}" && -f "$CONFIG_FILE" && "$(stat -c '%u' "$CONFIG_FILE")" == "0" ]]; then
+    # shellcheck disable=SC1090
+    . "$CONFIG_FILE"
+fi
+
+REPO="catalystctl/catalyst"
 COMPOSE_DIR="${CATALYST_COMPOSE_DIR:-/opt/catalyst-docker}"
 UPDATE_SCRIPT="${COMPOSE_DIR}/update.sh"
 STATE_DIR="${CATALYST_UPDATE_STATE_DIR:-/var/lib/catalyst-update}"
-KEEP_DUMPS="${CATALYST_UPDATE_KEEP_DUMPS:-5}"
+PUBLIC_DIR="${CATALYST_UPDATE_PUBLIC_DIR:-/run/catalyst-update-state}"
+BACKUP_KEEP="${CATALYST_UPDATE_BACKUP_KEEP:-5}"
+MIN_AGE_HOURS="${CATALYST_UPDATE_MIN_AGE_HOURS:-24}"
+ALLOW_MAJOR="${CATALYST_UPDATE_ALLOW_MAJOR:-0}"
+VERIFY_ATTESTATION="${CATALYST_UPDATE_VERIFY_ATTESTATION:-1}"
+HEALTH_TIMEOUT="${CATALYST_UPDATE_HEALTH_TIMEOUT_SECONDS:-180}"
+HEALTH_URL="${CATALYST_UPDATE_HEALTH_URL:-}"
+COOLDOWN_SECONDS="${CATALYST_UPDATE_COOLDOWN_SECONDS:-600}"
+# Stop the S2 ownership walk here (tests only; production leaves it at /).
+TRUST_ANCHOR="${CATALYST_UPDATE_TRUST_ANCHOR:-/}"
+MODE_NAME="${CATALYST_UPDATE_MODE:-socket}"
+TOKEN_FILE="${CATALYST_UPDATE_GH_TOKEN_FILE:-/etc/catalyst-update/gh-token}"
 
+ACTION="serve"
+TRIGGER="socket"
+case "${1:-}" in
+    --apply)  ACTION="apply"; TRIGGER="timer" ;;
+    --status) ACTION="status" ;;
+    --serve|"") ACTION="serve" ;;
+    *) echo "usage: $0 [--serve|--apply|--status]" >&2; exit 2 ;;
+esac
+
+# ── Output helpers ──────────────────────────────────────────────────────────
 json_string() {
-    # Minimal JSON string escaping for one line of text.
-    local value="$1"
-    value="${value//\\/\\\\}"
-    value="${value//\"/\\\"}"
-    value="${value//$'\n'/ }"
-    value="${value//$'\r'/ }"
-    value="${value//$'\t'/ }"
-    printf '%s' "$value"
+    local v="$1"
+    v="${v//\\/\\\\}"; v="${v//\"/\\\"}"
+    v="${v//$'\n'/ }"; v="${v//$'\r'/ }"; v="${v//$'\t'/ }"
+    printf '%s' "$v"
 }
 
-frame() { # frame <status> [key value]...
+frame() { # frame <status> [key value]...  (socket only; write errors ignored)
+    [[ "$ACTION" == "serve" ]] || return 0
     local status="$1"; shift
     local payload="{\"status\":\"${status}\""
     while [[ $# -gt 1 ]]; do
         payload+=",\"$1\":\"$(json_string "$2")\""
         shift 2
     done
-    printf '%s}\n' "$payload"
+    printf '%s}\n' "$payload" 2>/dev/null || true
 }
 
-fail() {
-    frame failed message "$1"
-    exit 1
+LOG_FILE="${STATE_DIR}/update.log"
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE" 2>/dev/null || true; }
+
+# ── State (private 0600 + sanitized public copy, review S9) ────────────────
+RUN_STATUS="idle"; RUN_FROM=""; RUN_TARGET=""; RUN_STARTED=""; RUN_FINISHED=""
+RUN_MESSAGE=""; RUN_STAGE=""; RUN_BACKUP=""
+CHECK_AT=""; CHECK_CURRENT=""; CHECK_LATEST=""; CHECK_PUBLISHED=""; CHECK_OUTCOME=""; CHECK_REASON=""
+
+state_json() { # state_json <public:0|1>
+    local backup="$RUN_BACKUP"
+    [[ "$1" == "1" ]] && backup="${RUN_BACKUP##*/}"  # timestamp only in public copy
+    printf '{"mode":"%s","lastCheck":{"at":"%s","currentVersion":"%s","latestVersion":"%s","publishedAt":"%s","outcome":"%s","reason":"%s"},"lastRun":{"status":"%s","trigger":"%s","fromVersion":"%s","targetVersion":"%s","startedAt":"%s","finishedAt":"%s","backup":"%s","message":"%s","failureStage":"%s"}}\n' \
+        "$(json_string "$MODE_NAME")" "$CHECK_AT" "$CHECK_CURRENT" "$CHECK_LATEST" "$CHECK_PUBLISHED" \
+        "$CHECK_OUTCOME" "$CHECK_REASON" "$RUN_STATUS" "$TRIGGER" "$RUN_FROM" "$RUN_TARGET" \
+        "$RUN_STARTED" "$RUN_FINISHED" "$(json_string "$backup")" "$(json_string "$RUN_MESSAGE")" "$RUN_STAGE"
 }
 
-# Only plain release tags (v1.2.3 / 1.2.3) are accepted. The backend never gets
-# to choose a command, a path or a compose file — just the release it asked for.
-valid_release() {
-    [[ "${1:-}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]
+write_atomic() { # write_atomic <file> <mode> <content>
+    local tmp
+    tmp="$(mktemp "$(dirname "$1")/.state.XXXXXX")"
+    printf '%s' "$3" > "$tmp"
+    chmod "$2" "$tmp"
+    mv -f "$tmp" "$1"
 }
 
-env_from_file() { # env_from_file <KEY>: read KEY=value from compose dir .env
-    local key="$1" file="${COMPOSE_DIR}/.env"
-    [[ -f "$file" ]] || return 0
-    sed -n "s/^[[:space:]]*${key}=//p" "$file" | head -n 1
-}
-
-# Resolve the ordered compose file list (see the header comment).
-resolve_compose_files() {
-    local raw entry
-    local -a entries=()
-    if [[ -n "${CATALYST_COMPOSE_FILES:-}" ]]; then
-        raw="$CATALYST_COMPOSE_FILES"
-        IFS=':' read -r -a entries <<< "$raw"
-    elif [[ -n "${AUTO_UPDATE_DOCKER_COMPOSE_PATH:-}" ]]; then
-        IFS=',' read -r -a entries <<< "$AUTO_UPDATE_DOCKER_COMPOSE_PATH"
-    elif [[ -n "$(env_from_file AUTO_UPDATE_DOCKER_COMPOSE_PATH)" ]]; then
-        IFS=',' read -r -a entries <<< "$(env_from_file AUTO_UPDATE_DOCKER_COMPOSE_PATH)"
-    elif [[ -n "${COMPOSE_FILE:-}" ]]; then
-        IFS=':' read -r -a entries <<< "$COMPOSE_FILE"
-    else
-        entries=("${COMPOSE_DIR}/docker-compose.yml")
+save_state() {
+    write_atomic "${STATE_DIR}/state.json" 0600 "$(state_json 0)" 2>/dev/null || true
+    if [[ -d "$PUBLIC_DIR" ]]; then
+        write_atomic "${PUBLIC_DIR}/state.json" 0644 "$(state_json 1)" 2>/dev/null || true
     fi
-    COMPOSE_FILES=()
-    for entry in "${entries[@]}"; do
-        [[ -z "$entry" ]] && continue
-        if [[ "$entry" != /* ]]; then
-            entry="${COMPOSE_DIR}/${entry}"
-        fi
-        COMPOSE_FILES+=("$entry")
+}
+
+load_state() { # restore lastCheck/lastRun scalars from the private state
+    local f="${STATE_DIR}/state.json" k
+    [[ -f "$f" ]] || return 0
+    get() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$f" | head -n1; }
+    for k in RUN_STATUS:status RUN_FROM:fromVersion RUN_TARGET:targetVersion RUN_STARTED:startedAt \
+             RUN_FINISHED:finishedAt RUN_STAGE:failureStage CHECK_AT:at CHECK_CURRENT:currentVersion \
+             CHECK_LATEST:latestVersion CHECK_PUBLISHED:publishedAt CHECK_OUTCOME:outcome; do
+        printf -v "${k%%:*}" '%s' "$(get "${k#*:}")"
     done
-    if [[ "${#COMPOSE_FILES[@]}" -eq 0 ]]; then
-        COMPOSE_FILES=("${COMPOSE_DIR}/docker-compose.yml")
-    fi
 }
 
-# Request parsing (security review S6): at most 1 KiB, read within 5 s, one
-# JSON object whose ONLY key is "action" with the value "update". The backend
-# can no longer choose a release; the host resolves it.
-request=""
-request="$(timeout 5 head -c 1025 2>/dev/null | head -n 1)" || true
-[[ -n "$request" ]] || fail "empty request"
-(( ${#request} <= 1024 )) || fail "request too large"
-compact="${request//[[:space:]]/}"
-[[ "$compact" == '{"action":"update"}' ]] || fail "unsupported request"
-release=""
+finish() { # finish <status> <message> [stage]
+    RUN_STATUS="$1"; RUN_MESSAGE="$2"; RUN_STAGE="${3:-}"
+    RUN_FINISHED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    save_state
+    log "Run ${RUN_STATUS}: ${RUN_MESSAGE}${RUN_STAGE:+ (stage ${RUN_STAGE})}"
+    case "$1" in
+        completed) frame completed target "$RUN_TARGET" message "$2" ;;
+        failed)    frame failed message "$2" failureStage "$RUN_STAGE" ;;
+        *)         frame "$1" message "$2" ;;
+    esac
+    [[ "$1" == "failed" && "$ACTION" == "apply" ]] && exit 1
+    exit 0
+}
 
+reject() { frame failed message "$1"; exit 1; }   # protocol errors: no state change
+
+# ── --status / request parsing ──────────────────────────────────────────────
+install -d -m 0700 "$STATE_DIR"
+if [[ "$ACTION" == "status" ]]; then
+    if [[ -f "${STATE_DIR}/state.json" ]]; then load_state; fi
+    state_json 1
+    exit 0
+fi
+
+if [[ "$ACTION" == "serve" ]]; then
+    request="$(timeout 5 head -c 1025 2>/dev/null | head -n 1)" || true
+    [[ -n "$request" ]] || reject "empty request"
+    (( ${#request} <= 1024 )) || reject "request too large"
+    compact="${request//[[:space:]]/}"
+    case "$compact" in
+        '{"action":"update"}') ;;
+        '{"action":"status"}')
+            load_state
+            body="$(state_json 1)"
+            printf '{"status":"state",%s\n' "${body#\{}" 2>/dev/null || true
+            exit 0 ;;
+        *) reject "unsupported request" ;;
+    esac
+fi
+
+# ── Preflight ───────────────────────────────────────────────────────────────
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     COMPOSE_CMD=(docker compose)
 elif command -v docker-compose >/dev/null 2>&1; then
     COMPOSE_CMD=(docker-compose)
-elif command -v docker >/dev/null 2>&1; then
-    COMPOSE_CMD=(docker compose)
 else
-    fail "docker CLI is not installed on the host"
+    reject "docker compose is not installed on the host"
 fi
-[[ -f "$UPDATE_SCRIPT" ]] || fail "update.sh not found in ${COMPOSE_DIR}"
-[[ -f "${COMPOSE_DIR}/docker-compose.yml" ]] || fail "docker-compose.yml not found in ${COMPOSE_DIR}"
+[[ -f "$UPDATE_SCRIPT" ]] || reject "update.sh not found in the compose directory"
 
-resolve_compose_files
-for f in "${COMPOSE_FILES[@]}"; do
-    [[ -f "$f" ]] || fail "compose file not found: ${f}"
+COMPOSE_FILES=()
+IFS=':' read -r -a _files <<< "${CATALYST_COMPOSE_FILES:-${COMPOSE_DIR}/docker-compose.yml}"
+for f in "${_files[@]}"; do
+    [[ -z "$f" ]] && continue
+    [[ "$f" == /* ]] || f="${COMPOSE_DIR}/${f}"
+    [[ -f "$f" ]] || reject "a configured compose file is missing"
+    COMPOSE_FILES+=("$f")
 done
-
 COMPOSE_ARGS=()
-for f in "${COMPOSE_FILES[@]}"; do
-    COMPOSE_ARGS+=(-f "$f")
-done
+for f in "${COMPOSE_FILES[@]}"; do COMPOSE_ARGS+=(-f "$f"); done
+compose() { "${COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" --project-directory "$COMPOSE_DIR" "$@"; }
 
-compose() {
-    "${COMPOSE_CMD[@]}" "${COMPOSE_ARGS[@]}" --project-directory "$COMPOSE_DIR" "$@"
-}
+env_get() { sed -n "s/^[[:space:]]*$1=//p" "${COMPOSE_DIR}/.env" 2>/dev/null | head -n1 | tr -d '"'"'"; }
 
-install -d -m 0700 "$STATE_DIR"
-chmod 700 "$STATE_DIR" 2>/dev/null || true
-logger_file="${STATE_DIR}/update.log"
-: > "$logger_file"
-chmod 600 "$logger_file" 2>/dev/null || true
-
-log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$logger_file"; }
-
-run_step() { # run_step <label> <cmd...>
-    local label="$1"; shift
-    log "${label}: $*"
-    frame progress message "$label"
-    if ! "$@" >>"$logger_file" 2>&1; then
-        # Never echo raw command output to the client (review S8).
-        fail "${label} failed; see ${logger_file} on the host"
-    fi
-}
-
-prune_old_dumps() {
-    local count remove i
-    local -a dumps=()
-    mapfile -t dumps < <(find "$STATE_DIR" -maxdepth 1 -mindepth 1 -type f \
-        -name 'pre-update-*.sql' -printf '%f\n' 2>/dev/null | sort)
-    count="${#dumps[@]}"
-    if [[ "$count" -gt "$KEEP_DUMPS" ]]; then
-        remove=$((count - KEEP_DUMPS))
-        for ((i = 0; i < remove; i++)); do
-            rm -f "${STATE_DIR:?}/${dumps[$i]}"
-            log "Pruned old database dump: ${dumps[$i]}"
-        done
-    fi
-}
-
-# Pre-upgrade database backup (audit P3): pg_dump the running Postgres before
-# recreating containers, aborting the update when the dump fails. Skips when
-# Postgres is not running (no data to preserve on a fresh/stopped stack).
-backup_database() {
-    if ! compose exec -T postgres sh -c 'true' >/dev/null 2>&1; then
-        log "Postgres service not running — skipping pre-update database backup"
-        return 0
-    fi
-    local ts pg_user pg_db dump_file
-    ts="$(date -u +%Y%m%d-%H%M%S)"
-    pg_user="$(env_from_file POSTGRES_USER)"
-    pg_db="$(env_from_file POSTGRES_DB)"
-    pg_user="${pg_user:-catalyst}"
-    pg_db="${pg_db:-catalyst_db}"
-    dump_file="${STATE_DIR}/pre-update-${ts}.sql"
-    frame progress message "Backing up the database"
-    if ! (
-        umask 077
-        compose exec -T postgres pg_dump -U "$pg_user" -d "$pg_db" --clean --if-exists > "$dump_file"
-    ) >>"$logger_file" 2>&1; then
-        rm -f "$dump_file"
-        fail "Pre-update database backup failed — aborting update"
-    fi
-    if [[ ! -s "$dump_file" ]]; then
-        rm -f "$dump_file"
-        fail "Pre-update database backup failed — aborting update"
-    fi
-    chmod 600 "$dump_file" 2>/dev/null || true
-    log "Database backup saved to ${dump_file}"
-    prune_old_dumps
-}
-
-# Security review S2: root executes update.sh and reads .env / compose files
-# (a compose file can bind-mount /). Each must be root-owned and not
-# group/world-writable, and so must every parent directory.
-assert_root_owned() { # assert_root_owned <path>
+# S2: root executes/reads these, so each path and its parents must be root-owned
+# and not group/world-writable.
+assert_root_owned() {
     local path="$1" owner mode
     while :; do
-        [[ -e "$path" ]] || { path="$(dirname "$path")"; continue; }
-        owner="$(stat -c '%u' "$path")"
-        mode="$(stat -c '%a' "$path")"
-        if [[ "$owner" != "0" ]]; then
-            fail "refusing to run: ${path} must be owned by root"
+        if [[ -e "$path" ]]; then
+            owner="$(stat -c '%u' "$path")"; mode="$(stat -c '%a' "$path")"
+            [[ "$owner" == "0" ]] || reject "refusing to run: ${path} must be owned by root"
+            (( (8#$mode & 8#022) == 0 )) || reject "refusing to run: ${path} must not be group/world-writable"
         fi
-        if (( (8#$mode & 8#022) != 0 )); then
-            fail "refusing to run: ${path} must not be group/world-writable"
-        fi
-        [[ "$path" == "/" ]] && break
+        [[ "$path" == "/" || "$path" == "$TRUST_ANCHOR" ]] && break
         path="$(dirname "$path")"
     done
 }
-for checked in "$UPDATE_SCRIPT" "${COMPOSE_DIR}/.env" "${COMPOSE_FILES[@]}"; do
+for checked in "$UPDATE_SCRIPT" "${COMPOSE_DIR}/.env" "${COMPOSE_DIR}/host-update" "${COMPOSE_FILES[@]}"; do
     [[ -e "$checked" ]] && assert_root_owned "$checked"
 done
 
-# Security review S7/S14: one update at a time (shared with update.sh and the
-# timer), plus a cooldown so a client cannot loop snapshot + dump + restart.
-LOCK_FILE="${STATE_DIR}/update.lock"
-COOLDOWN_SECONDS="${CATALYST_UPDATE_COOLDOWN_SECONDS:-600}"
-exec 9>"$LOCK_FILE"
-flock -n 9 || fail "another update is already running"
-last_attempt_file="${STATE_DIR}/last-attempt"
-if [[ -f "$last_attempt_file" ]]; then
-    last="$(cat "$last_attempt_file" 2>/dev/null || echo 0)"
+# S7/S14: one update at a time, shared with update.sh and both triggers.
+exec 9>"${STATE_DIR}/update.lock"
+if ! flock -n 9; then
+    [[ "$ACTION" == "apply" ]] && { log "Timer run skipped: another update is running"; exit 0; }
+    frame busy message "Another update is already running"
+    exit 0
+fi
+export CATALYST_UPDATE_LOCK_HELD=1
+
+: > "$LOG_FILE"; chmod 600 "$LOG_FILE"
+load_state
+RUN_STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; RUN_BACKUP=""; RUN_STAGE=""
+
+if [[ "$ACTION" == "serve" ]]; then
+    last="$(cat "${STATE_DIR}/last-attempt" 2>/dev/null || echo 0)"
     [[ "$last" =~ ^[0-9]+$ ]] || last=0
     if (( $(date +%s) - last < COOLDOWN_SECONDS )); then
-        fail "rate limited: wait before requesting another update"
+        frame busy message "An update was attempted recently; try again in a few minutes"
+        exit 0
     fi
 fi
-date +%s > "$last_attempt_file"
 
-# Refuse to start a dump on a nearly full disk (review S7).
+# ── Versions (S4: host-owned current version) ───────────────────────────────
+semver_core() { [[ "$1" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] && printf '%s.%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"; }
+version_gt() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; }
+
+CURRENT="$(semver_core "$(env_get CATALYST_INSTALL_VERSION)")" || CURRENT=""
+[[ -n "$CURRENT" ]] || finish failed "Could not determine the installed release from the host pins (CATALYST_INSTALL_VERSION)" preflight
+
+curl_github() { # S10: token is read from a 0600 file and passed via stdin, never argv
+    if [[ -f "$TOKEN_FILE" && "$(stat -c '%u:%a' "$TOKEN_FILE")" == "0:600" ]]; then
+        printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' < "$TOKEN_FILE")" |
+            curl -fsS --max-time 10 -K - "$1"
+    else
+        curl -fsS --max-time 10 "$1"
+    fi
+}
+
+release_json="$(curl_github "https://api.github.com/repos/${REPO}/releases/latest" 2>>"$LOG_FILE")" ||
+    finish failed "Could not reach GitHub to check for a new release" preflight
+tag="$(printf '%s' "$release_json" | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+published="$(printf '%s' "$release_json" | sed -n 's/^[[:space:]]*"published_at":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+printf '%s' "$release_json" | grep -Eq '"(draft|prerelease)":[[:space:]]*true' && tag=""
+TARGET="$(semver_core "$tag")" || TARGET=""
+[[ -n "$TARGET" ]] || finish failed "The latest release is not a stable version" preflight
+
+CHECK_AT="$RUN_STARTED"; CHECK_CURRENT="$CURRENT"; CHECK_LATEST="$TARGET"
+CHECK_PUBLISHED="$published"; CHECK_REASON=""
+RUN_FROM="$CURRENT"; RUN_TARGET="$TARGET"
+
+if ! version_gt "$TARGET" "$CURRENT"; then
+    CHECK_OUTCOME="up-to-date"
+    finish up-to-date "Already running the latest release (${CURRENT})"
+fi
+# S5: major bumps need host opt-in on both triggers.
+if [[ "${TARGET%%.*}" != "${CURRENT%%.*}" && "$ALLOW_MAJOR" != "1" ]]; then
+    CHECK_OUTCOME="deferred"; CHECK_REASON="major"
+    finish deferred "Release ${TARGET} is a major upgrade; enable it on the host (CATALYST_UPDATE_ALLOW_MAJOR=1)"
+fi
+if [[ "$TRIGGER" == "timer" && "$MIN_AGE_HOURS" =~ ^[0-9]+$ && "$MIN_AGE_HOURS" -gt 0 ]]; then
+    pub_epoch="$(date -d "$published" +%s 2>/dev/null || echo 0)"
+    if (( $(date +%s) - pub_epoch < MIN_AGE_HOURS * 3600 )); then
+        CHECK_OUTCOME="deferred"; CHECK_REASON="soak"
+        finish deferred "Release ${TARGET} is younger than ${MIN_AGE_HOURS}h; it will be applied on a later run"
+    fi
+fi
+# Host-side backoff for a target that already failed (S7).
+if [[ "$TRIGGER" == "timer" && "$RUN_STATUS" == "failed" && "$RUN_TARGET" == "$TARGET" ]]; then
+    failed_epoch="$(date -d "$RUN_FINISHED" +%s 2>/dev/null || echo 0)"
+    if (( $(date +%s) - failed_epoch < 6 * 3600 )); then
+        CHECK_OUTCOME="deferred"; CHECK_REASON="backoff"
+        finish deferred "Release ${TARGET} failed recently; the timer will retry after a 6h backoff"
+    fi
+fi
+CHECK_OUTCOME="update-started"
+date +%s > "${STATE_DIR}/last-attempt"
+
 avail_kb="$(df -Pk "$STATE_DIR" | awk 'NR==2 {print $4}')"
 if [[ "$avail_kb" =~ ^[0-9]+$ ]] && (( avail_kb < 1048576 )); then
-    fail "less than 1 GiB free in ${STATE_DIR}; update aborted"
+    finish failed "Less than 1 GiB free for the pre-update backup" preflight
 fi
 
-frame accepted
-log "Update request received (release: ${release:-installed release})"
-log "Compose files: ${COMPOSE_FILES[*]}"
+frame accepted from "$CURRENT" target "$TARGET"
+RUN_STATUS="pulling"; save_state
+log "Updating ${CURRENT} -> ${TARGET} (trigger ${TRIGGER}); compose files: ${COMPOSE_FILES[*]}"
 
-if [[ -n "$release" ]]; then
-    run_step "Updating stack files to ${release}" bash "$UPDATE_SCRIPT" --version "$release" --compose-dir "$COMPOSE_DIR"
+# ── Snapshot (D9, S16) ──────────────────────────────────────────────────────
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP_ROOT="${STATE_DIR}/backups"
+RUN_BACKUP="${BACKUP_ROOT}/${TS}"
+(umask 077; install -d -m 0700 "$BACKUP_ROOT" "$RUN_BACKUP" "${RUN_BACKUP}/stack")
+frame progress message "Backing up the stack and database"
+cp -a --no-dereference "${COMPOSE_DIR}/." "${RUN_BACKUP}/stack/" 2>>"$LOG_FILE" ||
+    finish failed "Could not snapshot the stack directory" pre-pull
+if compose exec -T postgres sh -c 'true' >/dev/null 2>&1; then
+    pg_user="$(env_get POSTGRES_USER)"; pg_db="$(env_get POSTGRES_DB)"
+    if ! (umask 077; compose exec -T postgres pg_dump -U "${pg_user:-catalyst}" -d "${pg_db:-catalyst_db}" \
+            --clean --if-exists > "${RUN_BACKUP}/postgres.sql") 2>>"$LOG_FILE" || [[ ! -s "${RUN_BACKUP}/postgres.sql" ]]; then
+        finish failed "The pre-update database backup failed; nothing was changed" pre-pull
+    fi
 else
-    run_step "Updating stack files" bash "$UPDATE_SCRIPT" --compose-dir "$COMPOSE_DIR"
+    log "Postgres not running; database dump skipped"
 fi
 
-# Validate the merged overlay list before touching containers (audit A5).
-run_step "Validating compose config" compose config -q
+restore_snapshot() { # pre-recreate rollback: files and pins only, never the DB (D10)
+    log "Restoring stack files from ${RUN_BACKUP}/stack"
+    # Clear everything, including files the failed update added, then copy back.
+    find "${COMPOSE_DIR:?}" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system {} +
+    cp -a --no-dereference "${RUN_BACKUP}/stack/." "${COMPOSE_DIR}/" 2>>"$LOG_FILE"
+}
 
+step_or_restore() { # step_or_restore <stage> <message> <cmd...>
+    local stage="$1" message="$2"; shift 2
+    log "${stage}: $*"
+    if ! "$@" >>"$LOG_FILE" 2>&1; then
+        restore_snapshot || true
+        finish failed "$message; the previous files were restored and the panel kept running" "$stage"
+    fi
+}
+
+# ── Apply files, validate, pull (rollback-safe) ─────────────────────────────
+frame progress message "Downloading and verifying release ${TARGET}"
+step_or_restore pre-pull "Downloading or verifying the release failed" \
+    env CATALYST_VERIFY_ATTESTATION="$VERIFY_ATTESTATION" \
+    bash "$UPDATE_SCRIPT" --version "v${TARGET}" --compose-dir "$COMPOSE_DIR" --no-backup --no-db-dump
+step_or_restore pre-pull "The new compose configuration is invalid" compose config -q
 frame pulling message "Pulling Catalyst images"
-run_step "Pulling images" compose pull
+step_or_restore pull "Pulling the new images failed" compose pull
 
-backup_database
-
-# This recreates the backend container, dropping the caller's connection. The
-# next backend process confirms which release is actually running (#393).
+# ── Recreate + verify (no automatic restore past this point) ────────────────
+RUN_STATUS="restarting"; save_state
 frame restarting message "Recreating the Catalyst containers"
-run_step "Recreating containers" compose up -d
+if ! compose up -d >>"$LOG_FILE" 2>&1; then
+    finish failed "Recreating the containers failed. Restore with: bash ${COMPOSE_DIR}/update.sh --restore ${RUN_BACKUP}/stack" compose-up
+fi
 
-frame completed release "${release:-installed release}"
-log "Update finished"
+health_body() {
+    if [[ -n "$HEALTH_URL" ]]; then
+        curl -fsS --max-time 5 -H 'Accept: application/json' "$HEALTH_URL" 2>/dev/null
+    else
+        compose exec -T backend node -e \
+            'fetch("http://127.0.0.1:3000/health").then(r=>r.text()).then(t=>process.stdout.write(t)).catch(()=>process.exit(1))' 2>/dev/null
+    fi
+}
+deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+healthy=false
+while (( $(date +%s) < deadline )); do
+    body="$(health_body || true)"
+    if [[ "$body" =~ \"status\":\"ok\" && "$body" =~ \"version\":\"v?([0-9]+\.[0-9]+\.[0-9]+) ]] &&
+       [[ "${BASH_REMATCH[1]}" == "$TARGET" ]]; then
+        healthy=true; break
+    fi
+    sleep 3
+done
+if ! $healthy; then
+    finish failed "The panel did not report healthy on ${TARGET}. Database backup: ${RUN_BACKUP}/postgres.sql" health
+fi
+
+# ── Refresh host service files from the verified tree (S3) ──────────────────
+if [[ -f "${COMPOSE_DIR}/host-update/install.sh" ]]; then
+    bash "${COMPOSE_DIR}/host-update/install.sh" --refresh >>"$LOG_FILE" 2>&1 ||
+        log "WARNING: host service refresh failed; keeping the previous service files"
+fi
+
+# Retention.
+mapfile -t old < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+if (( ${#old[@]} > BACKUP_KEEP )); then
+    for ((i = 0; i < ${#old[@]} - BACKUP_KEEP; i++)); do rm -rf "${BACKUP_ROOT:?}/${old[$i]}"; done
+fi
+
+finish completed "Update complete; now running ${TARGET}"

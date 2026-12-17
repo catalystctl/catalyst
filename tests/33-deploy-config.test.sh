@@ -180,13 +180,13 @@ expect "$REPO_ROOT/scripts/release/build-install-manifest.sh" '--stack-commit)' 
 # ── A5/A6/D4: host update service overlays, backup, hardening ───────────────
 HOST_SVC="$HOST_UPDATE/catalyst-update-service.sh"
 expect "$HOST_SVC" 'CATALYST_COMPOSE_FILES' "A5: host update reads the persisted overlay list"
-expect "$HOST_SVC" 'AUTO_UPDATE_DOCKER_COMPOSE_PATH' "A5: host update honours AUTO_UPDATE_DOCKER_COMPOSE_PATH"
+expect "$HOST_UPDATE/install.sh" 'AUTO_UPDATE_DOCKER_COMPOSE_PATH' "A5: host-update install imports AUTO_UPDATE_DOCKER_COMPOSE_PATH into the root-owned config"
 expect "$HOST_SVC" 'COMPOSE_FILE' "A5: host update honours COMPOSE_FILE"
 expect "$HOST_SVC" 'compose config -q' "A5: host update validates the merged compose config"
 expect "$HOST_SVC" 'COMPOSE_ARGS+=(-f "$f")' "A5: host update passes every compose file with -f"
 expect "$HOST_SVC" 'pg_dump' "P3: host update takes a pre-upgrade database dump"
-expect "$HOST_SVC" 'Pre-update database backup failed' "P3: host update aborts on a failed database dump"
-expect "$HOST_SVC" 'prune_old_dumps' "P3: host update prunes old database dumps"
+expect "$HOST_SVC" 'pre-update database backup failed' "P3: host update aborts on a failed database dump"
+expect "$HOST_SVC" 'BACKUP_KEEP' "P3: host update prunes old backups and dumps"
 UNIT="$HOST_UPDATE/catalyst-update@.service"
 for directive in 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ProtectHome=read-only' 'PrivateTmp=yes' 'PrivateDevices=yes' 'ReadWritePaths=' 'RestrictAddressFamilies=' 'CapabilityBoundingSet='; do
     expect "$UNIT" "$directive" "A6: unit sets ${directive%%=*}"
