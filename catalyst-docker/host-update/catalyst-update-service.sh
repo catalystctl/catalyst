@@ -38,7 +38,7 @@ PUBLIC_DIR="${CATALYST_UPDATE_PUBLIC_DIR:-/run/catalyst-update-state}"
 BACKUP_KEEP="${CATALYST_UPDATE_BACKUP_KEEP:-5}"
 MIN_AGE_HOURS="${CATALYST_UPDATE_MIN_AGE_HOURS:-24}"
 ALLOW_MAJOR="${CATALYST_UPDATE_ALLOW_MAJOR:-0}"
-VERIFY_ATTESTATION="${CATALYST_UPDATE_VERIFY_ATTESTATION:-1}"
+VERIFY_ATTESTATION="${CATALYST_UPDATE_VERIFY_ATTESTATION:-auto}"
 HEALTH_TIMEOUT="${CATALYST_UPDATE_HEALTH_TIMEOUT_SECONDS:-180}"
 HEALTH_URL="${CATALYST_UPDATE_HEALTH_URL:-}"
 COOLDOWN_SECONDS="${CATALYST_UPDATE_COOLDOWN_SECONDS:-600}"
@@ -46,6 +46,7 @@ COOLDOWN_SECONDS="${CATALYST_UPDATE_COOLDOWN_SECONDS:-600}"
 TRUST_ANCHOR="${CATALYST_UPDATE_TRUST_ANCHOR:-/}"
 MODE_NAME="${CATALYST_UPDATE_MODE:-socket}"
 TOKEN_FILE="${CATALYST_UPDATE_GH_TOKEN_FILE:-/etc/catalyst-update/gh-token}"
+GH_BIN="${CATALYST_UPDATE_GH_BIN:-gh}"
 
 ACTION="serve"
 TRIGGER="socket"
@@ -227,6 +228,16 @@ semver_core() { [[ "$1" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] && printf '%s.%s.
 version_gt() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" ]]; }
 
 CURRENT="$(semver_core "$(env_get CATALYST_INSTALL_VERSION)")" || CURRENT=""
+if [[ -z "$CURRENT" ]]; then
+    # Branch installs leave the pin empty: use the running backend image's
+    # OCI version label (host-side docker inspect, not the backend's /health).
+    backend_id="$(compose ps -q backend 2>/dev/null | head -n1)"
+    if [[ -n "$backend_id" ]]; then
+        label="$(docker inspect -f '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$backend_id" 2>/dev/null || true)"
+        CURRENT="$(semver_core "$label")" || CURRENT=""
+        [[ -n "$CURRENT" ]] && log "Current version from the running image label: ${CURRENT}"
+    fi
+fi
 [[ -n "$CURRENT" ]] || finish failed "Could not determine the installed release from the host pins (CATALYST_INSTALL_VERSION)" preflight
 
 curl_github() { # S10: token is read from a 0600 file and passed via stdin, never argv
@@ -319,6 +330,19 @@ step_or_restore() { # step_or_restore <stage> <message> <cmd...>
         finish failed "$message; the previous files were restored and the panel kept running" "$stage"
     fi
 }
+
+# Attestation: "auto" verifies when gh is installed and otherwise relies on the
+# release checksums (logged); "1" requires gh; "0" disables it.
+if [[ "$VERIFY_ATTESTATION" == "auto" ]]; then
+    if command -v "$GH_BIN" >/dev/null 2>&1; then
+        VERIFY_ATTESTATION=1
+    else
+        VERIFY_ATTESTATION=0
+        log "WARNING: gh not installed; release verified by checksum only. Install gh for attestation checks."
+    fi
+elif [[ "$VERIFY_ATTESTATION" == "1" ]] && ! command -v "$GH_BIN" >/dev/null 2>&1; then
+    finish failed "Attestation is required (CATALYST_UPDATE_VERIFY_ATTESTATION=1) but gh is not installed on the host" preflight
+fi
 
 # ── Apply files, validate, pull (rollback-safe) ─────────────────────────────
 frame progress message "Downloading and verifying release ${TARGET}"

@@ -42,8 +42,11 @@ Options: `--schedule daily|weekly`, `--schedule-time HH:MM` (default 04:00),
 - Major upgrades need `CATALYST_UPDATE_ALLOW_MAJOR=1`, for both triggers.
 - A target that failed is not retried by the timer for 6 hours. Panel triggers
   have a cooldown (`CATALYST_UPDATE_COOLDOWN_SECONDS`, 600).
-- Release attestation is verified by default (`CATALYST_UPDATE_VERIFY_ATTESTATION=1`,
-  needs `gh`).
+- Release attestation (`CATALYST_UPDATE_VERIFY_ATTESTATION`): `auto` (default)
+  verifies with `gh` when installed and otherwise relies on the release
+  checksums, with a warning in the log; `1` requires `gh`; `0` disables it.
+- Branch installs without `CATALYST_INSTALL_VERSION` use the running backend
+  image's `org.opencontainers.image.version` label (read on the host).
 - An optional GitHub token goes in `/etc/catalyst-update/gh-token`
   (root, 0600). It is passed to curl on stdin, never on the command line.
 

@@ -54,6 +54,11 @@ fi
 update_sock="${CATALYST_UPDATE_SERVICE_SOCKET:-/run/catalyst-update/update.sock}"
 if [ "$(id -u)" = "0" ] && [ -S "$update_sock" ]; then
     update_gid="$(stat -c '%g' "$update_sock" 2>/dev/null || true)"
+    # Never join the root group through the update socket (review S1/S13).
+    if [ "$update_gid" = "0" ]; then
+        echo "==> WARNING: update socket is owned by gid 0; not joining it (re-run host-update/install.sh)."
+        update_gid=""
+    fi
     if [ -n "$update_gid" ]; then
         if ! getent group "$update_gid" >/dev/null 2>&1; then
             addgroup -g "$update_gid" catalyst-update >/dev/null

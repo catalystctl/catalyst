@@ -196,7 +196,7 @@ CATALYST_UPDATE_STATE_DIR=${STATE_DIR}
 CATALYST_UPDATE_BACKUP_KEEP=$(v="$(existing CATALYST_UPDATE_BACKUP_KEEP)"; echo "${v:-5}")
 CATALYST_UPDATE_MIN_AGE_HOURS=$(v="$(existing CATALYST_UPDATE_MIN_AGE_HOURS)"; echo "${v:-24}")
 CATALYST_UPDATE_ALLOW_MAJOR=$(v="$(existing CATALYST_UPDATE_ALLOW_MAJOR)"; echo "${v:-0}")
-CATALYST_UPDATE_VERIFY_ATTESTATION=$(v="$(existing CATALYST_UPDATE_VERIFY_ATTESTATION)"; echo "${v:-1}")
+CATALYST_UPDATE_VERIFY_ATTESTATION=$(v="$(existing CATALYST_UPDATE_VERIFY_ATTESTATION)"; echo "${v:-auto}")
 CATALYST_UPDATE_HEALTH_TIMEOUT_SECONDS=$(v="$(existing CATALYST_UPDATE_HEALTH_TIMEOUT_SECONDS)"; echo "${v:-180}")
 CATALYST_UPDATE_COOLDOWN_SECONDS=$(v="$(existing CATALYST_UPDATE_COOLDOWN_SECONDS)"; echo "${v:-600}")
 EOF
@@ -247,6 +247,13 @@ case "$MODE" in
     timer)  systemctl enable --now catalyst-update.timer; systemctl disable --now catalyst-update.socket 2>/dev/null || true ;;
     off)    systemctl disable --now catalyst-update.socket catalyst-update.timer 2>/dev/null || true ;;
 esac
+
+if uses_socket; then
+    sock_gid="$(stat -c '%g' /run/catalyst-update/update.sock 2>/dev/null || true)"
+    if [[ -n "$sock_gid" && "$sock_gid" != "$SOCKET_GID" ]]; then
+        echo "WARNING: /run/catalyst-update/update.sock is gid ${sock_gid}, expected ${SOCKET_GID}" >&2
+    fi
+fi
 
 cat <<EOF
 

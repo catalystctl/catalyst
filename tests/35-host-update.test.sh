@@ -27,6 +27,8 @@ case "\$*" in
   "compose version") exit 0 ;;
   *" pull") [[ -n "\${FAKE_PULL_FAIL:-}" ]] && exit 1; exit 0 ;;
   *"pg_dump"*) echo "-- dump" ;;
+  "inspect -f"*) echo "v\${INSPECT_VERSION:-}" ;;
+  *" ps -q backend") echo abc123 ;;
   *"exec -T backend"*) printf '{"status":"ok","version":"${4:-$2}"}' ;;
   *) exit 0 ;;
 esac
@@ -50,8 +52,8 @@ run() { # run <mode> [request]  -> stdout of service
         CATALYST_COMPOSE_DIR="$T/stack" CATALYST_COMPOSE_FILES="$T/stack/docker-compose.yml" \
         CATALYST_UPDATE_STATE_DIR="$T/state" CATALYST_UPDATE_PUBLIC_DIR="$T/none" \
         CATALYST_UPDATE_TRUST_ANCHOR="$T" CATALYST_UPDATE_HEALTH_TIMEOUT_SECONDS=4 \
-        CATALYST_UPDATE_VERIFY_ATTESTATION=0 CATALYST_UPDATE_COOLDOWN_SECONDS="${COOLDOWN:-0}" \
-        FAKE_PULL_FAIL="${FAKE_PULL_FAIL:-}" FAKE_UPDATE_FAIL="${FAKE_UPDATE_FAIL:-}" \
+        CATALYST_UPDATE_VERIFY_ATTESTATION="${ATTEST:-0}" CATALYST_UPDATE_COOLDOWN_SECONDS="${COOLDOWN:-0}" \
+        CATALYST_UPDATE_GH_BIN=/nonexistent/gh INSPECT_VERSION="${INSPECT_VERSION:-}" FAKE_PULL_FAIL="${FAKE_PULL_FAIL:-}" FAKE_UPDATE_FAIL="${FAKE_UPDATE_FAIL:-}" \
         bash "$SVC" "$1" 2>&1
 }
 old() { date -u -d '-3 days' +%Y-%m-%dT%H:%M:%SZ; }
@@ -91,7 +93,7 @@ out="$(run --serve '{"action":"update"}')"
 has "$out" '"failureStage":"health"' "health reporting another version fails the run"
 
 setup 1.0.0 1.0.1 "$(old)"
-FAKE_PULL_FAIL=1 out="$(FAKE_PULL_FAIL=1 run --serve '{"action":"update"}')"
+out="$(FAKE_PULL_FAIL=1 run --serve '{"action":"update"}')"
 has "$out" '"failureStage":"pull"' "pull failure is reported"
 [[ ! -e "$T/stack/changed-by-update" ]] && grep -q 'v1.0.0' "$T/stack/.env" \
     && pass "pull failure restores files and pins" || fail "pull failure restores files and pins"
@@ -107,6 +109,14 @@ setup 1.0.0 1.0.1 "$(old)"
 COOLDOWN=600 run --serve '{"action":"update"}' >/dev/null
 setup 1.0.0 1.0.2 "$(old)"; echo "$(date +%s)" > "$T/state/last-attempt"
 has "$(COOLDOWN=600 run --serve '{"action":"update"}')" '"busy"' "cooldown rate-limits socket updates"
+
+setup 1.0.0 1.0.1 "$(old)"
+has "$(ATTEST=1 run --serve '{"action":"update"}')" 'gh is not installed' "required attestation without gh fails clearly"
+has "$(ATTEST=auto run --serve '{"action":"update"}')" '"completed"' "auto attestation without gh falls back to checksums"
+
+setup 1.0.0 1.0.1 "$(old)"
+sed -i 's/^CATALYST_INSTALL_VERSION=.*/CATALYST_INSTALL_VERSION=/' "$T/stack/.env"
+has "$(INSPECT_VERSION=1.0.0 run --serve '{"action":"update"}')" '"target":"1.0.1"' "empty pin falls back to the image label"
 
 echo "host-update: ${PASS} passed, ${FAIL} failed"
 [[ "$FAIL" -eq 0 ]]
