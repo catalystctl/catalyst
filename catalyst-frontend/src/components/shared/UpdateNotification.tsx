@@ -88,7 +88,7 @@ export default function UpdateNotification() {
  const [triggering, setTriggering] = useState(false);
 
  const hasAdminWrite = user?.permissions?.includes('admin.write') || user?.permissions?.includes('*');
- const canUpdate = hasAdminWrite && updateData?.isDocker;
+ const canUpdate = Boolean(hasAdminWrite && updateData?.canTriggerUpdate);
  const latestVersion = updateData?.latestVersion ?? '';
 
  // Dev preview: `?update=1` forces the flyout, which otherwise cannot appear

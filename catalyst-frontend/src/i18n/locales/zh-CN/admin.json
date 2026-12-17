@@ -133,6 +133,12 @@
       "title": "更新日志",
       "waiting": "正在等待输出——拉取日志将显示在此处…"
     },
+    "mode": {
+      "disabledNotice": "尚未配置面板更新。请在服务器上通过以下命令启用：",
+      "dockerSocketDeprecated": "此面板通过已弃用的 Docker 套接字覆盖文件进行更新，这会让后端获得主机 root 权限。请迁移到由主机管理的更新。",
+      "hostManagedNotice": "自动更新由主机定时器管理（每日运行，发布后等待 24 小时）。请在服务器上更改计划。",
+      "hostTimerNotice": "自动更新由主机定时器管理。手动更新需在服务器上执行。"
+    },
     "never": "从未",
     "new": "新版本",
     "ok": "正常",
@@ -162,7 +168,6 @@
       }
     },
     "standalone": "独立运行",
-    "standaloneNotice": "自动更新仅在 Docker 中运行时可用。请手动更新 Catalyst。",
     "toast": {
       "checkFailed": "无法检查更新",
       "failed": "更新失败",

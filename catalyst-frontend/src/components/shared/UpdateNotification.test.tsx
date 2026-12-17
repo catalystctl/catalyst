@@ -32,6 +32,7 @@ function mockUpdateData(overrides: Record<string, unknown> = {}) {
     latestVersion: '1.29.0',
     updateAvailable: true,
     isDocker: true,
+    canTriggerUpdate: true,
     ...overrides,
   };
 }
@@ -82,7 +83,7 @@ describe('UpdateNotification permission gating', () => {
 
   it('shows nothing when not running in Docker (no in-place update possible)', () => {
     mockUser.current = { permissions: ['admin.write'] };
-    mockUpdateData({ isDocker: false });
+    mockUpdateData({ isDocker: false, canTriggerUpdate: false });
     render(<UpdateNotification />);
     expect(screen.queryByText(/update available/i)).not.toBeInTheDocument();
   });

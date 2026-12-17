@@ -242,6 +242,8 @@
   "TWO_FACTOR_REQUIRED": "La vérification à deux facteurs est requise pour continuer.",
   "UNAUTHORIZED": "L’authentification a échoué. Veuillez vous reconnecter.",
   "UPDATE_FAILED": "Échec de l’application de la mise à jour du panneau.",
+  "UPDATE_SETTINGS_MANAGED_BY_HOST": "Les mises à jour automatiques sont gérées par le minuteur de l’hôte ; modifiez-les sur le serveur.",
+  "UPDATE_UNAVAILABLE": "Les mises à jour du panneau ne sont pas disponibles sur cette installation.",
   "USER_NOT_FOUND": "Utilisateur introuvable.",
   "VALIDATION_ERROR": "Certaines valeurs fournies ne sont pas valides.",
   "WEBSOCKET_GATEWAY_UNAVAILABLE": "La passerelle WebSocket est indisponible."

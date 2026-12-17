@@ -137,6 +137,12 @@
       "title": "Update logs",
       "waiting": "Waiting for output — pull logs will appear here…"
     },
+    "mode": {
+      "disabledNotice": "Panel updates are not configured. Enable them on the server with:",
+      "dockerSocketDeprecated": "This panel updates through the deprecated Docker-socket overlay, which gives the backend host root access. Migrate to host-managed updates.",
+      "hostManagedNotice": "Automatic updates are managed by the host timer (daily, 24-hour release soak). Change the schedule on the server.",
+      "hostTimerNotice": "Automatic updates are managed by the host timer. Manual updates run on the server."
+    },
     "never": "Never",
     "new": "New",
     "ok": "OK",
@@ -166,7 +172,6 @@
       }
     },
     "standalone": "Standalone",
-    "standaloneNotice": "Auto-update is only available when running in Docker. Please update Catalyst manually.",
     "toast": {
       "checkFailed": "Could not check for updates",
       "failed": "Update failed",

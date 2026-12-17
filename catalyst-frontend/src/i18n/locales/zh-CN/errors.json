@@ -242,6 +242,8 @@
   "TWO_FACTOR_REQUIRED": "需要完成两步验证才能继续。",
   "UNAUTHORIZED": "身份验证失败，请重新登录。",
   "UPDATE_FAILED": "面板更新失败。",
+  "UPDATE_SETTINGS_MANAGED_BY_HOST": "自动更新由主机定时器管理；请在服务器上更改。",
+  "UPDATE_UNAVAILABLE": "此安装不支持面板更新。",
   "USER_NOT_FOUND": "找不到该用户。",
   "VALIDATION_ERROR": "提交的部分内容无效。",
   "WEBSOCKET_GATEWAY_UNAVAILABLE": "WebSocket 网关不可用。"

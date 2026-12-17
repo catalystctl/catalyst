@@ -131,7 +131,9 @@ export default function UpdateSettings() {
     },
   });
 
-  const canTrigger = status?.isDocker && status?.updateAvailable;
+  const canTrigger = Boolean(status?.canTriggerUpdate && status?.updateAvailable);
+  // The host timer owns automation: switches are read-only (no PUT is sent).
+  const hostManaged = settings?.editable === false || status?.managedByHost === true;
 
   // ── Per-node automatic updates ───────────────────────────────────────
   // The draft is seeded from the server once and edits stay local until saved,
@@ -242,10 +244,29 @@ export default function UpdateSettings() {
         </div>
       </div>
 
-      {!isLoading && !status?.isDocker && (
+      {!isLoading && status && !status.canTriggerUpdate && (
         <div className="flex items-start gap-2 rounded-sm border border-warning/20 bg-warning/5 px-3 py-1.5 text-mini text-warning">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{t('update.standaloneNotice')}</span>
+          <span>
+            {status.updateMode === 'host-timer'
+              ? t('update.mode.hostTimerNotice')
+              : t('update.mode.disabledNotice')}
+            {status.updateMode !== 'host-timer' && (
+              <code className="ml-1 font-mono">sudo bash install.sh --update --auto-update=both</code>
+            )}
+          </span>
+        </div>
+      )}
+      {!isLoading && status?.updateMode === 'docker-socket' && (
+        <div className="flex items-start gap-2 rounded-sm border border-warning/20 bg-warning/5 px-3 py-1.5 text-mini text-warning">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{t('update.mode.dockerSocketDeprecated')}</span>
+        </div>
+      )}
+      {!isLoading && hostManaged && (
+        <div className="flex items-start gap-2 rounded-sm border border-border/40 bg-muted/30 px-3 py-1.5 text-mini text-muted-foreground">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{t('update.mode.hostManagedNotice')}</span>
         </div>
       )}
 
@@ -340,7 +361,7 @@ export default function UpdateSettings() {
           </div>
           <Switch
             checked={enabled}
-            disabled={settingsMutation.isPending}
+            disabled={hostManaged || settingsMutation.isPending}
             aria-label={t('update.auto.title')}
             onCheckedChange={(next) => settingsMutation.mutate({ enabled: next })}
           />
@@ -353,7 +374,7 @@ export default function UpdateSettings() {
           </div>
           <Switch
             checked={autoTrigger}
-            disabled={!enabled || settingsMutation.isPending}
+            disabled={hostManaged || !enabled || settingsMutation.isPending}
             aria-label={t('update.auto.autoTrigger')}
             onCheckedChange={(next) => settingsMutation.mutate({ autoTrigger: next })}
           />
@@ -366,7 +387,7 @@ export default function UpdateSettings() {
           </div>
           <Select
             value={String(intervalMs)}
-            disabled={!enabled || settingsMutation.isPending}
+            disabled={hostManaged || !enabled || settingsMutation.isPending}
             onValueChange={(next) => settingsMutation.mutate({ intervalMs: Number(next) })}
           >
             <SelectTrigger aria-label={t('update.auto.intervalLabel')} className="h-8 w-40 rounded-sm border-border/40 text-mini">

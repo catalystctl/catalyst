@@ -7,6 +7,8 @@ export interface UpdateCheckResponse {
   latestVersion: string;
   updateAvailable: boolean;
   isDocker: boolean;
+  canTriggerUpdate?: boolean;
+  updateMode?: string;
 }
 
 // `enabled` mirrors the backend admin.read gate (hasGrant: admin.read,

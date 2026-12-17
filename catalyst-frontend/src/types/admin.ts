@@ -421,6 +421,16 @@ export interface UpdateStatusResponse {
   lastCheckedAt: string | null;
   releaseUrl: string | null;
   isDocker: boolean;
+  /** Which update path exists; isDocker is display-only. */
+  updateMode?: 'host-both' | 'host-socket' | 'host-timer' | 'docker-socket' | 'disabled';
+  canTriggerUpdate?: boolean;
+  managedByHost?: boolean;
+  updateUnavailableReason?: string | null;
+  hostUpdate?: {
+    mode?: string;
+    lastCheck?: Record<string, string>;
+    lastRun?: Record<string, string>;
+  } | null;
   autoUpdateEnabled: boolean;
   autoUpdateAutoTrigger: boolean;
   autoUpdateIntervalMs: number;
@@ -433,6 +443,8 @@ export interface UpdateSettingsResponse {
   intervalMs: number;
   /** False when the row has never been saved and env vars seeded the values. */
   configured: boolean;
+  managedBy?: 'panel' | 'host-timer';
+  editable?: boolean;
   limits?: {
     minIntervalMs: number;
     maxIntervalMs: number;

@@ -242,6 +242,8 @@
   "TWO_FACTOR_REQUIRED": "Two-factor verification is required to continue.",
   "UNAUTHORIZED": "Authentication failed. Please sign in again.",
   "UPDATE_FAILED": "Failed to apply the panel update.",
+  "UPDATE_SETTINGS_MANAGED_BY_HOST": "Automatic updates are managed by the host timer; change them on the server.",
+  "UPDATE_UNAVAILABLE": "Panel updates are not available on this installation.",
   "USER_NOT_FOUND": "User not found.",
   "VALIDATION_ERROR": "Some of the provided values are invalid.",
   "WEBSOCKET_GATEWAY_UNAVAILABLE": "The WebSocket gateway is unavailable."
