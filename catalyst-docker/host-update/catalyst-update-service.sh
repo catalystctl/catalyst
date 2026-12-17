@@ -261,18 +261,21 @@ curl_github() { # S10: token is read from a 0600 file and passed via stdin, neve
 # ── Release selection (S4/S6: only the host picks the target) ───────────────
 # The releases LIST (not /latest) so an explicit level can stay on a version
 # line: patch = same major.minor, minor = same major, major = newest overall.
-# GitHub's pretty-printed JSON is parsed with awk (no jq on a minimal host);
-# only published stable semver tags become candidates.
+# GitHub may return either pretty-printed or minified JSON (both seen in the
+# wild), so collapse whitespace first and match tag_name..published_at within
+# each release's scalar field run; only published stable tags are emitted.
 parse_stable_releases() {
-    awk '
-      function qval(line) { split(line, a, "\""); return a[4] }
-      function bval(line) { split(line, a, ":"); return a[2] }
-      /^[[:space:]]*"tag_name":[[:space:]]*"/ { tag = qval($0); draft = ""; pre = ""; next }
-      /^[[:space:]]*"draft":/ { draft = bval($0); gsub(/[[:space:],]/, "", draft); next }
-      /^[[:space:]]*"prerelease":/ { pre = bval($0); gsub(/[[:space:],]/, "", pre); next }
-      /^[[:space:]]*"published_at":[[:space:]]*"/ {
-        if (tag != "" && draft == "false" && pre == "false") print tag "\t" qval($0)
-        tag = ""; draft = ""; pre = ""
+    tr '\n\r' '  ' | awk '
+      {
+        rest = $0
+        while (match(rest, /"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"[^{}]*"published_at"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+          seg = substr(rest, RSTART, RLENGTH)
+          rest = substr(rest, RSTART + RLENGTH)
+          tag = seg; sub(/^"tag_name"[[:space:]]*:[[:space:]]*"/, "", tag); sub(/".*$/, "", tag)
+          pub = seg; sub(/^.*"published_at"[[:space:]]*:[[:space:]]*"/, "", pub); sub(/".*$/, "", pub)
+          if (seg ~ /"draft"[[:space:]]*:[[:space:]]*true/ || seg ~ /"prerelease"[[:space:]]*:[[:space:]]*true/) continue
+          print tag "\t" pub
+        }
       }
     '
 }

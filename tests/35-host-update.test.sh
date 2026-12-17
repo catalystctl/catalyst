@@ -180,5 +180,17 @@ setup 1.0.0 2.0.0 "$(old)"
 has "$(run --serve '{"action":"update","level":"minor"}')" '1.x line' \
     "minor level reports up-to-date when no newer release exists in the major line"
 
+# GitHub sometimes answers with minified one-line JSON instead of the usual
+# pretty-printed document; the parser must not depend on line breaks.
+setup 1.0.0 1.0.1 "$(old)"
+cat > "$T/bin/curl" <<C
+#!/usr/bin/env bash
+printf '%s\n' '[{"tag_name":"v9.9.9","draft":true,"immutable":false,"prerelease":false,"published_at":"$(old)","assets":[]},{"tag_name":"v8.8.8","draft":false,"immutable":false,"prerelease":true,"published_at":"$(old)","assets":[]},{"tag_name":"v1.0.1","draft":false,"immutable":false,"prerelease":false,"published_at":"$(old)","assets":[]}]'
+C
+chmod 755 "$T/bin/curl"
+out="$(run --serve '{"action":"update"}')"
+has "$out" '"target":"1.0.1"' "minified release JSON ignores drafts/prereleases"
+has "$out" '"completed"' "minified release JSON update completes"
+
 echo "host-update: ${PASS} passed, ${FAIL} failed"
 [[ "$FAIL" -eq 0 ]]
