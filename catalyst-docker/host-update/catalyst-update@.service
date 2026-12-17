@@ -4,7 +4,8 @@ Documentation=https://github.com/catalystctl/catalyst
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/catalyst-update/catalyst-update-service.sh
+EnvironmentFile=-/etc/catalyst-update/config
+ExecStart=/usr/local/lib/catalyst-update/catalyst-update-service.sh --serve
 # systemd binds stdin/stdout to the accepted socket (see the matching .socket).
 StandardInput=socket
 StandardOutput=socket
@@ -26,11 +27,19 @@ ProtectControlGroups=yes
 RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+ProtectClock=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 # The update runs curl (GitHub), the docker CLI (socket) and shell tools.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID CAP_AUDIT_WRITE
 AmbientCapabilities=
-# Only the state dir, the compose tree (+ its parent for backups), temp space
+# Only the state dir, the compose tree, temp space
 # and the container-engine socket are writable under ProtectSystem=strict.
-# The install drop-in appends the operator's compose directory and its parent.
-ReadWritePaths=/var/lib/catalyst-update /tmp -/run/docker.sock -/var/run/docker.sock
+# The install drop-in appends the operator's compose directory (backups now
+# live under the state dir, so the compose parent is no longer writable).
+# NOTE: write access to the engine socket is root-equivalent; this hardening
+# limits accidents. The security boundary is the strict request parser,
+# root-owned inputs and verified releases (review S12).
+ReadWritePaths=/var/lib/catalyst-update /run/catalyst-update-state /tmp -/run/docker.sock -/var/run/docker.sock
