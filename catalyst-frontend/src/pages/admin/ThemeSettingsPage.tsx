@@ -433,6 +433,13 @@ function ThemeSettingsPage() {
  },
  data.customCss,
  );
+ // Re-seed the form from what was stored: Save trims values, so keeping the
+ // untrimmed form state would leave the page dirty after a successful save.
+ setPanelName(data.panelName || 'Catalyst');
+ setLogoUrl(data.logoUrl || '');
+ setFaviconUrl(data.faviconUrl || '');
+ setCustomCss(data.customCss || '');
+ if (savedColors) setThemeColors({ ...DEFAULTS.themeColors, ...savedColors });
  toast.success(t('theme.toastThemeUpdated'));
  },
  onSettled: () => {

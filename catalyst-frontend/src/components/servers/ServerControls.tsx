@@ -169,10 +169,15 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
     cancelInstall.isPending ||
     enableHostNetwork.isPending;
 
+  // Kill is the escape hatch for a stop that hangs: a pending stop/restart
+  // (which waits up to 60s for graceful shutdown) must not disable it.
+  const busyFor = (key: PowerAction): boolean =>
+    key === 'kill' ? kill.isPending || cancelInstall.isPending : busy;
+
   // Every disabled reason is spelled out in the tooltip, including the busy
   // case. The status is named with its localized label, never the raw enum.
-  const disabledReason = (applies: boolean, actionLabel: string): string | undefined => {
-    if (busy) return t('controls.disabled.busy');
+  const disabledReason = (applies: boolean, actionLabel: string, key?: PowerAction): string | undefined => {
+    if (key ? busyFor(key) : busy) return t('controls.disabled.busy');
     if (!applies) return t('controls.disabled.status', { action: actionLabel, status: serverStatusLabel(t, status) });
     return undefined;
   };
@@ -286,7 +291,7 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
         <div className="flex items-center gap-0.5">
           {actions.filter((a) => a.applies).map((action) => {
             const Icon = action.icon;
-            const disabled = busy;
+            const disabled = busyFor(action.key);
             return (
               <Button
                 key={action.key}
@@ -296,7 +301,7 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
                 disabled={disabled}
                 aria-busy={action.pending}
                 aria-label={action.label}
-                title={disabled ? disabledReason(true, action.label) : action.label}
+                title={disabled ? disabledReason(true, action.label, action.key) : action.label}
                 onClick={action.onClick}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -313,7 +318,7 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
   const primary = actions.find((a) => a.key === primaryKey) ?? actions[0];
   const secondary = actions.filter((a) => a.key !== primary.key);
   const PrimaryIcon = primary.icon;
-  const primaryDisabled = busy || !primary.applies;
+  const primaryDisabled = busyFor(primary.key) || !primary.applies;
 
   return (
     <>
@@ -345,12 +350,12 @@ function ServerControls({ serverId, status, permissions, compact = false }: Prop
             <DropdownMenuContent align="end">
               {secondary.map((action) => {
                 const Icon = action.icon;
-                const disabled = busy || !action.applies;
+                const disabled = busyFor(action.key) || !action.applies;
                 return (
                   <DropdownMenuItem
                     key={action.key}
                     disabled={disabled}
-                    title={disabled ? disabledReason(action.applies, action.label) : undefined}
+                    title={disabled ? disabledReason(action.applies, action.label, action.key) : undefined}
                     className={action.destructive ? 'text-danger focus:text-danger' : undefined}
                     onSelect={action.onClick}
                   >
