@@ -111,11 +111,12 @@ test.describe('main pane scrolls from its side gutters', () => {
 
     const scrolled = await scrollablePage(page);
     expect(scrolled.top).toBeGreaterThan(0);
-    // The workspace header is outside the tab scroller: it stays put.
+    // The workspace header is outside the tab scroller: it stays put. Allow a
+    // sub-pixel rounding difference (fractional device-pixel layout).
     const headerAfter = await page.evaluate(
       () => document.querySelector('#main-content h1')!.getBoundingClientRect().y,
     );
-    expect(headerAfter).toBe(headerBefore);
+    expect(Math.abs(headerAfter - headerBefore)).toBeLessThanOrEqual(1);
   });
 
   test('a scroll region under the pointer keeps the wheel', async ({ page }) => {
