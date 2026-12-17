@@ -68,6 +68,20 @@ done
 has "$(run --serve "$(head -c 2000 /dev/zero | tr '\0' a)")" 'too large' "rejects >1 KiB request"
 [[ ! -e "$T/stack/changed-by-update" ]] && pass "rejected requests change nothing" || fail "rejected requests change nothing"
 
+# The real backend client sends one line and keeps the connection open while it
+# waits for frames; --serve must answer on the newline, not wait for EOF.
+setup 1.0.0 1.0.1 "$(old)"
+fifo="$T/req.fifo"; mkfifo "$fifo"
+( exec 3>"$fifo"; printf '{"action":"status"}\n' >&3; sleep 8 ) &
+writer=$!
+out="$(unshare -r env PATH="$T/bin:$PATH" \
+    CATALYST_COMPOSE_DIR="$T/stack" CATALYST_COMPOSE_FILES="$T/stack/docker-compose.yml" \
+    CATALYST_UPDATE_STATE_DIR="$T/state" CATALYST_UPDATE_PUBLIC_DIR="$T/none" \
+    CATALYST_UPDATE_TRUST_ANCHOR="$T" \
+    bash "$SVC" --serve < "$fifo" 2>&1)"
+kill "$writer" 2>/dev/null; wait "$writer" 2>/dev/null
+has "$out" '"status":"state"' "answers a request on a still-open connection"
+
 out="$(run --serve '{"action":"update"}')"
 has "$out" '"completed"' "socket update completes"
 has "$out" '"target":"1.0.1"' "host chose the target"

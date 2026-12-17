@@ -144,7 +144,12 @@ if [[ "$ACTION" == "status" ]]; then
 fi
 
 if [[ "$ACTION" == "serve" ]]; then
-    request="$(timeout 5 head -c 1025 2>/dev/null | head -n 1)" || true
+    # Read one line and stop at the newline. The client keeps the connection
+    # open while it waits for frames, so an EOF-driven reader (`head -c ...`)
+    # blocked until its timeout and lost the buffered line when it was killed.
+    # `read -n 1025` bounds the line too, so the size check below still applies.
+    request=""
+    IFS= read -r -t 5 -n 1025 request || true
     [[ -n "$request" ]] || reject "empty request"
     (( ${#request} <= 1024 )) || reject "request too large"
     compact="${request//[[:space:]]/}"
