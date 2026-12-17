@@ -1,6 +1,6 @@
 {
 	"name": "@catalyst/plugin-sdk-cli",
-	"version": "1.97.1",
+	"version": "1.98.0",
 	"description": "CLI for scaffolding, building, and testing Catalyst plugins",
 	"type": "module",
 	"private": true,
