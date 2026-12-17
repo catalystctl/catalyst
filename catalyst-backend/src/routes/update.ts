@@ -16,6 +16,7 @@ import {
 	MAX_AUTO_UPDATE_INTERVAL_MS,
 } from '../services/auto-update-settings.js';
 import { createAuditLog } from '../middleware/audit.js';
+import { resolveUpdateCapability, invalidateUpdateCapability } from '../services/update-capability.js';
 import { hasGrant } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
@@ -51,7 +52,9 @@ export async function updateRoutes(app: FastifyInstance) {
 			}
 
 			const status = getUpdateStatus();
+			const capability = await resolveUpdateCapability();
 			return reply.send({
+				...capability,
 				currentVersion: status.currentVersion,
 				latestVersion: status.latestVersion,
 				updateAvailable: status.updateAvailable,
@@ -79,8 +82,11 @@ export async function updateRoutes(app: FastifyInstance) {
 
 			const stored = await readStoredAutoUpdateSettings();
 			const effective = await getAutoUpdateSettings();
+			const capability = await resolveUpdateCapability();
 			return reply.send({
 				...effective,
+				managedBy: capability.managedByHost ? 'host-timer' : 'panel',
+				editable: !capability.managedByHost,
 				/** False when the row has never been written and env vars seeded it. */
 				configured: stored !== null,
 				limits: {
@@ -97,10 +103,20 @@ export async function updateRoutes(app: FastifyInstance) {
 	// and the change is published so other workers drop their cached copy.
 	app.put(
 		'/settings',
-     { schema: { summary: 'Update automatic update settings', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
+     { schema: { summary: 'Update automatic update settings', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 409: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!checkPerm(request, 'admin.write')) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+			}
+
+			const capability = await resolveUpdateCapability();
+			if (capability.managedByHost) {
+				return apiError(
+					reply,
+					409,
+					ErrorCodes.UPDATE_SETTINGS_MANAGED_BY_HOST,
+					'Automatic updates are managed by the host timer; change them on the server',
+				);
 			}
 
 			const body = (request.body ?? {}) as {
@@ -187,11 +203,23 @@ export async function updateRoutes(app: FastifyInstance) {
 	// implications).
 	app.post(
 		'/trigger',
-		{ schema: { summary: 'Trigger a panel update', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
+		{ schema: { summary: 'Trigger a panel update', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 409: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			if (!checkPerm(request, 'update.trigger')) {
 				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Update trigger permission required');
 			}
+
+			const capability = await resolveUpdateCapability(process.env, { useCache: false });
+			if (!capability.canTriggerUpdate) {
+				return apiError(
+					reply,
+					409,
+					ErrorCodes.UPDATE_UNAVAILABLE,
+					capability.updateUnavailableReason ?? 'Panel updates are not available',
+					{ params: { mode: capability.updateMode } },
+				);
+			}
+			invalidateUpdateCapability();
 
 			let status = getUpdateStatus();
 			// The attempt records the release it is applying, and the next
@@ -206,6 +234,12 @@ export async function updateRoutes(app: FastifyInstance) {
 			}
 			const result = await performUpdate(app.log, {
 				targetVersion: status.latestVersion,
+			});
+			await createAuditLog(request.user.userId, {
+				action: result.success ? 'panel.update.triggered' : 'panel.update.failed',
+				resource: 'system',
+				request,
+				details: { mode: capability.updateMode, target: status.latestVersion ?? null },
 			});
 			if (result.success) {
 				return reply.send({

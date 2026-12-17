@@ -3602,7 +3602,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:167",
+          "source": "src/routes/update.ts:183",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3647,7 +3647,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:72",
+          "source": "src/routes/update.ts:75",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3683,6 +3683,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "security": [
@@ -3692,9 +3695,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:98",
+          "source": "src/routes/update.ts:104",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "UPDATE_SETTINGS_MANAGED_BY_HOST",
             "VALIDATION_ERROR"
           ],
           "bodyUndocumented": true,
@@ -3738,7 +3742,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:226",
+          "source": "src/routes/update.ts:260",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3782,7 +3786,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:41",
+          "source": "src/routes/update.ts:42",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -3819,6 +3823,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "security": [
@@ -3828,9 +3835,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:188",
+          "source": "src/routes/update.ts:204",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "UPDATE_UNAVAILABLE",
             "UPDATE_FAILED"
           ],
           "bodyUndocumented": true,
@@ -14487,7 +14495,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/clone.ts:310",
+          "source": "src/routes/servers/clone.ts:316",
           "errorCodes": [
             "CLONE_PREFLIGHT_REQUIRED",
             "PERMISSION_DENIED",
@@ -14568,7 +14576,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/clone.ts:668",
+          "source": "src/routes/servers/clone.ts:674",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -14636,7 +14644,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/clone.ts:242",
+          "source": "src/routes/servers/clone.ts:248",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -25008,7 +25016,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:167",
+          "source": "src/routes/update.ts:183",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25052,7 +25060,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:72",
+          "source": "src/routes/update.ts:75",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25087,6 +25095,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "security": [
@@ -25096,9 +25107,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:98",
+          "source": "src/routes/update.ts:104",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "UPDATE_SETTINGS_MANAGED_BY_HOST",
             "VALIDATION_ERROR"
           ],
           "bodyUndocumented": true,
@@ -25141,7 +25153,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:226",
+          "source": "src/routes/update.ts:260",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25184,7 +25196,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:41",
+          "source": "src/routes/update.ts:42",
           "errorCodes": [
             "PERMISSION_DENIED"
           ],
@@ -25220,6 +25232,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
           }
         },
         "security": [
@@ -25229,9 +25244,10 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/update.ts:188",
+          "source": "src/routes/update.ts:204",
           "errorCodes": [
             "PERMISSION_DENIED",
+            "UPDATE_UNAVAILABLE",
             "UPDATE_FAILED"
           ],
           "bodyUndocumented": true,
@@ -35668,7 +35684,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/clone.ts:310",
+          "source": "src/routes/servers/clone.ts:316",
           "errorCodes": [
             "CLONE_PREFLIGHT_REQUIRED",
             "PERMISSION_DENIED",
@@ -35748,7 +35764,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/clone.ts:668",
+          "source": "src/routes/servers/clone.ts:674",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -35815,7 +35831,7 @@
           }
         ],
         "x-catalyst": {
-          "source": "src/routes/servers/clone.ts:242",
+          "source": "src/routes/servers/clone.ts:248",
           "errorCodes": [
             "PERMISSION_DENIED",
             "SERVER_NOT_FOUND",
@@ -44652,6 +44668,8 @@
           "TEMPLATE_NOT_FOUND",
           "UNAUTHORIZED",
           "UPDATE_FAILED",
+          "UPDATE_SETTINGS_MANAGED_BY_HOST",
+          "UPDATE_UNAVAILABLE",
           "USER_NOT_FOUND",
           "VALIDATION_ERROR",
           "WEBSOCKET_GATEWAY_UNAVAILABLE"
@@ -45009,11 +45027,13 @@
               "SERVER_STATE_TRANSITION_INVALID",
               "SETUP_ALREADY_COMPLETED",
               "TEMPLATE_IN_USE",
-              "TEMPLATE_NAME_TAKEN"
+              "TEMPLATE_NAME_TAKEN",
+              "UPDATE_SETTINGS_MANAGED_BY_HOST",
+              "UPDATE_UNAVAILABLE"
             ]
           }
         },
-        "description": "409 problem details: ADMIN_DATABASE_HOST_IN_USE, ADMIN_DATABASE_HOST_NAME_TAKEN, ADMIN_IP_POOL_IN_USE, ADMIN_LAST_ADMIN, ADMIN_USER_EXISTS, ADMIN_USER_OWNS_SERVERS, ALLOCATION_ALREADY_ASSIGNED, ALLOCATION_IN_USE, AUTH_ONLY_SIGN_IN_METHOD, AUTH_USERNAME_TAKEN, BACKUP_CHECKSUM_MISMATCH, BACKUP_FAILED, CLONE_PREFLIGHT_EXPIRED, CLONE_PREFLIGHT_REQUIRED, CLONE_PREFLIGHT_STALE, CLONE_SOURCE_NOT_STOPPED, CONFLICT, DATABASE_HOST_MISMATCH, DATABASE_LIMIT_REACHED, HOST_NETWORK_DISABLED, IMPORT_IN_PROGRESS, INVITE_EMAIL_HAS_ACCOUNT, INVITE_NOT_ACTIVE, INVITE_NOT_PENDING, LOCATION_IN_USE, LOCATION_NAME_TAKEN, MOD_DOWNLOAD_ASSET_UNRESOLVED, MOD_GAME_METADATA_UNRESOLVED, MOD_METADATA_RESOLVE_FAILED, MOD_PROVIDER_API_KEY_MISSING, NEST_NAME_TAKEN, NODE_HAS_SERVERS, RESTORE_ALREADY_IN_PROGRESS, ROLE_ALREADY_ASSIGNED, ROLE_IN_USE, ROLE_NAME_TAKEN, ROLE_PERMISSION_EXISTS, SAFETY_CONSENT_REQUIRED, SERVER_ACCESS_ALREADY_GRANTED, SERVER_ALREADY_ARCHIVED, SERVER_ALREADY_SUSPENDED, SERVER_CREATE_FAILED, SERVER_CS2_FRAMEWORK_NOT_ENABLED, SERVER_MOD_MANAGER_NOT_ENABLED, SERVER_NOT_ARCHIVED, SERVER_NOT_INSTALLING, SERVER_NOT_STOPPED, SERVER_NOT_SUSPENDED, SERVER_OWNER_ACCESS_PROTECTED, SERVER_PLUGIN_MANAGER_NOT_ENABLED, SERVER_STATE_TRANSITION_INVALID, SETUP_ALREADY_COMPLETED, TEMPLATE_IN_USE, TEMPLATE_NAME_TAKEN"
+        "description": "409 problem details: ADMIN_DATABASE_HOST_IN_USE, ADMIN_DATABASE_HOST_NAME_TAKEN, ADMIN_IP_POOL_IN_USE, ADMIN_LAST_ADMIN, ADMIN_USER_EXISTS, ADMIN_USER_OWNS_SERVERS, ALLOCATION_ALREADY_ASSIGNED, ALLOCATION_IN_USE, AUTH_ONLY_SIGN_IN_METHOD, AUTH_USERNAME_TAKEN, BACKUP_CHECKSUM_MISMATCH, BACKUP_FAILED, CLONE_PREFLIGHT_EXPIRED, CLONE_PREFLIGHT_REQUIRED, CLONE_PREFLIGHT_STALE, CLONE_SOURCE_NOT_STOPPED, CONFLICT, DATABASE_HOST_MISMATCH, DATABASE_LIMIT_REACHED, HOST_NETWORK_DISABLED, IMPORT_IN_PROGRESS, INVITE_EMAIL_HAS_ACCOUNT, INVITE_NOT_ACTIVE, INVITE_NOT_PENDING, LOCATION_IN_USE, LOCATION_NAME_TAKEN, MOD_DOWNLOAD_ASSET_UNRESOLVED, MOD_GAME_METADATA_UNRESOLVED, MOD_METADATA_RESOLVE_FAILED, MOD_PROVIDER_API_KEY_MISSING, NEST_NAME_TAKEN, NODE_HAS_SERVERS, RESTORE_ALREADY_IN_PROGRESS, ROLE_ALREADY_ASSIGNED, ROLE_IN_USE, ROLE_NAME_TAKEN, ROLE_PERMISSION_EXISTS, SAFETY_CONSENT_REQUIRED, SERVER_ACCESS_ALREADY_GRANTED, SERVER_ALREADY_ARCHIVED, SERVER_ALREADY_SUSPENDED, SERVER_CREATE_FAILED, SERVER_CS2_FRAMEWORK_NOT_ENABLED, SERVER_MOD_MANAGER_NOT_ENABLED, SERVER_NOT_ARCHIVED, SERVER_NOT_INSTALLING, SERVER_NOT_STOPPED, SERVER_NOT_SUSPENDED, SERVER_OWNER_ACCESS_PROTECTED, SERVER_PLUGIN_MANAGER_NOT_ENABLED, SERVER_STATE_TRANSITION_INVALID, SETUP_ALREADY_COMPLETED, TEMPLATE_IN_USE, TEMPLATE_NAME_TAKEN, UPDATE_SETTINGS_MANAGED_BY_HOST, UPDATE_UNAVAILABLE"
       },
       "Error410": {
         "allOf": [

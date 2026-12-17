@@ -1,3 +1,4 @@
+import { resolveUpdateCapability } from "./update-capability.js";
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
@@ -1285,6 +1286,9 @@ export async function performUpdate(
  * One polling tick: refresh the cached status, warn when a release is
  * available and self-update when the admin opted into automatic triggers.
  */
+const AUTO_TRIGGER_BACKOFF_MS = 6 * 60 * 60 * 1000;
+let lastAutoTriggerFailure: { target: string; at: number } | null = null;
+
 async function runUpdateCheck(logger?: any): Promise<UpdateStatus> {
 	let status: UpdateStatus;
 	try {
@@ -1304,13 +1308,24 @@ async function runUpdateCheck(logger?: any): Promise<UpdateStatus> {
 		);
 	}
 	if (status.updateAvailable && status.autoUpdateAutoTrigger) {
+		const capability = await resolveUpdateCapability();
+		// The host timer owns automation in host-both/host-timer; never compete.
+		if (capability.managedByHost || !capability.canTriggerUpdate) return status;
+		if (capability.updateMode === "docker-socket") {
+			logger?.warn?.("Panel updates use the deprecated Docker-socket overlay; migrate with install.sh --update --auto-update=both");
+		}
+		const target = status.latestVersion ?? "";
+		const last = lastAutoTriggerFailure;
+		if (last && last.target === target && Date.now() - last.at < AUTO_TRIGGER_BACKOFF_MS) {
+			return status;
+		}
 		performUpdate(logger, { targetVersion: status.latestVersion }).then((result) => {
-			if (logger) {
-				logger.info({ result }, "Auto-update triggered");
-			}
-		}).catch((err) =>
-			logger?.warn?.({ err }, "Auto-update trigger failed"),
-		);
+			lastAutoTriggerFailure = result.success ? null : { target, at: Date.now() };
+			logger?.info?.({ result }, "Auto-update triggered");
+		}).catch((err) => {
+			lastAutoTriggerFailure = { target, at: Date.now() };
+			logger?.warn?.({ err }, "Auto-update trigger failed");
+		});
 	}
 	return status;
 }
