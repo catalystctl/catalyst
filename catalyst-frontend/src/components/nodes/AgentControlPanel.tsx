@@ -337,28 +337,71 @@ function AgentStatusTab({ node, stats }: { node: NodeInfo; stats: NodeStats | nu
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// LOGS TAB — Live tail via short poll while streaming (agent has no log SSE yet).
-// node_updated / reconnect still refreshes via query invalidation on the initial batch.
+// LOGS TAB — TanStack query is the single source of truth. The per-node log
+// stream (/api/nodes/:id/agent/logs/stream) opens automatically while the tab
+// is mounted and the document is visible; its batches merge into the query
+// cache. Pause/visibility backfills cover any gap. Clear records a clearedAt
+// marker so old lines can never reappear through a later merge path.
 // ══════════════════════════════════════════════════════════════════════════
-function AgentLogsTab({ nodeId }: { nodeId: string }) {
+
+/** Parse an agent log timestamp (RFC3339 or epoch seconds/millis) to ms. */
+function parseLogTimestampMs(ts: string): number | null {
+  const trimmed = ts.trim();
+  const numeric = Number(trimmed);
+  if (trimmed !== '' && Number.isFinite(numeric)) {
+    if (numeric > 1_000_000_000_000) return numeric; // epoch millis
+    if (numeric > 1_000_000_000) return numeric * 1000; // epoch seconds
+  }
+  const parsed = Date.parse(ts);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/** Per-node clear marker (newest cleared log timestamp, ms). */
+const clearedAtByNode = new Map<string, number>();
+
+export function AgentLogsTab({ nodeId }: { nodeId: string }) {
   const { t } = useTranslation('nodes');
-  const [logs, setLogs] = useState<AgentLogEntry[]>([]);
-  const [isStreaming, setIsStreaming] = useState(false);
+  const queryClient = useQueryClient();
+  const [isLive, setIsLive] = useState(true);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>('connecting');
+  const [documentVisible, setDocumentVisible] = useState(
+    () => typeof document === 'undefined' || !document.hidden,
+  );
   const [levelFilter, setLevelFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const logContainerRef = useRef<HTMLDivElement>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
   const prevStatusRef = useRef<StreamStatus>('connecting');
+  // Lines with timestamp <= clearedAt are dropped by every merge path. The
+  // marker lives at module level (per node) so it survives tab switches.
+  const hasSubscribedRef = useRef(false);
+
+  // The stream closes while the page is hidden and reopens (with a backfill)
+  // when it becomes visible again.
+  useEffect(() => {
+    const onVisibilityChange = () => setDocumentVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
 
   // P2-15: append + dedupe with a generous cap — every merge path (initial
-  // load, stream batch, refresh, reconnect backfill) keeps prior history.
-  const mergeLogs = useCallback((incoming: AgentLogEntry[] | undefined | null) => {
-    if (!incoming || incoming.length === 0) return;
-    setLogs((prev) => {
-      const existing = new Set(prev.map(logKey));
+  // load, stream batch, reconnect/resume backfill) keeps prior history. Pure
+  // function over two arrays so it works inside queryFn and setQueryData
+  // updaters alike. Lines at or before clearedAt are dropped so cleared logs
+  // never come back.
+  const mergeLogLists = useCallback(
+    (prev: AgentLogEntry[] | undefined, incoming: AgentLogEntry[] | undefined | null): AgentLogEntry[] => {
+      const base = prev ?? [];
+      if (!incoming || incoming.length === 0) return base;
+      const clearedAt = clearedAtByNode.get(nodeId) ?? 0;
+      const existing = new Set(base.map(logKey));
       const fresh = incoming
+        .filter((l) => {
+          if (!clearedAt) return true;
+          const ms = parseLogTimestampMs(l.timestamp);
+          return ms === null || ms > clearedAt;
+        })
         .filter((l) => !existing.has(logKey(l)))
         .map((l) => ({
           timestamp: l.timestamp,
@@ -366,74 +409,103 @@ function AgentLogsTab({ nodeId }: { nodeId: string }) {
           target: l.target,
           message: l.message,
         }));
-      if (fresh.length === 0) return prev;
-      return [...prev, ...fresh].slice(-MAX_LOG_LINES);
-    });
-  }, []);
+      if (fresh.length === 0) return base;
+      return [...base, ...fresh].slice(-MAX_LOG_LINES);
+    },
+    [nodeId],
+  );
 
-  // Fetch initial logs
-  const { data: initialLogs, isLoading } = useQuery({
-    queryKey: qk.agentLogs(nodeId, { lines: 200 }),
-    queryFn: () => agentApi.getLogs(nodeId, { lines: 200 }),
+  // The query cache holds the full log history. On refetch (initial mount or
+  // explicit invalidation), the queryFn merges the fresh batch into whatever
+  // is already cached so history is never lost when lines scroll out of the
+  // agent's buffer window.
+  const { data: logs = [], isLoading } = useQuery({
+    queryKey: qk.agentLogs(nodeId),
+    queryFn: async () => {
+      const fresh = await agentApi.getLogs(nodeId, { lines: 200 });
+      // Merge inside an updater so concurrent stream writes are not clobbered.
+      return queryClient.setQueryData<AgentLogEntry[]>(qk.agentLogs(nodeId), (prev) =>
+        mergeLogLists(prev, fresh),
+      ) ?? [];
+    },
     enabled: true,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
 
-  // Load initial logs once
-  const [prevInitialLogs, setPrevInitialLogs] = useState(initialLogs);
-  if (initialLogs && initialLogs.length > 0 && logs.length === 0 && initialLogs !== prevInitialLogs) {
-    setPrevInitialLogs(initialLogs);
-    mergeLogs(initialLogs);
-  }
-
-  // Live tail via shared SSE hub (/api/nodes/:id/agent/logs/stream).
-  // Multi-tab leader election means only one tab pulls from the agent.
+  // Live tail via shared SSE hub (/api/nodes/:id/agent/logs/stream). Opens
+  // automatically while the tab is mounted, live and visible; closes on
+  // pause, hidden document or unmount. Multi-tab leader election means only
+  // one tab pulls from the agent. Batches merge into the query cache so the
+  // query and stream share one source of truth.
   useEffect(() => {
-    if (!isStreaming) return;
+    if (!isLive || !documentVisible) return;
 
     const url = `/api/nodes/${encodeURIComponent(nodeId)}/agent/logs/stream`;
+    const isReopen = hasSubscribedRef.current;
+    hasSubscribedRef.current = true;
+    prevStatusRef.current = 'connecting';
+
+    const backfill = () => {
+      agentApi.getLogs(nodeId, { lines: 300 })
+        .then((fresh) => {
+          queryClient.setQueryData<AgentLogEntry[]>(qk.agentLogs(nodeId), (prevLogs) =>
+            mergeLogLists(prevLogs, fresh),
+          );
+        })
+        .catch(() => {});
+    };
+    // Reopening after pause/hidden: fill the gap for the time we were not
+    // listening. The initial mount is covered by the query fetch above.
+    if (isReopen) backfill();
+
     return subscribeSharedEventSource(
       url,
       ['agent_logs', 'agent_logs_error', 'connected'],
       (type, data) => {
         if (type !== 'agent_logs') return;
-        const fresh = Array.isArray((data as any).logs) ? ((data as any).logs as AgentLogEntry[]) : [];
-        mergeLogs(fresh);
+        const rawLogs = data.logs;
+        const fresh: AgentLogEntry[] = Array.isArray(rawLogs) ? rawLogs : [];
+        if (fresh.length === 0) return;
+        queryClient.setQueryData<AgentLogEntry[]>(qk.agentLogs(nodeId), (prev) =>
+          mergeLogLists(prev, fresh),
+        );
       },
       (status) => {
         setStreamStatus(status);
         const prev = prevStatusRef.current;
         prevStatusRef.current = status;
         // P2-15: on recovery after a failure, backfill the missed gap.
-        // 'closed' is teardown (pause/unmount), not a failure — never backfill on it.
+        // 'closed' is teardown (pause/hidden/unmount), not a failure — never
+        // backfill on it.
         if (status === 'connected' && prev !== 'connected' && prev !== 'connecting') {
-          agentApi.getLogs(nodeId, { lines: 300 }).then(mergeLogs).catch(() => {});
+          backfill();
         }
       },
     );
-  }, [nodeId, isStreaming, mergeLogs]);
+  }, [nodeId, isLive, documentVisible, queryClient, mergeLogLists]);
 
   // Auto-scroll
   useEffect(() => {
     if (autoScroll && logEndRef.current) {
-      logEndRef.current.scrollIntoView({ behavior: 'smooth' });
+      logEndRef.current.scrollIntoView?.({ behavior: 'smooth' });
     }
   }, [logs, autoScroll]);
 
-  const toggleStream = useCallback(() => {
-    setIsStreaming((prev) => !prev);
+  const toggleLive = useCallback(() => {
+    setIsLive((prev) => !prev);
   }, []);
 
-  const clearLogs = useCallback(() => setLogs([]), []);
-
-  const handleRefresh = useCallback(async () => {
-    try {
-      mergeLogs(await agentApi.getLogs(nodeId, { lines: 300 }));
-    } catch {
-      // ignore
-    }
-  }, [nodeId, mergeLogs]);
+  const clearLogs = useCallback(() => {
+    const latest = (queryClient.getQueryData<AgentLogEntry[]>(qk.agentLogs(nodeId)) ?? [])
+      .reduce((max, l) => {
+        const ms = parseLogTimestampMs(l.timestamp);
+        return ms !== null && ms > max ? ms : max;
+      }, 0);
+    // Agent timestamps only: the browser clock may be ahead of the agent's.
+    if (latest > 0) clearedAtByNode.set(nodeId, latest);
+    queryClient.setQueryData<AgentLogEntry[]>(qk.agentLogs(nodeId), []);
+  }, [queryClient, nodeId]);
 
   const filteredLogs = useMemo(() => {
     let result = logs;
@@ -456,16 +528,16 @@ function AgentLogsTab({ nodeId }: { nodeId: string }) {
       {/* Controls */}
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          variant={isStreaming ? 'outline' : 'default'}
+          variant={isLive ? 'outline' : 'default'}
           size="sm"
-          onClick={toggleStream}
+          onClick={toggleLive}
           className="h-8 gap-1.5 px-3 text-mini"
         >
-          {isStreaming ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-          {isStreaming ? t('agent.pause') : t('agent.live')}
+          {isLive ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+          {isLive ? t('agent.pause') : t('agent.live')}
         </Button>
 
-        {isStreaming && (
+        {isLive && (
           <span
             className={`flex items-center gap-1.5 type-overline ${
               streamStatus === 'connected' ? 'text-success' : 'text-warning'
@@ -478,16 +550,6 @@ function AgentLogsTab({ nodeId }: { nodeId: string }) {
             {streamStatus === 'connected' ? t('agent.polling') : t('layout:shell.reconnecting')}
           </span>
         )}
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleRefresh}
-          className="h-8 gap-1.5 px-3 text-mini"
-        >
-          <RefreshCw className="h-3 w-3" />
-          {t('common:actions.refresh')}
-        </Button>
 
         {/* Level filter */}
         <div className="flex items-center gap-0.5">

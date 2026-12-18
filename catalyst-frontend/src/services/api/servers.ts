@@ -34,6 +34,7 @@ type ApiResponse<T> = {
  */
 const SERVERS_PAGE_SIZE = 100;
 const SERVERS_MAX_PAGES = 100; // hard stop: 100 × 100 = 10k rows
+const SERVERS_PAGE_BATCH_SIZE = 4;
 
 export const serversApi = {
   list: async (params?: ServerListParams) => {
@@ -44,21 +45,55 @@ export const serversApi = {
     const requestedLimit = Number(merged.limit);
     const totalCap = Number.isFinite(requestedLimit) && requestedLimit > 0 ? requestedLimit : undefined;
     const results: Server[] = [];
-    for (let page = 1; page <= SERVERS_MAX_PAGES; page++) {
-      const remaining = totalCap != null ? totalCap - results.length : undefined;
-      const requestLimit =
-        remaining != null ? Math.min(SERVERS_PAGE_SIZE, remaining) : SERVERS_PAGE_SIZE;
-      if (requestLimit <= 0) break;
+    const capPages = totalCap == null
+      ? SERVERS_MAX_PAGES
+      : Math.ceil(totalCap / SERVERS_PAGE_SIZE);
+    let reportedTotalPages: number | undefined;
+
+    const fetchPage = async (page: number) => {
+      const remaining = totalCap == null
+        ? undefined
+        : totalCap - (page - 1) * SERVERS_PAGE_SIZE;
+      const requestLimit = remaining == null
+        ? SERVERS_PAGE_SIZE
+        : Math.min(SERVERS_PAGE_SIZE, remaining);
       const data = await apiClient.get<ApiResponse<Server[]> & {
         pagination?: { page: number; limit: number; total: number; totalPages: number };
       }>('/api/servers', {
         params: { ...merged, limit: requestLimit, page },
       });
-      const rows = Array.isArray(data.data) ? data.data : [];
-      results.push(...rows);
-      // A short page (or the reported last page) means the fleet is exhausted.
-      if (rows.length < requestLimit) break;
-      if (data.pagination && page >= data.pagination.totalPages) break;
+      return {
+        page,
+        requestLimit,
+        data,
+        rows: Array.isArray(data.data) ? data.data : [],
+      };
+    };
+
+    for (let page = 1; page <= SERVERS_MAX_PAGES;) {
+      // The first response supplies totalPages. Later pages use bounded
+      // parallel batches; without that metadata the old sequential path remains.
+      const batchEnd = Math.min(
+        page + (reportedTotalPages == null ? 0 : SERVERS_PAGE_BATCH_SIZE - 1),
+        SERVERS_MAX_PAGES,
+        reportedTotalPages ?? SERVERS_MAX_PAGES,
+        capPages,
+      );
+      if (batchEnd < page) break;
+      const responses = await Promise.all(
+        Array.from({ length: batchEnd - page + 1 }, (_, index) => fetchPage(page + index)),
+      );
+      for (const response of responses) {
+        const { data, page: responsePage, requestLimit, rows } = response;
+        results.push(...rows);
+        reportedTotalPages = data.pagination?.totalPages ?? reportedTotalPages;
+        // A short page (or the reported last page) means the fleet is exhausted.
+        // Responses later in this batch are discarded if a short page appears.
+        if (rows.length < requestLimit) return results;
+        if (data.pagination && responsePage >= data.pagination.totalPages) return results;
+        if (totalCap != null && results.length >= totalCap) return results;
+      }
+      page = batchEnd + 1;
     }
     return results;
   },

@@ -41,8 +41,8 @@ function FileTreeNode({ serverId, entry, depth, activePath, expanded, onToggle, 
     enabled: Boolean(serverId) && isExpanded,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
-    // Matches the useFileManager listing poll (30s).
-    refetchInterval: 30_000,
+    // Matches the useFileManager listing poll (5m).
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
   const files = data?.files;
@@ -167,8 +167,8 @@ function FileTree({ serverId, activePath, onNavigate }: Props) {
     enabled: Boolean(serverId),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
-    // Matches the useFileManager listing poll (30s).
-    refetchInterval: 30_000,
+    // Matches the useFileManager listing poll (5m).
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 

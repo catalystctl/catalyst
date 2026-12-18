@@ -195,7 +195,7 @@ function NodeDetailsPage() {
     staleTime: 60_000,
     // P0-G: discovered_servers_updated SSE invalidates this; poll as defense
     // in depth for tabs that never receive the admin stream.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 

@@ -94,8 +94,6 @@ export default function SftpConnectionInfo({ serverId, isOwner }: SftpConnection
  queryKey: qk.sftpConnectionInfo(serverId, selectedTtl),
  queryFn: () => serversApi.getSftpConnectionInfo(serverId, selectedTtl),
  staleTime: 30_000,
- refetchInterval: 15_000,
- refetchIntervalInBackground: false,
  });
 
  const { data: tokens = [], isLoading: tokensLoading } = useQuery({
@@ -175,6 +173,22 @@ export default function SftpConnectionInfo({ serverId, isOwner }: SftpConnection
  const interval = setInterval(() => setNow(Date.now()), 1000);
  return () => clearInterval(interval);
  }, []);
+
+ // One-shot refetch shortly after the displayed token expires so the panel
+ // flips to the expired state (and offers rotation) without interval polling.
+ // Cleared on expiry change or unmount; no refetch when already expired.
+ useEffect(() => {
+ const expiresAt = sftpInfo?.expiresAt;
+ if (!expiresAt || expiresAt <= Date.now()) return;
+ const timer = setTimeout(
+ () => {
+ void queryClient.invalidateQueries({ queryKey: qk.sftpConnectionInfo(serverId) });
+ void queryClient.invalidateQueries({ queryKey: qk.sftpTokens(serverId) });
+ },
+ Math.max(0, expiresAt - Date.now()) + 1_000,
+ );
+ return () => clearTimeout(timer);
+ }, [sftpInfo?.expiresAt, serverId]);
 
  // Sync selected TTL from server response
  useEffect(() => {

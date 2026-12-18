@@ -790,7 +790,7 @@ function SystemErrorsPage() {
  staleTime: 60_000,
  // P1-15: system_error SSE updates the cache, plus a slow safety poll for
  // narrower admins who never receive the admin stream.
- refetchInterval: 60_000,
+ refetchInterval: 300_000,
  refetchIntervalInBackground: false,
  });
 

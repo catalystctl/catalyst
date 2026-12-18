@@ -6,6 +6,7 @@ import { StatusLed } from '@/components/deck/primitives';
 import { useAuth } from '../../hooks/useAuth';
 import { useEnvRestartStatus, useRestartPanel } from '../../hooks/useAdmin';
 import type { PanelRestartStrategy } from '../../types/admin';
+import { queryClient } from '../../lib/queryClient';
 
 const HEALTH_POLL_INTERVAL_MS = 2_000;
 const HEALTH_POLL_TIMEOUT_MS = 120_000;
@@ -31,14 +32,16 @@ function readDismissed(): string | null {
 /**
  * Panel-wide prompt shown to admins when an environment change is waiting for a
  * restart. Polls the cheap restart-status endpoint; once the admin confirms,
- * it polls `/api/health` and reloads the page when the panel is back.
+ * it polls `/api/health` and refreshes the app state in place when the panel is
+ * back — invalidating every cached query and re-validating the session instead
+ * of reloading the page (an environment restart does not change the bundle).
  *
  * "Later" is remembered for the exact pending set, so a genuine pending change
  * never blocks the panel — it reappears only when a different change is made.
  */
 export default function EnvRestartNotice() {
   const { t } = useTranslation('admin-environment');
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const isAdmin = Boolean(
     user?.permissions?.some(
       (permission) => permission === '*' || permission === 'admin.read' || permission === 'admin.write',
@@ -48,8 +51,19 @@ export default function EnvRestartNotice() {
   const { data: status } = useEnvRestartStatus(isAdmin);
   const restartMutation = useRestartPanel();
   const [dismissedFor, setDismissedFor] = useState<string | null>(readDismissed);
-  const [restarting, setRestarting] = useState(false);
+  /**
+   * True from a confirmed restart until /api/health answers or polling times
+   * out. Deliberately not derived from the status query: a status refetch that
+   * lands before the next health tick must not stop polling and skip recovery.
+   */
+  const [isRestarting, setIsRestarting] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+  /**
+   * True between recovery and the end of the post-recovery refetch, so the
+   * stale pre-restart status does not flash the prompt. If the restart did not
+   * apply the change, the refetched status shows the prompt again.
+   */
+  const [awaitingFreshStatus, setAwaitingFreshStatus] = useState(false);
   const pollRef = useRef<number | null>(null);
 
   const changedKeys = status?.changedKeys ?? [];
@@ -68,7 +82,7 @@ export default function EnvRestartNotice() {
   }, [status]);
 
   useEffect(() => {
-    if (!restarting) return;
+    if (!isRestarting) return;
     const startedAt = Date.now();
     const tick = async () => {
       try {
@@ -77,27 +91,50 @@ export default function EnvRestartNotice() {
         // the backend is still down.
         const response = await fetch(`${apiOrigin()}/api/health`, { cache: 'no-store' });
         if (response.ok) {
-          window.clearInterval(pollRef.current ?? undefined);
-          window.location.reload();
+          if (pollRef.current !== null) {
+            window.clearInterval(pollRef.current);
+            pollRef.current = null;
+          }
+          // The panel is back with the same frontend bundle: refresh state in
+          // place instead of reloading the page.
+          setIsRestarting(false);
+          setTimedOut(false);
+          setAwaitingFreshStatus(true);
+          void refresh().catch(() => {
+            /* authStore already recorded the failed probe */
+          });
+          void queryClient
+            .invalidateQueries({})
+            .catch(() => {
+              /* individual query errors surface through their own hooks */
+            })
+            .finally(() => setAwaitingFreshStatus(false));
           return;
         }
       } catch {
         /* still down */
       }
       if (Date.now() - startedAt > HEALTH_POLL_TIMEOUT_MS) {
-        window.clearInterval(pollRef.current ?? undefined);
+        if (pollRef.current !== null) {
+          window.clearInterval(pollRef.current);
+          pollRef.current = null;
+        }
         setTimedOut(true);
       }
     };
     pollRef.current = window.setInterval(tick, HEALTH_POLL_INTERVAL_MS);
     void tick();
     return () => {
-      if (pollRef.current !== null) window.clearInterval(pollRef.current);
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
     };
-  }, [restarting]);
+  }, [isRestarting, refresh]);
 
   if (!isAdmin || !status?.restartRequired || changedKeys.length === 0) return null;
   if (dismissedFor === signature) return null;
+  if (awaitingFreshStatus) return null;
 
   const strategy: PanelRestartStrategy = status.strategy;
 
@@ -117,8 +154,9 @@ export default function EnvRestartNotice() {
       : t('restart.pendingKeys', { keys: listed });
 
   const confirm = () => {
+    setTimedOut(false);
     restartMutation.mutate(undefined, {
-      onSuccess: () => setRestarting(true),
+      onSuccess: () => setIsRestarting(true),
     });
   };
 
@@ -134,11 +172,11 @@ export default function EnvRestartNotice() {
     >
       <div className="deck-panel overflow-hidden border-warning/40 shadow-elevated">
         <div className="flex items-start gap-2.5 border-b border-border/50 bg-warning/10 px-3 py-2.5">
-          <StatusLed tone="hazard" className="mt-1" pulse={!restarting} />
+          <StatusLed tone="hazard" className="mt-1" pulse={!isRestarting} />
           <div className="min-w-0 flex-1">
             <p className="font-display text-mini font-semibold text-foreground">{t('restart.title')}</p>
             <p className="type-meta mt-1">
-              {restarting
+              {isRestarting
                 ? timedOut
                   ? t('restart.timedOut')
                   : t('restart.restartingDescription')
@@ -157,21 +195,21 @@ export default function EnvRestartNotice() {
           </button>
         </div>
         <div className="px-3 py-2.5">
-          {!restarting && (
+          {!isRestarting && (
             <p className="mb-2 line-clamp-3 break-all font-mono text-micro text-muted-foreground">{pendingLabel}</p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button type="button" variant="ghost" size="sm" disabled={restarting} onClick={dismiss}>
+            <Button type="button" variant="ghost" size="sm" disabled={isRestarting} onClick={dismiss}>
               {t('restart.later')}
             </Button>
             <Button
               type="button"
               size="sm"
-              disabled={restarting || restartMutation.isPending}
+              disabled={isRestarting || restartMutation.isPending}
               onClick={confirm}
             >
-              {restarting ? <RotateCw className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
-              {restarting ? t('restart.restarting') : t('restart.button')}
+              {isRestarting ? <RotateCw className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
+              {isRestarting ? t('restart.restarting') : t('restart.button')}
             </Button>
           </div>
         </div>

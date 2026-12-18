@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockUser = vi.hoisted(() => ({ current: undefined as any }));
 vi.mock('../../stores/authStore', async (importOriginal) => {
@@ -15,12 +15,19 @@ vi.mock('../../hooks/useUpdateCheck', () => ({
   useUpdateCheck: () => ({ data: mockUpdateCheck.current }),
 }));
 
+const mockTriggerUpdate = vi.hoisted(() => vi.fn());
+vi.mock('../../services/api/admin', () => ({
+  adminApi: { triggerUpdate: mockTriggerUpdate },
+}));
+
 vi.mock('../admin/UpdateProgressModal', () => ({
   default: () => <div data-testid="progress-modal" />,
+}));
+vi.mock('../../lib/updateReloadToast', () => ({
   consumePostUpdateReloadToast: vi.fn(() => false),
 }));
 
-import { consumePostUpdateReloadToast as mockConsumeUntyped } from '../admin/UpdateProgressModal';
+import { consumePostUpdateReloadToast as mockConsumeUntyped } from '../../lib/updateReloadToast';
 
 const mockConsume = vi.mocked(mockConsumeUntyped);
 
@@ -43,6 +50,8 @@ describe('UpdateNotification permission gating', () => {
     mockUser.current = undefined;
     mockUpdateCheck.current = undefined;
     mockConsume.mockReturnValue(false);
+    mockTriggerUpdate.mockReset();
+    mockTriggerUpdate.mockResolvedValue({ success: true, started: true });
     localStorage.clear();
   });
 
@@ -72,6 +81,18 @@ describe('UpdateNotification permission gating', () => {
     mockUpdateData();
     render(<UpdateNotification />);
     expect(screen.getByText(/update available/i)).toBeInTheDocument();
+  });
+
+  it('mounts the progress modal only after an update is triggered', async () => {
+    mockUser.current = { permissions: ['admin.write'] };
+    mockUpdateData();
+    render(<UpdateNotification />);
+    expect(screen.queryByTestId('progress-modal')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^update$/i }));
+
+    await waitFor(() => expect(screen.getByTestId('progress-modal')).toBeInTheDocument());
+    expect(mockTriggerUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('shows nothing when no update is available, even for admins', () => {

@@ -57,7 +57,7 @@
     "pingNoResponse": "代理未响应 Ping",
     "pingResult": "Ping：{{ms}}ms",
     "pingUnreachable": "Ping 失败——代理可能无法访问",
-    "polling": "轮询中",
+    "polling": "实时传输中",
     "respondedIn": "代理在 {{ms}}ms 内响应",
     "restartConfirm": "重启代理",
     "restartMessage": "将向 {{name}} 上的代理发送重启命令。代理会暂时断开连接。运行中的游戏服务器将继续运行。代理应在 10-30 秒内重新连接。",

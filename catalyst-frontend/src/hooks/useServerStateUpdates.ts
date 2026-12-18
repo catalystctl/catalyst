@@ -47,7 +47,49 @@ function scheduleFullResync(client: InvalidateTarget) {
   }, RESYNC_DEBOUNCE_MS - elapsed);
 }
 
+/**
+ * Coalescing window for user-scoped `audit_log_created` invalidations
+ * (qk.profileAuditLog + qk.dashboardActivity): a bulk action can emit one
+ * event per affected row and each invalidation restarts in-flight fetches.
+ * Leading edge runs immediately; further events inside the 2s window share
+ * one trailing-edge timer that always fires, so the last event is never lost.
+ * Module-level so every hook instance shares one window.
+ */
+const AUDIT_INVALIDATE_COALESCE_MS = 2_000;
+let lastAuditInvalidateAt = 0;
+let auditTrailingTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleAuditLogInvalidate(client: InvalidateTarget) {
+  const run = () => {
+    lastAuditInvalidateAt = Date.now();
+    void invalidateOnce(client, { queryKey: qk.profileAuditLog() });
+    void invalidateOnce(client, { queryKey: qk.dashboardActivity() });
+  };
+  const elapsed = Date.now() - lastAuditInvalidateAt;
+  if (lastAuditInvalidateAt === 0 || elapsed >= AUDIT_INVALIDATE_COALESCE_MS) {
+    if (auditTrailingTimer !== null) {
+      clearTimeout(auditTrailingTimer);
+      auditTrailingTimer = null;
+    }
+    run();
+    return;
+  }
+  if (auditTrailingTimer !== null) return;
+  auditTrailingTimer = setTimeout(() => {
+    auditTrailingTimer = null;
+    run();
+  }, AUDIT_INVALIDATE_COALESCE_MS - elapsed);
+}
+
+/** Drop the shared throttle state so a timer never outlives the session that set it. */
+function resetAuditLogInvalidate() {
+  if (auditTrailingTimer !== null) clearTimeout(auditTrailingTimer);
+  auditTrailingTimer = null;
+  lastAuditInvalidateAt = 0;
+}
+
 const TRANSITIONAL = new Set(['installing', 'starting', 'stopping', 'transferring', 'cloning']);
+
 function transitionalStage(state: string): string | undefined {
   switch (state) {
     case 'installing':
@@ -463,6 +505,40 @@ export function useServerStateUpdates() {
           return;
         }
 
+        // User-scoped events (profile mutations, API keys, audit entries).
+        // Delivered only to the affected user's own global subscriber;
+        // invalidate the matching caches so the UI refreshes without polling.
+        if (
+          type === 'passkeys_changed' ||
+          type === 'sso_accounts_changed' ||
+          type === 'sessions_changed' ||
+          type === 'api_keys_changed' ||
+          type === 'audit_log_created'
+        ) {
+          const userId = String(data.userId ?? '');
+          const currentUser = useAuthStore.getState().user;
+          if (userId && currentUser && currentUser.id === userId) {
+            if (type === 'passkeys_changed') {
+              invalidateOnce(q, { queryKey: qk.profilePasskeys() });
+            } else if (type === 'sso_accounts_changed') {
+              invalidateOnce(q, { queryKey: qk.profileSsoAccounts() });
+            } else if (type === 'sessions_changed') {
+              invalidateOnce(q, { queryKey: qk.profileSessions() });
+            } else if (type === 'api_keys_changed') {
+              void invalidateOnce(q, { queryKey: qk.profileApiKeys() });
+            } else {
+              // Coalesced (2s trailing edge): a bulk action emits one event
+              // per row and each invalidation restarts in-flight fetches.
+              scheduleAuditLogInvalidate(q);
+            }
+          }
+          return;
+        }
+
+        // Server-agnostic database host CRUD is admin-stream only
+        // (useSseAdminEvents); the global stream must not carry host
+        // names/ids to non-admins, so there is no handler here.
+
         // Backend-requested full cache resync (5s debounce, leading+trailing).
         if (type === 'resync') {
           scheduleFullResync(q);
@@ -471,6 +547,19 @@ export function useServerStateUpdates() {
 
         const serverId = String(data.serverId ?? '');
         if (!serverId) return;
+
+        // Server audit entry written (activity log tab).
+        if (type === 'server_activity_changed') {
+          void invalidateOnce(q, { queryKey: qk.serverActivity(serverId) });
+          return;
+        }
+
+        // SFTP tokens rotated/minted/revoked for this server.
+        if (type === 'sftp_tokens_changed') {
+          void invalidateOnce(q, { queryKey: qk.sftpConnectionInfo(serverId) });
+          void invalidateOnce(q, { queryKey: qk.sftpTokens(serverId) });
+          return;
+        }
 
         // Live CPU/memory/disk for every visible server. Previously dropped, so
         // the fleet table only refreshed its readings on a full refetch.
@@ -758,6 +847,7 @@ export function useServerStateUpdates() {
     );
 
     return () => {
+      resetAuditLogInvalidate();
       disconnect();
       if (debounceTimer.current) {
         clearTimeout(debounceTimer.current);

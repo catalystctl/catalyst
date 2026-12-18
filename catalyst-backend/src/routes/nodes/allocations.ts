@@ -286,6 +286,34 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 			pushNodeUpdated(app, nodeId, userId, "allocation_updated");
 			pushAllocationEvent(app, "allocation_updated", nodeId, [allocationId]);
 
+			// Alias/notes edits on an allocation assigned to a server change the
+			// server's allocations view. Mirror network.ts's 3-scope broadcast so
+			// qk.serverAllocations(serverId) refreshes live.
+			if (updated.serverId) {
+				const serverUpdatedEvent = {
+					type: "server_updated",
+					serverId: updated.serverId,
+					nodeId,
+					updatedBy: userId,
+					change: "allocation_updated",
+					timestamp: new Date().toISOString(),
+				};
+				const wsGateway = app.wsGateway;
+				if (wsGateway?.pushToAdminSubscribers) {
+					wsGateway.pushToAdminSubscribers("server_updated", serverUpdatedEvent);
+				}
+				if (typeof wsGateway?.pushToGlobalSubscribers === "function") {
+					void Promise.resolve(
+						wsGateway.pushToGlobalSubscribers("server_updated", serverUpdatedEvent),
+					).catch(() => {});
+				}
+				if (typeof wsGateway?.routeToClients === "function") {
+					void Promise.resolve(
+						wsGateway.routeToClients(updated.serverId, serverUpdatedEvent),
+					).catch(() => {});
+				}
+			}
+
 			return reply.send(serialize({ success: true, data: updated }));
 		},
 	);

@@ -17,6 +17,7 @@ import { useAuthStore } from '../stores/authStore';
 import { useThemeStore } from '../stores/themeStore';
 import AppearanceSettings from '../components/profile/AppearanceSettings';
 import { profileApi } from '../services/api/profile';
+import type { Passkey, ProfileSummary, UserSession } from '../services/api/profile';
 import { notifyError, notifySuccess } from '../utils/notify';
 import i18n from '@/i18n';
 import { formatDate, formatTimeSince } from '@/i18n/format';
@@ -42,6 +43,10 @@ import TabEmptyState from '../components/servers/tabs/TabEmptyState';
 import { PluginSlot } from '../plugins/PluginSlot';
 
 // ── Helpers ──
+// The passkeys list lives on its own key, shared by the query below and the
+// optimistic passkey mutations.
+const passkeysQueryKey = qk.profilePasskeys();
+
 const fmtDate = (d: string | null | undefined) => !d ? i18n.t('notAvailable', { ns: 'profile' }) : formatDate(d);
 const fmtRelative = (d: string | null | undefined) => !d ? '' : formatTimeSince(d);
 const parseUA = (ua: string | null | undefined) => {
@@ -159,6 +164,18 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
 export default function ProfilePage() {
  const { t } = useTranslation('profile');
  const queryClient = useQueryClient();
+ // ── Optimistic cache helpers ──
+ // Single-key snapshot/restore pair: onMutate cancels the in-flight refetch,
+ // snapshots and patches; onError restores the snapshot; onSettled invalidates
+ // so the server truth wins. Updaters return `prev` untouched when the cache
+ // is empty (setQueryData bails on undefined either way).
+ const snapshotQuery = <T,>(queryKey: readonly unknown[]) => ({
+  queryKey,
+  data: queryClient.getQueryData<T>(queryKey),
+ });
+ const restoreQuery = (snapshot: { queryKey: readonly unknown[]; data: unknown } | undefined) => {
+  if (snapshot) queryClient.setQueryData(snapshot.queryKey, snapshot.data);
+ };
  const { data: profile, isLoading, isError: profileError, refetch: refetchProfile } = useProfile();
  const { data: ssoAccounts, isError: ssoError, refetch: refetchSso } = useProfileSsoAccounts();
  const { data: sessions, isLoading: sessionsLoading, isError: sessionsError, refetch: refetchSessions } = useSessions();
@@ -202,12 +219,9 @@ export default function ProfilePage() {
  isError: passkeysError,
  refetch: refetchPasskeys,
  } = useQuery({
- queryKey: ['profile', 'passkeys'],
+ queryKey: passkeysQueryKey,
  queryFn: () => profileApi.listPasskeys(),
  enabled: Boolean(profile?.id),
- // P2-2: passkey changes are not pushed — slow safety poll.
- refetchInterval: 60_000,
- refetchIntervalInBackground: false,
  });
  const [editPkId, setEditPkId] = useState<string | null>(null);
  const [editPkName, setEditPkName] = useState('');
@@ -227,9 +241,19 @@ export default function ProfilePage() {
 
  const updateProfileMutation = useMutation({
  mutationFn: () => profileApi.updateProfile({ username: editUsername, firstName: editFirstName, lastName: editLastName }),
+ onMutate: async () => {
+  await queryClient.cancelQueries({ queryKey: qk.profile() });
+  const snapshot = snapshotQuery<ProfileSummary>(qk.profile());
+  queryClient.setQueryData(qk.profile(), (prev: ProfileSummary | undefined) =>
+   prev
+    ? { ...prev, username: editUsername, firstName: editFirstName, lastName: editLastName }
+    : prev,
+  );
+  return { snapshot };
+ },
  onSuccess: () => { notifySuccess(t('toasts.profileUpdated')); setEditingProfile(false); useAuthStore.getState().refresh().catch(() => {}); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: unknown) => notifyError(e),
+ onError: (e: unknown, _vars, context) => { restoreQuery(context?.snapshot); notifyError(e); },
  });
  const changePwMutation = useMutation({
  mutationFn: () => profileApi.changePassword({ currentPassword: curPw, newPassword: newPw, revokeOtherSessions: revokeOthers }),
@@ -305,27 +329,60 @@ export default function ProfilePage() {
  });
  const delPkMutation = useMutation({
  mutationFn: (id: string) => profileApi.deletePasskey(id),
+ onMutate: async (id: string) => {
+  await queryClient.cancelQueries({ queryKey: passkeysQueryKey });
+  const snapshot = snapshotQuery<Passkey[]>(passkeysQueryKey);
+  queryClient.setQueryData(passkeysQueryKey, (prev: Passkey[] | undefined) =>
+   prev ? prev.filter((pk) => pk.id !== id) : prev,
+  );
+  return { snapshot };
+ },
  onSuccess: async () => { notifySuccess(t('toasts.passkeyRemoved')); await refetchPasskeys(); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: unknown) => notifyError(e),
+ onError: (e: unknown, _id, context) => { restoreQuery(context?.snapshot); void refetchPasskeys(); notifyError(e); },
  });
  const updPkMutation = useMutation({
  mutationFn: async () => { if (!editPkId) return; return profileApi.updatePasskey(editPkId, editPkName); },
+ onMutate: async () => {
+  const targetId = editPkId;
+  const nextName = editPkName;
+  if (!targetId) return { snapshot: undefined };
+  await queryClient.cancelQueries({ queryKey: passkeysQueryKey });
+  const snapshot = snapshotQuery<Passkey[]>(passkeysQueryKey);
+  queryClient.setQueryData(passkeysQueryKey, (prev: Passkey[] | undefined) =>
+   prev ? prev.map((pk) => (pk.id === targetId ? { ...pk, name: nextName } : pk)) : prev,
+  );
+  return { snapshot };
+ },
  onSuccess: async () => { notifySuccess(t('toasts.passkeyUpdated')); setEditPkId(null); setEditPkName(''); await refetchPasskeys(); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: unknown) => notifyError(e),
+ onError: (e: unknown, _vars, context) => { restoreQuery(context?.snapshot); void refetchPasskeys(); notifyError(e); },
  });
  const revokeSessionMutation = useMutation({
- mutationFn: (id: string) => profileApi.revokeSession(id),
+ mutationFn: (token: string) => profileApi.revokeSession(token),
+ onMutate: async (token: string) => {
+  await queryClient.cancelQueries({ queryKey: qk.profileSessions() });
+  const snapshot = snapshotQuery<UserSession[]>(qk.profileSessions());
+  queryClient.setQueryData(qk.profileSessions(), (prev: UserSession[] | undefined) =>
+   prev ? prev.filter((session) => session.token !== token) : prev,
+  );
+  return { snapshot };
+ },
  onSuccess: () => { notifySuccess(t('toasts.sessionRevoked')); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileSessions() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: unknown) => notifyError(e),
+ onError: (e: unknown, _id, context) => { restoreQuery(context?.snapshot); notifyError(e); },
  });
  const revokeAllMutation = useMutation({
  mutationFn: () => profileApi.revokeAllSessions(),
- onSuccess: () => { notifySuccess(t('sessions.revoked', { count: sessions?.length ?? 0 })); },
+ // No optimistic write: rows carry no current-session marker, and the current
+ // session survives revokeOtherSessions. Count is captured before the request
+ // because the success callback runs after a refetch may have changed the list.
+ onMutate: () => ({
+  count: Math.max((queryClient.getQueryData<UserSession[]>(qk.profileSessions())?.length ?? 1) - 1, 0),
+ }),
+ onSuccess: (_data, _vars, context) => { notifySuccess(t('sessions.revoked', { count: context?.count ?? 0 })); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profileSessions() }); queryClient.invalidateQueries({ queryKey: qk.profileAuditLog() }); },
- onError: (e: unknown) => notifyError(e),
+ onError: (e: unknown) => { notifyError(e); },
  });
  const resendVerifyMutation = useMutation({
  mutationFn: () => profileApi.resendVerification(profile?.email ?? ''),
@@ -335,9 +392,18 @@ export default function ProfilePage() {
  });
  const removeAvatarMutation = useMutation({
  mutationFn: () => profileApi.removeAvatar(),
+ onMutate: async () => {
+  await queryClient.cancelQueries({ queryKey: qk.profile() });
+  const snapshot = snapshotQuery<ProfileSummary>(qk.profile());
+  // The avatar URL lives on `image` in the profile summary.
+  queryClient.setQueryData(qk.profile(), (prev: ProfileSummary | undefined) =>
+   prev ? { ...prev, image: null } : prev,
+  );
+  return { snapshot };
+ },
  onSuccess: () => { notifySuccess(t('toasts.avatarRemoved')); useAuthStore.getState().refresh().catch(() => {}); },
  onSettled: () => { queryClient.invalidateQueries({ queryKey: qk.profile() }); },
- onError: () => notifyError(t('toasts.avatarRemoveFailed')),
+ onError: (_e: unknown, _vars, context) => { restoreQuery(context?.snapshot); notifyError(t('toasts.avatarRemoveFailed')); },
  });
 
  const startEditProfile = () => {
@@ -644,7 +710,7 @@ export default function ProfilePage() {
  <div className="text-micro text-muted-foreground">{s.ipAddress || t('sessions.unknownIp')} · {fmtRelative(s.updatedAt)}</div>
  </div>
  </div>
- <button onClick={() => revokeSessionMutation.mutate(s.id)} aria-label={t('sessions.revoke')} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-danger/5 hover:text-danger" title={t('sessions.revoke')}><LogOut className="h-3.5 w-3.5" /></button>
+ <button onClick={() => revokeSessionMutation.mutate(s.token)} aria-label={t('sessions.revoke')} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-danger/5 hover:text-danger" title={t('sessions.revoke')}><LogOut className="h-3.5 w-3.5" /></button>
  </div>
  );
  })

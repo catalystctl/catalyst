@@ -271,3 +271,52 @@ describe('GET / (admin fast path)', () => {
     expect(pages[2]).toEqual([ranked[4], ranked[5]]);
   });
 });
+
+describe('GET / (latest metrics)', () => {
+  it('returns the newest sample in admin and owner-scoped paths', async () => {
+    const ownerId = await createUser();
+    const serverId = await createServer(
+      ownerId,
+      new Date(Date.now() + 365 * 24 * 3600 * 1000),
+      99,
+    );
+    const now = Date.now();
+    await prisma.serverMetrics.createMany({
+      data: [
+        {
+          serverId,
+          cpuPercent: 10,
+          memoryUsageMb: 100,
+          networkRxBytes: 0n,
+          networkTxBytes: 0n,
+          diskIoMb: 1,
+          diskUsageMb: 1000,
+          timestamp: new Date(now - 1000),
+        },
+        {
+          serverId,
+          cpuPercent: 90,
+          memoryUsageMb: 900,
+          networkRxBytes: 0n,
+          networkTxBytes: 0n,
+          diskIoMb: 2,
+          diskUsageMb: 9000,
+          timestamp: new Date(now),
+        },
+      ],
+    });
+
+    for (const permissions of [['*'], ['server.read']]) {
+      const app = buildTestApp({ userId: ownerId, permissions });
+      await app.register(serverRoutes, { prefix: '/api/servers' });
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/servers?limit=100&withMetrics=1',
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const row = JSON.parse(res.body).data.find((server: { id: string }) => server.id === serverId);
+      expect(row).toMatchObject({ cpuPercent: 90, memoryUsageMb: 900, diskUsageMb: 9000 });
+      await app.close();
+    }
+  });
+});

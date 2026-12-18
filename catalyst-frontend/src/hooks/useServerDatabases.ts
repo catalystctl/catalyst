@@ -16,9 +16,6 @@ export function useServerDatabases(serverId?: string) {
     enabled: Boolean(serverId),
     placeholderData: (prev) => prev,
     staleTime: 5 * 60 * 1000,
-    // database_* push is being added backend-side; belt-and-braces 60s poll (U3).
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
   });
 }
 
@@ -28,7 +25,9 @@ export function useAvailableDatabaseHosts() {
     queryFn: databasesApi.listHosts,
     staleTime: 5 * 60 * 1000,
     placeholderData: (prev) => prev,
-    // Host list can change under a non-admin; 60s safety poll (U3).
+    // Host list can change under a non-admin; 60s safety poll (U3). The
+    // global SSE stream deliberately does not carry database_host_* events
+    // (host names/ids are admin-only), so this poll is the non-admin refresh.
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });

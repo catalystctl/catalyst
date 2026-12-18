@@ -560,6 +560,11 @@ export function useSseAdminEvents() {
           Promise.all([
             invalidateOnce(q, { queryKey: qk.databaseHosts() }),
             invalidateOnce(q, { queryKey: qk.adminDatabaseHosts() }),
+            // Re-ping only the host that changed; a prefix invalidation would
+            // open a DB connection to every host card on the page.
+            ...(typeof data.hostId === 'string' && data.hostId && type !== 'database_host_deleted'
+              ? [invalidateOnce(q, { queryKey: qk.adminDatabaseHostPing(data.hostId) })]
+              : []),
           ]);
         }
 
@@ -583,7 +588,19 @@ export function useSseAdminEvents() {
 
         // ── Settings Events ──────────────────────────────────────────
         if (type === 'security_settings_updated') {
-          invalidateOnce(q, { queryKey: qk.adminSecuritySettings() });
+          void Promise.all([
+            invalidateOnce(q, { queryKey: qk.adminSecuritySettings() }),
+            // SFTP permanent-token visibility/credentials depend on the
+            // security toggle; refresh every open server's SFTP caches.
+            invalidateOnce(q, {
+              predicate: (query: any) =>
+                Array.isArray(query.queryKey) &&
+                query.queryKey[0] === 'servers' &&
+                (query.queryKey[2] === 'sftp-connection-info' ||
+                  query.queryKey[2] === 'sftp-tokens'),
+              dedupeKey: 'sftp-security-settings',
+            }),
+          ]);
         }
         if (type === 'smtp_settings_updated') {
           invalidateOnce(q, { queryKey: qk.adminSmtp() });
@@ -650,6 +667,10 @@ export function useSseAdminEvents() {
                 query.queryKey[0] === 'admin-plugin',
               dedupeKey: 'admin-plugin',
             }),
+            // Marketplace browse/sources caches (MarketplacePage) previously
+            // refreshed only via the manual refresh button.
+            invalidateOnce(q, { queryKey: qk.pluginsMarketplace() }),
+            invalidateOnce(q, { queryKey: qk.pluginsMarketplaceSources() }),
           ]);
         }
         if (type === 'audit_log_created') {
@@ -772,6 +793,11 @@ export function useSseAdminEvents() {
         // {type, currentVersion?, latestVersion?, timestamp}
         if (type === 'panel_update_available') {
           invalidateOnce(q, { queryKey: qk.adminUpdateStatus() });
+          // The update-check cache feeds UpdateSettings' "check for update"
+          // answer and the always-mounted flyout (5-minute staleTime, no
+          // polling) — without this a newly available panel update stayed
+          // invisible until a manual refresh.
+          void invalidateOnce(q, { queryKey: qk.updateCheck() });
         }
         // {type, state, progress?, message?, timestamp} — patch the cache
         // UpdateProgressModal reads (it keeps its own 2s poll as backstop).

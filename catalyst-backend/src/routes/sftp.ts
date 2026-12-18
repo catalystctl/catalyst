@@ -47,6 +47,25 @@ const canManageTokensFor = (
 export async function sftpRoutes(app: FastifyInstance) {
 	const authenticate = (app as any).authenticate;
 
+	// Server-scoped live invalidation for SFTP token changes (connection info
+	// and token list queries on every viewer of this server).
+	const pushSftpTokensChanged = (serverId: string): void => {
+		try {
+			const wsGateway = app.wsGateway;
+			if (typeof wsGateway?.routeToClients === "function") {
+				void Promise.resolve(
+					wsGateway.routeToClients(serverId, {
+						type: "sftp_tokens_changed",
+						serverId,
+						timestamp: Date.now(),
+					}),
+				).catch(() => {});
+			}
+		} catch {
+			/* WS push is best-effort */
+		}
+	};
+
 	// SFTP connection info endpoint (authenticated)
 	// Uses a dedicated SFTP token manager with per-user configurable expiry.
 	// SFTP now runs on the node (not the backend), so we look up the
@@ -238,6 +257,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 			}
 
 			const result = rotateSftpToken(userId, serverId, ttlMs);
+			pushSftpTokensChanged(serverId);
 
 			return reply.send({
 				success: true,
@@ -322,6 +342,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 			}
 
 			const minted = await generatePermanentSftpToken(userId, serverId);
+			pushSftpTokensChanged(serverId);
 			return reply.send({ success: true, data: minted });
 		},
 	);
@@ -504,6 +525,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 					.send({ error: "No active token found, or not authorized" });
 			}
 
+			pushSftpTokensChanged(serverId);
 			return reply.send({ success: true });
 		},
 	);
@@ -543,6 +565,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 			}
 
 			const count = await revokeAllSftpTokensForServer(serverId);
+			pushSftpTokensChanged(serverId);
 			return reply.send({ success: true, data: { revoked: count } });
 		},
 	);

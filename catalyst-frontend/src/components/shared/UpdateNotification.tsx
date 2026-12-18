@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { RefreshCw, X, ArrowUpCircle, BellOff, Clock, BellRing, Ban } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -19,7 +19,9 @@ import { useAuthStore } from '../../stores/authStore';
 import { hasAnyPermission } from '../auth/ProtectedRoute';
 import { adminApi } from '../../services/api/admin';
 import { notifyError, notifySuccess } from '../../utils/notify';
-import UpdateProgressModal, { consumePostUpdateReloadToast } from '../admin/UpdateProgressModal';
+import { consumePostUpdateReloadToast } from '../../lib/updateReloadToast';
+
+const UpdateProgressModal = lazy(() => import('../admin/UpdateProgressModal'));
 
 // ── localStorage keys ──
 const LS_DISMISS_VERSION_PREFIX = 'catalyst-update-dismissed-v';
@@ -85,6 +87,7 @@ export default function UpdateNotification() {
  const [sessionDismissed, setSessionDismissed] = useState(false);
  const [showDismissModal, setShowDismissModal] = useState(false);
  const [showProgressModal, setShowProgressModal] = useState(false);
+ const [progressModalMounted, setProgressModalMounted] = useState(false);
  const [triggering, setTriggering] = useState(false);
 
  const hasAdminWrite = user?.permissions?.includes('admin.write') || user?.permissions?.includes('*');
@@ -132,6 +135,7 @@ export default function UpdateNotification() {
  }, [latestVersion]);
 
  const handleTriggerUpdate = useCallback(async () => {
+ setProgressModalMounted(true);
  setShowProgressModal(true);
  setTriggering(true);
  try {
@@ -220,7 +224,11 @@ export default function UpdateNotification() {
  )}
  </AnimatePresence>
 
- <UpdateProgressModal open={showProgressModal} onClose={() => setShowProgressModal(false)} />
+ {progressModalMounted && (
+  <Suspense fallback={null}>
+   <UpdateProgressModal open={showProgressModal} onClose={() => setShowProgressModal(false)} />
+  </Suspense>
+ )}
 
  <Dialog open={showDismissModal} onOpenChange={setShowDismissModal}>
  <DialogContent size="sm">

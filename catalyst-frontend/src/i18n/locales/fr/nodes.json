@@ -59,7 +59,7 @@
     "pingNoResponse": "L’agent n’a pas répondu au ping",
     "pingResult": "Ping : {{ms}} ms",
     "pingUnreachable": "Échec du ping — l’agent est peut-être injoignable",
-    "polling": "Interrogation",
+    "polling": "En direct",
     "respondedIn": "L’agent a répondu en {{ms}} ms",
     "restartConfirm": "Redémarrer l’agent",
     "restartMessage": "Une commande de redémarrage sera envoyée à l’agent sur {{name}}. L’agent se déconnectera temporairement. Les serveurs de jeu en cours d’exécution continueront de fonctionner. L’agent devrait se reconnecter dans les 10 à 30 secondes.",

@@ -16,9 +16,6 @@ export function useProfileSsoAccounts() {
     queryKey: qk.profileSsoAccounts(),
     queryFn: profileApi.listSsoAccounts,
     staleTime: 60_000,
-    // SSO changes are not pushed to non-admins; 60s safety poll (U7).
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
   });
 }
 
@@ -27,9 +24,6 @@ export function useSessions() {
     queryKey: qk.profileSessions(),
     queryFn: profileApi.listSessions,
     staleTime: 60_000,
-    // Sessions are not pushed to non-admins; 60s safety poll (U7).
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
   });
 }
 
@@ -38,9 +32,6 @@ export function useAuditLog(limit = 50, page = 1) {
     queryKey: qk.profileAuditLog(limit, page),
     queryFn: () => profileApi.getAuditLog(limit, page),
     staleTime: 60_000,
-    // Own-activity audit entries are not pushed to non-admins; 60s safety poll (U7).
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
   });
 }
 
@@ -49,8 +40,5 @@ export function useProfileApiKeys() {
     queryKey: qk.profileApiKeys(),
     queryFn: profileApi.getApiKeys,
     staleTime: 60_000,
-    // API key changes are not pushed to non-admins; 60s safety poll (U7/U8).
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
   });
 }

@@ -11,7 +11,7 @@ import { serialize } from '../utils/serialize.js';
 import { getUserAccessibleNodes, hasGrant, hasNodeAccess } from '../lib/permissions.js';
 import { decideServerAccess } from '../lib/server-access.js';
 import { resolveServerPermissions } from '../lib/permissions-catalog.js';
-import { enrichAuditDetails, resolveActorDetails, buildServerAuditDetails } from '../middleware/audit.js';
+import { enrichAuditDetails, resolveActorDetails, buildServerAuditDetails, emitAuditLogSse, summarizeDetails } from '../middleware/audit.js';
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
 
@@ -223,6 +223,15 @@ export async function bulkServerRoutes(app: FastifyInstance) {
 
       if (auditLogs.length > 0) {
         await prisma.auditLog.createMany({ data: auditLogs });
+        emitAuditLogSse(
+          auditLogs.map((log) => ({
+            action: log.action,
+            userId: log.userId,
+            resource: log.resource,
+            resourceId: log.resourceId,
+            detailsSummary: summarizeDetails(log.details),
+          })),
+        );
       }
 
       // Fire webhook
@@ -400,6 +409,15 @@ export async function bulkServerRoutes(app: FastifyInstance) {
 
       if (auditLogs.length > 0) {
         await prisma.auditLog.createMany({ data: auditLogs });
+        emitAuditLogSse(
+          auditLogs.map((log) => ({
+            action: log.action,
+            userId: log.userId,
+            resource: log.resource,
+            resourceId: log.resourceId,
+            detailsSummary: summarizeDetails(log.details),
+          })),
+        );
       }
 
       // Broadcast server_unsuspended events for each successfully unsuspended server
@@ -593,6 +611,15 @@ export async function bulkServerRoutes(app: FastifyInstance) {
 
       if (auditLogs.length > 0) {
         await prisma.auditLog.createMany({ data: auditLogs });
+        emitAuditLogSse(
+          auditLogs.map((log) => ({
+            action: log.action,
+            userId: log.userId,
+            resource: log.resource,
+            resourceId: log.resourceId,
+            detailsSummary: summarizeDetails(log.details),
+          })),
+        );
       }
 
       // Fire webhook

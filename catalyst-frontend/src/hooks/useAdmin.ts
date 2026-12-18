@@ -9,7 +9,7 @@ export function useAdminStats() {
     queryFn: adminApi.stats,
     staleTime: 60_000,
     // CRUD SSE invalidates; slow safety poll for online/offline counts.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -32,7 +32,7 @@ export function useAdminUsers(params?: { page?: number; limit?: number; search?:
     staleTime: 60_000,
     // P1-15: user_* admin SSE keeps lists fresh — but narrower admins never
     // get the admin stream, so keep a slow safety poll.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -62,7 +62,7 @@ export function useAdminServers(params?: {
     staleTime: 60_000,
     // P1-15: server_* admin + global SSE, plus a slow safety poll for
     // narrower admins who never receive the admin stream.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -74,7 +74,7 @@ export function useAdminNodes(params?: { search?: string }) {
     staleTime: 60_000,
     // P1-15: node_* + node_updated (online/offline) admin SSE, plus a slow
     // safety poll for narrower admins who never receive the admin stream.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -94,7 +94,7 @@ export function useAuditLogs(params?: {
     staleTime: 60_000,
     // P1-15: audit_log_created SSE, plus a slow safety poll for narrower
     // admins who never receive the admin stream.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -190,7 +190,7 @@ export function useAuthLockouts(params?: { page?: number; limit?: number; search
     staleTime: 60_000,
     // P1-15: auth_lockout_* SSE, plus a slow safety poll for narrower admins
     // who never receive the admin stream.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -229,7 +229,7 @@ export function useSystemErrors(params?: {
     staleTime: 60_000,
     // P1-15: system_error SSE inserts into cache, plus a slow safety poll
     // for narrower admins who never receive the admin stream.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -300,7 +300,7 @@ export function useEnvSettings() {
 }
 
 /**
- * Polled by the global restart banner. Only runs for admins — the endpoint
+ * Read by the global restart banner. Only runs for admins — the endpoint
  * requires `admin.read`, so `enabled` gates it for everyone else.
  */
 export function useEnvRestartStatus(enabled: boolean) {
@@ -309,7 +309,8 @@ export function useEnvRestartStatus(enabled: boolean) {
     queryFn: adminApi.getEnvRestartStatus,
     enabled,
     staleTime: 15_000,
-    refetchInterval: enabled ? 30_000 : false,
+    // A panel reboot clears the flag server-side without an event.
+    refetchInterval: enabled ? 300_000 : false,
     refetchIntervalInBackground: false,
   });
 }

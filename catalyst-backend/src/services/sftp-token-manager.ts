@@ -12,11 +12,37 @@ import crypto from "crypto";
 import { prisma } from "../db.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus.js";
 import { decryptSftpToken, encryptSftpToken } from "../lib/sftp-token-vault.js";
+import { getWsGateway } from "../websocket/gateway.js";
 
 function broadcastSftpRevoke(): void {
   try {
     broadcastCacheInvalidate("sftp", { flushAll: true });
   } catch { /* degraded */ }
+}
+
+/**
+ * Server-scoped live invalidation for SFTP token changes — same emission
+ * sftp.ts uses (routeToClients with a sftp_tokens_changed payload). Extracted
+ * here so every revocation path (ban hook, brute-force lockout, role/invite
+ * removal, admin user edits, session revalidation) notifies open SFTP tabs,
+ * not just the panel-side sftp.ts routes.
+ */
+function pushSftpTokensChangedForServers(serverIds: Iterable<string>): void {
+  try {
+    const wsGateway = getWsGateway();
+    if (typeof wsGateway?.routeToClients !== "function") return;
+    for (const serverId of serverIds) {
+      void Promise.resolve(
+        wsGateway.routeToClients(serverId, {
+          type: "sftp_tokens_changed",
+          serverId,
+          timestamp: Date.now(),
+        }),
+      ).catch(() => {});
+    }
+  } catch {
+    /* WS push is best-effort */
+  }
 }
 
 onCacheInvalidate("sftp", () => {
@@ -620,19 +646,41 @@ export async function revokeSftpTokensForUser(
   serverId?: string,
 ): Promise<number> {
   let count = 0;
+  const affectedServerIds = new Set<string>();
   for (const [key, entry] of sftpTokenCache) {
     if (entry.userId === userId) {
       if (serverId && entry.serverId !== serverId) continue;
       unindexToken(entry.token);
       sftpTokenCache.delete(key);
+      affectedServerIds.add(entry.serverId);
       count++;
     }
+  }
+  // Read which servers hold permanent rows BEFORE deleting them, so every
+  // affected server's viewers get the sftp_tokens_changed invalidation.
+  let permanentServerIds: string[] = [];
+  if (!serverId) {
+    const rows = await prisma.sftpPermanentToken.findMany({
+      where: { userId },
+      select: { serverId: true },
+    });
+    permanentServerIds = rows.map((r) => r.serverId);
   }
   const permanent = await prisma.sftpPermanentToken.deleteMany({
     where: serverId ? { userId, serverId } : { userId },
   });
+  if (permanent.count > 0) {
+    if (serverId) {
+      affectedServerIds.add(serverId);
+    } else {
+      for (const sid of permanentServerIds) affectedServerIds.add(sid);
+    }
+  }
   count += permanent.count;
-  if (count > 0) broadcastSftpRevoke();
+  if (count > 0) {
+    broadcastSftpRevoke();
+    pushSftpTokensChangedForServers(affectedServerIds);
+  }
   return count;
 }
 

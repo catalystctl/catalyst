@@ -44,7 +44,7 @@
     "pendingKeys": "Waiting on: {{keys}}",
     "pendingKeysTruncated": "Waiting on: {{keys}}…",
     "restarting": "Restarting…",
-    "restartingDescription": "The panel is restarting. This page reloads automatically when it is back.",
+    "restartingDescription": "The panel is restarting. This page refreshes automatically when it is back.",
     "standaloneHint": "No restart supervisor was detected. Apply the changes by restarting the panel process manually.",
     "started": "Restart requested.",
     "timedOut": "The panel did not come back in time. Check the service and reload this page.",

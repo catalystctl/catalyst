@@ -7,8 +7,12 @@ import { QueryClient } from '@/lib/queryClient';
 import {
   isServerListQueryKey,
   optimisticInvalidate,
+  optimisticListUpdate,
+  optimisticQueryUpdate,
+  optimisticServerUpdate,
   optimisticSet,
   patchServerListStatus,
+  restoreQuerySnapshot,
 } from '../queryUtils';
 
 describe('queryUtils server list cache', () => {
@@ -110,5 +114,64 @@ describe('queryUtils server list cache', () => {
     expect(isServerListQueryKey(['servers', 'abc'])).toBe(false);
     expect(isServerListQueryKey(['servers', 'abc', 'files'])).toBe(false);
     expect(isServerListQueryKey(['admin-servers'])).toBe(false);
+  });
+
+  it('optimisticServerUpdate patches detail and lists and restores on rollback', async () => {
+    seed();
+    const snapshot = await optimisticServerUpdate(
+      client,
+      'a',
+      { status: 'suspended' },
+      { lists: true },
+    );
+    expect(client.getQueryData(['servers', 'a'])).toEqual({ id: 'a', status: 'suspended' });
+    expect(client.getQueryData(['servers'])).toEqual([
+      { id: 'a', status: 'suspended' },
+      { id: 'b', status: 'running' },
+    ]);
+    expect(client.getQueryData(['servers', {}])).toEqual([
+      { id: 'a', status: 'suspended' },
+      { id: 'b', status: 'running' },
+    ]);
+
+    restoreQuerySnapshot(client, snapshot);
+    expect(client.getQueryData(['servers', 'a'])).toEqual({ id: 'a', status: 'running' });
+    expect(client.getQueryData(['servers'])).toEqual(list);
+    expect(client.getQueryData(['servers', {}])).toEqual(list);
+    expect(client.getQueryData(['servers', 'a', 'files'])).toEqual([{ name: 'server.jar' }]);
+  });
+
+  it('optimisticListUpdate deletes from a list and restores on rollback', async () => {
+    client.setQueryData(['servers', 'a', 'tasks'], [
+      { id: 't1', enabled: true },
+      { id: 't2', enabled: false },
+    ]);
+    const snapshot = await optimisticListUpdate<{ id: string }>(
+      client,
+      ['servers', 'a', 'tasks'],
+      (tasks) => tasks.filter((task) => task.id !== 't1'),
+    );
+    expect(client.getQueryData(['servers', 'a', 'tasks'])).toEqual([{ id: 't2', enabled: false }]);
+
+    restoreQuerySnapshot(client, snapshot);
+    expect(client.getQueryData(['servers', 'a', 'tasks'])).toEqual([
+      { id: 't1', enabled: true },
+      { id: 't2', enabled: false },
+    ]);
+  });
+
+  it('optimisticQueryUpdate rolls back an exact-key patch', async () => {
+    client.setQueryData(['servers', 'a', 'permissions'], { data: [{ userId: 'u1' }] });
+    const snapshot = await optimisticQueryUpdate<{ data: unknown[] }>(
+      client,
+      ['servers', 'a', 'permissions'],
+      (cached) => (cached ? { ...cached, data: [] } : cached),
+    );
+    expect(client.getQueryData(['servers', 'a', 'permissions'])).toEqual({ data: [] });
+
+    restoreQuerySnapshot(client, snapshot);
+    expect(client.getQueryData(['servers', 'a', 'permissions'])).toEqual({
+      data: [{ userId: 'u1' }],
+    });
   });
 });

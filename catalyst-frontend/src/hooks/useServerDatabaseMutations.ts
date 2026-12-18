@@ -2,6 +2,8 @@ import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { queryClient } from '@/lib/queryClient';
 import { qk } from '@/lib/queryKeys';
+import { optimisticListUpdate, restoreQuerySnapshot } from '@/lib/queryUtils';
+import type { ServerDatabase } from '../types/database';
 import { databasesApi } from '../services/api/databases';
 import { reportSystemError } from '../services/api/systemErrors';
 import { notifyError, notifySuccess } from '../utils/notify';
@@ -60,8 +62,20 @@ export function useServerDatabaseMutations(
 
   const remove = useMutation({
     mutationFn: (databaseId: string) => databasesApi.remove(requireServer('deleteDatabaseMutation'), databaseId),
+    onMutate: async (databaseId: string) => {
+      if (!serverId) return undefined;
+      return optimisticListUpdate<ServerDatabase>(queryClient, qk.serverDatabases(serverId), (list) =>
+        list.filter((database) => database.id !== databaseId),
+      );
+    },
     onSuccess: () => notifySuccess(t('details.databaseDeleted')),
-    ...shared,
+    onError: (error: unknown, _databaseId, snapshot) => {
+      restoreQuerySnapshot(queryClient, snapshot);
+      notifyError(error);
+    },
+    onSettled: () => {
+      if (serverId) queryClient.invalidateQueries({ queryKey: qk.serverDatabases(serverId) });
+    },
   });
 
   return { create, rotate, remove };

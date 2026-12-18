@@ -78,7 +78,7 @@ export default function UpdateSettings() {
     queryKey: qk.adminUpdateStatus(),
     queryFn: adminApi.updateStatus,
     staleTime: 15_000,
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
   });
 
   const { data: settings } = useQuery({

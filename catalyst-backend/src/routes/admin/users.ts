@@ -1097,6 +1097,18 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         details: { username: existingUser.username, count: result.count },
       });
       pushUserUpdated(userId, 'passkeys_wiped', { count: result.count });
+      // Also notify the affected user's own global stream so their profile
+      // passkey list refreshes without a manual reload.
+      try {
+        const gw = app.wsGateway;
+        if (typeof gw?.pushToGlobalSubscribers === 'function') {
+          void Promise.resolve(gw.pushToGlobalSubscribers('passkeys_changed', {
+            type: 'passkeys_changed',
+            userId,
+            timestamp: Date.now(),
+          })).catch(() => {});
+        }
+      } catch { /* best-effort */ }
       return reply.send({ success: true, wiped: result.count });
     }
   );
@@ -1216,6 +1228,18 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         details: { providerId: account.providerId, accountId: account.accountId },
       });
       pushUserUpdated(userId, 'sso_unlinked', { providerId: account.providerId });
+      // Also notify the affected user's own global stream so their profile
+      // linked-accounts list refreshes without a manual reload.
+      try {
+        const gw = app.wsGateway;
+        if (typeof gw?.pushToGlobalSubscribers === 'function') {
+          void Promise.resolve(gw.pushToGlobalSubscribers('sso_accounts_changed', {
+            type: 'sso_accounts_changed',
+            userId,
+            timestamp: Date.now(),
+          })).catch(() => {});
+        }
+      } catch { /* best-effort */ }
       return reply.send({ success: true });
     }
   );

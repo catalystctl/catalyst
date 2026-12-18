@@ -21,6 +21,8 @@ const UploadProgressIndicator = lazy(() => import('../files/UploadProgressIndica
 const DownloadProgressIndicator = lazy(() => import('../files/DownloadProgressIndicator'));
 import { showsDemoChrome } from '../../demo/isDemo';
 import { usePaneWheelScroll } from '../../hooks/usePaneWheelScroll';
+import { useUploadStore } from '../../stores/uploadStore';
+import { useDownloadStore } from '../../stores/downloadStore';
 
 // The palette pulls in cmdk, search data and animation code. Keep it out of
 // the shell's critical path; the first Cmd/Ctrl+K or search-button click
@@ -45,6 +47,8 @@ function AppLayout() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const wasDrawerOpen = useRef(false);
+  const hasUploadSessions = useUploadStore((s) => s.sessions.length > 0);
+  const hasDownloadSessions = useDownloadStore((s) => s.sessions.length > 0);
 
   useCmdK(() => setIsSearchOpen(true));
   usePaneWheelScroll(paneRef);
@@ -275,8 +279,8 @@ function AppLayout() {
       <EnvRestartNotice />
       <EulaPrompt />
       <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col gap-2 lg:bottom-6 lg:right-6">
-        <Suspense fallback={null}><UploadProgressIndicator /></Suspense>
-        <Suspense fallback={null}><DownloadProgressIndicator /></Suspense>
+        {hasUploadSessions && <Suspense fallback={null}><UploadProgressIndicator /></Suspense>}
+        {hasDownloadSessions && <Suspense fallback={null}><DownloadProgressIndicator /></Suspense>}
       </div>
     </div>
   );

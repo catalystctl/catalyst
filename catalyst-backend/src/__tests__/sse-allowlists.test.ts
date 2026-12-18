@@ -64,6 +64,35 @@ describe('EVENT_TYPES allowlist (per-server + global stream)', () => {
     expect(EVENT_TYPES).toContain('alert');
   });
 
+  it('contains the user-scoped profile events (passkeys/sso/sessions)', () => {
+    // Emitted from the better-auth after hook in auth.ts; delivered only to
+    // the affected user's own global subscriber via the payload-userId rule.
+    expect(EVENT_TYPES).toContain('passkeys_changed');
+    expect(EVENT_TYPES).toContain('sso_accounts_changed');
+    expect(EVENT_TYPES).toContain('sessions_changed');
+  });
+
+  it('contains the audit, API key and SFTP invalidation events', () => {
+    for (const eventType of [
+      'audit_log_created',
+      'server_activity_changed',
+      'api_keys_changed',
+      'sftp_tokens_changed',
+    ]) {
+      expect(EVENT_TYPES).toContain(eventType);
+    }
+  });
+
+  it('does NOT carry database_host_* (admin-only; global push leaked host ids to non-admins)', () => {
+    for (const eventType of [
+      'database_host_created',
+      'database_host_updated',
+      'database_host_deleted',
+    ]) {
+      expect(EVENT_TYPES).not.toContain(eventType);
+    }
+  });
+
   it.each(['server_log', 'server_state', 'user_created', 'user_deleted', 'user_updated'])(
     'no longer contains the dead entry %s (P1.4)',
     (eventType) => {

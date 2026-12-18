@@ -35,11 +35,8 @@ export function useDashboardActivity(limit = 5) {
     queryKey: qk.dashboardActivity({ limit } as Record<string, unknown>),
     queryFn: () => dashboardApi.getActivity(limit),
     staleTime: 30_000,
-    // Deliberately NOT stream-aware: audit entries only reach the admin stream,
-    // so for everyone else this 60s poll IS the freshness path (U10). Gating it
-    // on a stream their account never opens would freeze the feed.
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    // Freshness comes from SSE: `audit_log_created` (user-scoped on the global
+    // stream, plus the admin stream) invalidates this cache.
   });
 }
 

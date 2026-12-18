@@ -178,6 +178,12 @@ export const qk = {
   adminPlugins: (params?: Record<string, unknown>) =>
     params ? ['admin-plugins', params] as const : ['admin-plugins'] as const,
   adminPlugin: (name: string) => ['admin-plugin', name] as const,
+  // ── Plugin marketplace (admin browse + sources) ──────────────────────
+  // MarketplacePage keys these literally (['plugins','marketplace'] /
+  // ['plugins','marketplace-sources']); helpers keep the SSE invalidations
+  // in useSseAdminEvents from hardcoding the same strings.
+  pluginsMarketplace: () => ['plugins', 'marketplace'] as const,
+  pluginsMarketplaceSources: () => ['plugins', 'marketplace-sources'] as const,
   adminRoles: () => ['admin-roles'] as const,
   adminSmtp: () => ['admin-smtp'] as const,
   adminModManager: () => ['admin-mod-manager'] as const,
@@ -207,6 +213,7 @@ export const qk = {
   // ── Profile ─────────────────────────────────────────────────────────
   profile: () => ['profile'] as const,
   profileApiKeys: () => ['profile-api-keys'] as const,
+  profilePasskeys: () => ['profile', 'passkeys'] as const,
   profileSessions: () => ['profile-sessions'] as const,
   profileSsoAccounts: () => ['profile-sso-accounts'] as const,
   profileAuditLog: (limit?: number, offset?: number) =>

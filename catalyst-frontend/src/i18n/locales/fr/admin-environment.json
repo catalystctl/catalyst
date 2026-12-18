@@ -45,7 +45,7 @@
     "pendingKeys": "En attente : {{keys}}",
     "pendingKeysTruncated": "En attente : {{keys}}…",
     "restarting": "Redémarrage…",
-    "restartingDescription": "Le panneau redémarre. Cette page se rechargera automatiquement dès son retour.",
+    "restartingDescription": "Le panneau redémarre. Cette page sera actualisée automatiquement dès son retour.",
     "standaloneHint": "Aucun superviseur de redémarrage n'a été détecté. Appliquez les modifications en redémarrant manuellement le processus du panneau.",
     "started": "Redémarrage demandé.",
     "timedOut": "Le panneau n'est pas revenu à temps. Vérifiez le service et rechargez cette page.",

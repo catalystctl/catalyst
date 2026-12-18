@@ -13,6 +13,11 @@ function serverRow(id: string): Server {
   return { id, name: `srv-${id}`, status: 'stopped' } as unknown as Server;
 }
 
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
 function callsOf(calls: string[]) {
   return calls.map((full) => {
     const url = new URL(full, 'http://localhost.test');
@@ -27,7 +32,7 @@ function callsOf(calls: string[]) {
 function stubServerPages(pagesByPage: Record<number, Server[]>) {
   const calls: string[] = [];
   const stub = vi.fn(async (input: RequestInfo | URL) => {
-    const url = new URL(String(input), 'http://localhost.test');
+    const url = new URL(requestUrl(input), 'http://localhost.test');
     calls.push(url.pathname + url.search);
     const page = Number(url.searchParams.get('page') ?? 1);
     const rows = pagesByPage[page] ?? [];
@@ -52,7 +57,7 @@ function stubAlwaysFullPage() {
   const calls: string[] = [];
   const fullPage = Array.from({ length: 100 }, (_, i) => serverRow(`p${i}`));
   const stub = vi.fn(async (input: RequestInfo | URL) => {
-    const url = new URL(String(input), 'http://localhost.test');
+    const url = new URL(requestUrl(input), 'http://localhost.test');
     calls.push(url.pathname + url.search);
     const page = Number(url.searchParams.get('page') ?? 1);
     return {
@@ -136,5 +141,75 @@ describe('serversApi.list pagination', () => {
     // 100-page guard: a pathological backend must not loop forever.
     expect(calls).toHaveLength(100);
     expect(servers).toHaveLength(100 * 100);
+  });
+
+  it('fetches reported pages in bounded parallel batches and preserves order', async () => {
+    const calls: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const stub = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(requestUrl(input), 'http://localhost.test');
+      const page = Number(url.searchParams.get('page') ?? 1);
+      calls.push(url.pathname + url.search);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, page === 1 ? 0 : 5));
+      active -= 1;
+      const rows = page === 9
+        ? [serverRow('p9-last')]
+        : Array.from({ length: 100 }, (_, index) => serverRow(`p${page}-${index}`));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          success: true,
+          data: rows,
+          pagination: { page, limit: 100, total: 801, totalPages: 9 },
+        }),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', stub);
+
+    const servers = await serversApi.list();
+
+    expect(maxActive).toBe(4);
+    expect(servers).toHaveLength(801);
+    expect(servers[0].id).toBe('p1-0');
+    expect(servers[800].id).toBe('p9-last');
+    expect(callsOf(calls).map((call) => call.params.page)).toEqual(
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+    );
+  });
+
+  it('keeps the sequential path when totalPages metadata is absent', async () => {
+    const calls: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const stub = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(requestUrl(input), 'http://localhost.test');
+      const page = Number(url.searchParams.get('page') ?? 1);
+      calls.push(url.pathname + url.search);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      const rows = page === 1
+        ? Array.from({ length: 100 }, (_, index) => serverRow(`s${index}`))
+        : [serverRow('last')];
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({ success: true, data: rows }),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', stub);
+
+    const servers = await serversApi.list();
+
+    expect(maxActive).toBe(1);
+    expect(servers).toHaveLength(101);
+    expect(callsOf(calls).map((call) => call.params.page)).toEqual(['1', '2']);
   });
 });

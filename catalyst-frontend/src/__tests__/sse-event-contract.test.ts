@@ -86,6 +86,35 @@ describe('SSE event subscription contract', () => {
     expect(beTypes).toContain('backup_delete_started');
   });
 
+  it('backend and frontend both carry the user-scoped profile events', () => {
+    // Emitted from the better-auth after hook (auth.ts); the FE handles them
+    // in useServerStateUpdates by invalidating the matching profile caches.
+    for (const t of ['passkeys_changed', 'sso_accounts_changed', 'sessions_changed']) {
+      expect(beTypes).toContain(t);
+      expect(feTypes).toContain(t);
+    }
+  });
+
+  it('backend and frontend both carry the audit/API-key/SFTP invalidation events', () => {
+    // Emitted from audit.ts, api-keys.ts and sftp.ts; the FE handlers in
+    // useServerStateUpdates invalidate the matching caches without polling.
+    // database_host_* are deliberately absent on both sides: they are
+    // admin-stream only (global push leaked host names/ids to non-admins).
+    for (const t of [
+      'audit_log_created',
+      'server_activity_changed',
+      'api_keys_changed',
+      'sftp_tokens_changed',
+    ]) {
+      expect(beTypes).toContain(t);
+      expect(feTypes).toContain(t);
+    }
+    for (const t of ['database_host_created', 'database_host_updated', 'database_host_deleted']) {
+      expect(beTypes).not.toContain(t);
+      expect(feTypes).not.toContain(t);
+    }
+  });
+
   it('backend EVENT_TYPES covers every FE server-event listener type', () => {
     // console_output is exempt: it belongs to the console stream only.
     const required = feTypes.filter((t) => t !== 'console_output');

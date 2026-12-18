@@ -43,7 +43,7 @@
     "pendingKeys": "等待应用：{{keys}}",
     "pendingKeysTruncated": "等待应用：{{keys}}…",
     "restarting": "正在重启…",
-    "restartingDescription": "面板正在重启。恢复后本页面会自动重新加载。",
+    "restartingDescription": "面板正在重启。恢复后本页面会自动刷新数据。",
     "standaloneHint": "未检测到重启监管程序。请手动重启面板进程以应用更改。",
     "started": "已请求重启。",
     "timedOut": "面板未及时恢复。请检查服务并重新加载此页面。",

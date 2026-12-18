@@ -892,6 +892,60 @@ export function initAuth() {
           } catch { /* non-critical */ }
         }
 
+        // ── User-scoped SSE events for profile-affecting mutations ──────
+        // Passkey add/delete/update, SSO account unlink, and session
+        // revoke/revoke-other/revoke-all change data the profile page
+        // polls today. Emit a user-scoped global event (payload userId →
+        // delivered only to that user's own subscribers, same rule as
+        // permissions_updated) so the frontend can invalidate instead of
+        // polling. Only emit on success: an APIError in ctx.returned means
+        // the endpoint rejected the request.
+        {
+          const returned = ctx.context?.returned ?? ctx.returned;
+          const isError =
+            returned instanceof Error ||
+            (returned !== null &&
+              typeof returned === 'object' &&
+              typeof (returned as { statusCode?: unknown }).statusCode === 'number' &&
+              (returned as { statusCode: number }).statusCode >= 400);
+          const sessionUserId = ctx.context?.session?.user?.id as string | undefined;
+
+          if (!isError && sessionUserId) {
+            let eventType: string | null = null;
+            if (
+              path === '/passkey/verify-registration' ||
+              path === '/passkey/delete-passkey' ||
+              path === '/passkey/update-passkey'
+            ) {
+              eventType = 'passkeys_changed';
+            } else if (path === '/unlink-account') {
+              eventType = 'sso_accounts_changed';
+            } else if (
+              path === '/revoke-session' ||
+              path === '/revoke-sessions' ||
+              path === '/revoke-other-sessions'
+            ) {
+              eventType = 'sessions_changed';
+            } else if (path === '/change-password' && ctx.body?.revokeOtherSessions) {
+              eventType = 'sessions_changed';
+            }
+
+            if (eventType) {
+              try {
+                const { getWsGateway } = await import('./websocket/gateway.js');
+                const wsGateway = getWsGateway();
+                if (typeof wsGateway?.pushToGlobalSubscribers === 'function') {
+                  void wsGateway.pushToGlobalSubscribers(eventType, {
+                    type: eventType,
+                    userId: sessionUserId,
+                    timestamp: Date.now(),
+                  });
+                }
+              } catch { /* best-effort */ }
+            }
+          }
+        }
+
         // Must return an object — Better Auth's runAfterHooks accesses
         // result.headers without null-checking the return value.
         return {};

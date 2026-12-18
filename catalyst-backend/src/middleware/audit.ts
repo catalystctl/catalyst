@@ -275,24 +275,20 @@ export async function createAuditLog(
       },
     });
 
-    try {
-      const wsGateway = getWsGateway();
-      wsGateway?.pushToAdminSubscribers('audit_log_created', {
+    emitAuditLogSse([
+      {
         id: entry.id,
         action: entry.action,
         userId: entry.userId,
         resource: entry.resource,
         resourceId: entry.resourceId,
-        // Include a compact detail summary so live UIs can show something immediately
         detailsSummary: summarizeDetails(details),
         timestamp:
           entry.timestamp instanceof Date
             ? entry.timestamp.toISOString()
             : new Date().toISOString(),
-      });
-    } catch {
-      /* ignore — audit logging is best-effort */
-    }
+      },
+    ]);
   } catch (error: any) {
     captureSystemError({
       level: 'warn',
@@ -305,7 +301,7 @@ export async function createAuditLog(
 }
 
 /** Short human-readable summary for SSE payloads (not stored). */
-function summarizeDetails(details: Record<string, unknown>): string {
+export function summarizeDetails(details: Record<string, unknown>): string {
   const skip = new Set(['_actor.username', '_actor.email', '_actor.userId', '_actor.name', '_meta', '_request']);
   const parts: string[] = [];
   for (const [k, v] of Object.entries(details)) {
@@ -316,6 +312,85 @@ function summarizeDetails(details: Record<string, unknown>): string {
     if (parts.length >= 6) break;
   }
   return parts.join(', ').slice(0, 240);
+}
+
+/** One audit row's SSE emission input (id/timestamp optional for createMany paths). */
+export interface AuditSseEmissionEntry {
+  id?: string;
+  action: string;
+  userId: string | null;
+  resource: string;
+  resourceId?: string | null;
+  detailsSummary?: string;
+  timestamp?: string;
+}
+
+/**
+ * SSE fan-out for audit rows — extracted from createAuditLog so bulk
+ * createMany paths share the same emission code.
+ *
+ * - Admin stream: one audit_log_created push per entry (full per-row detail).
+ * - Global stream: one coalesced user-scoped audit_log_created per distinct
+ *   userId (a bulk action must not spam the acting user's stream with one
+ *   event per row).
+ * - Server stream: one server_activity_changed per distinct server id.
+ */
+export function emitAuditLogSse(entries: AuditSseEmissionEntry[]): void {
+  if (entries.length === 0) return;
+  try {
+    const wsGateway = getWsGateway();
+    if (!wsGateway) return;
+
+    const now = new Date().toISOString();
+    const buildEvent = (e: AuditSseEmissionEntry) => ({
+      type: 'audit_log_created',
+      id: e.id,
+      action: e.action,
+      userId: e.userId,
+      resource: e.resource,
+      resourceId: e.resourceId,
+      detailsSummary: e.detailsSummary ?? '',
+      timestamp: e.timestamp ?? now,
+    });
+
+    // Admin stream: per-row detail.
+    if (typeof wsGateway.pushToAdminSubscribers === 'function') {
+      for (const e of entries) {
+        wsGateway.pushToAdminSubscribers('audit_log_created', buildEvent(e));
+      }
+    }
+
+    // User-scoped global: one coalesced event per distinct userId.
+    if (typeof wsGateway.pushToGlobalSubscribers === 'function') {
+      const seenUsers = new Set<string>();
+      for (const e of entries) {
+        if (!e.userId || seenUsers.has(e.userId)) continue;
+        seenUsers.add(e.userId);
+        void Promise.resolve(
+          wsGateway.pushToGlobalSubscribers('audit_log_created', buildEvent(e)),
+        ).catch(() => {});
+      }
+    }
+
+    // Server activity tab: one server_activity_changed per distinct server id.
+    if (typeof wsGateway.routeToClients === 'function') {
+      const seenServers = new Set<string>();
+      for (const e of entries) {
+        const serverId = e.resource === 'server' ? e.resourceId : null;
+        if (!serverId || seenServers.has(serverId)) continue;
+        seenServers.add(serverId);
+        void Promise.resolve(
+          wsGateway.routeToClients(serverId, {
+            type: 'server_activity_changed',
+            serverId,
+            timestamp: e.timestamp ?? now,
+          }),
+        ).catch(() => {});
+      }
+    }
+  } catch {
+    /* ignore — audit SSE is best-effort */
+  }
 }
 
 /**

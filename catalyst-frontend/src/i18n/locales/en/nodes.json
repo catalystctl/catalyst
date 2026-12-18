@@ -58,7 +58,7 @@
     "pingNoResponse": "Agent did not respond to ping",
     "pingResult": "Ping: {{ms}}ms",
     "pingUnreachable": "Ping failed — agent may be unreachable",
-    "polling": "Polling",
+    "polling": "Streaming",
     "respondedIn": "Agent responded in {{ms}}ms",
     "restartConfirm": "Restart agent",
     "restartMessage": "This will send a restart command to the agent on {{name}}. The agent will temporarily disconnect. Running game servers will continue operating. The agent should reconnect within 10-30 seconds.",

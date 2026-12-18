@@ -51,8 +51,8 @@ export function useFileManager(
     },
     enabled: Boolean(serverId),
     // server_files_changed SSE (useServerStateUpdates) invalidates file lists.
-    // P1-20: 30s safety poll — a missed event left the listing stale for a minute.
-    refetchInterval: 30_000,
+    // P1-20: 5-minute safety poll — a missed event left the listing stale.
+    refetchInterval: 300_000,
     staleTime: 30_000,
     refetchIntervalInBackground: false,
   });

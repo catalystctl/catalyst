@@ -180,7 +180,9 @@ const createAuthState: StateCreator<AuthState, [['zustand/persist', unknown]], [
       // Deliberately never touches `isReady`: this runs on mount, on SSE events and
       // after profile mutations, so announcing "auth decided" here is what made the
       // router remount (and paint /login) while the session was still unknown.
-      const wasReady = (get as AuthGet)().isReady;
+      const previousState = (get as AuthGet)();
+      const wasReady = previousState.isReady;
+      const hadAuthenticatedSession = Boolean(previousState.user || previousState.isAuthenticated);
       refreshesInFlight += 1;
       (set as AuthSet)({ isRefreshing: true, error: null });
       try {
@@ -234,21 +236,25 @@ const createAuthState: StateCreator<AuthState, [['zustand/persist', unknown]], [
           error: null,
           rememberMe: false,
         });
-        // The session is over, so drop the privileged cache here: the global 401
-        // interceptor no longer does it for `/api/auth/me`, and a sign-in as a
-        // different principal must not paint the previous account's data.
-        try {
-          const { queryClient } = await import('../lib/queryClient');
-          queryClient.clear();
-        } catch {
-          // queryClient may not be available in rare bootstrap failures
+        // Only the initial anonymous boot probe may preserve the public query
+        // cache: protected routes have not rendered yet, and 401 is its expected
+        // signed-out answer. Every later 401 keeps the old cleanup and reporting
+        // behavior, even if another path already cleared the auth store.
+        const isFirstAnonymousProbe = !wasReady && !hadAuthenticatedSession && status === 401;
+        if (!isFirstAnonymousProbe) {
+          try {
+            const { queryClient } = await import('../lib/queryClient');
+            queryClient.clear();
+          } catch {
+            // queryClient may not be available in rare bootstrap failures
+          }
+          reportSystemError({
+            level: 'error',
+            component: 'AuthStore:refresh',
+            message: describeError(error),
+            stack: error instanceof Error ? error.stack : undefined,
+          });
         }
-        reportSystemError({
-          level: 'error',
-          component: 'AuthStore:refresh',
-          message: describeError(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        });
         throw error;
       } finally {
         refreshesInFlight = Math.max(0, refreshesInFlight - 1);

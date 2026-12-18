@@ -473,15 +473,16 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
         });
 
         // Broadcast database_host_created event
+        const dbHostCreatedEvent = {
+          type: 'database_host_created',
+          hostId: created.id,
+          hostName: created.name,
+          createdBy: user.userId,
+          timestamp: new Date().toISOString(),
+        };
         const wsGatewayDbHostCreated = (app as any).wsGateway;
         if (wsGatewayDbHostCreated?.pushToAdminSubscribers) {
-          wsGatewayDbHostCreated.pushToAdminSubscribers('database_host_created', {
-            type: 'database_host_created',
-            hostId: created.id,
-            hostName: created.name,
-            createdBy: user.userId,
-            timestamp: new Date().toISOString(),
-          });
+          wsGatewayDbHostCreated.pushToAdminSubscribers('database_host_created', dbHostCreatedEvent);
         }
 
         return reply.status(201).send({ success: true, data: created });
@@ -581,14 +582,15 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
         });
 
         // Broadcast database_host_updated event
+        const dbHostUpdatedEvent = {
+          type: 'database_host_updated',
+          hostId: updated.id,
+          updatedBy: user.userId,
+          timestamp: new Date().toISOString(),
+        };
         const wsGatewayDbHostUpdated = (app as any).wsGateway;
         if (wsGatewayDbHostUpdated?.pushToAdminSubscribers) {
-          wsGatewayDbHostUpdated.pushToAdminSubscribers('database_host_updated', {
-            type: 'database_host_updated',
-            hostId: updated.id,
-            updatedBy: user.userId,
-            timestamp: new Date().toISOString(),
-          });
+          wsGatewayDbHostUpdated.pushToAdminSubscribers('database_host_updated', dbHostUpdatedEvent);
         }
 
         return reply.send(serialize({ success: true, data: updated }));
@@ -632,14 +634,15 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
       reply.send({ success: true });
 
       // Broadcast database_host_deleted event
+      const dbHostDeletedEvent = {
+        type: 'database_host_deleted',
+        hostId,
+        deletedBy: user.userId,
+        timestamp: new Date().toISOString(),
+      };
       const wsGatewayDbHostDeleted = (app as any).wsGateway;
       if (wsGatewayDbHostDeleted?.pushToAdminSubscribers) {
-        wsGatewayDbHostDeleted.pushToAdminSubscribers('database_host_deleted', {
-          type: 'database_host_deleted',
-          hostId,
-          deletedBy: user.userId,
-          timestamp: new Date().toISOString(),
-        });
+        wsGatewayDbHostDeleted.pushToAdminSubscribers('database_host_deleted', dbHostDeletedEvent);
       }
 
       return reply;

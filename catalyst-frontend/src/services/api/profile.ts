@@ -286,16 +286,17 @@ export const profileApi = {
       userAgent: s.userAgent ?? null,
     }));
   },
-  async revokeSession(id: string) {
+  async revokeSession(token: string) {
     if (isDemoMode) return null;
-    // Better Auth's revokeSession takes a session token or id
-    const res = await authClient.revokeSession({ token: id });
+    // better-auth looks sessions up by token only; a row id silently no-ops.
+    const res = await authClient.revokeSession({ token });
     if (res.error) throw new Error(res.error.message || 'Failed to revoke session');
     return res.data;
   },
   async revokeAllSessions() {
     if (isDemoMode) return null;
-    const res = await authClient.revokeSessions();
+    // revokeOtherSessions keeps the current session; revokeSessions signs it out too.
+    const res = await authClient.revokeOtherSessions();
     if (res.error) throw new Error(res.error.message || 'Failed to revoke sessions');
     return res.data;
   },

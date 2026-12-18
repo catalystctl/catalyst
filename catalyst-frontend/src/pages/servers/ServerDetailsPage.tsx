@@ -14,6 +14,12 @@ import { useServerPermissionOptions } from '../../lib/serverPermissions';
 import { useConsole } from '../../hooks/useConsole';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { qk } from '../../lib/queryKeys';
+import {
+ optimisticListUpdate,
+ optimisticQueryUpdate,
+ optimisticServerUpdate,
+ restoreQuerySnapshot,
+} from '../../lib/queryUtils';
 import { serversApi } from '../../services/api/servers';
 import { nodesApi } from '../../services/api/nodes';
 import { tasksApi } from '../../services/api/tasks';
@@ -21,7 +27,7 @@ import { notifyError, notifySuccess } from '../../utils/notify';
 import { getLocalizedErrorMessage } from '../../i18n/api-errors';
 import { canShowServerDatabasesTab, canShowServerSftpTab } from '../../utils/serverTabs';
 import { reportSystemError } from '../../services/api/systemErrors';
-import type { ServerInvite, ServerPermissionsResponse } from '../../types/server';
+import type { ServerAllocation, ServerInvite, ServerPermissionsResponse } from '../../types/server';
 import type { ServerDatabase } from '../../types/database';
 import ServerControls from '../../components/servers/ServerControls';
 import ServerStatusBadge from '../../components/servers/ServerStatusBadge';
@@ -267,7 +273,6 @@ function ServerDetailsPage() {
  queryFn: () => serversApi.allocations(serverId ?? ''),
  enabled: Boolean(serverId),
  staleTime: 30_000,
- refetchInterval: 60_000 /* allocation SSE not dense; safety */,
  select: (data) => (Array.isArray(data) ? data : []),
  });
  const allocations = Array.isArray(allocationsQuery.data) ? allocationsQuery.data : [];
@@ -394,13 +399,23 @@ function ServerDetailsPage() {
  }
  return tasksApi.update(server.id, task.id, { enabled: !task.enabled });
  },
+ onMutate: async (task) => {
+ if (!server?.id) return undefined;
+ return optimisticQueryUpdate<unknown>(queryClient, qk.tasks(server.id), (cached) =>
+ normalizeTasks(cached).map((existing) =>
+ existing.id === task.id ? { ...existing, enabled: !task.enabled } : existing,
+ ),
+ );
+ },
  onSuccess: () => notifySuccess(t('details.taskUpdated')),
  onSettled: () => {
  if (server?.id)
  queryClient.invalidateQueries({ queryKey: qk.tasks(server.id) });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _task, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const deleteTaskMutation = useMutation({
@@ -411,13 +426,21 @@ function ServerDetailsPage() {
  }
  return tasksApi.remove(server.id, taskId);
  },
+ onMutate: async (taskId) => {
+ if (!server?.id) return undefined;
+ return optimisticQueryUpdate<unknown>(queryClient, qk.tasks(server.id), (cached) =>
+ normalizeTasks(cached).filter((existing) => existing.id !== taskId),
+ );
+ },
  onSuccess: () => notifySuccess(t('details.taskDeleted')),
  onSettled: () => {
  if (server?.id)
  queryClient.invalidateQueries({ queryKey: qk.tasks(server.id) });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _taskId, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const { create: createDatabaseMutation, rotate: rotateDatabaseMutation, remove: deleteDatabaseMutation } =
@@ -436,6 +459,15 @@ function ServerDetailsPage() {
  }
  return serversApi.suspend(server.id, reason);
  },
+ onMutate: async (reason?: string) => {
+ if (!server?.id) return undefined;
+ return optimisticServerUpdate(
+ queryClient,
+ server.id,
+ { status: 'suspended', suspendedAt: new Date().toISOString(), suspensionReason: reason ?? null },
+ { lists: true },
+ );
+ },
  onSuccess: () => {
  notifySuccess(t('details.serverSuspended'));
  setSuspendReason('');
@@ -444,8 +476,10 @@ function ServerDetailsPage() {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _reason, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const unsuspendMutation = useMutation({
@@ -456,13 +490,24 @@ function ServerDetailsPage() {
  }
  return serversApi.unsuspend(server.id);
  },
+ onMutate: async () => {
+ if (!server?.id) return undefined;
+ return optimisticServerUpdate(
+ queryClient,
+ server.id,
+ { status: 'stopped', suspendedAt: null, suspendedByUserId: null, suspensionReason: null },
+ { lists: true },
+ );
+ },
  onSuccess: () => notifySuccess(t('details.serverUnsuspended')),
  onSettled: () => {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const archiveMutation = useMutation({
@@ -473,13 +518,19 @@ function ServerDetailsPage() {
  }
  return serversApi.archive(server.id);
  },
+ onMutate: async () => {
+ if (!server?.id) return undefined;
+ return optimisticServerUpdate(queryClient, server.id, { status: 'archived' }, { lists: true });
+ },
  onSuccess: () => notifySuccess(t('details.serverArchived')),
  onSettled: () => {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const restoreMutation = useMutation({
@@ -490,13 +541,19 @@ function ServerDetailsPage() {
  }
  return serversApi.restore(server.id);
  },
+ onMutate: async () => {
+ if (!server?.id) return undefined;
+ return optimisticServerUpdate(queryClient, server.id, { status: 'stopped' }, { lists: true });
+ },
  onSuccess: () => notifySuccess(t('details.serverRestored')),
  onSettled: () => {
  if (server?.id) queryClient.invalidateQueries({ queryKey: qk.server(server.id) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const addAllocationMutation = useMutation({
@@ -546,6 +603,14 @@ function ServerDetailsPage() {
  }
  return serversApi.removeAllocation(serverId, containerPort);
  },
+ onMutate: async (containerPort: number) => {
+ if (!serverId) return undefined;
+ return optimisticListUpdate<ServerAllocation>(
+ queryClient,
+ qk.serverAllocations(serverId),
+ (list) => list.filter((allocation) => allocation.containerPort !== containerPort),
+ );
+ },
  onSuccess: () => notifySuccess(t('details.allocationRemoved')),
  onSettled: () => {
  if (serverId) {
@@ -556,8 +621,10 @@ function ServerDetailsPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminNodeAllocations(nodeIdForAllocations) });
  }
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _containerPort, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const setPrimaryMutation = useMutation({
@@ -568,6 +635,18 @@ function ServerDetailsPage() {
  }
  return serversApi.setPrimaryAllocation(serverId, containerPort);
  },
+ onMutate: async (containerPort: number) => {
+ if (!serverId) return undefined;
+ return optimisticListUpdate<ServerAllocation>(
+ queryClient,
+ qk.serverAllocations(serverId),
+ (list) =>
+ list.map((allocation) => ({
+ ...allocation,
+ isPrimary: allocation.containerPort === containerPort,
+ })),
+ );
+ },
  onSuccess: () => notifySuccess(t('details.primaryAllocationUpdated')),
  onSettled: () => {
  if (serverId) {
@@ -575,8 +654,10 @@ function ServerDetailsPage() {
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  }
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _containerPort, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const restartPolicyMutation = useMutation({
@@ -604,13 +685,30 @@ function ServerDetailsPage() {
  maxCrashCount: parsedMax,
  });
  },
+ onMutate: async () => {
+ if (!serverId) return undefined;
+ const parsedMax = maxCrashCount.trim() === '' ? undefined : Number(maxCrashCount);
+ const minCrashCount = restartPolicy === 'always' ? 1 : 0;
+ if (
+ parsedMax !== undefined &&
+ (!Number.isFinite(parsedMax) || parsedMax < minCrashCount || parsedMax > 100)
+ ) {
+ return undefined;
+ }
+ return optimisticServerUpdate(queryClient, serverId, {
+ restartPolicy,
+ ...(parsedMax !== undefined ? { maxCrashCount: parsedMax } : {}),
+ });
+ },
  onSuccess: () => notifySuccess(t('details.restartPolicyUpdated')),
  onSettled: () => {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const resetCrashCountMutation = useMutation({
@@ -621,13 +719,19 @@ function ServerDetailsPage() {
  }
  return serversApi.resetCrashCount(serverId);
  },
+ onMutate: async () => {
+ if (!serverId) return undefined;
+ return optimisticServerUpdate(queryClient, serverId, { crashCount: 0, lastCrashAt: null });
+ },
  onSuccess: () => notifySuccess(t('details.crashCountReset')),
  onSettled: () => {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const renameServerMutation = useMutation({
@@ -651,13 +755,23 @@ function ServerDetailsPage() {
  }
  return serversApi.update(serverId, { name: nextName });
  },
+ onMutate: async () => {
+ if (!serverId) return undefined;
+ const nextName = serverName.trim();
+ if (!nextName || !SERVER_NAME_PATTERN.test(nextName) || nextName.length > MAX_SERVER_NAME_LENGTH) {
+ return undefined;
+ }
+ return optimisticServerUpdate(queryClient, serverId, { name: nextName }, { lists: true });
+ },
  onSuccess: () => notifySuccess(t('details.serverNameUpdated')),
  onSettled: () => {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  queryClient.invalidateQueries({ queryKey: qk.servers() });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const startupCommandMutation = useMutation({
@@ -672,12 +786,21 @@ function ServerDetailsPage() {
  startupCommand: trimmed === templateDefault ? null : trimmed || null,
  });
  },
+ onMutate: async () => {
+ if (!serverId) return undefined;
+ const trimmed = startupCommand.trim();
+ const templateDefault = server?.template?.startup ?? '';
+ const nextStartupCommand = trimmed === templateDefault ? null : trimmed || null;
+ return optimisticServerUpdate(queryClient, serverId, { startupCommand: nextStartupCommand });
+ },
  onSuccess: () => notifySuccess(t('details.startupCommandUpdated')),
  onSettled: () => {
  if (serverId) queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _vars, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const createInviteMutation = useMutation({
@@ -748,6 +871,14 @@ function ServerDetailsPage() {
  }
  return serversApi.cancelInvite(serverId, inviteId);
  },
+ onMutate: async (inviteId: string) => {
+ if (!serverId) return undefined;
+ return optimisticListUpdate<ServerInvite>(
+ queryClient,
+ qk.serverInvites(serverId),
+ (list) => list.filter((invite) => invite.id !== inviteId),
+ );
+ },
  onSuccess: () => notifySuccess(t('details.inviteCancelled')),
  onSettled: () => {
  if (serverId)
@@ -755,8 +886,10 @@ function ServerDetailsPage() {
  queryKey: qk.serverInvites(serverId),
  });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _inviteId, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const saveAccessMutation = useMutation({
@@ -771,6 +904,25 @@ function ServerDetailsPage() {
  permissions,
  });
  },
+ onMutate: async (entry: { userId: string }) => {
+ if (!serverId) return undefined;
+ const nextPermissions = accessPermissions[entry.userId] ?? [];
+ return optimisticQueryUpdate<ServerPermissionsResponse>(
+ queryClient,
+ qk.serverPermissions(serverId),
+ (cached) => {
+ if (!cached || !Array.isArray(cached.data)) return cached;
+ return {
+ ...cached,
+ data: cached.data.map((access) =>
+ access.userId === entry.userId
+ ? { ...access, permissions: [...nextPermissions] }
+ : access,
+ ),
+ };
+ },
+ );
+ },
  onSuccess: () => notifySuccess(t('details.permissionsUpdated')),
  onSettled: () => {
  if (serverId)
@@ -778,8 +930,10 @@ function ServerDetailsPage() {
  queryKey: qk.serverPermissions(serverId),
  });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _entry, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const removeAccessMutation = useMutation({
@@ -790,6 +944,20 @@ function ServerDetailsPage() {
  }
  return serversApi.removeAccess(serverId, targetUserId);
  },
+ onMutate: async (targetUserId: string) => {
+ if (!serverId) return undefined;
+ return optimisticQueryUpdate<ServerPermissionsResponse>(
+ queryClient,
+ qk.serverPermissions(serverId),
+ (cached) => {
+ if (!cached || !Array.isArray(cached.data)) return cached;
+ return {
+ ...cached,
+ data: cached.data.filter((access) => access.userId !== targetUserId),
+ };
+ },
+ );
+ },
  onSuccess: () => notifySuccess(t('details.accessRemoved')),
  onSettled: () => {
  if (serverId)
@@ -797,8 +965,10 @@ function ServerDetailsPage() {
  queryKey: qk.serverPermissions(serverId),
  });
  },
- onError: (error: unknown) =>
- notifyError(error),
+ onError: (error: unknown, _targetUserId, snapshot) => {
+ restoreQuerySnapshot(queryClient, snapshot);
+ notifyError(error);
+ },
  });
 
  const handleResetStartupCommand = () => {

@@ -8,8 +8,8 @@ export function useNodes() {
     queryKey: qk.nodes(),
     queryFn: nodesApi.list,
     staleTime: 5 * 60 * 1000,
-    // node_* SSE reaches admins only; 60s safety poll for everyone else (U9).
-    refetchInterval: 60_000,
+    // node_* SSE reaches admins only; 5-minute safety poll for everyone else (U9).
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -19,8 +19,8 @@ export function useAccessibleNodes() {
     queryKey: qk.accessibleNodes(),
     queryFn: nodesApi.getAccessibleNodes,
     staleTime: 5 * 60 * 1000,
-    // node_* SSE reaches admins only; 60s safety poll for everyone else (U9).
-    refetchInterval: 60_000,
+    // node_* SSE reaches admins only; 5-minute safety poll for everyone else (U9).
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -35,8 +35,8 @@ export function useNode(nodeId?: string) {
     },
     enabled: Boolean(nodeId),
     staleTime: 5 * 60 * 1000,
-    // node_* SSE reaches admins only; 60s safety poll for everyone else (U9).
-    refetchInterval: 60_000,
+    // node_* SSE reaches admins only; 5-minute safety poll for everyone else (U9).
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
     placeholderData: (prev) => prev,
   });
@@ -53,7 +53,7 @@ export function useNodeStats(nodeId?: string) {
     enabled: Boolean(nodeId),
     staleTime: 15_000,
     // Primary: node_metrics_updated / node_updated admin SSE.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }
@@ -69,7 +69,7 @@ export function useNodeMetrics(nodeId?: string) {
     enabled: Boolean(nodeId),
     staleTime: 15_000,
     // Primary: node_metrics_updated admin SSE.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 }

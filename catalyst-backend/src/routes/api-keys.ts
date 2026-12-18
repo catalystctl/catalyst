@@ -38,6 +38,23 @@ const updateApiKeySchema = z.object({
 
 export async function apiKeyRoutes(app: FastifyInstance) {
   const authenticate = (app as any).authenticate;
+
+  // User-scoped global event for the key owner (profile API keys list).
+  const pushApiKeysChanged = (ownerUserId: string | null | undefined): void => {
+    if (!ownerUserId) return;
+    try {
+      const wsGateway = app.wsGateway;
+      if (typeof wsGateway?.pushToGlobalSubscribers === 'function') {
+        void Promise.resolve(
+          wsGateway.pushToGlobalSubscribers('api_keys_changed', {
+            type: 'api_keys_changed',
+            userId: ownerUserId,
+            timestamp: Date.now(),
+          }),
+        ).catch(() => {});
+      }
+    } catch { /* best-effort */ }
+  };
   const isWriteAdmin = (request: any): boolean => {
     const perms: string[] = request.user?.permissions ?? [];
     return perms.includes("*") || perms.includes("admin.write");
@@ -198,6 +215,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+      pushApiKeysChanged(userId);
 
       return reply.send(serialize({ success: true, data: apiKeyData }));
     } catch (error: any) {
@@ -363,6 +381,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+      pushApiKeysChanged(apiKey.userId);
 
       return reply.send(serialize({ success: true, data: apiKey }));
     } catch (error: any) {
@@ -428,6 +447,7 @@ export async function apiKeyRoutes(app: FastifyInstance) {
           timestamp: new Date().toISOString(),
         });
       }
+      pushApiKeysChanged(apiKey.userId);
 
       return reply.send({ success: true, message: "API key deleted successfully" });
     } catch (error: any) {

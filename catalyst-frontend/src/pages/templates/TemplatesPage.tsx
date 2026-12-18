@@ -406,7 +406,7 @@ function TemplatesPage({ hideHeader }: Props) {
     queryFn: nestsApi.list,
     staleTime: 5 * 60 * 1000,
     // P1-19: nest_* admin SSE only reaches admins — slow safety poll.
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
 

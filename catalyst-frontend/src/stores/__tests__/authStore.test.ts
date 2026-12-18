@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   reportSystemError: vi.fn(),
+  clearQueryClient: vi.fn(),
   loginGuard: { active: false, enter: vi.fn(), exit: vi.fn() },
 }));
 
@@ -19,6 +20,7 @@ vi.mock('../../services/api/systemErrors', () => ({
   reportSystemError: mocks.reportSystemError,
 }));
 vi.mock('../../services/api/client', () => ({ loginGuard: mocks.loginGuard }));
+vi.mock('../../lib/queryClient', () => ({ queryClient: { clear: mocks.clearQueryClient } }));
 
 import i18n from '../../i18n';
 import { useAuthStore } from '../authStore';
@@ -49,6 +51,7 @@ function statusError(message: string, status: number) {
 beforeEach(() => {
   mocks.refresh.mockReset();
   mocks.reportSystemError.mockReset();
+  mocks.clearQueryClient.mockReset();
   mocks.loginGuard.active = false;
   useAuthStore.setState({
     user: null,
@@ -92,7 +95,7 @@ describe('authStore session bootstrap', () => {
     expect(state.isAuthenticated).toBe(true);
   });
 
-  it('settles a 401 into a signed-out, ready state', async () => {
+  it('preserves public query state and stays quiet on a first anonymous 401', async () => {
     mocks.refresh.mockRejectedValueOnce(statusError('Unauthorized', 401));
 
     await expect(useAuthStore.getState().init()).rejects.toThrow('Unauthorized');
@@ -101,6 +104,32 @@ describe('authStore session bootstrap', () => {
     expect(state.isReady).toBe(true);
     expect(state.isAuthenticated).toBe(false);
     expect(state.user).toBeNull();
+    expect(mocks.clearQueryClient).not.toHaveBeenCalled();
+    expect(mocks.reportSystemError).not.toHaveBeenCalled();
+  });
+
+  it('retains cleanup and reporting for an anonymous 401 after boot', async () => {
+    useAuthStore.setState({ isReady: true });
+    mocks.refresh.mockRejectedValueOnce(statusError('Unauthorized', 401));
+
+    await expect(useAuthStore.getState().refresh()).rejects.toThrow('Unauthorized');
+
+    expect(mocks.clearQueryClient).toHaveBeenCalledTimes(1);
+    expect(mocks.reportSystemError).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'error', component: 'AuthStore:refresh' }),
+    );
+  });
+
+  it('clears privileged query state and reports a 401 after a real session', async () => {
+    useAuthStore.setState({ user: baseUser, isAuthenticated: true, isReady: true });
+    mocks.refresh.mockRejectedValueOnce(statusError('Unauthorized', 401));
+
+    await expect(useAuthStore.getState().refresh()).rejects.toThrow('Unauthorized');
+
+    expect(mocks.clearQueryClient).toHaveBeenCalledTimes(1);
+    expect(mocks.reportSystemError).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 'error', component: 'AuthStore:refresh' }),
+    );
   });
 
   it('keeps a live session and explains a transient failure after boot', async () => {

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import { createAuditLog } from '../../middleware/audit.js';
 import { allocateIpForServer, ALL_SERVER_PERMISSIONS, captureSystemError, checkIsAdmin, collectUsedHostPortsByIp, DatabaseProvisioningError, dropDatabase, enforceKeyScope, ensureNotSuspended, ensureServerAccessAll, findPortConflict, getEffectiveServerPermissions, getUserAccessibleNodes, hasNodeAccess, isSuspensionDeleteBlocked, isSuspensionEnforced, normalizeHostIp, normalizePortBindings, parsePortValue, parseStoredPortBindings, releaseIpForServer, resolveTemplateImage, serialize, serverUpdateSchema, shouldUseIpam, validateRequestBody, withConnectionInfo } from './_helpers.js';
 import { describeError } from "../../utils/describe-error.js";
@@ -15,6 +16,27 @@ import { ErrorCodes } from "../../shared-types.js";
 import { storageResizeSchema } from "../../lib/validation.js";
 import { findDisallowedServerEnvironmentKeys } from "../../lib/server-environment.js";
 import { serverListCache, serverListInflight, ADMIN_READ_SERVER_PERMISSIONS, clearServerListCache, routeLifecycleToClients, serverListSelect } from './core-shared.js';
+
+type LatestServerMetric = {
+  serverId: string;
+  cpuPercent: number;
+  memoryUsageMb: number | null;
+  diskUsageMb: number;
+};
+
+async function findLatestServerMetrics(serverIds: string[]): Promise<Map<string, LatestServerMetric>> {
+  if (serverIds.length === 0) return new Map();
+  // The (serverId, timestamp) index supports one latest row per server without
+  // sorting the rest of the metric history.
+  const metrics = await prisma.$queryRaw<LatestServerMetric[]>`
+    SELECT DISTINCT ON ("serverId")
+      "serverId", "cpuPercent", "memoryUsageMb", "diskUsageMb"
+    FROM "ServerMetrics"
+    WHERE "serverId" IN (${Prisma.join(serverIds)})
+    ORDER BY "serverId", "timestamp" DESC
+  `;
+  return new Map(metrics.map((metric) => [metric.serverId, metric]));
+}
 
 export async function crudRoutes(app: FastifyInstance) {
 
@@ -69,14 +91,7 @@ export async function crudRoutes(app: FastifyInstance) {
           ]);
           let metricsByServer = new Map<string, any>();
           if (withMetrics && servers.length) {
-            // Use indexed DISTINCT ON via raw for speed when metrics requested
-            // Fallback to Prisma distinct (already indexed on serverId+timestamp)
-            const metrics = await prisma.serverMetrics.findMany({
-              where: { serverId: { in: servers.map((s) => s.id) } },
-              orderBy: { timestamp: "desc" },
-              distinct: ["serverId"],
-            });
-            metricsByServer = new Map(metrics.map((m) => [m.serverId, m]));
+            metricsByServer = await findLatestServerMetrics(servers.map((s) => s.id));
           }
           // Cache the fully serialized response string: warm hits skip both
           // the BigInt-safe serialize() round trip and Fastify's stringify.
@@ -274,12 +289,7 @@ export async function crudRoutes(app: FastifyInstance) {
           });
           accessByServer = new Map(accesses.map((a) => [a.serverId, a]));
           if (withMetrics) {
-            const metrics = await prisma.serverMetrics.findMany({
-              where: { serverId: { in: ids } },
-              orderBy: { timestamp: "desc" },
-              distinct: ["serverId"],
-            });
-            metricsByServer = new Map(metrics.map((m) => [m.serverId, m]));
+            metricsByServer = await findLatestServerMetrics(ids);
           }
         }
 

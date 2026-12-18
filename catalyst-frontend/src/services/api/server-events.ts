@@ -76,6 +76,20 @@ export type ServerEventType =
   | 'backup_deleted'
   // User-scoped: {type, userId, timestamp}
   | 'permissions_updated'
+  // User-scoped: passkey added/removed/renamed — {type, userId, timestamp}
+  | 'passkeys_changed'
+  // User-scoped: SSO account linked/unlinked — {type, userId, timestamp}
+  | 'sso_accounts_changed'
+  // User-scoped: session revoked — {type, userId, timestamp}
+  | 'sessions_changed'
+  // User-scoped: API key created/updated/deleted — {type, userId, timestamp}
+  | 'api_keys_changed'
+  // User-scoped: audit entry created — {type, id, action, userId, ...}
+  | 'audit_log_created'
+  // Server-scoped: server audit entry written — {type, serverId, timestamp}
+  | 'server_activity_changed'
+  // Server-scoped: SFTP tokens rotated/minted/revoked — {type, serverId, timestamp}
+  | 'sftp_tokens_changed'
   // Server-agnostic cache resync request: {type, reason?, timestamp}
   | 'resync';
 
@@ -122,6 +136,13 @@ export const SERVER_EVENT_TYPES: ServerEventType[] = [
   'backup_updated',
   'backup_deleted',
   'permissions_updated',
+  'passkeys_changed',
+  'sso_accounts_changed',
+  'sessions_changed',
+  'api_keys_changed',
+  'audit_log_created',
+  'server_activity_changed',
+  'sftp_tokens_changed',
   'resync',
 ];
 

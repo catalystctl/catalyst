@@ -458,8 +458,6 @@ export default function ServerActivityLogTab({ serverId }: Props) {
     queryFn: () => serversApi.activity(serverId, { page, limit }),
     enabled: Boolean(serverId),
     staleTime: 30_000,
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
     placeholderData: (prev) => prev,
   });
 

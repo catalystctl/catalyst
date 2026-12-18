@@ -305,7 +305,7 @@ export function PluginSettingsModal({
     queryFn: () => fetchPluginDetails(pluginName),
     enabled: open,
     staleTime: 60_000,
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
   });
 
   const manifestSchema = pluginDetails?.configSchema ?? {};

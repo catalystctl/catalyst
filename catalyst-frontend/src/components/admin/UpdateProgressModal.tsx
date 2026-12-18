@@ -27,9 +27,12 @@ import { BracketLabel, StatusLed } from '@/components/deck/primitives';
 import { qk } from '@/lib/queryKeys';
 import { formatTimeSince } from '@/i18n/format';
 import { adminApi } from '../../services/api/admin';
+import { UPDATE_RELOADED_STORAGE_KEY } from '../../lib/updateReloadToast';
+import { PANEL_VERSION } from '../../utils/version';
 
-/** localStorage flag: show a completion toast after the post-update reload. */
-const LS_UPDATE_RELOADED = 'catalyst-update-completed-toast';
+const normalizeVersion = (v: string | null | undefined) => String(v ?? '').trim().replace(/^v/i, '');
+
+export { consumePostUpdateReloadToast } from '../../lib/updateReloadToast';
 
 /** How long to wait in `restarting` before probing the panel again. */
 const RESTART_GRACE_MS = 15_000;
@@ -39,16 +42,6 @@ const RESTART_PROBE_MS = 3_000;
 const SUCCESS_LINGER_MS = 2_500;
 /** A durable result older than this cannot describe the update in view. */
 const RESULT_MAX_AGE_MS = 2 * 60_000;
-
-export function consumePostUpdateReloadToast(): boolean {
-  try {
-    if (localStorage.getItem(LS_UPDATE_RELOADED) !== '1') return false;
-    localStorage.removeItem(LS_UPDATE_RELOADED);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Strip a leading `v`; reject anything that is not 2/3-part numeric semver. */
 function normalizePanelVersion(version: unknown): string | null {
@@ -375,13 +368,20 @@ export default function UpdateProgressModal({
     if (!panelBack || reloadScheduledRef.current) return;
     reloadScheduledRef.current = true;
     try {
-      localStorage.setItem(LS_UPDATE_RELOADED, '1');
+      localStorage.setItem(UPDATE_RELOADED_STORAGE_KEY, '1');
     } catch {
       // ignore
     }
-    const timer = window.setTimeout(() => window.location.reload(), SUCCESS_LINGER_MS);
+    // Only a new release ships a new bundle; if the running bundle already
+    // matches the target, refresh data in place instead of reloading.
+    const bundleChanged =
+      !targetVersion || normalizeVersion(targetVersion) !== normalizeVersion(PANEL_VERSION);
+    const timer = window.setTimeout(() => {
+      if (bundleChanged) window.location.reload();
+      else void queryClient.invalidateQueries();
+    }, SUCCESS_LINGER_MS);
     return () => window.clearTimeout(timer);
-  }, [panelBack]);
+  }, [panelBack, targetVersion, queryClient]);
 
   useEffect(() => {
     const current = state?.state;

@@ -10,7 +10,7 @@
  * which is exactly the regression.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 
 const route = vi.hoisted(() => ({ pathname: '/dashboard' }));
 
@@ -26,8 +26,8 @@ vi.mock('../DataFreshness', () => ({ default: () => null }));
 vi.mock('../EnvRestartNotice', () => ({ default: () => null }));
 vi.mock('../../shared/UpdateNotification', () => ({ default: () => null }));
 vi.mock('../../servers/EulaPrompt', () => ({ default: () => null }));
-vi.mock('../../files/UploadProgressIndicator', () => ({ default: () => null }));
-vi.mock('../../files/DownloadProgressIndicator', () => ({ default: () => null }));
+vi.mock('../../files/UploadProgressIndicator', () => ({ default: () => <div data-testid="upload-progress" /> }));
+vi.mock('../../files/DownloadProgressIndicator', () => ({ default: () => <div data-testid="download-progress" /> }));
 vi.mock('../../../hooks/useServerStateUpdates', () => ({ useServerStateUpdates: () => {} }));
 vi.mock('../../../hooks/useSseAdminEvents', () => ({ useSseAdminEvents: () => {} }));
 vi.mock('../../../hooks/useProfileSync', () => ({ useProfileSync: () => {} }));
@@ -37,6 +37,8 @@ vi.mock('../../../hooks/usePanelBranding', () => ({
 vi.mock('../../../hooks/useKeyboardShortcut', () => ({ useCmdK: () => {} }));
 
 import AppLayout from '../AppLayout';
+import { useUploadStore, resetUploadStoreForTests } from '../../../stores/uploadStore';
+import { useDownloadStore, resetDownloadStoreForTests } from '../../../stores/downloadStore';
 
 // jsdom implements neither of these; the shell asks for both on mount.
 beforeAll(() => {
@@ -67,6 +69,8 @@ const CAP = '.max-w-\\[1600px\\]';
 
 afterEach(() => {
   cleanup();
+  resetUploadStoreForTests();
+  resetDownloadStoreForTests();
   route.pathname = '/dashboard';
   window.localStorage.clear();
 });
@@ -113,5 +117,33 @@ describe('AppLayout page scroll region', () => {
     const scroller = main.querySelector('[data-page-scroll]')!;
     expect(scroller.parentElement).toBe(main);
     expect(scroller.querySelector(CAP)).not.toBeNull();
+  });
+});
+
+describe('AppLayout progress indicators', () => {
+  it('mounts only while upload or download sessions exist', async () => {
+    const container = renderShell('/dashboard');
+    expect(container.querySelector('[data-testid="upload-progress"]')).toBeNull();
+    expect(container.querySelector('[data-testid="download-progress"]')).toBeNull();
+
+    let uploadId = '';
+    let downloadId = '';
+    act(() => {
+      uploadId = useUploadStore.getState().beginSession([{ path: '/tmp/upload', name: 'upload' }]);
+      downloadId = useDownloadStore.getState().beginSession([{ path: '/tmp/download', name: 'download' }]);
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="upload-progress"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="download-progress"]')).not.toBeNull();
+    });
+
+    act(() => {
+      useUploadStore.getState().dismissSession(uploadId);
+      useDownloadStore.getState().dismissSession(downloadId);
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="upload-progress"]')).toBeNull();
+      expect(container.querySelector('[data-testid="download-progress"]')).toBeNull();
+    });
   });
 });

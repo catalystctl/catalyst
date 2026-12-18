@@ -55,7 +55,7 @@ import { formatDate, formatTime } from '../../i18n/format';
 import { NodeAssignmentsSelector } from '../../components/admin/NodeAssignmentsSelector';
 import type { NodeAssignmentWithExpiration } from '../../components/admin/NodeAssignmentsSelector';
 import { flushNodeAssignments } from './nodeAssignmentFlush';
-import type { AdminUser } from '../../types/admin';
+import type { AdminUser, AdminUsersResponse } from '../../types/admin';
 import SecuritySection, { providerLabel } from './users/SecuritySection';
 import {
   Dialog,
@@ -101,6 +101,74 @@ import UserRow from '../../components/admin/users/UserRow';
 
 
 
+
+// ── Optimistic admin-users cache helpers ──
+// qk.adminUsers(params) is parameterized (['admin-users', params]), so every
+// snapshot and patch goes through the ['admin-users'] prefix: TanStack query
+// filters match by key prefix, which covers all page/search variants at once.
+// Cached lists hold AdminUsersResponse ({ users, pagination }); a bare array
+// is tolerated defensively because the SSE handler writes that shape too.
+function mapAdminUsersCache(data: unknown, fn: (user: AdminUser) => AdminUser): unknown {
+ if (Array.isArray(data)) {
+  return data.map((entry) =>
+   entry && typeof entry === 'object' && typeof (entry as AdminUser).id === 'string'
+    ? fn(entry as AdminUser)
+    : entry,
+  );
+ }
+ if (data && typeof data === 'object' && Array.isArray((data as AdminUsersResponse).users)) {
+  const list = data as AdminUsersResponse;
+  return { ...list, users: list.users.map(fn) };
+ }
+ return data;
+}
+
+function patchCachedAdminUsers(userIds: string[], patch: (user: AdminUser) => AdminUser) {
+ const ids = new Set(userIds);
+ queryClient.setQueriesData({ queryKey: qk.adminUsers() }, (prev: unknown) =>
+  mapAdminUsersCache(prev, (user) => (ids.has(user.id) ? patch(user) : user)),
+ );
+}
+
+function removeCachedAdminUsers(userIds: string[]) {
+ const ids = new Set(userIds);
+ queryClient.setQueriesData({ queryKey: qk.adminUsers() }, (prev: unknown) => {
+  if (Array.isArray(prev)) {
+   return prev.filter((entry) => {
+    const id = (entry as AdminUser | null)?.id;
+    return typeof id !== 'string' || !ids.has(id);
+   });
+  }
+  if (prev && typeof prev === 'object' && Array.isArray((prev as AdminUsersResponse).users)) {
+   const list = prev as AdminUsersResponse;
+   const users = list.users.filter((user) => !ids.has(user.id));
+   const removed = list.users.length - users.length;
+   return {
+    ...list,
+    users,
+    // Keep the directory total honest while the refetch is in flight.
+    pagination: list.pagination
+     ? { ...list.pagination, total: Math.max(0, list.pagination.total - removed) }
+     : list.pagination,
+   };
+  }
+  return prev;
+ });
+}
+
+type AdminUsersSnapshot = Array<[readonly unknown[], unknown]>;
+
+// Snapshot every cached admin-users list so onError can restore them all.
+function snapshotAdminUsersLists(): AdminUsersSnapshot {
+ return queryClient.getQueriesData<unknown>({ queryKey: qk.adminUsers() });
+}
+
+function restoreAdminUsersLists(snapshot: AdminUsersSnapshot | undefined) {
+ if (!snapshot) return;
+ for (const [queryKey, data] of snapshot) {
+  queryClient.setQueryData(queryKey, data);
+ }
+}
 
 const pageSize = 20;
 
@@ -168,6 +236,18 @@ function UsersPage() {
  search: deferredSearch.trim() || undefined,
  });
  const { data: roles = [] } = useAdminRoles();
+ // Optimistic role patches mirror the list serializer's shape ({ id, name }
+ // only); ids missing from the loaded roles are skipped and converge on the
+ // onSettled refetch.
+ const rolesById = useMemo(() => new Map(roles.map((role) => [role.id, role])), [roles]);
+ const toCachedRoles = useCallback(
+  (roleIds: string[]) =>
+   roleIds.flatMap((id) => {
+    const role = rolesById.get(id);
+    return role ? [{ id: role.id, name: role.name }] : [];
+   }),
+  [rolesById],
+ );
  const { data: serversResponse } = useAdminServers({ page: 1, limit: 200 });
 
  const users = useMemo(() => data?.users ?? [], [data?.users]);
@@ -366,6 +446,15 @@ function UsersPage() {
  const quickRolesMutation = useMutation({
  mutationFn: (payload: { userId: string; roleIds: string[] }) =>
  adminApi.updateUser(payload.userId, { roleIds: payload.roleIds }),
+ onMutate: async (payload) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  patchCachedAdminUsers([payload.userId], (user) => ({
+   ...user,
+   roles: toCachedRoles(payload.roleIds),
+  }));
+  return { snapshot };
+ },
  onSuccess: (_data, variables) => {
  notifySuccess(t('users.toasts.rolesUpdated'));
  setQuickRolesUser(null);
@@ -375,7 +464,8 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _payload, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -389,6 +479,20 @@ function UsersPage() {
  roleIds: editRoleIds,
  serverIds: editServerIds,
  }),
+ onMutate: async (userId) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  // The cached list rows carry no server-access field (the serializer does
+  // not select one) and never reflect the password, so only email, username
+  // and roles are patched; everything else converges on the refetch.
+  patchCachedAdminUsers([userId], (user) => ({
+   ...user,
+   email: editEmail.trim(),
+   username: editUsername.trim(),
+   roles: toCachedRoles(editRoleIds),
+  }));
+  return { snapshot };
+ },
  onSuccess: () => {
  notifySuccess(t('users.toasts.updated'));
  setEditingUserId(null);
@@ -399,13 +503,20 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _userId, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
 
  const deleteMutation = useMutation({
  mutationFn: (userId: string) => adminApi.deleteUser(userId),
+ onMutate: async (userId) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  removeCachedAdminUsers([userId]);
+  return { snapshot };
+ },
  onSuccess: () => {
  notifySuccess(t('users.toasts.deleted'));
  },
@@ -413,7 +524,8 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _userId, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -435,10 +547,21 @@ function UsersPage() {
  setBanTargets(null);
  setBanReason('');
  },
+ onMutate: async (payload: { userIds: string[]; reason?: string }) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  patchCachedAdminUsers(payload.userIds, (user) => ({
+   ...user,
+   banned: true,
+   banReason: payload.reason ?? null,
+  }));
+  return { snapshot };
+ },
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _payload, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -455,10 +578,22 @@ function UsersPage() {
  setSelectedIds([]);
  setUnbanTargets(null);
  },
+ onMutate: async (userIds: string[]) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  patchCachedAdminUsers(userIds, (user) => ({
+   ...user,
+   banned: false,
+   banReason: null,
+   banExpires: null,
+  }));
+  return { snapshot };
+ },
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _userIds, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -481,6 +616,16 @@ function UsersPage() {
 
  const wipe2faMutation = useMutation({
  mutationFn: (userId: string) => adminApi.wipeTwoFactor(userId),
+ onMutate: async (userId) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  patchCachedAdminUsers([userId], (user) => ({
+   ...user,
+   twoFactor: [],
+   twoFactorEnabled: false,
+  }));
+  return { snapshot };
+ },
  onSuccess: (_data, userId) => {
  notifySuccess(t('users.toasts.twoFactorWiped'));
  setWipe2faTarget(null);
@@ -490,7 +635,8 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _userId, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -498,6 +644,17 @@ function UsersPage() {
  const enforce2faMutation = useMutation({
  mutationFn: ({ userId, enforce }: { userId: string; enforce: boolean }) =>
  adminApi.enforceTwoFactor(userId, enforce),
+ onMutate: async (variables: { userId: string; enforce: boolean }) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  // On the admin user row `twoFactorEnabled` is the enforcement flag (the
+  // enforce-2fa endpoint writes exactly this field).
+  patchCachedAdminUsers([variables.userId], (user) => ({
+   ...user,
+   twoFactorEnabled: variables.enforce,
+  }));
+  return { snapshot };
+ },
  onSuccess: (_data, variables) => {
  notifySuccess(variables.enforce ? t('users.toasts.twoFactorEnforcementEnabled') : t('users.toasts.twoFactorEnforcementDisabled'));
  setEnforce2faTarget(null);
@@ -507,7 +664,8 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _variables, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -515,6 +673,15 @@ function UsersPage() {
  const unlinkAccountMutation = useMutation({
  mutationFn: ({ userId, accountId }: { userId: string; accountId: string }) =>
  adminApi.unlinkAccount(userId, accountId),
+ onMutate: async (variables: { userId: string; accountId: string }) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  patchCachedAdminUsers([variables.userId], (user) => ({
+   ...user,
+   accounts: (user.accounts ?? []).filter((account) => account.id !== variables.accountId),
+  }));
+  return { snapshot };
+ },
  onSuccess: (_data, variables) => {
  notifySuccess(t('users.toasts.ssoUnlinked'));
  setUnlinkTarget(null);
@@ -524,20 +691,28 @@ function UsersPage() {
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _variables, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
 
  const verifyEmailMutation = useMutation({
  mutationFn: (userId: string) => adminApi.verifyUserEmail(userId),
+ onMutate: async (userId) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  patchCachedAdminUsers([userId], (user) => ({ ...user, emailVerified: true }));
+  return { snapshot };
+ },
  onSuccess: () => {
  notifySuccess(t('users.toasts.emailVerified'));
  },
  onSettled: () => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _userId, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });
@@ -545,6 +720,12 @@ function UsersPage() {
  const bulkDeleteMutation = useMutation({
  mutationFn: (userIds: string[]) => {
  return Promise.all(userIds.map((userId) => adminApi.deleteUser(userId)));
+ },
+ onMutate: async (userIds: string[]) => {
+  await queryClient.cancelQueries({ queryKey: qk.adminUsers() });
+  const snapshot = snapshotAdminUsersLists();
+  removeCachedAdminUsers(userIds);
+  return { snapshot };
  },
  onSuccess: (_data, userIds) => {
  notifySuccess(
@@ -557,7 +738,8 @@ function UsersPage() {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
  },
- onError: (error: unknown) => {
+ onError: (error: unknown, _userIds, context) => {
+ restoreAdminUsersLists(context?.snapshot);
  notifyError(error);
  },
  });

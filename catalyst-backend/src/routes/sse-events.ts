@@ -103,6 +103,20 @@ export const EVENT_TYPES = [
   // NOTE: no apostrophes in comments inside this array — the FE contract test
   // extracts these names with a quote-pair regex.
   'permissions_updated',
+  // User-scoped: passkey added/removed/renamed (better-auth after hook)
+  'passkeys_changed',
+  // User-scoped: SSO account linked/unlinked (better-auth after hook)
+  'sso_accounts_changed',
+  // User-scoped: session revoked/revoke-other/revoke-all (better-auth after hook)
+  'sessions_changed',
+  // User-scoped: API key created/updated/deleted for the key owner
+  'api_keys_changed',
+  // User-scoped: audit entry created for the acting user (global stream)
+  'audit_log_created',
+  // Server-scoped: a server audit entry was written (server activity tab)
+  'server_activity_changed',
+  // Server-scoped: SFTP tokens rotated/minted/revoked
+  'sftp_tokens_changed',
   // Bus-reconnect signal: subscribers refetch state after possible event loss
   'resync',
   // P1.4 pruning: server_log, server_state, user_created, user_deleted and
