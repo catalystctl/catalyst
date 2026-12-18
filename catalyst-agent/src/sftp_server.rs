@@ -254,6 +254,53 @@ impl SftpConfig {
     }
 }
 
+/// `ls -l`-style SFTP longname (OpenSSH layout). Some clients (MT Manager)
+/// parse this line instead of `attrs`, so it must be 9 whitespace columns.
+pub(crate) fn sftp_longname(mode: u32, size: u64, mtime: u64, name: &str) -> String {
+    let kind = match mode & 0o170000 {
+        0o040000 => 'd',
+        0o120000 => 'l',
+        0o010000 => 'p',
+        0o140000 => 's',
+        0o020000 => 'c',
+        0o060000 => 'b',
+        _ => '-',
+    };
+    let bit = |m: u32, c: char| if mode & m != 0 { c } else { '-' };
+    let perms: String = [
+        kind,
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        bit(0o100, 'x'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        bit(0o010, 'x'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        bit(0o001, 'x'),
+    ]
+    .iter()
+    .collect();
+
+    // Civil date from Unix days (Howard Hinnant's algorithm), UTC.
+    let days = (mtime / 86_400) as i64;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let date = format!("{} {:>2} {:>5}", MONTHS[(month - 1) as usize], day, year);
+
+    format!("{perms}    1 catalyst catalyst {size:>8} {date} {name}")
+}
+
 /// Whether SFTP should run: the `SFTP_ENABLED` env override wins, otherwise
 /// the configured `[sftp] enabled` value (default true).
 pub(crate) fn sftp_enabled_effective(config: &AgentConfig) -> bool {
@@ -1395,19 +1442,20 @@ impl russh_sftp::server::Handler for CatalystSftpHandler {
             let files: Vec<File> = entries
                 .iter()
                 .map(|e| {
-                    let longname = if e.is_dir {
-                        format!("drwxr-xr-x\t{}\t{}", e.size, e.name)
+                    // Keep st_mode type bits; clients (e.g. MT Manager) need
+                    // S_IFDIR/S_IFREG to tell entries apart.
+                    let mode = if e.is_dir {
+                        0o040000 | (e.mode & 0o7777)
+                    } else if e.mode & 0o170000 == 0 {
+                        0o100000 | (e.mode & 0o7777)
                     } else {
-                        format!("-rw-r--r--\t{}\t{}", e.size, e.name)
+                        e.mode
                     };
+                    let longname = sftp_longname(mode, e.size, e.modified, &e.name);
 
                     let attrs = FileAttributes {
                         size: Some(e.size),
-                        permissions: Some(if e.is_dir {
-                            0o40000 | 0o755
-                        } else {
-                            e.mode & 0o777
-                        }),
+                        permissions: Some(mode),
                         mtime: Some(e.modified as u32),
                         atime: Some(e.modified as u32),
                         ..Default::default()
@@ -2513,5 +2561,34 @@ mod security_regression_tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(meta.permissions().mode() & 0o777, 0o640);
         }
+    }
+}
+
+#[cfg(test)]
+mod longname_tests {
+    use super::sftp_longname;
+
+    #[test]
+    fn longname_is_ls_l_columns() {
+        // 2026-12-18 08:45:01 UTC
+        let dir = sftp_longname(0o040755, 0, 1_797_583_501, "storage");
+        assert!(!dir.contains('\t'));
+        let cols: Vec<&str> = dir.split_whitespace().collect();
+        assert_eq!(cols.len(), 9, "{dir}");
+        assert_eq!(cols[0], "drwxr-xr-x");
+        assert_eq!(&cols[5..8], ["Dec", "18", "2026"]);
+        assert_eq!(cols[8], "storage");
+
+        let file = sftp_longname(0o100644, 1234, 0, "server.properties");
+        let cols: Vec<&str> = file.split_whitespace().collect();
+        assert_eq!(cols[0], "-rw-r--r--");
+        assert_eq!(cols[4], "1234");
+        assert_eq!(&cols[5..8], ["Jan", "1", "1970"]);
+    }
+
+    #[test]
+    fn longname_keeps_spaces_in_name() {
+        let l = sftp_longname(0o100644, 1, 0, "my world");
+        assert!(l.ends_with(" my world"));
     }
 }
