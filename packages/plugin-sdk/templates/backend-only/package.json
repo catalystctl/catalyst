@@ -1,6 +1,6 @@
 {
 	"name": "{{pluginName}}",
-	"version": "1.100.0",
+	"version": "1.100.1",
 	"type": "module",
 	"scripts": {
 		"build": "tsc",
