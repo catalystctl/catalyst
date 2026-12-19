@@ -878,7 +878,11 @@ export class PluginLoader {
   /**
    * Disable a plugin - routes return 503, tasks stopped, events cleaned
    */
-  async disablePlugin(name: string): Promise<void> {
+  async disablePlugin(name: string, options: { persist?: boolean } = {}): Promise<void> {
+    // Only an explicit admin disable records `enabled=false`. Internal
+    // teardown (unload on shutdown/reload) must leave the stored state alone,
+    // or every graceful restart would disable all plugins.
+    const persist = options.persist ?? true;
     const plugin = this.registry.get(name);
     if (!plugin) {
       throw new Error(`Plugin ${name} not found`);
@@ -928,11 +932,12 @@ export class PluginLoader {
       plugin.status = 'disabled' as PluginStatus;
       this.registry.updateStatus(name, 'disabled' as PluginStatus);
 
-      // Update database
-      await this.prisma.plugin.update({
-        where: { name },
-        data: { enabled: false, enabledAt: null },
-      });
+      if (persist) {
+        await this.prisma.plugin.update({
+          where: { name },
+          data: { enabled: false, enabledAt: null },
+        });
+      }
 
       this.logger.info({ plugin: name }, 'Plugin disabled successfully');
     } catch (error: any) {
@@ -960,9 +965,10 @@ export class PluginLoader {
     this.logger.info({ plugin: name }, 'Unloading plugin');
 
     try {
-      // Disable first if enabled
+      // Tear down live state only; the stored enabled flag is the admin's
+      // choice and must survive shutdown and reload.
       if (plugin.status === 'enabled') {
-        await this.disablePlugin(name);
+        await this.disablePlugin(name, { persist: false });
       }
 
       // Call onUnload lifecycle hook (legacy or isolated)

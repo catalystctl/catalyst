@@ -404,3 +404,58 @@ describe('PluginLoader consent lifecycle', () => {
     expect(row.enabled).toBe(true);
   });
 });
+
+describe('PluginLoader teardown keeps the stored enabled flag', () => {
+  it('shutdown leaves an enabled plugin enabled in the DB', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'catalyst-shutdown-'));
+    dirs.push(root);
+    const { instance, row, updateCalls } = await setupPlugin(root, consentedRow(), {});
+    await instance.enablePlugin('test-plugin');
+    updateCalls.length = 0;
+    expect(pluginOf(instance).status).toBe('enabled');
+
+    await instance.shutdown();
+
+    expect(row?.enabled).toBe(true);
+    expect(updateCalls.some((d) => d?.enabled === false)).toBe(false);
+  });
+
+  it('unload leaves the DB row enabled', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'catalyst-unload-'));
+    dirs.push(root);
+    const { instance, row, updateCalls } = await setupPlugin(root, consentedRow(), {});
+    await instance.enablePlugin('test-plugin');
+    updateCalls.length = 0;
+
+    await instance.unloadPlugin('test-plugin');
+
+    expect(row?.enabled).toBe(true);
+    expect(updateCalls.some((d) => d?.enabled === false)).toBe(false);
+  });
+
+  it('reload keeps the plugin enabled and never writes enabled=false', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'catalyst-reload-'));
+    dirs.push(root);
+    const { instance, row, updateCalls } = await setupPlugin(root, consentedRow(), {});
+    await instance.enablePlugin('test-plugin');
+    updateCalls.length = 0;
+
+    await instance.reloadPlugin('test-plugin');
+
+    expect(pluginOf(instance).status).toBe('enabled');
+    expect(row?.enabled).toBe(true);
+    expect(updateCalls.some((d) => d?.enabled === false)).toBe(false);
+  });
+
+  it('an explicit disable still persists enabled=false', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'catalyst-disable-'));
+    dirs.push(root);
+    const { instance, row } = await setupPlugin(root, consentedRow(), {});
+    await instance.enablePlugin('test-plugin');
+
+    await instance.disablePlugin('test-plugin');
+
+    expect(row?.enabled).toBe(false);
+    expect(row?.enabledAt).toBeNull();
+  });
+});
