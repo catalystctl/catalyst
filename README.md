@@ -25,7 +25,7 @@ Catalyst is a complete platform built for enterprise game server hosts, game com
 ### 1. Download & configure
 
 ```bash
-VERSION=v1.101.0  # replace with the release you want
+VERSION=v1.102.0  # replace with the release you want
 curl -fsSL -o install.sh "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh"
 curl -fsSL -o install.sh.sha256 "https://github.com/catalystctl/catalyst/releases/download/${VERSION}/install.sh.sha256"
 sha256sum -c install.sh.sha256 && bash install.sh
