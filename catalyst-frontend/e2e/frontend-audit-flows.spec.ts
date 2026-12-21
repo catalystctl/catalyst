@@ -149,8 +149,9 @@ test.describe('frontend audit flows', () => {
       allocatedMemoryMb: 2048,
       allocatedCpuCores: 2,
       allocatedDiskMb: 10240,
-      // Empty means "fall back to the admin role" in ServerDetailsPage.
-      effectivePermissions: [],
+      // The server page gates tabs on this target-aware list only (no admin
+      // fallback), so grant what the Files tab and editor need.
+      effectivePermissions: ['server.read', 'file.read', 'file.write'],
       environment: {},
     };
     // Portable across databases: the server record itself is stubbed; only the

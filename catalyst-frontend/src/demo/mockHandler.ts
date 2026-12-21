@@ -206,6 +206,19 @@ export function handleDemoRequest(
   if (path === '/api/plugin-manager/installed') return { handled: true, data: ok([]) };
   if (path === '/api/plugins') return { handled: true, data: ok([]) };
   if (path === '/api/permissions/server') return { handled: true, data: ok([]) };
+  // RBAC: the demo admin is a superuser; other RBAC reads return empty data.
+  if (path === '/api/rbac/effective-access' || /^\/api\/rbac\/users\/[^/]+\/effective-access$/.test(path)) {
+    const userId = path.match(/^\/api\/rbac\/users\/([^/]+)\//)?.[1] ?? demoUser.id;
+    return {
+      handled: true,
+      data: ok({ userId, superuser: true, panel: [], nodes: [], servers: [], directAccess: [], migratedFrom: [], inventoryLimited: false }),
+    };
+  }
+  if (/^\/api\/rbac\/users\/[^/]+\/direct-access$/.test(path)) return { handled: true, data: ok({ grants: [], migratedFrom: [] }) };
+  if (path === '/api/rbac/roles') return { handled: true, data: ok([]) };
+  if (path === '/api/rbac/catalog') return { handled: true, data: ok({ panel: [], node: [], server: [] }) };
+  if (path === '/api/rbac/migration/status') return { handled: true, data: ok({ applied: true, version: 1, notes: 0, quarantined: 0 }) };
+  if (path === '/api/rbac/migration/review') return { handled: true, data: ok({ notes: [], quarantines: [] }) };
   if (path === '/api/sftp/connection-info') {
     return { handled: true, data: ok({ enabled: false, host: 'demo.invalid', port: 2022, username: null, sftpPassword: null, expiresAt: Date.now(), ttlMs: 3600000, ttlOptions: [] }) };
   }

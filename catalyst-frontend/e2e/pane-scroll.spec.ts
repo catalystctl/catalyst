@@ -17,6 +17,17 @@ async function openPane(page: Page, path: string) {
   await page.goto(path);
   await page.locator('#main-content').waitFor({ state: 'attached' });
   await page.locator('#main-content [data-page-scroll]').first().waitFor({ state: 'attached' });
+  // Routes render a spinner until the access query resolves; wait for the
+  // real page so its content overflows before measuring or scrolling.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('#main-content [data-page-scroll]')).some(
+          (element) => element.scrollHeight - element.clientHeight > 1,
+        ),
+      ),
+    )
+    .toBe(true);
 }
 
 async function wheelAt(page: Page, x: number, y: number, deltaY = WHEEL) {
