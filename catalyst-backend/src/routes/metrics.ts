@@ -7,6 +7,8 @@ import { serialize } from "../utils/serialize.js";
 import { hasGrant } from "../lib/permissions.js";
 import { SimpleCache } from "../lib/cache.js";
 import { config } from "../config.js";
+import { canNodeOnTarget } from "../lib/rbac/check.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
 
 type ServerMetricBucket = {
   bucket: number;
@@ -402,16 +404,20 @@ export async function metricsRoutes(app: FastifyInstance) {
   // Get node metrics
   app.get(
     "/nodes/:nodeId/metrics",
-    { onRequest: [app.authenticate], schema: { summary: "Get node metrics history", description: "Get bucketed node metrics for a bounded time window.", tags: ["Metrics"], params: { type: "object", required: ["nodeId"], properties: { nodeId: { type: "string" } } }, querystring: { type: "object", properties: { hours: { type: "string" }, limit: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], config: { keyScopeExemptReason: "target-aware node.view_stats check on :nodeId includes the API-key ceiling" }, schema: { summary: "Get node metrics history", description: "Get bucketed node metrics for a bounded time window.", tags: ["Metrics"], params: { type: "object", required: ["nodeId"], properties: { nodeId: { type: "string" } } }, querystring: { type: "object", properties: { hours: { type: "string" }, limit: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const perms: string[] = request.user?.permissions ?? [];
-      // hasGrant admits node.view_stats (the targeted permission for node
-      // statistics) as well as the admin bits: admin.read is read-classified
-      // for node.view_stats, and admin.write satisfies any concrete permission.
-      if (!hasGrant(perms, "node.view_stats")) {
+      const { nodeId } = request.params as { nodeId: string };
+      // Node-scoped read (design spec §8.11): node.view_stats must hold on
+      // THIS node, not just anywhere. The attached Principal is authoritative
+      // (targeted node grants + API-key ceiling); the flat-array hasGrant path
+      // is the legacy/test fallback and still admits the admin bits.
+      const principal = requestRbacPrincipal(request);
+      const canViewStats = principal !== null
+        ? canNodeOnTarget(principal, "node.view_stats", nodeId)
+        : hasGrant(request.user?.permissions ?? [], "node.view_stats");
+      if (!canViewStats) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin access required");
       }
-      const { nodeId } = request.params as { nodeId: string };
       const { hours, limit } = request.query as { hours?: string; limit?: string };
 
       const node = await prisma.node.findUnique({

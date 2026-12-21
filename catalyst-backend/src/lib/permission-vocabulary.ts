@@ -8,17 +8,16 @@
  * single source (audit/permission-audit/TARGET-VOCABULARY.md).
  */
 
+import { READ_PERMISSIONS as CANONICAL_READ_PERMISSIONS } from './rbac/vocabulary.js';
+
 /**
- * Canonical read-permission set: everything `admin.read` may satisfy.
- * Every future read permission ends in '.read' or joins this set explicitly
- * (permissions.ts:isReadPermission delegates here).
+ * Legacy read-permission view: everything `admin.read` may satisfy. Canonical
+ * reads come from the RBAC vocabulary so the two authorization paths cannot
+ * drift; `admin.read` itself remains here for legacy request/key ceilings.
  */
 export const READ_PERMISSIONS: ReadonlySet<string> = new Set([
-  'admin.read', 'apikey.read',
-  'server.read', 'backup.read', 'file.read', 'console.read',
-  'database.read', 'alert.read', 'node.read', 'location.read',
-  'template.read', 'user.read', 'role.read',
-  'node.view_stats', 'backup.download', 'diagnostics.download',
+  'admin.read',
+  ...CANONICAL_READ_PERMISSIONS,
 ]);
 
 /**

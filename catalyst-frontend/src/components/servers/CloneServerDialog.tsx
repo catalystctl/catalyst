@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router';
@@ -7,10 +7,9 @@ import { cn } from '@/lib/utils';
 import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { serversApi } from '../../services/api/servers';
-import { nodesApi } from '../../services/api/nodes';
 import { adminApi } from '../../services/api/admin';
-import { useAccessibleNodes } from '../../hooks/useNodes';
-import { useAuthStore } from '../../stores/authStore';
+import { useCreationNodes } from '../../hooks/useNodes';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { getApiErrorCode } from '../../i18n/api-errors';
 import { Button } from '@/components/ui/button';
@@ -72,7 +71,24 @@ type Props = {
 function CloneServerDialog({ server, disabled = false }: Props) {
   const { t } = useTranslation('servers');
   const navigate = useNavigate();
-  const user = useAuthStore((s) => s.user);
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
+  const sourcePermissions = new Set(server.effectivePermissions ?? []);
+  const hasSourcePermission = (permission: string) => sourcePermissions.has(permission);
+  const canCreatePanel = checkEffectiveAccess(['server.create'], {
+    scope: 'panel',
+    includeTargets: false,
+  });
+  const canSelectOwner = checkEffectiveAccess(['user.create'], {
+    scope: 'panel',
+    includeTargets: false,
+  });
+  const canMigrate = hasSourcePermission('server.migrate');
+  const canCreateOnNode = useCallback((targetNodeId: string) =>
+    (canCreatePanel || checkEffectiveAccess(['node.create_servers'], {
+      target: { nodeId: targetNodeId },
+      scope: 'node',
+    })) && (targetNodeId === server.nodeId || canMigrate),
+  [canCreatePanel, canMigrate, checkEffectiveAccess, server.nodeId]);
   const [open, setOpen] = useState(false);
   const [plan, setPlan] = useState<ClonePlan | null>(null);
   // Signature of the form the current plan was computed from. Any edit
@@ -82,30 +98,16 @@ function CloneServerDialog({ server, disabled = false }: Props) {
   const [acknowledgedWarnings, setAcknowledgedWarnings] = useState<string[]>([]);
   const [stopPending, setStopPending] = useState(false);
 
-  const isAdmin =
-    user?.permissions?.includes('*') ||
-    user?.permissions?.includes('admin.write');
-
-  // Fetch available nodes for the dropdown
-  const { data: accessibleNodesData } = useAccessibleNodes();
-
-  const { data: allNodes } = useQuery({
-    queryKey: qk.nodes(),
-    queryFn: () => nodesApi.list(),
-    enabled: open && isAdmin,
-    staleTime: 5 * 60 * 1000,
-  });
-
+  // Fetch only nodes on which this principal may create the clone.
+  const { data: creationTargets = [] } = useCreationNodes();
   const availableNodes: Array<{ id: string; name: string }> =
-    isAdmin
-      ? (allNodes || [])
-      : (accessibleNodesData?.nodes || []);
+    creationTargets.filter((node) => canCreateOnNode(node.id));
 
-  // Fetch users for owner dropdown (admin only)
+  // Assigning a different owner is a separate panel user.create capability.
   const { data: usersData } = useQuery({
     queryKey: qk.adminUsers({ limit: 200 }),
     queryFn: () => adminApi.listUsers({ limit: 200 }),
-    enabled: open && isAdmin,
+    enabled: open && canSelectOwner,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -132,17 +134,29 @@ function CloneServerDialog({ server, disabled = false }: Props) {
   const [memoryMb, setMemoryMb] = useState(server.allocatedMemoryMb ?? 1024);
   const [cpuCores, setCpuCores] = useState(server.allocatedCpuCores ?? 1);
   const [diskMb, setDiskMb] = useState(server.allocatedDiskMb ?? 1024);
-  const [includeAccess, setIncludeAccess] = useState(true);
-  const [includeRoleGrants, setIncludeRoleGrants] = useState(true);
+  const [includeAccess, setIncludeAccess] = useState(hasSourcePermission('server.share'));
+  const [includeRoleGrants, setIncludeRoleGrants] = useState(hasSourcePermission('server.share'));
   const [includeScheduledTasks, setIncludeScheduledTasks] = useState(false);
   const [includeDatabases, setIncludeDatabases] = useState(false);
   const [includeInstalledMods, setIncludeInstalledMods] = useState(false);
 
   // Load available allocations for the selected node when the mode uses them.
+  const canReadTargetNode = Boolean(nodeId) && checkEffectiveAccess(['node.read'], {
+    target: { nodeId },
+    scope: 'node',
+  });
+  const canManageTargetAllocations = Boolean(nodeId) && checkEffectiveAccess(['node.manage_allocation'], {
+    target: { nodeId },
+    scope: 'node',
+  });
+  const canCreateTargetNode = Boolean(nodeId) && creationTargets.some((node) => node.id === nodeId);
+  const canReadNetworkInventory = canReadTargetNode || canCreateTargetNode;
+  const useCreationInventory = !canReadTargetNode && canCreateTargetNode;
   const { free: availableAllocations, error: allocLoadError } = useNodeAllocations(
     nodeId,
-    ALLOCATION_MODES.has(networkMode),
+    open && ALLOCATION_MODES.has(networkMode) && canReadNetworkInventory,
     open ? 1 : 0,
+    useCreationInventory,
   );
 
   const [prevAllocDeps, setPrevAllocDeps] = useState({ nodeId, networkMode, open });
@@ -171,8 +185,8 @@ function CloneServerDialog({ server, disabled = false }: Props) {
       setMemoryMb(server.allocatedMemoryMb ?? 1024);
       setCpuCores(server.allocatedCpuCores ?? 1);
       setDiskMb(server.allocatedDiskMb ?? 1024);
-      setIncludeAccess(true);
-      setIncludeRoleGrants(true);
+      setIncludeAccess(hasSourcePermission('server.share'));
+      setIncludeRoleGrants(hasSourcePermission('server.share'));
       setIncludeScheduledTasks(false);
       setIncludeDatabases(false);
       setIncludeInstalledMods(false);
@@ -180,10 +194,9 @@ function CloneServerDialog({ server, disabled = false }: Props) {
     prevOpenRef.current = open;
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- intentionally only open; server read at transition time
 
-  const canClone =
-    user?.permissions?.includes('*') ||
-    user?.permissions?.includes('server.create') ||
-    isAdmin;
+  const canClone = hasSourcePermission('server.clone') &&
+    hasSourcePermission('server.read') &&
+    availableNodes.length > 0;
 
   const buildSharedPayload = () => ({
     mode,
@@ -194,11 +207,11 @@ function CloneServerDialog({ server, disabled = false }: Props) {
     allocatedMemoryMb: memoryMb !== server.allocatedMemoryMb ? memoryMb : undefined,
     allocatedCpuCores: cpuCores !== server.allocatedCpuCores ? cpuCores : undefined,
     allocatedDiskMb: diskMb !== server.allocatedDiskMb ? diskMb : undefined,
-    includeAccess,
-    includeRoleGrants,
-    includeScheduledTasks,
-    includeDatabases,
-    includeInstalledMods,
+    includeAccess: includeAccess && hasSourcePermission('server.share'),
+    includeRoleGrants: includeRoleGrants && hasSourcePermission('server.share'),
+    includeScheduledTasks: includeScheduledTasks && hasSourcePermission('server.schedule'),
+    includeDatabases: includeDatabases && hasSourcePermission('database.read') && hasSourcePermission('database.create'),
+    includeInstalledMods: includeInstalledMods && hasSourcePermission('mods.manage'),
   });
 
   // Everything the payload depends on, as a comparable string. A clone plan
@@ -288,6 +301,9 @@ function CloneServerDialog({ server, disabled = false }: Props) {
   // the plan has no blockers or unacknowledged warnings — the old per-step
   // gating, now submit-time.
   const canSubmit =
+    canClone &&
+    availableNodes.some((node) => node.id === nodeId) &&
+    (mode !== 'full' || hasSourcePermission('file.read')) &&
     name.trim().length > 0 &&
     !preflightMutation.isPending &&
     !cloneMutation.isPending &&
@@ -367,11 +383,11 @@ function CloneServerDialog({ server, disabled = false }: Props) {
     ? t(NETWORK_MODE_LABELS[networkMode])
     : networkMode;
   const includeSummary = [
-    includeAccess && t('cloneServer.include.access'),
-    includeRoleGrants && t('cloneServer.include.roleGrants'),
-    includeScheduledTasks && t('cloneServer.include.scheduledTasks'),
-    includeDatabases && t('cloneServer.include.databases'),
-    includeInstalledMods && t('cloneServer.include.installedMods'),
+    includeAccess && hasSourcePermission('server.share') && t('cloneServer.include.access'),
+    includeRoleGrants && hasSourcePermission('server.share') && t('cloneServer.include.roleGrants'),
+    includeScheduledTasks && hasSourcePermission('server.schedule') && t('cloneServer.include.scheduledTasks'),
+    includeDatabases && hasSourcePermission('database.read') && hasSourcePermission('database.create') && t('cloneServer.include.databases'),
+    includeInstalledMods && hasSourcePermission('mods.manage') && t('cloneServer.include.installedMods'),
   ]
     .filter(Boolean)
     .join(', ');
@@ -424,7 +440,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
                     </span>
                   </div>
                   <div className="flex gap-2">
-                    {modeOption(
+                    {hasSourcePermission('file.read') && modeOption(
                       'full',
                       t('cloneServer.mode.full.title'),
                       t('cloneServer.mode.full.description'),
@@ -473,7 +489,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
                   </div>
 
                   {/* Server Owner (admin only) */}
-                  {isAdmin && (
+                  {canSelectOwner && (
                     <div className="space-y-1.5">
                       <label className="type-overline">
                         {t('cloneServer.serverOwner')}{' '}
@@ -537,7 +553,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
                       {allocLoadError ? (
                         <p className="text-micro text-warning">{allocLoadError}</p>
                       ) : null}
-                      {!allocLoadError && availableAllocations.length === 0 && nodeId ? (
+                      {!allocLoadError && availableAllocations.length === 0 && nodeId && canManageTargetAllocations && canReadTargetNode ? (
                         <p className="type-meta">
                           {t('fields.noAllocations')}{' '}
                           <Link
@@ -597,37 +613,40 @@ function CloneServerDialog({ server, disabled = false }: Props) {
               </FormSection>
 
               {/* 4 — Also copy */}
+              {(hasSourcePermission('server.share') || hasSourcePermission('server.schedule') ||
+                (hasSourcePermission('database.read') && hasSourcePermission('database.create')) ||
+                hasSourcePermission('mods.manage')) && (
               <FormSection index={4} title={t('cloneServer.includeTitle')}>
                 <div className="space-y-3">
-                  {includeToggle(
+                  {hasSourcePermission('server.share') && includeToggle(
                     'clone-include-access',
                     includeAccess,
                     setIncludeAccess,
                     t('cloneServer.include.access'),
                     t('cloneServer.include.accessHint'),
                   )}
-                  {includeToggle(
+                  {hasSourcePermission('server.share') && includeToggle(
                     'clone-include-roles',
                     includeRoleGrants,
                     setIncludeRoleGrants,
                     t('cloneServer.include.roleGrants'),
                     t('cloneServer.include.roleGrantsHint'),
                   )}
-                  {includeToggle(
+                  {hasSourcePermission('server.schedule') && includeToggle(
                     'clone-include-tasks',
                     includeScheduledTasks,
                     setIncludeScheduledTasks,
                     t('cloneServer.include.scheduledTasks'),
                     t('cloneServer.include.scheduledTasksHint'),
                   )}
-                  {includeToggle(
+                  {hasSourcePermission('database.read') && hasSourcePermission('database.create') && includeToggle(
                     'clone-include-databases',
                     includeDatabases,
                     setIncludeDatabases,
                     t('cloneServer.include.databases'),
                     t('cloneServer.include.databasesHint'),
                   )}
-                  {includeToggle(
+                  {hasSourcePermission('mods.manage') && includeToggle(
                     'clone-include-mods',
                     includeInstalledMods,
                     setIncludeInstalledMods,
@@ -636,6 +655,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
                   )}
                 </div>
               </FormSection>
+              )}
             </div>
 
             {/* ── Live clone plan ── */}
@@ -666,7 +686,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
                     }
                   />
                 )}
-                {isAdmin && (
+                {canSelectOwner && (
                   <SummaryRow
                     label={t('cloneServer.serverOwner')}
                     value={
@@ -744,7 +764,7 @@ function CloneServerDialog({ server, disabled = false }: Props) {
                           </li>
                         ))}
                       </ul>
-                      {notStoppedBlocker && (
+                      {notStoppedBlocker && hasSourcePermission('server.stop') && (
                         <Button
                           variant="outline"
                           size="sm"

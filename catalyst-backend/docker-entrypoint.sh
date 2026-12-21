@@ -150,6 +150,24 @@ if [ -n "$DATABASE_URL" ]; then
             migration_failed "migrate deploy failed; refusing destructive db push. Set ALLOW_DATA_LOSS=1 to allow prisma db push --accept-data-loss, or fix migrations manually." || exit 1
         fi
     fi
+
+    if [ "${CATALYST_RBAC_AUTO_MIGRATE:-1}" = "1" ]; then
+        if [ ! -f ./dist/scripts/migrate-role-grants.js ]; then
+            migration_failed "RBAC migration CLI is missing from dist/scripts; refusing to start without the expected migration tooling." || exit 1
+        else
+            echo "==> Checking RBAC grants migration..."
+            rbac_status=0
+            node ./dist/scripts/migrate-role-grants.js --entrypoint || rbac_status=$?
+            if [ "$rbac_status" -eq 2 ]; then
+                echo "==> RBAC data migration deferred for manual review; legacy authorization remains active."
+                echo "==> Review with: pnpm rbac:dry-run (or node dist/scripts/migrate-role-grants.js plan)."
+            elif [ "$rbac_status" -ne 0 ]; then
+                migration_failed "RBAC data migration failed; fix the report or set CATALYST_RBAC_AUTO_MIGRATE=0 to remain in legacy mode." || exit 1
+            fi
+        fi
+    else
+        echo "==> CATALYST_RBAC_AUTO_MIGRATE=0; retaining legacy authorization."
+    fi
 else
     echo "==> Warning: DATABASE_URL not set, skipping migrations."
 fi

@@ -267,6 +267,7 @@
     "nodeCount_one": "{{count}} nœud",
     "nodeCount_many": "{{count}} nœuds",
     "nodeCount_other": "{{count}} nœuds",
+    "readDenied": "Vous avez besoin de la permission location.read pour consulter la liste des emplacements.",
     "saving": "Enregistrement…",
     "title": "Gérer les emplacements",
     "update": "Mettre à jour",

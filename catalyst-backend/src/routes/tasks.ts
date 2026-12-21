@@ -3,8 +3,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import cron from 'node-cron';
 import { CronExpressionParser } from 'cron-parser';
 import { serialize } from '../utils/serialize.js';
-import { hasNodeAccess } from '../lib/permissions.js';
-import { Actor, enforceKeyScope, ensureServerAccess } from './servers/_helpers.js';
+import { Actor, ensureServerAccess, loadServerForAction } from './servers/_helpers.js';
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
 import { config } from "../config.js";
@@ -65,72 +64,10 @@ export async function taskRoutes(app: FastifyInstance) {
     // skipped. System/cron callers pass SYSTEM_ACTOR.
     actor: Actor,
   ) => {
-    // Key-scope ceiling: an API key must itself hold server.schedule.
-    if (!enforceKeyScope(actor, 'server.schedule')) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-      return false;
-    }
-    const server = await prisma.server.findUnique({
-      where: { id: serverId },
-      select: { ownerId: true, suspendedAt: true, suspensionReason: true, nodeId: true },
+    const server = await loadServerForAction(serverId, userId, ['server.schedule'], reply, actor, {
+      deniedMessage: message,
     });
-
-    if (!server) {
-      apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
-      return false;
-    }
-
-    if (config.suspension.enforced && server.suspendedAt) {
-      reply.status(423).send({
-        error: 'Server is suspended',
-        code: ErrorCodes.SERVER_SUSPENDED,
-        suspendedAt: server.suspendedAt,
-        suspensionReason: server.suspensionReason ?? null,
-      });
-      return false;
-    }
-
-    if (server.ownerId === userId) {
-      return true;
-    }
-
-    const serverAccess = await prisma.serverAccess.findFirst({
-      where: {
-        serverId,
-        userId,
-      },
-    });
-
-    const nodeGrant = await hasNodeAccess(prisma, userId, server.nodeId);
-
-    // Server-scoped role resolution: global roles + RoleServerGrant +
-    // RoleNodeGrant rows covering this server (mirrors decideServerAccess's
-    // requiredPermission branch).
-    const { resolveServerPermissions } = await import('../lib/permissions-catalog.js');
-    const { hasGrant } = await import('../lib/permissions.js');
-    const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-    const roleAllowed = hasGrant(rolePerms, 'server.schedule');
-
-    // SECURITY: a bare node assignment must NOT grant scheduling (tasks can
-    // run arbitrary console commands via action "command" in ANY server's
-    // container on the node). Node access only counts when paired with the
-    // node-manage capability — mirrors decideServerAccess (legacy
-    // node.update or its split value node.server_manage).
-    const hasNodeAccessToServer =
-      nodeGrant &&
-      (rolePerms.includes('node.update') || rolePerms.includes('node.server_manage'));
-
-    if (!serverAccess && !hasNodeAccessToServer && !roleAllowed) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-      return false;
-    }
-
-    if (!hasNodeAccessToServer && !roleAllowed && !serverAccess?.permissions.includes('server.schedule')) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-      return false;
-    }
-
-    return true;
+    return server !== null;
   };
   /**
    * Action-capability double-check: the task's action must be backed by the
@@ -140,7 +77,6 @@ export async function taskRoutes(app: FastifyInstance) {
   const ensureActionPermission = async (
     userId: string,
     serverId: string,
-    nodeId: string,
     action: TaskAction,
     reply: FastifyReply,
     // Mandatory actor: the key-scope ceiling below must never be silently
@@ -151,34 +87,12 @@ export async function taskRoutes(app: FastifyInstance) {
     payload?: unknown,
   ) => {
     const required = requiredPermissionsForTask(action, payload);
-    // Key-scope ceiling: an API key must itself hold every required
-    // permission (all-of, so restart needs both start and stop).
-    if (!required.every((p) => enforceKeyScope(actor, p))) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `You do not have permission to schedule ${action} tasks on this server`);
-      return false;
-    }
-    const server = await prisma.server.findUnique({
-      where: { id: serverId },
-      select: { ownerId: true },
+    const server = await loadServerForAction(serverId, userId, required, reply, actor, {
+      deniedMessage: action === 'command'
+        ? 'You do not have permission to run console commands on this server'
+        : `You do not have permission to schedule ${action} tasks on this server`,
     });
-    if (server?.ownerId === userId) return true;
-    const access = await prisma.serverAccess.findFirst({
-      where: { serverId, userId, permissions: { hasEvery: [...required] } },
-    });
-    if (access) return true;
-    const { resolveServerPermissions } = await import('../lib/permissions-catalog.js');
-    const { hasGrant } = await import('../lib/permissions.js');
-    const rolePerms = await resolveServerPermissions(userId, serverId, nodeId);
-    if (required.every((p) => hasGrant(rolePerms, p))) {
-      return true;
-    }
-    if ((await hasNodeAccess(prisma, userId, nodeId)) && (rolePerms.includes('node.update') || rolePerms.includes('node.server_manage'))) {
-      return true;
-    }
-    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, action === 'command'
-      ? 'You do not have permission to run console commands on this server'
-      : `You do not have permission to schedule ${action} tasks on this server`);
-    return false;
+    return server !== null;
   };
 
   // Create a scheduled task
@@ -222,7 +136,7 @@ export async function taskRoutes(app: FastifyInstance) {
 
       {
         const serverRow = await prisma.server.findUnique({ where: { id: serverId }, select: { nodeId: true } });
-        if (!serverRow || !(await ensureActionPermission(user.userId, serverId, serverRow.nodeId, action, reply, request.user, payload))) {
+        if (!serverRow || !(await ensureActionPermission(user.userId, serverId, action, reply, request.user, payload))) {
           if (serverRow) return;
           return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
         }
@@ -388,7 +302,7 @@ export async function taskRoutes(app: FastifyInstance) {
       const effectivePayload = payload !== undefined ? payload : storedTask?.payload;
       if (effectiveAction) {
         const serverRow = await prisma.server.findUnique({ where: { id: serverId }, select: { nodeId: true } });
-        if (!serverRow || !(await ensureActionPermission(user.userId, serverId, serverRow.nodeId, effectiveAction, reply, request.user, effectivePayload))) {
+        if (!serverRow || !(await ensureActionPermission(user.userId, serverId, effectiveAction, reply, request.user, effectivePayload))) {
           if (serverRow) return;
           return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
         }
@@ -574,7 +488,7 @@ export async function taskRoutes(app: FastifyInstance) {
         // The stored action's capability must be backed at execute time too
         // (execute runs the action immediately, same as the direct routes).
         const serverRow = await prisma.server.findUnique({ where: { id: serverId }, select: { nodeId: true } });
-        if (!serverRow || !(await ensureActionPermission(user.userId, serverId, serverRow.nodeId, task.action as TaskAction, reply, request.user, task.payload))) {
+        if (!serverRow || !(await ensureActionPermission(user.userId, serverId, task.action as TaskAction, reply, request.user, task.payload))) {
           if (serverRow) return;
           return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
         }

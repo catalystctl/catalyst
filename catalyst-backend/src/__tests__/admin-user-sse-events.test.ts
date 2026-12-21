@@ -16,6 +16,7 @@ const adminPushes: Array<{ eventType: string; data: Record<string, unknown> }> =
 let currentUser: { userId: string; permissions: string[] } = { userId: '', permissions: [] };
 let app: FastifyInstance;
 let adminId = '';
+let adminRoleId = '';
 const userIds: string[] = [];
 
 function buildApp(): FastifyInstance {
@@ -56,6 +57,14 @@ async function createUser(label: string): Promise<string> {
 
 beforeAll(async () => {
   adminId = await createUser('admin');
+  const adminRole = await prisma.role.create({
+    data: { name: `admin-sse-role-${nanoid(8)}`, permissions: ['*'] },
+  });
+  adminRoleId = adminRole.id;
+  await prisma.user.update({
+    where: { id: adminId },
+    data: { roles: { connect: { id: adminRoleId } } },
+  });
   currentUser = { userId: adminId, permissions: ['*'] };
   app = buildApp();
   await app.ready();
@@ -74,6 +83,7 @@ afterAll(async () => {
     await prisma.account.deleteMany({ where: { userId: { in: userIds } } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
   }
+  if (adminRoleId) await prisma.role.delete({ where: { id: adminRoleId } }).catch(() => {});
 });
 
 describe('admin user security SSE emissions', () => {

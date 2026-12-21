@@ -15,8 +15,7 @@ import {
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
 import { PANEL_VERSION } from '../../utils/version';
 import { formatVersionTag } from '../../lib/version';
-import { useAuthStore } from '../../stores/authStore';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { adminApi } from '../../services/api/admin';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { consumePostUpdateReloadToast } from '../../lib/updateReloadToast';
@@ -68,8 +67,8 @@ type DismissScope = 'session' | 'version' | 'global' | null;
 /**
  * Update-available flyout.
  *
- * Only users who are actually allowed to run an update (admin.write) can
- * see it — the status check itself is admin.read-gated server-side, so
+ * Only users who are actually allowed to run an update (update.trigger) can
+ * see it — the status check itself is settings.read-gated server-side, so
  * everyone else would just get 403s and a notification they cannot act on.
  *
  * Positioned in the shell flow directly under the marquee, right-aligned, so
@@ -79,10 +78,10 @@ type DismissScope = 'session' | 'version' | 'global' | null;
  */
 export default function UpdateNotification() {
  const { t } = useTranslation('common');
- const user = useAuthStore((s) => s.user);
- // Read gate mirrors the backend admin.read check; without it the query
- // would 403 for non-admins.
- const canCheckUpdates = hasAnyPermission(user?.permissions, ['admin.read']);
+ const { check: hasAccess } = useEffectiveAccess();
+ // Read and trigger are separate panel grants in the split vocabulary.
+ const canCheckUpdates = hasAccess(['settings.read', 'admin.read', 'admin.write'], { includeTargets: false });
+ const canTriggerUpdate = hasAccess(['update.trigger', 'admin.write'], { includeTargets: false });
  const { data: updateData } = useUpdateCheck(canCheckUpdates);
  const [sessionDismissed, setSessionDismissed] = useState(false);
  const [showDismissModal, setShowDismissModal] = useState(false);
@@ -90,8 +89,7 @@ export default function UpdateNotification() {
  const [progressModalMounted, setProgressModalMounted] = useState(false);
  const [triggering, setTriggering] = useState(false);
 
- const hasAdminWrite = user?.permissions?.includes('admin.write') || user?.permissions?.includes('*');
- const canUpdate = Boolean(hasAdminWrite && updateData?.canTriggerUpdate);
+ const canUpdate = Boolean(canTriggerUpdate && updateData?.canTriggerUpdate);
  const latestVersion = updateData?.latestVersion ?? '';
 
  // Dev preview: `?update=1` forces the flyout, which otherwise cannot appear
@@ -105,12 +103,12 @@ export default function UpdateNotification() {
  // This component lives in AppLayout so it re-runs after the auto-reload.
  const reloadedRef = useRef(false);
  useEffect(() => {
-   if (reloadedRef.current || !hasAdminWrite) return;
+   if (reloadedRef.current || !canTriggerUpdate) return;
    reloadedRef.current = true;
    if (consumePostUpdateReloadToast()) {
      notifySuccess(t('updateNotification.completeToast'));
    }
- }, [hasAdminWrite, t]);
+ }, [canTriggerUpdate, t]);
 
  const handleQuickDismiss = useCallback(() => {
  // X button — just dismiss for this session (no modal, no localStorage)
@@ -155,10 +153,10 @@ export default function UpdateNotification() {
  }
  }, [t]);
 
- // Permission gate: no admin.write, no banner at all — it is an action
- // prompt, and read-only admins cannot trigger. Kept below all hooks to
+ // Permission gate: no update.trigger, no banner at all — it is an action
+ // prompt, and read-only settings users cannot trigger. Kept below all hooks to
  // satisfy the rules of hooks.
- if (!hasAdminWrite) return null;
+ if (!canTriggerUpdate) return null;
 
  const visible =
    (canUpdate || previewUpdate) &&

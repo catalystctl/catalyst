@@ -14,6 +14,8 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from '../db.js';
 import { READ_PERMISSIONS } from '../lib/permission-vocabulary.js';
 import { enforceRouteKeyScope } from '../middleware/authenticate.js';
+import { compileFlatLegacyPermissions } from '../lib/api-key-rbac.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
 import { authRoutes } from '../routes/auth.js';
 import { setupRoutes } from '../routes/setup.js';
 import { settingsRoutes } from '../routes/settings.js';
@@ -32,6 +34,7 @@ import { envRoutes } from '../routes/env.js';
 import { updateRoutes } from '../routes/update.js';
 import { adminEventsRoutes } from '../routes/admin-events.js';
 import { roleRoutes } from '../routes/roles.js';
+import { rbacRoutes } from '../routes/rbac.js';
 import { taskRoutes } from '../routes/tasks.js';
 import { bulkServerRoutes } from '../routes/bulk-servers.js';
 import { alertRoutes } from '../routes/alerts.js';
@@ -91,7 +94,7 @@ export function buildContractApp(fx: ContractFixtures): FastifyInstance {
   // Production wiring (src/server.ts): route-declared key-scope ceilings run
   // app-wide for API-key requests (sessions are inert).
   app.addHook('preHandler', async (request, reply) => {
-    if (!enforceRouteKeyScope(request as any, reply)) return reply;
+    if (!await enforceRouteKeyScope(request, reply)) return reply;
   });
 
   app.decorate('authenticate', async (request: any, reply: any) => {
@@ -99,18 +102,35 @@ export function buildContractApp(fx: ContractFixtures): FastifyInstance {
     if (currentPersona === 'key') {
       // A narrow read-only API key owned by an admin/owner account: the DB
       // owner still has '*' roles, so only the key-scope ceiling can stop
-      // write operations.
+      // write operations. Attach both sides just like production auth; the
+      // synthetic key has no database row in this harness.
+      const live = await resolvePrincipal({
+        userId: persona.userId,
+        bypassCache: true,
+        legacyMode: 'legacy',
+      });
       request.user = {
         userId: persona.userId,
         email: `contract-${currentPersona}@example.com`,
         username: `contract-${currentPersona}`,
         permissions: [...CONTRACT_KEY_PERMISSIONS],
         apiKeyId: 'contract-key',
+        rbacPrincipal: {
+          user: live.user,
+          key: {
+            allPermissions: false,
+            compiled: compileFlatLegacyPermissions(
+              'apikey:contract-key',
+              CONTRACT_KEY_PERMISSIONS,
+              new Date(),
+            ),
+          },
+        },
       };
       // Route-level preHandler runs after app-level hooks, so enforce the
       // route's declared key ceiling again now that request.user exists
       // (mirrors createAuthenticate in middleware/authenticate.ts).
-      enforceRouteKeyScope(request, reply);
+      if (!await enforceRouteKeyScope(request, reply)) return reply;
       return;
     }
     // Session truth = the persona's DB roles (exactly like production
@@ -120,11 +140,17 @@ export function buildContractApp(fx: ContractFixtures): FastifyInstance {
       select: { roles: { select: { permissions: true } } },
     });
     const perms = user?.roles.flatMap((role) => role.permissions as string[]) ?? [];
+    const rbacPrincipal = await resolvePrincipal({
+      userId: persona.userId,
+      bypassCache: true,
+      legacyMode: 'legacy',
+    });
     request.user = {
       userId: persona.userId,
       email: `contract-${currentPersona}@example.com`,
       username: `contract-${currentPersona}`,
       permissions: perms,
+      rbacPrincipal,
     };
   });
 
@@ -202,6 +228,7 @@ export function buildContractApp(fx: ContractFixtures): FastifyInstance {
       prefix: '/api/admin/events',
     });
     await app.register(roleRoutes, { prefix: '/api/roles' });
+    await app.register(rbacRoutes, { prefix: '/api/rbac' });
     await app.register(taskRoutes, { prefix: '/api/servers' });
     await app.register(bulkServerRoutes, { prefix: '/api/servers' });
     await app.register(alertRoutes, { prefix: '/api' });

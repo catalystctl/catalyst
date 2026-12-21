@@ -11,6 +11,8 @@ import { MigrationService } from "../services/migration/index.js";
 import { serialize } from "../utils/serialize.js";
 import { apiError } from "../lib/http-error.js";
 import { hasGrant } from "../lib/permissions.js";
+import { flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
 import { ErrorCodes } from "../shared-types.js";
 import { captureSystemError } from "../services/error-logger.js";
 import { describeError } from "../utils/describe-error.js";
@@ -36,16 +38,22 @@ export async function migrationRoutes(app: FastifyInstance) {
   const authenticate = (app as any).authenticate;
 
   // Helper to check admin permission (runs after authenticate preHandler).
-  // hasGrant semantics: '*' / admin.write pass everything; admin.read passes
-  // read-class requirements. Reads use 'admin.read' (admin.read = read the
-  // entire panel); writes use the migration.manage delegation grant.
+  // The attached request Principal is authoritative when present (exact
+  // canonical match, intersected with the API-key ceiling); the flat-array
+  // hasGrant path is the legacy/test fallback ('*' / admin.write pass
+  // everything, admin.read passes read-class requirements). Reads use
+  // 'settings.read' (design spec §13.12); writes use the migration.manage
+  // delegation grant.
   const requireAdmin = (
     request: FastifyRequest,
     reply: FastifyReply,
-    permission: 'admin.read' | 'migration.manage' = 'migration.manage',
+    permission: 'settings.read' | 'migration.manage' = 'migration.manage',
   ) => {
-    const perms: string[] = (request as any).user?.permissions ?? [];
-    if (!hasGrant(perms, permission)) {
+    const principal = requestRbacPrincipal(request);
+    const allowed = principal !== null
+      ? flatPrincipalPermission(principal, permission)
+      : hasGrant(request.user?.permissions ?? [], permission);
+    if (!allowed) {
       apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin permission required");
       return false;
     }
@@ -60,7 +68,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * List Catalyst nodes available as migration targets (online only)
    */
   app.get("/api/admin/migration/catalyst-nodes", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
+    if (!(requireAdmin(request, reply, 'settings.read'))) return reply;
 
     try {
       const nodes = await prisma.node.findMany({
@@ -390,7 +398,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * List all migration jobs
    */
   app.get("/api/admin/migration", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
+    if (!(requireAdmin(request, reply, 'settings.read'))) return reply;
 
     try {
       const { page, limit } = (request.query ?? {}) as { page?: string | number; limit?: string | number };
@@ -407,7 +415,7 @@ export async function migrationRoutes(app: FastifyInstance) {
    * Get migration job status
    */
   app.get("/api/admin/migration/:jobId", { ...withAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
+    if (!(requireAdmin(request, reply, 'settings.read'))) return reply;
 
     const { jobId } = request.params as any;
 
@@ -497,7 +505,7 @@ export async function migrationRoutes(app: FastifyInstance) {
       response: { 200: { type: "object", additionalProperties: true } },
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!(requireAdmin(request, reply, 'admin.read'))) return reply;
+    if (!(requireAdmin(request, reply, 'settings.read'))) return reply;
 
     const { jobId } = request.params as any;
     const query = request.query as { phase?: string; status?: string; page?: number; limit?: number };

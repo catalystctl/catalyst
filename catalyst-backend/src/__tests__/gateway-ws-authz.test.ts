@@ -37,8 +37,8 @@ function makeClientSocket() {
 /** Prisma stub where user "readOnlyAdmin" has admin.read only, "plain" has
  *  neither, "nodeUser" has node assignment but no node.update role perm. */
 function makePrismaStub(): any {
-  return {
-    systemSetting: { findUnique: async () => null },
+  const stub: any = {
+    systemSetting: { findUnique: async () => null, findFirst: async () => null },
     node: { findUnique: async () => null, update: async () => ({}) },
     server: {
       findUnique: async () => ({
@@ -58,9 +58,59 @@ function makePrismaStub(): any {
         return [];
       },
     },
+    roleGrant: { findMany: async () => [] },
     roleServerGrant: { findMany: async () => [] },
     roleNodeGrant: { findMany: async () => [] },
+    apikey: { findUnique: async () => null },
   };
+  stub.user = {
+    findUnique: async ({ where }: any) => {
+      const roles = await stub.role.findMany({ where: { users: { some: { id: where?.id } } } });
+      return {
+        id: where?.id,
+        banned: false,
+        lockedUntil: null,
+        roles: roles.map((role: any, index: number) => ({
+          id: role.id ?? `role-${index}`,
+          name: role.name ?? `Role ${index}`,
+          permissions: role.permissions ?? [],
+          personalForUserId: null,
+          migratedFrom: [],
+          administratorLevel: false,
+        })),
+        personalRole: null,
+      };
+    },
+  };
+  stub.serverAccess.findMany = async ({ where }: any) => {
+    const userId = where?.userId ?? "owner";
+    const serverId = where?.serverId ?? "s1";
+    const access = await stub.serverAccess.findUnique({
+      where: { userId_serverId: { userId, serverId } },
+    });
+    if (!access) return [];
+    const server = await stub.server.findUnique({ where: { id: serverId } });
+    return [{
+      id: `access-${userId}-${serverId}`,
+      userId,
+      serverId,
+      permissions: access.permissions ?? [],
+      grantedById: null,
+      systemOwnerGrant: false,
+      server: { ownerId: server?.ownerId ?? "owner" },
+    }];
+  };
+  stub.nodeAssignment.findMany = async ({ where }: any) => {
+    const userId = where?.OR?.[0]?.userId;
+    const assignment = await stub.nodeAssignment.findFirst({ where: { userId } });
+    return assignment ? [{
+      ...assignment,
+      userId: assignment.userId ?? userId,
+      roleId: assignment.roleId ?? null,
+      expiresAt: assignment.expiresAt ?? null,
+    }] : [];
+  };
+  return stub;
 }
 
 describe("WS server_control authorization", () => {
@@ -82,7 +132,8 @@ describe("WS server_control authorization", () => {
     const errors = client.socket.sent
       .map((d: any) => JSON.parse(d))
       .filter((m: any) => m.type === "error");
-    expect(errors.some((e: any) => e.error === "PERMISSION_DENIED")).toBe(true);
+    // No grant makes the target invisible, so the gateway masks it as 404.
+    expect(errors.some((e: any) => e.error === "SERVER_NOT_FOUND")).toBe(true);
     gw.destroy();
   });
 
@@ -334,13 +385,13 @@ describe("sendConsoleCommand API-key scope ceiling", () => {
     const prisma: any = makePrismaStub();
     const gw: any = new WebSocketGateway(prisma, loggerStub);
     // A stranger with no row, no roles, no node access — the key's scope
-    // must not REPLACE the user-level permission check.
+    // must not REPLACE the user-level permission check or make the server visible.
     await expect(
       gw.sendConsoleCommand("s1", "plain", "help\n", {
         permissions: ["console.write"],
         apiKeyId: "k2",
       }),
-    ).rejects.toMatchObject({ code: 403 });
+    ).rejects.toMatchObject({ code: 404 });
     gw.destroy();
   });
 });

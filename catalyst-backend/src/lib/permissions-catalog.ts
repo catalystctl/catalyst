@@ -37,6 +37,7 @@ export const PERMISSION_CATEGORIES: PermissionCategory[] = [
       { value: 'server.stop', label: 'Stop servers' },
       { value: 'server.delete', label: 'Delete servers' },
       { value: 'server.suspend', label: 'Suspend servers' },
+      { value: 'server.share', label: 'Manage server access and sharing' },
       { value: 'server.transfer', label: 'Transfer ownership' },
       { value: 'server.schedule', label: 'Manage schedules/tasks' },
       { value: 'server.update', label: 'Update server settings' },
@@ -269,6 +270,8 @@ export function getPermissionCategory(value: string): PermissionCategory | undef
  * `admin.write` satisfies any concrete permission; `admin.read` any read.
  */
 export function hasPermission(request: any, permission: string): boolean {
+  const principal = requestRbacPrincipal(request);
+  if (principal !== null) return flatPrincipalPermission(principal, permission);
   const perms: string[] = request.user?.permissions ?? [];
   return hasGrant(perms, permission);
 }
@@ -277,6 +280,8 @@ export function hasPermission(request: any, permission: string): boolean {
  * Check if a request's user has admin-level access.
  */
 export function isAdmin(request: any): boolean {
+  const principal = requestRbacPrincipal(request);
+  if (principal !== null) return flatPrincipalPermission(principal, 'admin.read');
   const perms: string[] = request.user?.permissions ?? [];
   return perms.includes('*') || perms.includes('admin.write') || perms.includes('admin.read');
 }
@@ -285,6 +290,8 @@ export function isAdmin(request: any): boolean {
  * Check if a request's user has any of the specified permissions.
  */
 export function hasAnyPermission(request: any, permissions: string[]): boolean {
+  const principal = requestRbacPrincipal(request);
+  if (principal !== null) return permissions.some((permission) => flatPrincipalPermission(principal, permission));
   const perms: string[] = request.user?.permissions ?? [];
   return permissions.some((p) => hasGrant(perms, p));
 }
@@ -292,8 +299,18 @@ export function hasAnyPermission(request: any, permissions: string[]): boolean {
 import { prisma } from '../db.js';
 import { SimpleCache } from './cache.js';
 import { registerCacheStats } from './cache.js';
-import { broadcastCacheInvalidate, onCacheInvalidate } from './cache-bus.js';
+import { onCacheInvalidate } from './cache-bus.js';
 import { hasGrant } from './permissions.js';
+import { requestRbacPrincipal } from './rbac/request.js';
+import {
+  exactPermissionArray,
+  flatPrincipalPermission,
+  flattenCompiledForLegacy,
+  hasLegacyReadAdminSet,
+  hasLegacyWriteAdminSet,
+} from './rbac/principal.js';
+import { flushRbacResolver, invalidateRbacResolver, resolveUserCompiled } from './rbac/resolver.js';
+import { effectiveServerPermissionsUser, nodeAllows } from './rbac/check.js';
 
 /**
  * The canonical server-scoped permission set — the "subuser permission list".
@@ -312,6 +329,7 @@ export const ALL_SERVER_PERMISSIONS = [
   'server.startup', 'server.resources',
   'server.network', 'server.storage', 'server.archive', 'server.migrate',
   'server.transfer', 'server.delete', 'server.schedule', 'server.clone',
+  'server.suspend', 'server.share',
   'console.read', 'console.write',
   'file.read', 'file.write',
   'backup.read', 'backup.create', 'backup.restore', 'backup.delete', 'backup.download',
@@ -337,17 +355,8 @@ registerCacheStats('permissions.scoped', () => scopedPermissionsCache.stats());
  * could let a recently-demoted editor grant permissions they no longer hold.
  */
 export async function resolveUserPermissionsLive(userId: string): Promise<string[]> {
-  const roles = await prisma.role.findMany({
-    where: { users: { some: { id: userId } } },
-    select: { permissions: true },
-  });
-  const permissions = new Set<string>();
-  for (const role of roles) {
-    for (const perm of role.permissions) {
-      permissions.add(perm);
-    }
-  }
-  return [...permissions];
+  const compiled = await resolveUserCompiled({ userId, bypassCache: true });
+  return flattenCompiledForLegacy(compiled);
 }
 
 /**
@@ -359,18 +368,8 @@ export async function resolveUserPermissions(
 ): Promise<string[]> {
   const cached = permissionsCache.get(userId);
   if (cached) return cached;
-
-  const roles = await prisma.role.findMany({
-    where: { users: { some: { id: userId } } },
-    select: { permissions: true },
-  });
-  const permissions = new Set<string>();
-  for (const role of roles) {
-    for (const perm of role.permissions) {
-      permissions.add(perm);
-    }
-  }
-  const result = [...permissions];
+  const compiled = await resolveUserCompiled({ userId });
+  const result = flattenCompiledForLegacy(compiled);
   permissionsCache.set(userId, result);
   return result;
 }
@@ -384,18 +383,26 @@ export async function resolveUserPermissionsWithClient(
   client: { role: { findMany: Function } },
   userId: string,
 ): Promise<string[]> {
+  const candidate = client as unknown as {
+    user?: { findUnique?: unknown };
+    roleGrant?: { findMany?: unknown };
+    systemSetting?: { findFirst?: unknown };
+  };
+  if (typeof candidate.user?.findUnique === 'function' &&
+      typeof candidate.roleGrant?.findMany === 'function' &&
+      typeof candidate.systemSetting?.findFirst === 'function') {
+    const compiled = await resolveUserCompiled({ client: client as unknown as typeof prisma, userId });
+    return flattenCompiledForLegacy(compiled);
+  }
   const cached = permissionsCache.get(userId);
   if (cached) return cached;
-
   const roles = await client.role.findMany({
     where: { users: { some: { id: userId } } },
     select: { permissions: true },
   });
   const permissions = new Set<string>();
   for (const role of roles) {
-    for (const perm of role.permissions) {
-      permissions.add(perm);
-    }
+    for (const perm of role.permissions) permissions.add(perm);
   }
   const result = [...permissions];
   permissionsCache.set(userId, result);
@@ -433,13 +440,60 @@ export async function resolveServerPermissions(
   nodeId: string | null,
   client: Pick<typeof prisma, "roleServerGrant" | "roleNodeGrant"> = prisma,
 ): Promise<string[]> {
-  // SECURITY: the key must include nodeId. Node-scoped resolutions pass a
-  // serverId of "" with a real nodeId; keying only on userId:serverId made a
-  // grant on node A authorize node B key minting via a cache collision.
+  // SECURITY: the key must include both targets. Node-scoped resolutions pass
+  // a serverId of "" with a real nodeId; keying only on userId made a grant on
+  // one target authorize another target through a cache collision.
   const cacheKey = `${userId}:${serverId}:${nodeId ?? ''}`;
   const cached = scopedPermissionsCache.get(cacheKey);
   if (cached) return cached;
 
+  const candidate = client as unknown as {
+    user?: { findUnique?: unknown };
+    roleGrant?: { findMany?: unknown };
+    systemSetting?: { findFirst?: unknown };
+    server?: { findUnique?: unknown };
+  };
+  const fullClient = typeof candidate.user?.findUnique === 'function' &&
+    typeof candidate.roleGrant?.findMany === 'function' &&
+    typeof candidate.systemSetting?.findFirst === 'function' &&
+    typeof candidate.server?.findUnique === 'function';
+
+  if (fullClient) {
+    const full = client as unknown as typeof prisma;
+    const compiled = await resolveUserCompiled({ client: full, userId });
+    let targetNodeId = nodeId;
+    const values = new Set<string>();
+
+    if (serverId) {
+      const server = await full.server.findUnique({
+        where: { id: serverId },
+        select: { id: true, nodeId: true, ownerId: true },
+      });
+      // A missing target must not fall back to a global permission set.
+      if (server === null) return exactPermissionArray([]);
+      targetNodeId = server.nodeId;
+      for (const permission of effectiveServerPermissionsUser(compiled, server)) values.add(permission);
+    } else {
+      for (const permission of compiled.serversAll) values.add(permission);
+      if (targetNodeId !== null) {
+        for (const permission of compiled.serversOnNode.get(targetNodeId) ?? []) values.add(permission);
+      }
+    }
+
+    // Compatibility markers for older raw-includes callers. The array is
+    // exact-marked below, so these markers never re-enable alias expansion.
+    if (compiled.superuser) values.add('*');
+    if (hasLegacyWriteAdminSet(compiled)) values.add('admin.write');
+    if (hasLegacyReadAdminSet(compiled)) values.add('admin.read');
+    if (targetNodeId !== null && nodeAllows(compiled, 'node.update', targetNodeId)) values.add('node.update');
+
+    const result = exactPermissionArray(values);
+    scopedPermissionsCache.set(cacheKey, result);
+    return result;
+  }
+
+  // Incomplete mock clients retain the old store-specific behavior. Real
+  // Prisma clients always take the target-aware branch above.
   const [globalPerms, serverGrants, nodeGrants] = await Promise.all([
     resolveUserPermissions(userId),
     client.roleServerGrant.findMany({
@@ -476,7 +530,7 @@ export function invalidateUserPermissions(userId: string): void {
   // Scoped entries are keyed `${userId}:${serverId}` with no prefix scan, so
   // clear the scoped map locally instead of relying on the broadcast round-trip.
   scopedPermissionsCache.clear();
-  broadcastCacheInvalidate('permissions', { userId });
+  invalidateRbacResolver(userId);
 }
 
 /**
@@ -486,7 +540,7 @@ export function invalidateUserPermissions(userId: string): void {
 export function flushPermissionsCache(): void {
   permissionsCache.clear();
   scopedPermissionsCache.clear();
-  broadcastCacheInvalidate('permissions', { flushAll: true });
+  flushRbacResolver();
 }
 
 // Multi-worker IPC handlers (local-only apply; broadcast already done by sender)

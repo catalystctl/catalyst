@@ -10,8 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../ui/dialog';
-import { useAuthStore } from '../../stores/authStore';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { usePluginTabs } from '../../plugins/hooks';
 
 /**
@@ -26,22 +25,21 @@ export default function NavSectionsMenu({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation('layout');
-  const user = useAuthStore((s) => s.user);
+  const { check: hasAccess } = useEffectiveAccess();
   const pluginTabs = usePluginTabs('admin');
   const { pathname } = useLocation();
 
   const groups = useMemo(() => {
-    const permissions = user?.permissions ?? [];
     const base = buildGroups(t)
       .map((group) => ({
         ...group,
-        links: group.links.filter((link) => hasAnyPermission(permissions, link.permissions)),
+        links: group.links.filter((link) => hasAccess(link.permissions)),
       }))
       .filter((group) => group.links.length > 0);
 
-    const visibleTabs = hasAnyPermission(permissions, ['admin.read', 'admin.write'])
-      ? pluginTabs.filter((tab) => !tab.requiredPermissions?.length || hasAnyPermission(permissions, tab.requiredPermissions))
-      : [];
+    const visibleTabs = pluginTabs.filter((tab) => tab.requiredPermissions?.length
+      ? hasAccess(tab.requiredPermissions, { includeTargets: false })
+      : hasAccess(['settings.read', 'settings.write', 'admin.read', 'admin.write'], { includeTargets: false }));
     if (visibleTabs.length > 0) {
       base.push({
         id: 'plugins',
@@ -50,12 +48,12 @@ export default function NavSectionsMenu({
           to: `/admin/plugin/${tab.id}`,
           label: tab.label,
           icon: tab.id.includes('ticket') ? Ticket : Plug,
-          permissions: tab.requiredPermissions?.length ? tab.requiredPermissions : ['admin.read', 'admin.write'],
+          permissions: tab.requiredPermissions?.length ? tab.requiredPermissions : ['settings.read', 'settings.write', 'admin.read', 'admin.write'],
         })),
       });
     }
     return base;
-  }, [t, user?.permissions, pluginTabs]);
+  }, [t, pluginTabs, hasAccess]);
 
   const main = buildMain(t);
   const activeTarget = [...main, ...groups.flatMap((group) => group.links)]

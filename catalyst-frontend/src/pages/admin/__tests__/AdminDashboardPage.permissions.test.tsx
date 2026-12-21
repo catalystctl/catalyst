@@ -10,6 +10,17 @@ vi.mock('../../../hooks/useAdmin', () => ({
 vi.mock('../../../hooks/useClusterMetrics', () => ({ useClusterMetrics: () => ({ data: undefined, isLoading: false }) }));
 vi.mock('../../../components/admin/ClusterResourcesChart', () => ({ ClusterResourcesChart: () => null }));
 
+vi.mock('../../../hooks/useEffectiveAccess', async () => {
+  const { useAuthStore } = await import('../../../stores/authStore');
+  const { hasAnyPermission } = await import('../../../utils/permissions');
+  return {
+    useEffectiveAccess: () => {
+      const permissions = useAuthStore((state) => state.user?.permissions);
+      return { check: (required: readonly string[]) => hasAnyPermission(permissions, required) };
+    },
+  };
+});
+
 import { useAuthStore } from '../../../stores/authStore';
 import AdminDashboardPage from '../AdminDashboardPage';
 

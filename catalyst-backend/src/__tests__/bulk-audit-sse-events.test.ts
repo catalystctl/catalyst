@@ -13,6 +13,7 @@ import { nanoid } from 'nanoid';
 import { prisma } from '../db.js';
 import { bulkServerRoutes } from '../routes/bulk-servers.js';
 import { setWsGateway } from '../websocket/gateway.js';
+import { apiKeyEditorPrincipal } from '../lib/api-key-rbac.js';
 
 const captures = {
   admin: [] as Array<{ eventType: string; data: Record<string, unknown> }>,
@@ -37,6 +38,7 @@ function buildApp(): FastifyInstance {
       email: `${testName}@example.com`,
       username: testName,
       permissions: ['*'],
+      rbacPrincipal: apiKeyEditorPrincipal({ userId, permissions: ['*'] }),
     };
   });
   const gatewayMock = {

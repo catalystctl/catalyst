@@ -6,9 +6,10 @@
  * permissions, and must not let an actor change their own server access.
  */
 import 'dotenv/config';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import Fastify from 'fastify';
 import { prisma } from '../db.js';
+import { getAuth, initAuth } from '../auth.js';
 import { adminRoutes } from '../routes/admin.js';
 import { nanoid } from 'nanoid';
 
@@ -64,6 +65,7 @@ let ownerPartialActorId = '';
 let ownerCompleteActorId = '';
 let selfActorId = '';
 let createOnlyActorId = '';
+let superActorId = '';
 let targetUserId = '';
 let otherOwnerId = '';
 
@@ -72,6 +74,7 @@ let ownerPartialRoleId = '';
 let ownerCompleteRoleId = '';
 let selfRoleId = '';
 let createOnlyRoleId = '';
+let superRoleId = '';
 
 beforeAll(async () => {
   const location = await prisma.location.create({
@@ -138,7 +141,7 @@ beforeAll(async () => {
     await createRole(['user.update'])
   ).id;
   ownerPartialRoleId = (
-    await createRole(['user.update', 'server.read'])
+    await createRole(['user.update', 'server.read', 'server.share'])
   ).id;
   ownerCompleteRoleId = (
     await createRole(['user.update', 'server.read', 'server.start', 'server.stop', 'alert.read'])
@@ -149,12 +152,16 @@ beforeAll(async () => {
   createOnlyRoleId = (
     await createRole(['user.create'])
   ).id;
+  superRoleId = (
+    await createRole(['*'])
+  ).id;
   roleIds.push(
     bareNodeRoleId,
     ownerPartialRoleId,
     ownerCompleteRoleId,
     selfRoleId,
     createOnlyRoleId,
+    superRoleId,
   );
 
   bareNodeActorId = (await createUser(bareNodeRoleId, 'bare-node')).id;
@@ -162,6 +169,7 @@ beforeAll(async () => {
   ownerCompleteActorId = (await createUser(ownerCompleteRoleId, 'complete-owner')).id;
   selfActorId = (await createUser(selfRoleId, 'self-actor')).id;
   createOnlyActorId = (await createUser(createOnlyRoleId, 'create-only')).id;
+  superActorId = (await createUser(superRoleId, 'super-actor')).id;
   targetUserId = (await createUser(undefined, 'target-user')).id;
   userIds.push(
     bareNodeActorId,
@@ -169,6 +177,7 @@ beforeAll(async () => {
     ownerCompleteActorId,
     selfActorId,
     createOnlyActorId,
+    superActorId,
     targetUserId,
   );
 
@@ -242,20 +251,20 @@ describe('admin user ServerAccess grant authorization', () => {
     await app.close();
   });
 
-  it('refuses granting the default subuser permission set the actor does not hold', async () => {
+  it('refuses granting the default subuser permission set a non-owner does not hold', async () => {
     const app = buildApp();
     currentUser = {
       userId: ownerPartialActorId,
-      permissions: ['user.update', 'server.read'],
+      permissions: ['user.update', 'server.read', 'server.share'],
     };
     const res = await app.inject({
       method: 'PUT',
       url: `/api/admin/users/${targetUserId}`,
-      payload: { serverIds: [server2Id] },
+      payload: { serverIds: [serverId] },
     });
     expect(res.statusCode).toBe(403);
     const rows = await prisma.serverAccess.findMany({
-      where: { userId: targetUserId, serverId: server2Id },
+      where: { userId: targetUserId, serverId },
     });
     expect(rows).toHaveLength(0);
     await app.close();
@@ -280,6 +289,80 @@ describe('admin user ServerAccess grant authorization', () => {
       ['server.read', 'server.start', 'server.stop', 'alert.read'].sort(),
     );
     await app.close();
+  });
+
+  it('leaves password, profile, roles, and existing shares untouched when share validation fails', async () => {
+    const app = buildApp();
+    initAuth();
+    const authApi = getAuth().api as unknown as { setUserPassword: (args: unknown) => Promise<unknown> };
+    const passwordSpy = vi.spyOn(authApi, 'setUserPassword').mockResolvedValue({});
+    try {
+      const originalUsername = `atomic-before-${nanoid(6)}`;
+      await prisma.user.update({
+        where: { id: targetUserId },
+        data: { username: originalUsername, roles: { set: [{ id: bareNodeRoleId }] } },
+      });
+      await prisma.account.create({
+        data: {
+          accountId: `atomic-${nanoid(8)}`,
+          providerId: 'credential',
+          userId: targetUserId,
+          password: 'before-hash',
+        },
+      });
+      await prisma.serverAccess.create({
+        data: {
+          userId: targetUserId,
+          serverId: server2Id,
+          permissions: ['server.read'],
+          grantedById: superActorId,
+          systemOwnerGrant: false,
+        },
+      });
+      const beforeUser = await prisma.user.findUnique({
+        where: { id: targetUserId },
+        include: { roles: { select: { id: true } } },
+      });
+      const beforeShares = await prisma.serverAccess.findMany({
+        where: { userId: targetUserId },
+        orderBy: { serverId: 'asc' },
+        select: { serverId: true, permissions: true, grantedById: true, systemOwnerGrant: true },
+      });
+
+      currentUser = { userId: superActorId, permissions: ['*'] };
+      const res = await app.inject({
+        method: 'PUT',
+        url: `/api/admin/users/${targetUserId}`,
+        payload: {
+          password: 'NewStrongPassword!123',
+          username: `atomic-after-${nanoid(6)}`,
+          roleIds: [ownerCompleteRoleId],
+          serverIds: ['missing-server'],
+        },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(passwordSpy).not.toHaveBeenCalled();
+
+      const afterUser = await prisma.user.findUnique({
+        where: { id: targetUserId },
+        include: { roles: { select: { id: true } } },
+      });
+      const afterAccount = await prisma.account.findFirst({
+        where: { userId: targetUserId, providerId: 'credential' },
+      });
+      const afterShares = await prisma.serverAccess.findMany({
+        where: { userId: targetUserId },
+        orderBy: { serverId: 'asc' },
+        select: { serverId: true, permissions: true, grantedById: true, systemOwnerGrant: true },
+      });
+      expect(afterUser?.username).toBe(beforeUser?.username);
+      expect(afterUser?.roles.map((role) => role.id).sort()).toEqual(beforeUser?.roles.map((role) => role.id).sort());
+      expect(afterAccount?.password).toBe('before-hash');
+      expect(afterShares).toEqual(beforeShares);
+    } finally {
+      passwordSpy.mockRestore();
+      await app.close();
+    }
   });
 
   it('forbids changing your own serverIds', async () => {

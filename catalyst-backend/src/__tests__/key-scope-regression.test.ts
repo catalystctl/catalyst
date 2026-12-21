@@ -43,10 +43,11 @@ describe("key-scope — mandatory actor on the access helpers (Guard A)", () => 
     }
   });
 
-  it("power's gate enforces its own key ceiling from request.user", () => {
+  it("power's gate delegates to the actor-threaded target-aware action guard", () => {
     const power = readSrc("routes/servers/power-shared.ts");
     expect(power).toContain("request: FastifyRequest");
-    expect(power).toContain("enforceKeyScope(request.user");
+    expect(power).toContain("ensureServerAction(server, request.user.userId, permissions, reply, request.user");
+    expect(power).toContain("mode: requireAll ? 'all' : 'any'");
   });
 
   it("Actor threading survives in the call sites (spot anchors)", () => {
@@ -66,7 +67,7 @@ const GATE_PATTERNS: RegExp[] = [
   // Route-config declarations (the preferred, uniform idiom).
   /requiredPermission/, /requiredAllPermissions/, /keyScopeExemptReason/,
   // Actor-threaded access helpers (the key ceiling lives inside them).
-  /ensureServerAccess\(/, /ensureBackupAccess\(/, /ensurePowerAccess\(/,
+  /ensureServerAccess\(/, /ensureServerAction\(/, /ensureBackupAccess\(/, /ensurePowerAccess\(/,
   /ensureSchedulePermission\(/, /ensureActionPermission\(/, /ensureDatabasePermission\(/,
   /ensureSuspendPermission\(/, /ensureArchivePermission\(/, /requireFileAccess\(/,
   /canAccessServer\(/, /canManageSubusers\(/,
@@ -77,6 +78,8 @@ const GATE_PATTERNS: RegExp[] = [
   /requireAdmin\(/, /ensureAdmin\(/, /isAdminCaller\(/, /isAdminUser\(/,
   /requireRead\(/, /requireWrite\(/, /requirePermission\(/, /requireApiKeyRead\b/,
   /hasGrant\(/, /permissionMatches\(/, /isAdmin\(/,
+  // Target-aware principal checks intersect the live user and API-key ceiling.
+  /canPanel\(/, /canNode\(/, /canServer\(/, /authorizeNode\(/,
 ];
 
 const ROUTE_RE = /app\.(get|post|put|patch|delete)\(\s*(['"`])([^'"`]+)\2\s*,/g;

@@ -1,9 +1,12 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog, buildServerAuditDetails } from "../../middleware/audit.js";
-import { hasGrant } from "../../lib/permissions.js";
-import { allocateIpForServer, checkAnyPerm, checkIsAdmin, decryptBackupConfig, encryptBackupConfig, enforceKeyScope, ensureNotSuspended, ensureServerAccess, OWNER_SERVER_PERMISSIONS, redactBackupConfig, releaseIpForServer, ServerState, shouldUseIpam } from './_helpers.js';
+import { allocateIpForServer, decryptBackupConfig, encryptBackupConfig, ensureServerAccess, ensureServerAction, redactBackupConfig, releaseIpForServer, revokeSftpTokensForUser, ServerState, shouldUseIpam } from './_helpers.js';
+import { canCreateServerOn, canServer, nodeAllows, serverAllows } from '../../lib/rbac/check.js';
+import { flatPrincipalPermission, hasLegacyWriteAdminSet } from '../../lib/rbac/principal.js';
+import { resolveRequestPrincipal } from '../../lib/rbac/request.js';
 import { emitServerOperationProgress } from "../../lib/server-operation-progress.js";
+import { captureSystemError } from "../../services/error-logger.js";
 import { streamServerData } from "../../services/server-file-stream.js";
 import { publishCacheInvalidate } from "../../lib/event-bus.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
@@ -34,17 +37,21 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
   };
 
   /**
-   * Archive/restore gate: its own capability (server.archive), admin tier,
-   * or legacy server.suspend grants via the hasGrant alias window.
-   * admin.read is a read grant and must not archive.
+   * Archive/restore gate, evaluated target-aware on the concrete server.
+   * server.archive is server-scoped and excluded from the owner implicit set,
+   * so owners need an explicit grant; legacy server.suspend grants reach it
+   * through the adapter's additive expansion, and admin.read never satisfies
+   * it (server.archive is not a read permission). The compiled principal
+   * intersects the API-key ceiling.
    */
-  const ensureArchivePermission = (request: FastifyRequest, reply: FastifyReply) => {
-    if (checkAnyPerm(request, ['*', 'admin.write', 'server.archive'])) {
-      return true;
-    }
-    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin access required");
-    return false;
-  };
+  const ensureArchivePermission = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    server: { id: string; nodeId: string; ownerId: string },
+  ) => ensureServerAction(server, request.user.userId, ['server.archive'], reply, request.user, {
+    allowSuspended: true,
+    deniedMessage: 'Admin access required',
+  });
 
   app.patch(
     "/:id/restart-policy",
@@ -73,10 +80,6 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       const canUpdate = await ensureServerAccess(
@@ -121,10 +124,6 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       const canUpdate = await ensureServerAccess(
@@ -224,10 +223,6 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
-      }
-
       // SECURITY: backup settings include storage destination and S3/SFTP
       // credentials — a subuser holding only server.start could previously
       // redirect every future backup to an attacker-controlled endpoint
@@ -243,7 +238,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       if (!canUpdate) return reply;
 
       // SECURITY: the backup space allocation is a server resource, gated by
-      // server.update in PUT /servers/:id. Without the same check here a
+      // server.resources in PUT /servers/:id. Without the same check here a
       // subuser holding only backup.create could raise their own quota to the
       // 1 TB ceiling and fill the node's disk (issue #318).
       if (
@@ -253,7 +248,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         const canChangeAllocation = await ensureServerAccess(
           id,
           request.user.userId,
-          "server.update",
+          "server.resources",
           reply,
           request.user,
         );
@@ -354,38 +349,23 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
           where: { id },
           select: { ownerId: true, nodeId: true },
         });
-        const { decideServerAccess } = await import("../../lib/server-access.js");
-        const { resolveServerPermissions } = await import(
-          "../../lib/permissions-catalog.js"
-        );
-        const serverAccessRow = await prisma.serverAccess.findFirst({
-          where: { serverId: id, userId: request.user.userId },
-          select: { permissions: true },
-        });
-        const rolePerms = await resolveServerPermissions(
-          request.user.userId,
-          id,
-          credServer?.nodeId ?? null
-        );
-        const nodeManagePath = credServer?.nodeId
-          ? (await import("../../lib/permissions.js").then((m) =>
-              m.hasNodeAccess(prisma, request.user.userId, credServer.nodeId)
-            )) && rolePerms.includes("node.update")
-          : false;
-        const decision = decideServerAccess({
-          isOwner: credServer?.ownerId === request.user.userId,
-          hasExplicitServerAccess: Boolean(serverAccessRow),
-          rolePermissions: rolePerms,
-          hasNodeAccess: nodeManagePath,
-          requiredPermission: "backup.create",
-        });
-        if (
-          !decision.allowed ||
-          decision.reason === "server_access" ||
-          decision.reason === "role_permission"
-        ) {
+        if (!credServer) {
+          return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
+        }
+        const principal = await resolveRequestPrincipal(request);
+        const target = { id, nodeId: credServer.nodeId, ownerId: credServer.ownerId };
+        const userNodeManage = nodeAllows(principal.user, "node.update", credServer.nodeId) &&
+          serverAllows(principal.user, "backup.create", target);
+        const userAllowed = principal.user.userId === credServer.ownerId ||
+          hasLegacyWriteAdminSet(principal.user) || userNodeManage;
+        let keyAllowed = true;
+        if (principal.key !== null && !principal.key.allPermissions) {
+          const keyBackup = serverAllows(principal.key.compiled, "backup.create", target);
+          const keyNodeManage = nodeAllows(principal.key.compiled, "node.update", credServer.nodeId);
+          keyAllowed = keyBackup && (!userNodeManage || keyNodeManage);
+        }
+        if (!userAllowed || !keyAllowed) {
           return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Storage/credential changes require admin or node-manage access");
-
         }
       }
 
@@ -457,41 +437,10 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
+      if (!(await ensureServerAction(server, request.user.userId, ['server.migrate'], reply, request.user, {
+        deniedMessage: 'You do not have permission to transfer this server',
+      }))) {
         return reply;
-      }
-
-
-      // API keys act within their own scope (same ceiling as ensureServerAccess).
-      if (!enforceKeyScope(request.user, "server.migrate")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You do not have permission to transfer this server");
-      }
-
-      // Check permission: owner | ServerAccess(server.migrate) | node manager
-      // (node.server_manage, legacy node.update) | admin.write/*. hasGrant keeps
-      // legacy server.transfer grants valid during the alias window; bare node
-      // assignment alone is NOT enough.
-      if (server.ownerId !== request.user.userId) {
-        const explicit = await prisma.serverAccess.findFirst({
-          where: {
-            serverId: id,
-            userId: request.user.userId,
-          },
-          select: { permissions: true },
-        });
-        const hasExplicitGrant =
-          explicit?.permissions.some((p) => hasGrant([p], "server.migrate")) ?? false;
-        if (!hasExplicitGrant && !checkIsAdmin(request, "admin.write")) {
-          const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-          const { hasNodeAccess } = await import("../../lib/permissions.js");
-          const rolePerms = await resolveServerPermissions(request.user.userId, server.id, server.nodeId);
-          const nodeManage =
-            (await hasNodeAccess(prisma, request.user.userId, server.nodeId)) &&
-            (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-          if (!hasGrant(rolePerms, "server.migrate") && !nodeManage) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You do not have permission to transfer this server");
-          }
-        }
       }
 
       // Check if already on target node
@@ -506,6 +455,14 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
 
       if (!targetNode) {
         return apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, "Target node not found");
+      }
+
+      // Migration creates the server on the target node. Source server.migrate
+      // alone is insufficient; panel server.create OR node.create_servers on
+      // this target is required, intersected with the API-key ceiling.
+      const principal = await resolveRequestPrincipal(request);
+      if (!canCreateServerOn(principal, targetNodeId)) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Server creation access required on the target node');
       }
 
       // Check if target node is online
@@ -790,25 +747,29 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
   // Search users eligible as transfer-ownership targets (owner or admin.write)
   app.get(
     "/:serverId/transfer-candidates",
-    { schema: { summary: "List transfer candidates", description: "List transfer candidates.", tags: ["Admin Ops"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    { schema: { summary: "List transfer candidates", description: "List transfer candidates.", tags: ["Admin Ops"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { rateLimit: { max: 20, timeWindow: "1 minute" }, requiredPermission: null, keyScopeExemptReason: "owner-or-read-admin gate with 404 masquerade on the request principal" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
-      const userId = request.user.userId;
       const { search, limit } = request.query as { search?: string; limit?: string | number };
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
-        select: { id: true, ownerId: true },
+        select: { id: true, ownerId: true, nodeId: true },
       });
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Not found");
       }
 
-      // Read endpoint: owner or read-capable admin. checkIsAdmin's read branch
-      // admits admin.read (plus admin.write/*); non-admins get the 404
+      // Read endpoint: owner or read-capable admin, evaluated on the compiled
+      // principal (admin.read plus admin.write/* via the legacy read-admin
+      // set, intersected with the API-key ceiling). Non-admins get the 404
       // masquerade to avoid server enumeration.
-      const isAdmin = checkIsAdmin(request, "admin.read");
-      if (server.ownerId !== userId && !isAdmin) {
+      const principal = await resolveRequestPrincipal(request);
+      const isAdmin = flatPrincipalPermission(principal, "admin.read");
+      const isOwner = principal.user.ownerImplicit && principal.user.userId === server.ownerId;
+      // Owner identity and the admin tier are both necessary role checks, but
+      // neither may bypass the API-key ceiling on this concrete server.
+      if ((!isOwner && !isAdmin) || !canServer(principal, 'server.read', server)) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Not found");
       }
 
@@ -854,40 +815,20 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "newOwnerId is required");
       }
 
-      // Only the current owner or an admin can transfer ownership
       const server = await prisma.server.findUnique({
         where: { id: serverId },
-        select: { id: true, name: true, ownerId: true },
+        select: { id: true, name: true, ownerId: true, nodeId: true },
       });
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      // API keys act within their own scope (same ceiling as ensureServerAccess).
-      if (!enforceKeyScope(request.user, "server.transfer")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Only the server owner, a server.transfer holder, or an admin can transfer ownership");
-      }
-
-      // server.transfer finally gates ownership transfer: owner |
-      // ServerAccess(server.transfer) | global role holding server.transfer |
-      // admin.write/*. Node-manage deliberately does not apply — ownership is
-      // not a node operation.
-      const isAdmin = checkIsAdmin(request, "admin.write");
-      if (server.ownerId !== userId && !isAdmin) {
-        const explicit = await prisma.serverAccess.findFirst({
-          where: { serverId, userId },
-          select: { permissions: true },
-        });
-        const hasExplicitGrant =
-          explicit?.permissions.some((p) => hasGrant([p], "server.transfer")) ?? false;
-        if (!hasExplicitGrant) {
-          const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-          const rolePerms = await resolveServerPermissions(userId, serverId, null);
-          if (!hasGrant(rolePerms, "server.transfer")) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Only the server owner, a server.transfer holder, or an admin can transfer ownership");
-          }
-        }
+      if (!(await ensureServerAction(server, userId, ['server.transfer'], reply, request.user, {
+        allowSuspended: true,
+        deniedMessage: 'Only the server owner, a server.transfer holder, or an admin can transfer ownership',
+      }))) {
+        return reply;
       }
 
       if (newOwnerId === server.ownerId) {
@@ -900,27 +841,43 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.USER_NOT_FOUND, "Target user not found");
       }
 
-      // Transfer ownership and ensure the new owner has full access
+      // Transfer ownership. The conditional update prevents two concurrent
+      // transfers from both committing and leaving the losing recipient with
+      // an owner row.
       const updated = await prisma.$transaction(async (tx) => {
-        const s = await tx.server.update({
-          where: { id: serverId },
+        const claimed = await tx.server.updateMany({
+          where: { id: serverId, ownerId: server.ownerId },
           data: { ownerId: newOwnerId },
         });
-        // Ensure the new owner has a ServerAccess row with full permissions
-        await tx.serverAccess.upsert({
-          where: { userId_serverId: { userId: newOwnerId, serverId } },
-          create: {
-            userId: newOwnerId,
-            serverId,
-            permissions: [...OWNER_SERVER_PERMISSIONS],
-          },
-          update: {
-            // Merge full owner set so transfer always grants reinstall/rebuild/backup/db/etc.
-            permissions: [...OWNER_SERVER_PERMISSIONS],
-          },
+        if (claimed.count !== 1) return null;
+        // Ownership is being transferred, so the previous owner's row must not
+        // survive as a full-access share. A deliberate new share can be added
+        // afterward through the normal share editor.
+        await tx.serverAccess.deleteMany({
+          where: { serverId, userId: server.ownerId },
         });
-        return s;
+        return tx.server.findUnique({ where: { id: serverId } });
       }, { maxWait: 10_000, timeout: 60_000 });
+
+      if (!updated) {
+        return apiError(reply, 409, ErrorCodes.CONFLICT, "Server ownership changed; retry the transfer");
+      }
+
+      // End any live file sessions belonging to the previous owner as well as
+      // removing the database grant above. The transfer is already committed;
+      // a revocation outage must not turn it into a misleading 500. Heartbeat
+      // revalidation still fails closed if this best-effort cleanup fails.
+      try {
+        await revokeSftpTokensForUser(server.ownerId, serverId);
+      } catch (error) {
+        await captureSystemError({
+          level: 'error',
+          component: 'ServerOwnershipTransfer',
+          message: 'Failed to revoke previous owner SFTP tokens after transfer',
+          stack: error instanceof Error ? error.stack : undefined,
+          metadata: { serverId, previousOwnerId: server.ownerId, newOwnerId },
+        }).catch(() => {});
+      }
 
       await createAuditLog(userId, {
         action: "server.transfer_ownership",
@@ -966,10 +923,6 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
 
-      if (!(ensureArchivePermission(request, reply))) {
-        return reply;
-      }
-
       const server = await prisma.server.findUnique({
         where: { id: serverId },
         include: { node: true },
@@ -977,6 +930,10 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
+      }
+
+      if (!(await ensureArchivePermission(request, reply, server))) {
+        return reply;
       }
 
       if (server.status === "archived") {
@@ -1036,16 +993,16 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
 
-      if (!(ensureArchivePermission(request, reply))) {
-        return reply;
-      }
-
       const server = await prisma.server.findUnique({
         where: { id: serverId },
       });
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
+      }
+
+      if (!(await ensureArchivePermission(request, reply, server))) {
+        return reply;
       }
 
       if (server.status !== "archived") {

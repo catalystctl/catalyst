@@ -66,7 +66,7 @@ async function loadSetup(options: HarnessOptions = {}) {
   const prisma = {
     user: {
       count: vi.fn(async (args?: any) =>
-        args?.where?.roles ? adminCount : userCount,
+        args?.where ? adminCount : userCount,
       ),
       findUnique: vi.fn(async () => options.existingUser ?? fullUser),
       update: vi.fn(async () => fullUser),
@@ -81,6 +81,7 @@ async function loadSetup(options: HarnessOptions = {}) {
     },
     systemSetting: {
       findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null),
       upsert: vi.fn(async () => ({ id: "setup" })),
       count: vi.fn(async () => 0),
     },

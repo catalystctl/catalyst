@@ -383,7 +383,6 @@
     "clearAll": "Clear all",
     "clearFilters": "Clear filters",
     "clearSelection": "Clear",
-    "deleteAccessLoadFailed": "Unable to check which nodes you can delete.",
     "deleteDialog": {
       "message": "You are about to delete <1>{{label}}</1>.",
       "title": "Delete Nodes",

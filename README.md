@@ -173,7 +173,7 @@ Live console streaming over WebSockets, resource metrics, and customizable alert
 
 ### 🔐 Enterprise Security
 
-RBAC with 76 granular permissions, API key authentication with rate limiting, audit logging, TLS support.
+RBAC with 77 granular permissions, API key authentication with rate limiting, audit logging, TLS support.
 
 ### 🔌 Powerful Plugin System
 
@@ -185,7 +185,7 @@ Web-based file editor, SFTP access, upload/download with path validation, and au
 
 ### 🤖 API-First Design
 
-703 REST operations with billing-panel integrations (WHMCS, Paymenter) and an OpenAPI reference.
+747 REST operations with billing-panel integrations (WHMCS, Paymenter) and an OpenAPI reference.
 
 ---
 
@@ -220,6 +220,19 @@ Contributor and operator references stay in this repo:
 - [catalyst-docker/README.md](catalyst-docker/README.md) — deployment, TLS, troubleshooting
 - [tests/README.md](tests/README.md) — the bash E2E suites
 
+### RBAC grants migration
+
+The backend entrypoint applies the RBAC data migration only when its dry run has no unexplained differences. A deferred migration leaves legacy authorization active; set `CATALYST_RBAC_AUTO_MIGRATE=0` to opt out explicitly. Operators can inspect and control the migration with:
+
+```bash
+pnpm --filter catalyst-backend rbac:status
+pnpm --filter catalyst-backend rbac:dry-run
+pnpm --filter catalyst-backend rbac:apply -- --checksum <plan-checksum> --yes
+pnpm --filter catalyst-backend rbac:rollback -- --checksum <baseline-checksum> --yes
+```
+
+Apply and rollback are checksummed and transactional. Rollback refuses after post-upgrade edits to migration-covered stores. Superusers can review Direct-access notes and restore or discard quarantined shares from the Roles page; review changes also prevent rolling back to the original baseline.
+
 ---
 
 ## Project Status
@@ -228,14 +241,14 @@ Contributor and operator references stay in this repo:
 |----------|--------|
 | Core Features (Servers, Nodes, Backups, SFTP) | ✅ Stable |
 | Security (RBAC, Audit, TLS, API Keys) | ✅ Stable |
-| REST API | ✅ 703 operations across 69 route files |
+| REST API | ✅ 747 operations across 70 route files |
 | Real-Time (WebSocket Console, Metrics) | ✅ Stable |
-| Frontend UI | ✅ 89 page components, full admin panel |
+| Frontend UI | ✅ 92 page components, full admin panel |
 | Plugin System | ✅ Stable (10 official plugins in the marketplace) |
 | Task Scheduling | ✅ Stable |
 | Alerting | ✅ Stable |
 | Agent (Rust, containerd) | ✅ Stable |
-| Testing | ✅ 279 backend and 199 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
+| Testing | ✅ 310 backend and 210 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
 | Container Deployment | ✅ Docker Compose, Podman Compose |
 | v2 (Scaling, CLI, Mobile) | 🔮 Planned |
 

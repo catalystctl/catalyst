@@ -50,7 +50,7 @@ vi.mock('../../hooks/useServer', () => ({
       ownerId: 'user-1',
       backupStorageMode: 'local',
       backupAllocationMb: 4096,
-      effectivePermissions: [],
+      effectivePermissions: ['backup.read', 'backup.download'],
     },
   }),
 }));

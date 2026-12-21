@@ -20,10 +20,12 @@ export function ConfigValueInput({
   entry,
   onValueChange,
   className = 'w-full',
+  disabled = false,
 }: {
   entry: ConfigValueEntry;
   onValueChange: (value: string) => void;
   className?: string;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation('server-tabs');
 
@@ -32,6 +34,7 @@ export function ConfigValueInput({
     return (
       <Switch
         checked={checked}
+        disabled={disabled}
         onCheckedChange={(next) => onValueChange(next ? 'true' : 'false')}
         // The key names the setting (a technical identifier, left untranslated);
         // an unnamed key still needs an accessible name.
@@ -45,6 +48,7 @@ export function ConfigValueInput({
       type={entry.type === 'number' ? 'number' : 'text'}
       className={`${className} h-7 rounded-sm border border-border/60 bg-background/40 px-2 font-mono text-mini text-foreground transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 focus:outline-none`}
       value={entry.value}
+      disabled={disabled}
       onChange={(event) => onValueChange(event.target.value)}
       placeholder={entry.key || t('tabs.configuration.valuePlaceholder')}
     />

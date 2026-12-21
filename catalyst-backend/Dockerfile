@@ -119,6 +119,7 @@ RUN set -eu; \
     test -f ./dist/start.js; \
     test -f ./dist/index.js; \
     test -f ./dist/db.js; \
+    test -f ./dist/scripts/migrate-role-grants.js; \
     test -d ./prisma; \
     du -sh ./node_modules
 

@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
-import { apiKeyService, CreateApiKeyRequest, UpdateApiKeyRequest, type ApiKey } from '../services/apiKeys';
+import { apiKeyService, type ApiKey, type CreateApiKeyRequest, type UpdateApiKeyRequest } from '../services/apiKeys';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { notifyError } from '../utils/notify';
@@ -8,10 +8,11 @@ import { notifyError } from '../utils/notify';
 /**
  * Hook to fetch all API keys
  */
-export function useApiKeys() {
+export function useApiKeys(enabled = true) {
   return useQuery({
     queryKey: qk.apiKeys(),
     queryFn: () => apiKeyService.list(),
+    enabled,
     staleTime: 60_000,
     // api_key_* SSE is admin-gated; 5-minute safety poll covers the rest (U8).
     refetchInterval: 300_000,
@@ -52,10 +53,11 @@ export function useApiKeyUsage(id: string | undefined) {
 /**
  * Hook to fetch the permissions catalog (categories + permissions).
  */
-export function usePermissionsCatalog() {
+export function usePermissionsCatalog(enabled = true) {
   return useQuery({
     queryKey: qk.permissionsCatalog(),
     queryFn: () => apiKeyService.getPermissionsCatalog(),
+    enabled,
     staleTime: 10 * 60 * 1000, // Catalog rarely changes
   });
 }

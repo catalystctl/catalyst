@@ -34,10 +34,15 @@ let serverName: string;
 let currentUserId = '';
 let currentUserEmail = '';
 
-function buildApp() {
+function buildApp(actor?: {
+  userId: string;
+  email?: string;
+  permissions?: string[];
+  apiKeyId?: string;
+}) {
   const app = Fastify({ logger: false });
   app.decorate('authenticate', async (request: any) => {
-    request.user = {
+    request.user = actor ?? {
       userId: currentUserId,
       email: currentUserEmail,
       username: 'invite-test',
@@ -67,6 +72,25 @@ async function createInvite(email: string): Promise<string> {
     },
   });
   return invite.token;
+}
+
+async function createShareUser(label: string, permissions: string[]) {
+  const role = await prisma.role.create({
+    data: { name: `test-invite-${label}-${suffix}`, permissions: [] },
+  });
+  const user = await prisma.user.create({
+    data: {
+      email: `test-invite-${label}-${suffix}@example.com`,
+      username: `invite${label}${suffix}`,
+      name: label,
+      emailVerified: true,
+      roles: { connect: { id: role.id } },
+    },
+  });
+  await prisma.serverAccess.create({
+    data: { serverId, userId: user.id, permissions, systemOwnerGrant: false },
+  });
+  return { user, role };
 }
 
 beforeAll(async () => {
@@ -177,7 +201,7 @@ afterAll(async () => {
   await prisma.node.deleteMany({ where: { name: `test-invite-node-${suffix}` } });
   await prisma.location.deleteMany({ where: { name: `test-invite-loc-${suffix}` } });
   await prisma.user.deleteMany({ where: { email: { endsWith: `-${suffix}@example.com` } } });
-  await prisma.role.deleteMany({ where: { name: { in: [`test-invite-owner-${suffix}`, `test-invite-reader-${suffix}`] } } });
+  await prisma.role.deleteMany({ where: { name: { endsWith: suffix } } });
   await prisma.auditLog.deleteMany({ where: { resourceId: serverId } });
 });
 
@@ -232,6 +256,8 @@ describe('invite flow routing facts', () => {
       where: { userId_serverId: { userId: existingAccountUserId, serverId } },
     });
     expect(access?.permissions).toEqual(['server.read', 'console.read']);
+    expect(access?.grantedById).toBe(ownerUserId);
+    expect(access?.systemOwnerGrant).toBe(false);
     const invite = await prisma.serverAccessInvite.findUnique({ where: { token: acceptInviteToken } });
     expect(invite?.acceptedAt).not.toBeNull();
     await app.close();
@@ -303,6 +329,139 @@ describe('invite-based registration', () => {
     const invite = await prisma.serverAccessInvite.findUnique({ where: { token: freshInviteToken } });
     expect(invite?.acceptedAt).not.toBeNull();
     await app.close();
+  });
+});
+
+describe('targeted server.share authorization', () => {
+  it('allows a targeted session manager and redacts invite tokens from read-only users', async () => {
+    const manager = await createShareUser('session-manager', ['server.read', 'server.share', 'console.read']);
+    const reader = await createShareUser('session-reader', ['server.read']);
+    const managerApp = buildApp({ userId: manager.user.id, email: manager.user.email });
+    const readerApp = buildApp({ userId: reader.user.id, email: reader.user.email });
+    try {
+      const created = await managerApp.inject({
+        method: 'POST',
+        url: `/api/servers/${serverId}/invites`,
+        payload: {
+          email: `test-invite-session-invitee-${suffix}@example.com`,
+          permissions: ['console.read'],
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const createdToken = created.json().data.token as string;
+      expect(createdToken).toBeTruthy();
+
+      const managerList = await managerApp.inject({
+        method: 'GET',
+        url: `/api/servers/${serverId}/invites`,
+      });
+      expect(managerList.statusCode).toBe(200);
+      expect(managerList.json().data.some((invite: any) => invite.token === createdToken)).toBe(true);
+
+      const readerList = await readerApp.inject({
+        method: 'GET',
+        url: `/api/servers/${serverId}/invites`,
+      });
+      expect(readerList.statusCode).toBe(200);
+      expect(readerList.json().data.length).toBeGreaterThan(0);
+      expect(readerList.json().data.every((invite: any) => !('token' in invite))).toBe(true);
+    } finally {
+      await managerApp.close();
+      await readerApp.close();
+    }
+  });
+
+  it('intersects invite grant coverage and share management with the scoped key', async () => {
+    const manager = await createShareUser('key-manager', [
+      'server.read',
+      'server.share',
+      'console.read',
+      'server.delete',
+    ]);
+    const allowedApp = buildApp({
+      userId: manager.user.id,
+      apiKeyId: 'invite-key-allowed',
+      permissions: [
+        `server.read:${serverId}`,
+        `server.share:${serverId}`,
+        `console.read:${serverId}`,
+      ],
+    });
+    const deniedApp = buildApp({
+      userId: manager.user.id,
+      apiKeyId: 'invite-key-no-delete',
+      permissions: [`server.read:${serverId}`, `server.share:${serverId}`, `console.read:${serverId}`],
+    });
+    const updateOnlyApp = buildApp({
+      userId: manager.user.id,
+      apiKeyId: 'invite-key-update-only',
+      permissions: [`server.read:${serverId}`, `server.update:${serverId}`, `console.read:${serverId}`],
+    });
+    try {
+      const allowed = await allowedApp.inject({
+        method: 'POST',
+        url: `/api/servers/${serverId}/invites`,
+        payload: {
+          email: `test-invite-key-allowed-${suffix}@example.com`,
+          permissions: ['console.read'],
+        },
+      });
+      expect(allowed.statusCode).toBe(201);
+
+      const denied = await deniedApp.inject({
+        method: 'POST',
+        url: `/api/servers/${serverId}/invites`,
+        payload: {
+          email: `test-invite-key-denied-${suffix}@example.com`,
+          permissions: ['server.delete'],
+        },
+      });
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json().code).toBe('SERVER_PERMISSIONS_NOT_GRANTABLE');
+
+      const updateOnly = await updateOnlyApp.inject({
+        method: 'POST',
+        url: `/api/servers/${serverId}/invites`,
+        payload: {
+          email: `test-invite-key-update-only-${suffix}@example.com`,
+          permissions: ['console.read'],
+        },
+      });
+      expect(updateOnly.statusCode).toBe(403);
+    } finally {
+      await allowedApp.close();
+      await deniedApp.close();
+      await updateOnlyApp.close();
+    }
+  });
+
+  it('requires coverage for share narrowing and removal as well as additions', async () => {
+    const manager = await createShareUser('removal-manager', ['server.read', 'server.share', 'console.read']);
+    const target = await createShareUser('removal-target', ['server.delete']);
+    const app = buildApp({ userId: manager.user.id, email: manager.user.email });
+    try {
+      const narrowed = await app.inject({
+        method: 'POST',
+        url: `/api/servers/${serverId}/access`,
+        payload: { targetUserId: target.user.id, permissions: ['console.read'] },
+      });
+      expect(narrowed.statusCode).toBe(403);
+      expect(narrowed.json().code).toBe('SERVER_PERMISSIONS_NOT_GRANTABLE');
+
+      const removed = await app.inject({
+        method: 'DELETE',
+        url: `/api/servers/${serverId}/access/${target.user.id}`,
+      });
+      expect(removed.statusCode).toBe(403);
+      expect(removed.json().code).toBe('SERVER_PERMISSIONS_NOT_GRANTABLE');
+
+      const stored = await prisma.serverAccess.findUnique({
+        where: { userId_serverId: { userId: target.user.id, serverId } },
+      });
+      expect(stored?.permissions).toEqual(['server.delete']);
+    } finally {
+      await app.close();
+    }
   });
 });
 

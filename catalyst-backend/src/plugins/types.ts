@@ -91,6 +91,12 @@ export interface PluginUserPermission {
   id: string;
   label: string;
   description?: string;
+  /**
+   * Grant family for this token (design §5.7). `panel` tokens are panel
+   * grants; `server` tokens are server-family grants evaluated with
+   * canServer against a target server. Defaults to `panel`.
+   */
+  scope?: 'panel' | 'server';
 }
 
 /**
@@ -340,14 +346,38 @@ export interface PluginBackendContext {
    */
   getUserId(request: any): string | null;
 
-  /** Soft permission check against request.user.permissions (supports `*`). */
+  /**
+   * Soft permission check for the request caller. Evaluates the request's
+   * RBAC principal when host auth attached one (panel tokens via canPanel;
+   * node/server-family strings through the one-release target-less compat
+   * check, intersecting any API-key ceiling). Requests without an attached
+   * principal keep the legacy flat request.user.permissions semantics for
+   * one release.
+   */
   hasPermission(request: any, ...required: string[]): boolean;
 
   /**
    * preHandler factory that 403s unless the user holds one of the given permissions.
    * Host auth still runs first; this layers capability checks on top.
+   * Same principal-first evaluation as hasPermission.
    */
   requirePermission(...required: string[]): (request: any, reply: any) => Promise<any> | any;
+
+  /**
+   * Target-aware server check (design §5.7): resolves the request principal
+   * and evaluates canServer against the loaded server target. Fail-closed:
+   * an unknown server id or unresolvable principal answers false. Owner
+   * implicit permissions and API-key ceilings apply exactly as on panel
+   * routes. Suspension (423) stays a route concern, not this check.
+   */
+  canServer(request: FastifyRequest, permission: string, serverId: string): Promise<boolean>;
+
+  /**
+   * Target-aware node check (design §5.7): resolves the request principal
+   * and evaluates canNode on the given node. Fail-closed when the principal
+   * cannot be resolved.
+   */
+  canNode(request: FastifyRequest, permission: string, nodeId: string): Promise<boolean>;
 
   /**
    * Awaited file operations against node server directories via the panel's

@@ -186,6 +186,27 @@ describe('SFTP session revalidation', () => {
     expect(await revalidateSftpSession(roleGrantUserId, serverId)).toBe(false);
   });
 
+  it('honors target-aware RoleGrant file access and expiry without cache staleness', async () => {
+    const row = await prisma.roleGrant.create({
+      data: {
+        roleId: roleGrantRoleId,
+        scope: 'server',
+        serverId,
+        permissions: ['file.write'],
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    expect(await revalidateSftpSession(roleGrantUserId, serverId)).toBe(true);
+    expect(await revalidateSftpSession(roleGrantUserId, otherServerId)).toBe(false);
+
+    await prisma.roleGrant.update({
+      where: { id: row.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    expect(await revalidateSftpSession(roleGrantUserId, serverId)).toBe(false);
+    await prisma.roleGrant.delete({ where: { id: row.id } }).catch(() => {});
+  });
+
   it('ends the session while the server is suspended', async () => {
     await prisma.server.update({
       where: { id: serverId },

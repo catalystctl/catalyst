@@ -15,20 +15,23 @@ const manifest: PluginManifest = {
 };
 
 describe('createMockContext parity', () => {
-  it('implements every PluginBackendContext member', () => {
+  it('implements every PluginBackendContext member', async () => {
     const ctx: PluginBackendContext = createMockContext(manifest);
     const required: (keyof PluginBackendContext)[] = [
       'manifest', 'originalConfig', 'db', 'logger', 'wsGateway', 'registerRoute',
       'registerMiddleware', 'onWebSocketMessage', 'sendWebSocketMessage', 'scheduleTask',
       'on', 'emit', 'getConfig', 'setConfig', 'getStorage', 'setStorage', 'deleteStorage',
       'collection', 'getDeclaredEvents', 'emitTyped', 'exposeApi', 'callPluginApi',
-      'getUserId', 'hasPermission', 'requirePermission', 'fileTunnel', 'auth', 'installId',
+      'getUserId', 'hasPermission', 'requirePermission', 'canServer', 'canNode',
+      'fileTunnel', 'auth', 'installId',
     ];
     for (const key of required) {
       expect(ctx[key], `missing ${String(key)}`).toBeDefined();
     }
     expect(ctx.installId).toBe('inst_test');
     expect(ctx.originalConfig).toEqual(manifest.config);
+    await expect(ctx.canServer!({}, 'server.read', 'missing')).resolves.toBe(false);
+    await expect(ctx.canNode!({}, 'node.read', 'missing')).resolves.toBe(false);
   });
 
   it('keeps one collection store per name', async () => {

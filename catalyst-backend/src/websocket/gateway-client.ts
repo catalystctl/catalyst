@@ -2,13 +2,28 @@
 import {resolveSessionUserFromHeaders} from "../lib/session-user.js";
 import type {WsEvent} from "../shared-types.js";
 import {ErrorCodes} from "../shared-types.js";
-import {hasNodeAccess} from "../lib/permissions.js";
 import {captureSystemError} from "../services/error-logger.js";
 import {isSuspensionEnforced} from "../config.js";
+import {resolvePrincipal} from "../lib/rbac/resolver.js";
+import {canServer, evaluateServerAction, type ServerActionFailure} from "../lib/rbac/check.js";
 import {GatewayAgent} from './gateway-agent.js';
 import type {} from './gateway-api.js';
 import {GatewayBase} from './gateway-base.js';
 
+
+function sendServerActionError(
+  socket: { readyState: number; send: (data: string) => void },
+  serverId: string | undefined,
+  failure: ServerActionFailure,
+): void {
+  if (socket.readyState !== 1) return;
+  const code = failure === 'not_found'
+    ? ErrorCodes.SERVER_NOT_FOUND
+    : failure === 'suspended'
+      ? ErrorCodes.SERVER_SUSPENDED
+      : ErrorCodes.PERMISSION_DENIED;
+  socket.send(JSON.stringify({ type: 'error', error: code, code, serverId }));
+}
 
 interface GatewayClientRefs {
 
@@ -150,70 +165,32 @@ export class GatewayClient extends GatewayAgent {
           where: { id: message.serverId },
         });
         if (!server) {
+          sendServerActionError(client.socket, message.serverId, 'not_found');
           return;
         }
-        const isAdmin = await this.userHasAdminRead(client.userId);
-        const access = await this.prisma.serverAccess.findUnique({
-          where: { userId_serverId: { userId: client.userId, serverId: server.id } },
-        });
-        // Server-scoped role permissions: global roles + RoleServerGrant +
-        // RoleNodeGrant rows covering this server (mirrors the REST checks).
-        const rolePerms = await this.getUserServerRolePermissions(
-          client.userId,
-          server.id,
-          server.nodeId,
+        // Target-aware principal decision: owner implicit set, explicit
+        // shares, role/node-server grants and superuser compile into one
+        // check. SECURITY: a bare node assignment makes the server visible
+        // but grants no console output or server events — the exact-
+        // permission gate below still denies it; only the node-manage
+        // pairing (node.server_manage / legacy node.update) compiles to
+        // node_servers grants that satisfy it.
+        const principal = await resolvePrincipal({ client: this.prisma, userId: client.userId });
+        const target = { id: server.id, nodeId: server.nodeId, ownerId: server.ownerId };
+        // Subscribe is read-only, so suspended servers remain observable;
+        // invisible targets are masked and visible targets still need one of
+        // the two read capabilities.
+        const subscribeFailure = evaluateServerAction(
+          principal,
+          server,
+          ['console.read', 'server.read'],
+          { mode: 'any', allowSuspended: true },
         );
-        // SECURITY: a bare node assignment must not grant console output or
-        // server event visibility for every server on the node — require the
-        // node.server_manage pairing (legacy node.update split value still
-        // satisfies raw-includes checks) — same contract as server_control
-        // authorization and routes/backups.ts.
-        const nodeAccess =
-          (await hasNodeAccess(this.prisma, client.userId, server.nodeId)) &&
-          (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-        const roleCanServerRead =
-          rolePerms.includes("server.read") ||
-          rolePerms.includes("admin.write") ||
-          rolePerms.includes("*");
-        const roleCanConsoleRead = rolePerms.includes("console.read");
-        if (
-          !access &&
-          server.ownerId !== client.userId &&
-          !isAdmin &&
-          !nodeAccess &&
-          !roleCanServerRead &&
-          !roleCanConsoleRead
-        ) {
-          if (client.socket.readyState === 1) {
-            client.socket.send(
-              JSON.stringify({
-                type: "error",
-                error: ErrorCodes.PERMISSION_DENIED,
-                code: ErrorCodes.PERMISSION_DENIED,
-                serverId: server.id,
-              })
-            );
-          }
+        if (subscribeFailure !== null) {
+          sendServerActionError(client.socket, server.id, subscribeFailure);
           return;
         }
-        const isOwner = server.ownerId === client.userId;
-        const canConsoleRead =
-          isOwner || isAdmin || nodeAccess || roleCanConsoleRead || access?.permissions?.includes("console.read");
-        const canServerRead =
-          isOwner || isAdmin || nodeAccess || roleCanServerRead || access?.permissions?.includes("server.read");
-        if (!canConsoleRead && !canServerRead) {
-          if (client.socket.readyState === 1) {
-            client.socket.send(
-              JSON.stringify({
-                type: "error",
-                error: ErrorCodes.PERMISSION_DENIED,
-                code: ErrorCodes.PERMISSION_DENIED,
-                serverId: server.id,
-              })
-            );
-          }
-          return;
-        }
+        const canConsoleRead = canServer(principal, "console.read", target);
         client.subscriptions.add(server.id);
         this.indexClientSubscription(clientId, server.id);
         if (canConsoleRead) {
@@ -246,13 +223,6 @@ export class GatewayClient extends GatewayAgent {
             return;
           }
 
-        // Verify permission
-        const access = await this.prisma.serverAccess.findUnique({
-          where: {
-            userId_serverId: { userId: client.userId, serverId: event.serverId },
-          },
-        });
-
         const server = await this.prisma.server.findUnique({
           where: { id: event.serverId },
         });
@@ -267,72 +237,29 @@ export class GatewayClient extends GatewayAgent {
           );
         }
 
-        // Check if client is owner or has access. Power actions follow the
-        // decideServerAccess contract: admin requires admin.write (admin.read
-        // is observation-only), a global role granting the action's specific
-        // server permission also counts, and node assignment alone grants
-        // nothing unless paired with node.server_manage (legacy node.update
-        // split value still satisfies raw-includes checks).
-        const isOwner = server.ownerId === client.userId;
-        const isAdmin = await this.userHasAdminWrite(client.userId);
-        const rolePerms = await this.getUserServerRolePermissions(
-          client.userId,
-          server.id,
-          server.nodeId,
-        );
-        const nodeAccess =
-          (await hasNodeAccess(this.prisma, client.userId, server.nodeId)) &&
-          (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-        const requiredPermission =
-          event.action === "start"
-            ? "server.start"
-            : event.action === "stop"
-              ? "server.stop"
-              // kill and reboot are destructive actions requiring server.stop permission
-              : event.action === "kill" || event.action === "reboot"
-                ? "server.stop"
-                : event.action === "restart"
-                  ? "server.restart"
-                  : "server.start";
-        const roleAllows =
-          requiredPermission === "server.restart"
-            ? rolePerms.includes("server.start") && rolePerms.includes("server.stop")
-            : rolePerms.includes(requiredPermission);
-        if (!isOwner && !access && !isAdmin && !nodeAccess && !roleAllows) {
-          return client.socket.send(
-            JSON.stringify({
-              type: "error",
-              error: ErrorCodes.PERMISSION_DENIED,
-              code: ErrorCodes.PERMISSION_DENIED,
-              serverId: server.id,
-            })
-          );
-        }
-
-        if (isSuspensionEnforced() && server.suspendedAt) {
-          return client.socket.send(
-            JSON.stringify({
-                type: "error",
-                error: "SERVER_SUSPENDED",
-                code: ErrorCodes.SERVER_SUSPENDED,
-                serverId: server.id,
-              })
-            );
-        }
-        const accessAllows =
-          requiredPermission === "server.restart"
-            ? access?.permissions?.includes("server.start") &&
-              access?.permissions?.includes("server.stop")
-            : access?.permissions?.includes(requiredPermission);
-        if (!isOwner && !isAdmin && !nodeAccess && !roleAllows && !accessAllows) {
-          return client.socket.send(
-            JSON.stringify({
-              type: "error",
-              error: ErrorCodes.PERMISSION_DENIED,
-              code: ErrorCodes.PERMISSION_DENIED,
-              serverId: server.id,
-            })
-          );
+        // Target-aware principal decision, mirroring the REST power routes:
+        // owner implicit set, shares, role/node-server grants and superuser
+        // compile into one check (admin.read stays observation-only; a bare
+        // node assignment grants nothing — only the node-manage pairing
+        // compiles to node_servers grants). Restart requires BOTH
+        // server.start and server.stop; force-kill is its own capability
+        // (server.kill — legacy server.stop grants keep satisfying it through
+        // the adapter's additive expansion); reboot keeps the destructive
+        // server.stop mapping.
+        const principal = await resolvePrincipal({ client: this.prisma, userId: client.userId });
+        const powerPermissions = event.action === 'restart'
+          ? ['server.start', 'server.stop']
+          : [event.action === 'start'
+              ? 'server.start'
+              : event.action === 'kill'
+                ? 'server.kill'
+                : 'server.stop'];
+        const powerFailure = evaluateServerAction(principal, server, powerPermissions, {
+          suspensionEnforced: isSuspensionEnforced(),
+        });
+        if (powerFailure !== null) {
+          sendServerActionError(client.socket, server.id, powerFailure);
+          return;
         }
 
         // Route to agent
@@ -402,61 +329,17 @@ export class GatewayClient extends GatewayAgent {
           return;
         }
 
-        const isAdmin = await this.userHasAdminWrite(client.userId);
-        const access = await this.prisma.serverAccess.findUnique({
-          where: { userId_serverId: { userId: client.userId, serverId: server.id } },
+        // Target-aware principal decision: console.write on this server via
+        // the owner implicit set, an explicit share, a role/node-server
+        // grant, or superuser. Node assignment alone must not grant console
+        // write — only the node-manage pairing compiles to node_servers
+        // grants that satisfy this check.
+        const principal = await resolvePrincipal({ client: this.prisma, userId: client.userId });
+        const consoleFailure = evaluateServerAction(principal, server, ['console.write'], {
+          suspensionEnforced: isSuspensionEnforced(),
         });
-        // Node assignment alone must not grant console write (the
-        // decideServerAccess contract) — it requires node.server_manage
-        // (legacy node.update split value still satisfies raw-includes checks).
-        const rolePerms = await this.getUserServerRolePermissions(client.userId, server.id, server.nodeId);
-        const consoleNodeAccess =
-          (await hasNodeAccess(this.prisma, client.userId, server.nodeId)) &&
-          (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-        const roleConsoleWrite = rolePerms.includes("console.write");
-        if (!access && server.ownerId !== client.userId && !isAdmin && !consoleNodeAccess && !roleConsoleWrite) {
-          if (client.socket.readyState === 1) {
-            client.socket.send(
-              JSON.stringify({
-                type: "error",
-                error: ErrorCodes.PERMISSION_DENIED,
-                code: ErrorCodes.PERMISSION_DENIED,
-                serverId: server.id,
-              })
-            );
-          }
-          return;
-        }
-        if (
-          !access?.permissions?.includes("console.write") &&
-          server.ownerId !== client.userId &&
-          !isAdmin &&
-          !consoleNodeAccess &&
-          !roleConsoleWrite
-        ) {
-          if (client.socket.readyState === 1) {
-            client.socket.send(
-              JSON.stringify({
-                type: "error",
-                error: ErrorCodes.PERMISSION_DENIED,
-                code: ErrorCodes.PERMISSION_DENIED,
-                serverId: server.id,
-              })
-            );
-          }
-          return;
-        }
-        if (isSuspensionEnforced() && server.suspendedAt) {
-          if (client.socket.readyState === 1) {
-            client.socket.send(
-              JSON.stringify({
-                type: "error",
-                error: "SERVER_SUSPENDED",
-                code: ErrorCodes.SERVER_SUSPENDED,
-                serverId: server.id,
-              })
-            );
-          }
+        if (consoleFailure !== null) {
+          sendServerActionError(client.socket, server.id, consoleFailure);
           return;
         }
         if (

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { createHash, timingSafeEqual } from "crypto";
 import { prisma } from "../db.js";
+import { invariantHolderCounts } from "../lib/rbac/guards.js";
 import { auth } from "../auth.js";
 import { runInternalSignIn } from "../lib/auth-call-context.js";
 import { authHeadersFromRequest } from "../lib/auth-forward-headers.js";
@@ -483,19 +484,11 @@ export async function setupRoutes(app: FastifyInstance) {
 			}
 
 			// The admin-count gate is a secondary check covering installs that
-			// predate the flag row: if any administrator currently exists, setup
-			// is complete. Determined from permission bits (wildcard or
-			// admin.write), never a role NAME — a renamed admin role must not
-			// re-open the setup wizard.
+			// predate the flag row: if an active superuser currently exists,
+			// setup is complete. This includes Direct access and never depends
+			// on a role name or the retired admin.write alias.
 			let userCount = await prisma.user.count();
-			const ADMIN_PERMISSION_FILTER = {
-				roles: {
-					some: { permissions: { hasSome: ["*", "admin.write"] } },
-				},
-			};
-			let adminCount = await prisma.user.count({
-				where: ADMIN_PERMISSION_FILTER,
-			});
+			let adminCount = (await invariantHolderCounts(prisma))['*'];
 
 			if (adminCount > 0) {
 				// Backfill the flag so the wizard cannot be re-armed later if all
@@ -601,9 +594,7 @@ export async function setupRoutes(app: FastifyInstance) {
 			await prisma.$queryRaw`SELECT pg_advisory_lock(7274483)::text`;
 			try {
 				// Re-check under the lock: another request may have won the race.
-				adminCount = await prisma.user.count({
-					where: ADMIN_PERMISSION_FILTER,
-				});
+				adminCount = (await invariantHolderCounts(prisma))['*'];
 				userCount = await prisma.user.count();
 				if (adminCount > 0) {
 					return apiError(reply, 409, ErrorCodes.SETUP_ALREADY_COMPLETED, "Setup has already been completed");

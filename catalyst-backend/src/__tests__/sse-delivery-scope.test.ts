@@ -57,6 +57,28 @@ const loggerStub = {
 } as any;
 
 const gateways: WebSocketGateway[] = [];
+
+type ReauthGateway = {
+  reauthGlobalSubscribers(): Promise<void>;
+  reauthAdminSubscribers(): Promise<void>;
+  globalSseSubscribers: Map<string, { userId?: string; adminOk?: boolean }>;
+  adminEventSubscribers: Map<string, { userId?: string; adminOk?: boolean }>;
+};
+
+const asReauthGateway = (gw: WebSocketGateway): ReauthGateway =>
+  gw as unknown as ReauthGateway;
+
+type AllowlistGateway = {
+  getAllowedUsersForServer(
+    serverId: string,
+    bypassCache?: boolean,
+    requiredPermission?: string,
+  ): Promise<Set<string> | null>;
+};
+
+const asAllowlistGateway = (gw: WebSocketGateway): AllowlistGateway =>
+  gw as unknown as AllowlistGateway;
+
 function makeGateway(): WebSocketGateway {
   const gw = new WebSocketGateway(prismaStub as any, loggerStub);
   gateways.push(gw);
@@ -250,14 +272,52 @@ function makeRolePrisma(
     permState.rolesByUser.set(uid, perms);
   }
   return {
-    systemSetting: { findUnique: async () => null },
+    systemSetting: { findUnique: async () => null, findFirst: async () => null },
     node: { findUnique: async () => null, update: async () => ({}) },
     server: {
       findUnique: async () => serverRow ?? null,
       findMany: async () => [],
     },
-    serverAccess: { findUnique: async () => null },
+    serverAccess: {
+      findUnique: async () => null,
+      findMany: async ({ where }: any) => {
+        const row = serverRow as any;
+        const userId = where?.userId as string | undefined;
+        return (row?.access ?? [])
+          .filter((entry: any) => entry.userId === userId)
+          .map((entry: any) => ({
+            id: `share-${row.id}-${entry.userId}`,
+            userId: entry.userId,
+            serverId: row.id,
+            permissions: entry.permissions,
+            grantedById: null,
+            systemOwnerGrant: false,
+            server: { ownerId: row.ownerId },
+          }));
+      },
+    },
+    user: {
+      findUnique: async ({ where }: any) => {
+        const userId = where?.id as string | undefined;
+        const permissions = userId ? rolesByUser[userId] : undefined;
+        return {
+          id: userId,
+          banned: false,
+          lockedUntil: null,
+          personalRole: null,
+          roles: permissions ? [{
+            id: `role-${userId}`,
+            name: `role-${userId}`,
+            permissions,
+            personalForUserId: null,
+            migratedFrom: [],
+            administratorLevel: false,
+          }] : [],
+        };
+      },
+    },
     nodeAssignment: { findFirst: async () => null, findMany: async () => [] },
+    roleGrant: { findMany: async () => [] },
     role: {
       findMany: async ({ where }: any) => {
         const some = where?.users?.some?.id;
@@ -337,10 +397,10 @@ describe('reauthGlobalSubscribers (unfiltered-feed re-auth)', () => {
     const gw = new WebSocketGateway(prisma, loggerStub);
     gateways.push(gw);
     const received: string[] = [];
-    let closed = false;
+    let liveClosed = false;
     gw.addGlobalSseSubscriber(['alert'], (_e, d) => received.push(d), undefined, 'u-gone11');
     gw.addGlobalSseSubscriber(['alert'], (_e, d) => received.push(d), undefined, 'u-live11', () => {
-      closed = true;
+      liveClosed = true;
     });
     // The "gone" subscriber's close hook is the one that must fire.
     let goneClosed = false;
@@ -355,6 +415,7 @@ describe('reauthGlobalSubscribers (unfiltered-feed re-auth)', () => {
     await (gw as any).reauthGlobalSubscribers();
 
     expect(goneClosed).toBe(true);
+    expect(liveClosed).toBe(false);
     const userIdsLeft = [...(gw as any).globalSseSubscribers.values()].map((s: any) => s.userId);
     expect(userIdsLeft).toEqual(['u-live11']);
     expect((gw as any).globalSseSubscribers.values().next().value.adminOk).toBe(true);
@@ -392,6 +453,68 @@ describe('reauthGlobalSubscribers (unfiltered-feed re-auth)', () => {
   });
 });
 
+describe('stream re-auth fails closed on database errors', () => {
+  it('closes a global stream when the permission lookup fails', async () => {
+    const prisma = makeRolePrisma({});
+    prisma.role.findMany = async () => {
+      throw new Error('database unavailable');
+    };
+    const gw = new WebSocketGateway(prisma, loggerStub);
+    gateways.push(gw);
+    let closed = false;
+    gw.addGlobalSseSubscriber(['alert'], () => {}, undefined, 'u-db-error-global', () => {
+      closed = true;
+    });
+
+    const reauthGw = asReauthGateway(gw);
+    await reauthGw.reauthGlobalSubscribers();
+
+    expect(closed).toBe(true);
+    expect(reauthGw.globalSseSubscribers.size).toBe(0);
+  });
+
+  it('closes a global stream when the account lookup fails', async () => {
+    const prisma = makeRolePrisma({ 'u-db-account-global': ['admin.read'] });
+    prisma.user.findUnique = async () => {
+      throw new Error('database unavailable');
+    };
+    const gw = new WebSocketGateway(prisma, loggerStub);
+    gateways.push(gw);
+    let closed = false;
+    gw.addGlobalSseSubscriber(['alert'], () => {}, undefined, 'u-db-account-global', () => {
+      closed = true;
+    });
+
+    const reauthGw = asReauthGateway(gw);
+    await reauthGw.reauthGlobalSubscribers();
+
+    expect(closed).toBe(true);
+    expect(reauthGw.globalSseSubscribers.size).toBe(0);
+  });
+
+  it('closes an admin stream when the account lookup fails', async () => {
+    const prisma = makeRolePrisma({ 'u-db-account-admin': ['admin.read'] });
+    prisma.user.findUnique = async () => {
+      throw new Error('database unavailable');
+    };
+    const gw = new WebSocketGateway(prisma, loggerStub);
+    gateways.push(gw);
+    let closed = false;
+    gw.addAdminEventSubscriber(['alert'], () => {}, {
+      userId: 'u-db-account-admin',
+      close: () => {
+        closed = true;
+      },
+    });
+
+    const reauthGw = asReauthGateway(gw);
+    await reauthGw.reauthAdminSubscribers();
+
+    expect(closed).toBe(true);
+    expect(reauthGw.adminEventSubscribers.size).toBe(0);
+  });
+});
+
 describe('getAllowedUsersForServer console.read baseline + SSE candidates', () => {
   it('seeds only access rows that carry console.read; owner always stays', async () => {
     const serverRow = {
@@ -414,7 +537,35 @@ describe('getAllowedUsersForServer console.read baseline + SSE candidates', () =
 
     const serverReadAllow = await (gw as any).getAllowedUsersForServer('srv12', true);
     expect(serverReadAllow.has('u-sr12')).toBe(true);
-    expect(serverReadAllow.has('u-cr12')).toBe(true);
+    // A console.read-only share does not grant the server.read feed.
+    expect(serverReadAllow.has('u-cr12')).toBe(false);
+  });
+
+  it('fails closed when batch resolution fails', async () => {
+    const serverRow = {
+      id: 'srv15',
+      ownerId: 'u-owner15',
+      nodeId: 'node-15',
+      access: [
+        { userId: 'u-file15', permissions: ['file.read'] },
+        { userId: 'u-read15', permissions: ['server.read'] },
+      ],
+      node: { id: 'node-15', nodeAssignments: [{ userId: 'u-role15' }] },
+    };
+    const prisma = makeRolePrisma({}, serverRow);
+    prisma.roleGrant.findMany = async () => {
+      throw new Error('database unavailable');
+    };
+    const gw = new WebSocketGateway(prisma, loggerStub);
+    gateways.push(gw);
+
+    const allow = await asAllowlistGateway(gw).getAllowedUsersForServer('srv15', true);
+
+    expect(allow?.size).toBe(0);
+    expect(allow?.has('u-owner15')).toBe(false);
+    expect(allow?.has('u-read15')).toBe(false);
+    expect(allow?.has('u-file15')).toBe(false);
+    expect(allow?.has('u-role15')).toBe(false);
   });
 
   it('admits SSE-only read-tier subscribers (they were never WS candidates)', async () => {

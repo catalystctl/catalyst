@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   bulkPending: false,
   listCalls: [] as Array<Record<string, unknown>>,
   alerts: [] as any[],
+  permissions: ['*'] as string[],
 }));
 
 vi.mock('react-i18next', () => ({
@@ -71,6 +72,12 @@ vi.mock('../../../hooks/useStreamAwareInterval', () => ({
 vi.mock('../../../stores/authStore', () => ({
   useAuthStore: (selector: any) => selector({ user: { id: 'admin-1' } }),
 }));
+vi.mock('../../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({
+    check: (required: readonly string[]) =>
+      h.permissions.includes('*') || required.some((permission) => h.permissions.includes(permission)),
+  }),
+}));
 
 vi.mock('../../../utils/notify', () => ({
   notifySuccess: vi.fn(),
@@ -110,6 +117,7 @@ describe('AlertsPage resolve-all confirmation', () => {
     h.bulkResolve.mockResolvedValue({ success: true });
     h.listCalls = [];
     h.bulkPending = false;
+    h.permissions = ['*'];
     h.alerts = [alert('a1', 'critical'), alert('a2', 'warning')];
   });
 
@@ -157,5 +165,15 @@ describe('AlertsPage resolve-all confirmation', () => {
     expect(options).toContain('page.severityCritical#1');
     expect(options).toContain('page.severityWarning#1');
     expect(options).toContain('page.severityInfo#0');
+  });
+
+  it('does not offer resolve actions to a settings.read-only viewer', async () => {
+    h.permissions = ['settings.read'];
+    renderPage();
+    const button = await screen.findByRole('button', { name: /page\.resolveAll/ });
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(screen.queryByRole('button', { name: 'alertRow.resolve' })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(h.bulkResolve).not.toHaveBeenCalled();
   });
 });

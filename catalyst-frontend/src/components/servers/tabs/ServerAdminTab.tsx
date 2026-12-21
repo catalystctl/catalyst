@@ -43,6 +43,7 @@ import DataField from './DataField';
 import SettingsRow from './SettingsRow';
 import { formatDateTime } from '@/i18n/format';
 import { normalizeCpuAffinity } from '../../../lib/cpuAffinity';
+import { useEffectiveAccess } from '../../../hooks/useEffectiveAccess';
 
 
 // ── Types ──
@@ -126,7 +127,8 @@ interface Props {
  serverName: string;
  server: ServerInfo;
  isSuspended: boolean;
- canAdminWrite: boolean;
+ /** Exact effective permissions on this server, not panel-wide permissions. */
+ permissions: string[];
 
  // Suspension
  suspendReason: string;
@@ -137,7 +139,6 @@ interface Props {
  onUnsuspend: () => void;
 
  // Archival (server.archive)
- canArchive: boolean;
  archivePending: boolean;
  onArchive: () => void;
  restorePending: boolean;
@@ -178,8 +179,6 @@ interface Props {
  resetCrashCountPending: boolean;
  onResetCrashCount: () => void;
 
- // Permissions
- canDelete: boolean;
 }
 
 
@@ -190,14 +189,13 @@ export default function ServerAdminTab({
  serverName,
  server,
  isSuspended,
- canAdminWrite,
+ permissions,
  suspendReason,
  onSuspendReasonChange,
  suspendPending,
  onSuspend,
  unsuspendPending,
  onUnsuspend,
- canArchive,
  archivePending,
  onArchive,
  restorePending,
@@ -228,7 +226,6 @@ export default function ServerAdminTab({
  onSaveRestartPolicy,
  resetCrashCountPending,
  onResetCrashCount,
- canDelete,
 }: Props) {
  const { t } = useTranslation('server-tabs');
  // Defensive: parent may pass non-array from cache/API shape mismatches.
@@ -258,8 +255,36 @@ export default function ServerAdminTab({
  const [imageVariantConfirm, setImageVariantConfirm] = useState<{ open: boolean; variantName: string; label: string; image: string } | null>(null);
  const queryClient = useQueryClient();
  const navigate = useNavigate();
+ const { check: checkEffectiveAccess } = useEffectiveAccess();
+ const canManageNodeAllocations = checkEffectiveAccess(['node.manage_allocation'], {
+ target: { nodeId: server.nodeId },
+ scope: 'node',
+ });
+ const permissionSet = useMemo(() => new Set(permissions), [permissions]);
+ const hasPermission = useCallback((permission: string) => permissionSet.has(permission), [permissionSet]);
+ const canEditEnvironment = hasPermission('server.startup');
+ const canChangeImage = canEditEnvironment && hasPermission('server.rebuild');
+ const canRebuild = hasPermission('server.rebuild');
+ const canReinstall = hasPermission('server.reinstall');
+ const canKill = hasPermission('server.kill');
+ const canEditNetwork = hasPermission('server.network');
+ const canEditRestartPolicy = hasPermission('server.update');
+ const canTransferOwnership = hasPermission('server.transfer');
+ const canMigrateNode = hasPermission('server.migrate');
+ const canSuspend = hasPermission('server.suspend');
+ const canArchive = hasPermission('server.archive');
+ const canDelete = hasPermission('server.delete');
+ const canUpdateDetails = [
+ 'server.update',
+ 'server.resources',
+ 'server.network',
+ 'server.storage',
+ 'backup.create',
+ ].some(hasPermission);
+ const hasAnyAdminPermission = canEditEnvironment || canUpdateDetails || canRebuild || canReinstall || canKill ||
+ canTransferOwnership || canMigrateNode || canSuspend || canArchive || canDelete;
 
- // Transfer ownership candidates (owner or admin.write)
+ // Transfer ownership candidates (server.transfer on this server)
  useEffect(() => {
  const t = window.setTimeout(() => setDebouncedOwnerSearch(ownerSearch.trim()), 250);
  return () => window.clearTimeout(t);
@@ -272,7 +297,7 @@ export default function ServerAdminTab({
  search: debouncedOwnerSearch || undefined,
  limit: 50,
  }),
- enabled: Boolean(serverId) && canAdminWrite && !isSuspended,
+ enabled: Boolean(serverId) && canTransferOwnership && !isSuspended,
  staleTime: 30_000,
  });
  const transferCandidatesData = transferCandidatesQuery.data;
@@ -433,9 +458,9 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
 
  const canEdit = !isSuspended && server.status !== 'archived';
  const canEditWhenStopped =
- canEdit && (server.status === 'stopped' || server.status === 'crashed' || server.status === 'unhealthy' || server.status === 'error');
+ canEdit && canReinstall && (server.status === 'stopped' || server.status === 'crashed' || server.status === 'unhealthy' || server.status === 'error');
  const canEditAllocations =
- canEdit && (server.status === 'stopped' || server.status === 'running' || server.status === 'crashed' || server.status === 'unhealthy' || server.status === 'error');
+ canEdit && canEditNetwork && (server.status === 'stopped' || server.status === 'running' || server.status === 'crashed' || server.status === 'unhealthy' || server.status === 'error');
  const isRunning = server.status === 'running';
 
  // ── Handlers ──
@@ -603,7 +628,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  }, [removeAllocationConfirm.containerPort, onRemoveAllocation]);
 
  // ── Guard ──
- if (!canAdminWrite) {
+ if (!hasAnyAdminPermission) {
  return (
  <div className="rounded-sm border border-danger/30 bg-danger-muted px-4 py-6 text-center text-sm text-danger">
  <Shield className="mx-auto mb-2 h-8 w-8 opacity-50" />
@@ -644,7 +669,6 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
         </button>
         {envExpanded && (
           <div className="mt-2 space-y-2">
-            {/* canAdminWrite is guaranteed here by the guard above. */}
             <>
               {panelManagedEnvironment(server.environment).length > 0 && (
                 <>
@@ -687,7 +711,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
                         setEnvDirty(true);
                       }}
                       placeholder="KEY"
-                      disabled={isSuspended}
+                      disabled={isSuspended || !canEditEnvironment}
                     />
                     <span className="text-micro text-muted-foreground">=</span>
                     <input
@@ -700,7 +724,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
                         setEnvDirty(true);
                       }}
                       placeholder="value"
-                      disabled={isSuspended}
+                      disabled={isSuspended || !canEditEnvironment}
                     />
                     <button
                       type="button"
@@ -709,7 +733,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
                         setEnvVars(envVars.filter((_, i) => i !== idx));
                         setEnvDirty(true);
                       }}
-                      disabled={isSuspended}
+                      disabled={isSuspended || !canEditEnvironment}
                       aria-label={t('common:actions.remove')}
                     >
                       ×
@@ -724,7 +748,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
                       setEnvVars([...envVars, { key: '', value: '' }]);
                       setEnvDirty(true);
                     }}
-                    disabled={isSuspended}
+                    disabled={isSuspended || !canEditEnvironment}
                   >
                     {t('tabs.admin.add')}
                   </button>
@@ -733,7 +757,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
                       type="button"
                       className="h-7 rounded-sm bg-primary px-3 text-mini font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
                       onClick={() => envMutation.mutate()}
-                      disabled={isSuspended || envMutation.isPending}
+                      disabled={isSuspended || !canEditEnvironment || envMutation.isPending}
                     >
                       {envMutation.isPending ? t('tabs.admin.saving') : t('common:actions.save')}
                     </button>
@@ -778,7 +802,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
                       <span className="shrink-0 rounded-sm border border-border/60 bg-surface-2 px-2 py-0.5 text-micro font-medium uppercase text-muted-foreground">
                         {t('tabs.admin.active')}
                       </span>
-                    ) : canEdit ? (
+                    ) : canEdit && canChangeImage ? (
                       <button
                         type="button"
                         disabled={imageVariantPending}
@@ -809,7 +833,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
             <button
               type="button"
               onClick={() => { setPullLatestOnRebuild(false); setRebuildConfirm(true); }}
-              disabled={!canEdit}
+              disabled={!canEdit || !canRebuild}
               className="h-7 rounded-sm bg-primary px-3 text-mini font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             >
               {t('tabs.admin.rebuild')}
@@ -829,7 +853,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
             <button
               type="button"
               onClick={() => setKillConfirm(true)}
-              disabled={server.status !== 'running' && server.status !== 'starting' && server.status !== 'stopping'}
+              disabled={!canKill || (server.status !== 'running' && server.status !== 'starting' && server.status !== 'stopping')}
               className="h-7 rounded-sm bg-danger px-3 text-mini font-semibold text-danger-foreground transition-colors hover:bg-danger/90 disabled:opacity-50"
             >
               {t('tabs.admin.kill')}
@@ -866,8 +890,12 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
             }
           />
           <div className="mt-3 flex flex-wrap gap-2">
-            <UpdateServerModal serverId={serverId} disabled={isSuspended} />
-            <TransferServerModal serverId={serverId} disabled={isSuspended} />
+            {canUpdateDetails && (
+              <UpdateServerModal serverId={serverId} disabled={isSuspended} permissions={permissions} />
+            )}
+            {canMigrateNode && (
+              <TransferServerModal serverId={serverId} disabled={isSuspended} />
+            )}
           </div>
         </ServerTabCard>
 
@@ -923,7 +951,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  {!availableNodeAllocationsError && safeAvailableNodeAllocations.length === 0 ? (
  <p className="text-micro text-muted-foreground">
  {t('tabs.admin.noFreeAllocations')}
- {server.nodeId ? (
+ {server.nodeId && canManageNodeAllocations ? (
  <>
  {' '}
  {/* In-app navigation: a raw <a href> tore the SPA down and reloaded
@@ -1029,7 +1057,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
               className="mt-1 h-7 w-full max-w-[16rem] rounded-sm border border-border/60 bg-background/40 px-2 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
               value={restartPolicy}
               onChange={(e) => onRestartPolicyChange(e.target.value as 'always' | 'on-failure' | 'never')}
-              disabled={isSuspended}
+              disabled={isSuspended || !canEditRestartPolicy}
             >
               <option value="always">{t('tabs.admin.restartPolicy.always')}</option>
               <option value="on-failure">{t('tabs.admin.restartPolicy.onFailure')}</option>
@@ -1046,7 +1074,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
               max={100}
               value={maxCrashCount}
               onChange={(e) => onMaxCrashCountChange(e.target.value)}
-              disabled={isSuspended}
+              disabled={isSuspended || !canEditRestartPolicy}
             />
           </div>
           <div className="flex gap-2">
@@ -1054,7 +1082,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
               type="button"
               className="h-7 rounded-sm bg-primary px-3 text-mini font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
               onClick={onSaveRestartPolicy}
-              disabled={isSuspended || restartPolicyPending}
+              disabled={isSuspended || !canEditRestartPolicy || restartPolicyPending}
             >
               {t('common:actions.save')}
             </button>
@@ -1062,7 +1090,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
               type="button"
               className="h-7 rounded-sm border border-border/60 px-3 text-mini text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground disabled:opacity-50"
               onClick={onResetCrashCount}
-              disabled={isSuspended || resetCrashCountPending}
+              disabled={isSuspended || !canEditRestartPolicy || resetCrashCountPending}
             >
               {t('common:actions.reset')}
             </button>
@@ -1074,6 +1102,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  {/* ── Ownership & Suspension — two-column ── */}
  <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
  {/* Transfer Ownership */}
+ {canTransferOwnership && (
  <ServerTabCard>
  <SectionHeader icon={UserRoundCog} title={t('tabs.admin.transferOwnership')} description={t('tabs.admin.transferOwnershipDescription')} />
 
@@ -1138,8 +1167,10 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  </div>
  )}
  </ServerTabCard>
+ )}
 
  {/* Suspension */}
+ {canSuspend && (
  <ServerTabCard>
  <SectionHeader icon={AlertTriangle} title={t('tabs.admin.suspension')} accent="warning" description={t('tabs.admin.suspensionDescription')} />
 
@@ -1182,6 +1213,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  </div>
  )}
  </ServerTabCard>
+ )}
 
  {/* Archival */}
  {canArchive && (
@@ -1221,6 +1253,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  </div>
 
  {/* ── Danger Zone ── */}
+ {canDelete && (
  <div className="rounded-sm border border-danger/30 bg-danger/5 px-3 py-2.5">
  <SectionHeader icon={Skull} title={t('tabs.admin.dangerZone')} accent="danger" description={t('tabs.admin.dangerZoneDescription')} />
 
@@ -1231,6 +1264,7 @@ const editableRows = (environment: Record<string, string> | null | undefined): E
  onDeleted={() => navigate('/servers')}
  />
  </div>
+ )}
 
  {/* ── Confirm dialogs ── */}
  <ConfirmDialog

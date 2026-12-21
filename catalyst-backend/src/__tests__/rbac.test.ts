@@ -20,6 +20,9 @@ const prisma = new PrismaClient({
   log: ["error"],
 });
 
+let rbacNodeId: string;
+let rbacLocationId: string;
+
 // Pre-clean fixed-name fixtures so a crashed earlier run cannot poison this
 // one with a unique-constraint violation (P2002) before the suite starts.
 beforeAll(async () => {
@@ -64,6 +67,28 @@ beforeAll(async () => {
       },
     },
   });
+
+  const location = await prisma.location.create({
+    data: { name: `rbac-test-location-${Date.now()}` },
+  });
+  rbacLocationId = location.id;
+  const node = await prisma.node.create({
+    data: {
+      name: `rbac-test-node-${Date.now()}`,
+      hostname: 'rbac-test-node',
+      publicAddress: '10.99.0.20',
+      secret: `rbac-test-secret-${Date.now()}`,
+      maxMemoryMb: 8192,
+      maxCpuCores: 4,
+      locationId: rbacLocationId,
+    },
+  });
+  rbacNodeId = node.id;
+});
+
+afterAll(async () => {
+  if (rbacNodeId) await prisma.node.delete({ where: { id: rbacNodeId } }).catch(() => {});
+  if (rbacLocationId) await prisma.location.delete({ where: { id: rbacLocationId } }).catch(() => {});
 });
 
 describe('RBAC - Permission Utilities', () => {
@@ -154,6 +179,10 @@ describe('RBAC - Permission Utilities', () => {
           permissions: ['node.delete:test-node-123'],
         },
       });
+
+      await prisma.nodeAssignment.create({
+        data: { nodeId: rbacNodeId, userId: testUserId },
+      });
     });
 
     afterAll(async () => {
@@ -174,14 +203,16 @@ describe('RBAC - Permission Utilities', () => {
       expect(result).toBe(true);
     });
 
-    it('should grant access for exact permission match', async () => {
+    it('should grant access for exact permission match on the assigned node', async () => {
       await prisma.user.update({
         where: { id: testUserId },
         data: { roles: { set: [{ id: moderatorRole.id }] } },
       });
 
-      const result = await hasPermission(prisma, testUserId, 'node.read');
+      const result = await hasPermission(prisma, testUserId, 'node.read', rbacNodeId);
       expect(result).toBe(true);
+      expect(await hasPermission(prisma, testUserId, 'node.read')).toBe(false);
+      expect(await hasPermission(prisma, testUserId, 'node.read', 'other-node-456')).toBe(false);
     });
 
     it('should deny access for non-existent permission', async () => {
@@ -282,6 +313,9 @@ describe('RBAC - Permission Utilities', () => {
           permissions: ['node.read', 'server.read'],
         },
       });
+      await prisma.nodeAssignment.create({
+        data: { nodeId: rbacNodeId, userId: testUserId },
+      });
     });
 
     afterAll(async () => {
@@ -295,8 +329,9 @@ describe('RBAC - Permission Utilities', () => {
         data: { roles: { connect: { id: limitedRole.id } } },
       });
 
-      const result = await hasAnyPermission(prisma, testUserId, ['server.delete', 'node.read']);
+      const result = await hasAnyPermission(prisma, testUserId, ['server.delete', 'server.read']);
       expect(result).toBe(true);
+      expect(await hasAnyPermission(prisma, testUserId, ['node.read'], rbacNodeId)).toBe(true);
     });
 
     it('should return false if user has none of the required permissions', async () => {
@@ -310,7 +345,7 @@ describe('RBAC - Permission Utilities', () => {
     });
 
     it('should return true when checking single permission user has', async () => {
-      const result = await hasAnyPermission(prisma, testUserId, ['node.read']);
+      const result = await hasAnyPermission(prisma, testUserId, ['node.read'], rbacNodeId);
       expect(result).toBe(true);
     });
   });
@@ -337,6 +372,9 @@ describe('RBAC - Permission Utilities', () => {
           permissions: ['node.read', 'server.read'],
         },
       });
+      await prisma.nodeAssignment.create({
+        data: { nodeId: rbacNodeId, userId: testUserId },
+      });
     });
 
     afterAll(async () => {
@@ -350,8 +388,9 @@ describe('RBAC - Permission Utilities', () => {
         data: { roles: { connect: { id: limitedRole.id } } },
       });
 
-      const result = await hasAllPermissions(prisma, testUserId, ['node.read', 'server.read']);
+      const result = await hasAllPermissions(prisma, testUserId, ['node.read', 'node.view_stats'], rbacNodeId);
       expect(result).toBe(true);
+      expect(await hasAllPermissions(prisma, testUserId, ['server.read'])).toBe(true);
     });
 
     it('should return false when user has only some required permissions', async () => {
@@ -360,7 +399,7 @@ describe('RBAC - Permission Utilities', () => {
         data: { roles: { connect: { id: limitedRole.id } } },
       });
 
-      const result = await hasAllPermissions(prisma, testUserId, ['node.read', 'server.delete']);
+      const result = await hasAllPermissions(prisma, testUserId, ['node.read', 'node.delete'], rbacNodeId);
       expect(result).toBe(false);
     });
   });
@@ -398,6 +437,9 @@ describe('RBAC - Permission Utilities', () => {
           permissions: ['server.read', 'server.start'],
         },
       });
+      await prisma.nodeAssignment.create({
+        data: { nodeId: rbacNodeId, userId: testUserId },
+      });
     });
 
     afterAll(async () => {
@@ -414,8 +456,12 @@ describe('RBAC - Permission Utilities', () => {
       const permissions = await getUserPermissions(prisma, testUserId);
 
       expect(permissions).toBeInstanceOf(Set);
-      expect(permissions.has('node.read')).toBe(true);
-      expect(permissions.has('node.update')).toBe(true);
+      // Assignment-paired node grants are targeted and must not leak into the
+      // flat compatibility set, where old consumers could widen them globally.
+      expect(permissions.has('node.read')).toBe(false);
+      expect(permissions.has('node.update')).toBe(false);
+      expect(await hasPermission(prisma, testUserId, 'node.read', rbacNodeId)).toBe(true);
+      expect(await hasPermission(prisma, testUserId, 'node.update', rbacNodeId)).toBe(true);
       expect(permissions.has('server.read')).toBe(true);
       expect(permissions.has('server.start')).toBe(true);
     });
@@ -424,7 +470,7 @@ describe('RBAC - Permission Utilities', () => {
       const role3 = await prisma.role.create({
         data: {
           name: 'TestRole3',
-          permissions: ['node.read'], // Duplicate
+          permissions: ['server.read'], // Duplicate
         },
       });
 
@@ -435,11 +481,11 @@ describe('RBAC - Permission Utilities', () => {
 
       const permissions = await getUserPermissions(prisma, testUserId);
 
-      expect(permissions.has('node.read')).toBe(true);
+      expect(permissions.has('server.read')).toBe(true);
       // Count the actual number of unique permissions
       const uniquePerms = Array.from(permissions);
-      const nodeReadCount = uniquePerms.filter(p => p === 'node.read').length;
-      expect(nodeReadCount).toBe(1); // Should be deduplicated
+      const serverReadCount = uniquePerms.filter(p => p === 'server.read').length;
+      expect(serverReadCount).toBe(1); // Should be deduplicated
 
       if (role3.id) await prisma.role.delete({ where: { id: role3.id } });
     });
@@ -571,7 +617,7 @@ describe('RBAC - Permission Categories and Presets', () => {
     const serverCat = PERMISSION_CATEGORIES.find((cat) => cat.id === 'servers');
     expect(serverCat?.permissions.map((p) => p.value)).toEqual([
       'server.read', 'server.create', 'server.start', 'server.stop',
-      'server.delete', 'server.suspend', 'server.transfer', 'server.schedule',
+      'server.delete', 'server.suspend', 'server.share', 'server.transfer', 'server.schedule',
       'server.update', 'server.startup', 'server.resources',
       'server.install', 'server.reinstall', 'server.rebuild',
       'server.clone', 'server.kill', 'server.network', 'server.storage',

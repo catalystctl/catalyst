@@ -14,6 +14,7 @@ import { prisma } from '../db.js';
 import { findDisallowedServerEnvironmentKeys } from '../lib/server-environment.js';
 import { nodeRoutes } from '../routes/nodes.js';
 import { serverRoutes } from '../routes/servers.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
 
 const ATTACK_ENVIRONMENT = {
   BASH_ENV: '/data/persisted-install-hook.sh',
@@ -85,6 +86,16 @@ describe('non-admin server environment routes and installer payloads', () => {
     environment,
   });
 
+  const setPermissions = async (permissions: string[]) => {
+    currentPermissions = permissions;
+    if (roleId) {
+      await prisma.role.update({
+        where: { id: roleId },
+        data: { permissions },
+      });
+    }
+  };
+
   beforeAll(async () => {
     const role = await prisma.role.create({
       data: { name: `${testName}-role`, permissions: USER_PERMISSIONS },
@@ -150,11 +161,17 @@ describe('non-admin server environment routes and installer payloads', () => {
 
     app = Fastify({ logger: false });
     app.decorate('authenticate', async (request: any) => {
+      const rbacPrincipal = await resolvePrincipal({
+        userId,
+        bypassCache: true,
+        legacyMode: 'legacy',
+      });
       request.user = {
         userId,
         email: `${testName}@example.com`,
         username: 'env-auth',
         permissions: currentPermissions,
+        rbacPrincipal,
       };
     });
     app.decorate('wsGateway', {
@@ -179,8 +196,8 @@ describe('non-admin server environment routes and installer payloads', () => {
     await app.register(nodeRoutes, { prefix: '/api/nodes' });
   });
 
-  afterEach(() => {
-    currentPermissions = USER_PERMISSIONS;
+  afterEach(async () => {
+    await setPermissions(USER_PERMISSIONS);
   });
 
   afterAll(async () => {
@@ -492,7 +509,7 @@ describe('non-admin server environment routes and installer payloads', () => {
   });
 
   it('preserves trusted admin generic-map behavior', async () => {
-    currentPermissions = ['admin.write'];
+    await setPermissions(['admin.write']);
     const name = `${testName}-admin`;
     const response = await app.inject({
       method: 'POST',
@@ -526,7 +543,7 @@ describe('non-admin server environment routes and installer payloads', () => {
     expect(command).toBeTruthy();
     // The bypass is explicit and limited to the admin actor context.
     expect(command.environment).toMatchObject(ATTACK_ENVIRONMENT);
-    currentPermissions = USER_PERMISSIONS;
+    await setPermissions(USER_PERMISSIONS);
   });
 
   it('applies the same rule to non-admin container import and preserves admin import', async () => {
@@ -556,7 +573,7 @@ describe('non-admin server environment routes and installer payloads', () => {
     expect(blocked.json().params).toEqual({ name: 'BASH_ENV, PATH, LD_PRELOAD' });
     expect(await prisma.server.findUnique({ where: { id: blockedContainerId } })).toBeNull();
 
-    currentPermissions = ['admin.write'];
+    await setPermissions(['admin.write']);
     const adminContainerId = `env-import-${nanoid(10)}`;
     discoveredContainers = [
       {
@@ -581,6 +598,6 @@ describe('non-admin server environment routes and installer payloads', () => {
     expect(accepted.statusCode).toBe(201);
     createdServerIds.push(adminContainerId);
     expect(accepted.json().data.environment).toMatchObject(ATTACK_ENVIRONMENT);
-    currentPermissions = USER_PERMISSIONS;
+    await setPermissions(USER_PERMISSIONS);
   });
 });

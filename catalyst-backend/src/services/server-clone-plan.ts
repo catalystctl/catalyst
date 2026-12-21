@@ -30,6 +30,7 @@ import {
 } from '../utils/java-memory.js';
 import { type CloneMode, type CloneRequest, type CloneAuth, type CloneProbe, type CloneBlocker, type CloneWarning, type CloneChange, type ClonePlan, ClonePlanError, TRANSITIONAL_STATUSES, FULL_CLONE_ALLOWED_STATUSES } from './server-clone-types.js';
 import { ESTIMATED_THROUGHPUT_BYTES_PER_SEC } from './server-clone-preflight.js';
+import { findCloneCoverageIssues } from './server-clone-authz.js';
 
 export function resolveCloneMode(raw: { mode?: CloneMode; copyFiles?: boolean }): CloneMode {
   if (raw.mode) return raw.mode;
@@ -119,6 +120,13 @@ export async function buildClonePlan(args: {
     blockers.push({
       code: ErrorCodes.CLONE_SOURCE_SUSPENDED,
       message: 'This server is suspended and cannot be cloned.',
+      field: 'source',
+    });
+  }
+  if (mode === 'full' && !auth.canReadFiles) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'The file.read permission is required to copy server files.',
       field: 'source',
     });
   }
@@ -282,6 +290,13 @@ export async function buildClonePlan(args: {
   }
 
   // 3. Target node access + load.
+  if (!auth.canCreate) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'You do not have permission to create a server on the selected node.',
+      field: 'nodeId',
+    });
+  }
   if (source.nodeId !== targetNodeId && !auth.canAccessTargetNode) {
     blockers.push({
       code: ErrorCodes.CLONE_TARGET_NODE_INACCESSIBLE,
@@ -633,6 +648,44 @@ export async function buildClonePlan(args: {
   const includeInstalledMods =
     raw.includeInstalledMods ?? mode === 'full';
 
+  // Optional surfaces are separate capabilities. Never let a clone grant or
+  // ownership of the source implicitly authorize copying these records.
+  if (raw.includeAccess && !auth.canShare) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'The server.share permission is required to copy server access.',
+      field: 'includeAccess',
+    });
+  }
+  if (raw.includeRoleGrants && !auth.canShare) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'The server.share permission is required to copy server role links.',
+      field: 'includeRoleGrants',
+    });
+  }
+  if (raw.includeScheduledTasks && !auth.canSchedule) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'The server.schedule permission is required to copy scheduled tasks.',
+      field: 'includeScheduledTasks',
+    });
+  }
+  if (raw.includeDatabases && !auth.canCopyDatabases) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'The database.read and database.create permissions are required to copy databases.',
+      field: 'includeDatabases',
+    });
+  }
+  if (includeInstalledMods && !auth.canManageMods) {
+    blockers.push({
+      code: ErrorCodes.PERMISSION_DENIED,
+      message: 'The mods.manage permission is required to copy installed mods.',
+      field: 'includeInstalledMods',
+    });
+  }
+
   if (mode === 'configuration' && includeInstalledMods && source._count?.installedMods > 0) {
     warnings.push({
       code: 'CLONE_MODS_NOT_REINSTALLED',
@@ -646,7 +699,7 @@ export async function buildClonePlan(args: {
   if (crossNode && !auth.canTransfer) {
     blockers.push({
       code: ErrorCodes.PERMISSION_DENIED,
-      message: 'The server.transfer permission is required to clone onto a different node.',
+      message: 'The server.migrate permission is required to clone onto a different node.',
       field: 'nodeId',
     });
   }
@@ -808,6 +861,26 @@ export async function buildClonePlan(args: {
     blockers,
     warnings,
   };
+
+  if (auth.canShare && (raw.includeAccess || raw.includeRoleGrants)) {
+    const coverageIssues = await findCloneCoverageIssues({
+      source,
+      targetOwnerId: effectiveOwnerId,
+      includeAccess: raw.includeAccess,
+      includeRoleGrants: raw.includeRoleGrants,
+      auth,
+    });
+    for (const issue of coverageIssues) {
+      plan.blockers.push({
+        code: ErrorCodes.PERMISSION_DENIED,
+        message: issue.reason === 'invalid'
+          ? 'A copied access row contains invalid permissions.'
+          : `You cannot copy access granting permissions you do not hold: ${issue.permissions.join(', ')}`,
+        field: issue.surface === 'access' ? 'includeAccess' : 'includeRoleGrants',
+        params: { permissions: issue.permissions.join(', ') },
+      });
+    }
+  }
 
   // Target node offline blocks both modes: full clone needs the agent to copy
   // and a configuration clone needs it to install.

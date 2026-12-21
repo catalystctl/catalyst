@@ -18,12 +18,15 @@ interface UserEntry {
 interface Invite {
  id: string;
  email: string;
- token: string;
+ token?: string;
  expiresAt: string;
 }
 
 interface Props {
  ownerId: string;
+ canManage: boolean;
+ grantablePermissions: string[];
+ presets?: Record<string, string[]>;
  inviteEmail: string;
  onInviteEmailChange: (email: string) => void;
  invitePreset: 'readOnly' | 'power' | 'full' | 'custom';
@@ -50,6 +53,9 @@ interface Props {
 
 export default function ServerUsersTab({
  ownerId,
+ canManage,
+ grantablePermissions,
+ presets,
  inviteEmail,
  onInviteEmailChange,
  invitePreset,
@@ -80,6 +86,12 @@ export default function ServerUsersTab({
  const [pendingCancelInviteId, setPendingCancelInviteId] = useState<string | null>(null);
  const pendingRemoveUser = permissionsData?.find((entry) => entry.userId === pendingRemoveUserId);
  const pendingCancelInvite = invites.find((invite) => invite.id === pendingCancelInviteId);
+ const grantable = new Set(grantablePermissions);
+ const availablePermissionOptions = permissionOptions.filter((permission) => grantable.has(permission));
+ const selectedPermissions = invitePreset === 'custom'
+ ? invitePermissions
+ : (presets?.[invitePreset] ?? []);
+ const canGrantSelected = selectedPermissions.length > 0 && selectedPermissions.every((permission) => grantable.has(permission));
  return (
  <div className="space-y-4">
  <TabHeader
@@ -89,6 +101,7 @@ export default function ServerUsersTab({
  />
 
  {/* ── Invite ── */}
+ {canManage && (
  <ServerTabCard>
  <SectionHeader icon={UserPlus} title={t('tabs.users.inviteSection')} />
  <div className="flex flex-wrap items-center gap-2">
@@ -105,23 +118,23 @@ export default function ServerUsersTab({
  onInvitePresetChange(e.target.value as 'readOnly' | 'power' | 'full' | 'custom')
  }
  >
- <option value="readOnly">{t('tabs.users.preset.readOnly')}</option>
- <option value="power">{t('tabs.users.preset.power')}</option>
- <option value="full">{t('tabs.users.preset.full')}</option>
+ <option value="readOnly" disabled={!(presets?.readOnly ?? []).every((permission) => grantable.has(permission))}>{t('tabs.users.preset.readOnly')}</option>
+ <option value="power" disabled={!(presets?.power ?? []).every((permission) => grantable.has(permission))}>{t('tabs.users.preset.power')}</option>
+ <option value="full" disabled={!(presets?.full ?? []).every((permission) => grantable.has(permission))}>{t('tabs.users.preset.full')}</option>
  <option value="custom">{t('tabs.users.preset.custom')}</option>
  </select>
  <button
  type="button"
  className="h-7 shrink-0 rounded-sm bg-primary px-3 text-mini font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
  onClick={onCreateInvite}
- disabled={!inviteEmail.trim() || createInvitePending}
+ disabled={!inviteEmail.trim() || createInvitePending || !canGrantSelected}
  >
  {t('tabs.users.sendInvite')}
  </button>
  </div>
  {invitePreset === 'custom' && (
  <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
- {permissionOptions.map((perm) => (
+ {availablePermissionOptions.map((perm) => (
  <label key={perm} className="flex items-center gap-2 text-mini text-muted-foreground">
  <input
  type="checkbox"
@@ -141,6 +154,7 @@ export default function ServerUsersTab({
  </div>
  )}
  </ServerTabCard>
+ )}
 
  {/* ── Active access ── */}
  <ServerTabCard>
@@ -166,7 +180,7 @@ export default function ServerUsersTab({
  <span className="rounded-sm border border-primary/15 bg-primary/5 px-2 py-0.5 text-micro font-semibold uppercase text-primary">
  {t('tabs.users.owner')}
  </span>
- ) : (
+ ) : canManage ? (
  <button
  type="button"
  className="rounded-sm border border-danger/20 h-7 px-2 text-micro font-medium text-danger transition-colors hover:border-danger/40 hover:bg-danger/5 disabled:opacity-50"
@@ -176,7 +190,7 @@ export default function ServerUsersTab({
  >
  {t('common:actions.remove')}
  </button>
- )}
+ ) : null}
  </div>
 
                 {entry.userId !== ownerId && (
@@ -206,6 +220,7 @@ export default function ServerUsersTab({
                                     ? 'border-primary/30 bg-primary/10 text-foreground'
                                     : 'border-border text-muted-foreground'
                                 }`}
+                                disabled={!canManage || !grantable.has(perm)}
                                 onClick={() => {
                                   const next = new Set(selected);
                                   if (on) next.delete(perm);
@@ -227,7 +242,7 @@ export default function ServerUsersTab({
                 )}
 
 
- {entry.userId !== ownerId && (
+ {canManage && entry.userId !== ownerId && (
  <div className="mt-3">
  <button
  type="button"
@@ -266,7 +281,9 @@ export default function ServerUsersTab({
  {t('tabs.users.expires', { date: formatDateTime(invite.expiresAt) })}
  </div>
  </div>
+ {canManage && (
  <div className="flex items-center gap-1.5">
+ {invite.token && (
  <button
  type="button"
  className="flex h-7 items-center gap-1 rounded-sm border border-border px-2 text-mini font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground disabled:opacity-50"
@@ -275,6 +292,7 @@ export default function ServerUsersTab({
  >
  <Link2 className="h-3 w-3" /> {t('tabs.users.copyLink')}
  </button>
+ )}
  <button
  type="button"
  className="flex h-7 items-center gap-1 rounded-sm border border-border px-2 text-mini font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground disabled:opacity-50"
@@ -294,6 +312,7 @@ export default function ServerUsersTab({
  {t('common:actions.cancel')}
  </button>
  </div>
+ )}
  </div>
  ))
  ) : (

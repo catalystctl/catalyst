@@ -1,10 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { prisma } from "../../db.js";
 import { describeError } from "../../utils/describe-error.js";
-import { hasGrant } from "../../lib/permissions.js";
-import { checkIsAdmin, enforceKeyScope } from './_helpers.js';
-import { apiError } from "../../lib/http-error.js";
-import { ErrorCodes } from "../../shared-types.js";
+import { ensureServerAction } from "./_helpers.js";
 
 /** Default timeouts for power command acks from the agent. */
 export const POWER_ACK_TIMEOUT = {
@@ -43,11 +39,10 @@ export function pushServerState(app: FastifyInstance, serverId: string, state: s
 }
 
 /**
- * Power/lifecycle gate delegating to the canonical decideServerAccess contract
- * (owner | ServerAccess | global role | node manager), mirroring
- * ensureServerAccess so UI and backend stay consistent. API keys act within
- * their own scope: the key owner's identity, grants, and node assignments
- * never widen a key.
+ * Power/lifecycle gate using the canonical target-aware principal check.
+ * Owner, share, role, and node-server grants all compile into the same server
+ * decision. API keys act within their own scope: the key owner's identity,
+ * grants, and node assignments never widen a key.
  */
 export async function ensurePowerAccess(
   request: FastifyRequest,
@@ -56,55 +51,9 @@ export async function ensurePowerAccess(
   permissions: string[],
   requireAll = false,
 ): Promise<boolean> {
-  const userId = request.user.userId;
-  // Key-scope ceiling: a key must itself hold every (requireAll) or any
-  // (default) required permission, regardless of its owner's grants.
-  if (request.user.apiKeyId) {
-    const keyScopeOk = (permission: string) => enforceKeyScope(request.user, permission);
-    const ceilingOk = requireAll
-      ? permissions.every(keyScopeOk)
-      : permissions.some(keyScopeOk);
-    if (!ceilingOk) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "API key scope does not permit this operation");
-      return false;
-    }
-  }
-  if (server.ownerId === userId) return true;
-  if (checkIsAdmin(request, "admin.write")) return true;
-
-  const { decideServerAccess } = await import("../../lib/server-access.js");
-  const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-  const { hasNodeAccess } = await import("../../lib/permissions.js");
-  const rolePermissions = await resolveServerPermissions(userId, server.id, server.nodeId);
-  const nodeAccess = await hasNodeAccess(prisma, userId, server.nodeId);
-
-  const decisions: boolean[] = [];
-  for (const permission of permissions) {
-    // hasGrant keeps legacy alias values valid (server.stop covers
-    // server.kill, server.update covers server.network, ...) for explicit
-    // ServerAccess rows and roles alike.
-    const explicit = await prisma.serverAccess.findFirst({
-      where: { userId, serverId: server.id },
-      select: { permissions: true },
-    });
-    const hasExplicitGrant =
-      explicit?.permissions.some((p) => hasGrant([p], permission)) ?? false;
-    decisions.push(
-      decideServerAccess({
-        isOwner: false,
-        hasExplicitServerAccess: hasExplicitGrant,
-        rolePermissions,
-        hasNodeAccess: nodeAccess,
-        requiredPermission: permission,
-      }).allowed || hasGrant(rolePermissions, permission),
-    );
-  }
-
-  const allowed = requireAll ? decisions.every(Boolean) : decisions.some(Boolean);
-  if (!allowed) {
-    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-  }
-  return allowed;
+  return ensureServerAction(server, request.user.userId, permissions, reply, request.user, {
+    mode: requireAll ? 'all' : 'any',
+  });
 }
 
 /**

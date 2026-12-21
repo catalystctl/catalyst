@@ -8,6 +8,7 @@ import { nanoid } from 'nanoid';
 let testLocationId: string;
 let testNodeId: string;
 let testUserId: string;
+let deniedUserId: string;
 let adminRoleId: string;
 let testTemplateId: string;
 let testServerId: string;
@@ -59,6 +60,16 @@ beforeAll(async () => {
     },
   });
   testUserId = user.id;
+
+  const deniedUser = await prisma.user.create({
+    data: {
+      email: `bulk-alloc-denied-${nanoid(8)}@example.com`,
+      username: `bulkallocdenied${nanoid(4)}`,
+      name: 'Bulk Alloc Denied User',
+      emailVerified: true,
+    },
+  });
+  deniedUserId = deniedUser.id;
 
   const node = await prisma.node.create({
     data: {
@@ -114,6 +125,7 @@ afterAll(async () => {
   if (testServerId) await prisma.server.delete({ where: { id: testServerId } }).catch(() => {});
   await prisma.node.delete({ where: { id: testNodeId } }).catch(() => {});
   await prisma.serverTemplate.delete({ where: { id: testTemplateId } }).catch(() => {});
+  await prisma.user.delete({ where: { id: deniedUserId } }).catch(() => {});
   await prisma.user.delete({ where: { id: testUserId } }).catch(() => {});
   await prisma.role.delete({ where: { id: adminRoleId } }).catch(() => {});
   await prisma.location.delete({ where: { id: testLocationId } }).catch(() => {});
@@ -205,7 +217,7 @@ describe('Node allocations bulk-delete', () => {
 
   it('requires node.manage_allocation', async () => {
     const created = await createAllocations(1);
-    const app = buildTestApp({ userId: testUserId, permissions: [] });
+    const app = buildTestApp({ userId: deniedUserId, permissions: [] });
     await app.register(nodeRoutes, { prefix: '/api/nodes' });
     const res = await app.inject({
       method: 'POST',

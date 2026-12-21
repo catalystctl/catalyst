@@ -71,6 +71,7 @@ const PREFIXES: Record<string, string> = {
   'update.ts': '/api/admin/update',
   'admin-events.ts': '/api/admin/events',
   'roles.ts': '/api/roles',
+  'rbac.ts': '/api/rbac',
   'tasks.ts': '/api/servers',
   'bulk-servers.ts': '/api/servers',
   'alerts.ts': '/api',
@@ -142,6 +143,50 @@ const CONTRACTS: Record<string, OpenApiSchema> = {
   MarketplaceSourceUpdate: { type: 'object', required: ['enabled'], properties: { enabled: { type: 'boolean' } } },
   PluginInstall: { type: 'object', required: ['url'], properties: { url: { type: 'string', format: 'uri' }, sha256: { type: 'string', pattern: '^[0-9a-fA-F]{64}$' } } },
   PluginUninstall: { type: 'object', properties: { purgeData: { type: 'boolean' } } },
+  RbacGrant: {
+    type: 'object', required: ['scope', 'permissions'],
+    properties: {
+      scope: { type: 'string', enum: ['panel', 'node', 'node_servers', 'server'] },
+      nodeId: { type: ['string', 'null'], minLength: 1 },
+      serverId: { type: ['string', 'null'], minLength: 1 },
+      permissions: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'string', minLength: 1 } },
+      expiresAt: { type: ['string', 'null'], format: 'date-time' },
+    },
+  },
+  RbacRoleCreate: {
+    type: 'object', required: ['name'],
+    properties: {
+      name: { type: 'string', minLength: 1, maxLength: 100 },
+      description: { type: ['string', 'null'], maxLength: 500 },
+      administratorLevel: { type: 'boolean' },
+      grants: { type: 'array', maxItems: 1000, items: ref('RbacGrant') },
+    },
+  },
+  RbacRoleUpdate: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', minLength: 1, maxLength: 100 },
+      description: { type: ['string', 'null'], maxLength: 500 },
+      administratorLevel: { type: 'boolean' },
+      grants: { type: 'array', maxItems: 1000, items: ref('RbacGrant') },
+    },
+  },
+  RbacDirectAccessWrite: {
+    type: 'object', required: ['grants'],
+    properties: { grants: { type: 'array', maxItems: 1000, items: ref('RbacGrant') } },
+  },
+  RbacMigrationChecksum: {
+    type: 'object', required: ['checksum'],
+    properties: { checksum: { type: 'string', pattern: '^[0-9a-f]{64}$' } },
+  },
+  RbacMigrationDismissal: {
+    type: 'object',
+    properties: { dismissed: { type: 'boolean', default: true } },
+  },
+  RbacEmptyBody: {
+    type: 'object', properties: {}, additionalProperties: true,
+    description: 'No fields are read; an empty object may be sent.',
+  },
   Setup: { type: 'object', required: ['email', 'username', 'password'], properties: { email: { type: 'string', format: 'email' }, username: { type: 'string', minLength: 2, maxLength: 32 }, password: { type: 'string', minLength: 8 }, setupToken: { type: 'string', description: 'Required only for the empty-database first-run branch. The users-but-no-admin recovery path uses the existing account password instead.' }, panelName: { type: 'string', minLength: 1, maxLength: 50, default: 'Catalyst' }, primaryColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#c48d5a' }, secondaryColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#5ac4c2' }, accentColor: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$', default: '#5a5cc4' }, defaultTheme: { type: 'string', enum: ['light', 'dark'], default: 'dark' }, logoUrl: { type: 'string' }, metadata: { type: 'object', additionalProperties: true, default: {} }, environment: { type: 'object', additionalProperties: { type: 'string' } } } },
 };
 
@@ -159,6 +204,36 @@ const RESPONSE_CONTRACTS: Record<string, OpenApiSchema> = {
     additionalProperties: false,
   },
   SuccessEnvelope: { type: 'object', required: ['success'], properties: { success: { type: 'boolean', const: true }, data: { description: 'Handler-specific payload; its shape may vary by agent/plugin operation.' } }, additionalProperties: true },
+  RbacPermissionRow: {
+    type: 'object', required: ['permission', 'allowed', 'sources'],
+    properties: {
+      permission: { type: 'string' },
+      allowed: { type: 'boolean' },
+      sources: { type: 'array', items: { type: 'object', additionalProperties: true } },
+    },
+    additionalProperties: true,
+  },
+  RbacEffectiveAccess: {
+    type: 'object', required: ['success', 'data'],
+    properties: {
+      success: { type: 'boolean', const: true },
+      data: {
+        type: 'object',
+        required: ['userId', 'superuser', 'panel', 'nodes', 'servers', 'directAccess', 'migratedFrom', 'inventoryLimited'],
+        properties: {
+          userId: { type: 'string' }, superuser: { type: 'boolean' },
+          panel: { type: 'array', items: ref('RbacPermissionRow') },
+          nodes: { type: 'array', items: { type: 'object', required: ['nodeId', 'nodeName', 'permissions'], properties: { nodeId: { type: 'string' }, nodeName: { type: 'string' }, permissions: { type: 'array', items: ref('RbacPermissionRow') } }, additionalProperties: true } },
+          servers: { type: 'array', items: { type: 'object', required: ['serverId', 'serverName', 'nodeId', 'permissions'], properties: { serverId: { type: 'string' }, serverName: { type: 'string' }, nodeId: { type: 'string' }, permissions: { type: 'array', items: ref('RbacPermissionRow') } }, additionalProperties: true } },
+          directAccess: { type: 'array', items: ref('RbacGrant') },
+          migratedFrom: { type: 'array', items: { type: 'string' } },
+          inventoryLimited: { type: 'boolean' },
+        },
+        additionalProperties: true,
+      },
+    },
+    additionalProperties: true,
+  },
   SuccessArrayEnvelope: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'array', items: { type: 'object', additionalProperties: true } } }, additionalProperties: true },
   MessageSuccess: { type: 'object', required: ['success', 'message'], properties: { success: { type: 'boolean', const: true }, message: { type: 'string' } }, additionalProperties: true },
   AuthSuccess: { type: 'object', required: ['success', 'data'], properties: { success: { type: 'boolean', const: true }, data: { type: 'object', required: ['userId', 'email', 'username', 'permissions', 'token'], properties: { userId: { type: 'string' }, email: { type: 'string', format: 'email' }, username: { type: 'string' }, name: { type: ['string', 'null'] }, firstName: { type: ['string', 'null'] }, lastName: { type: ['string', 'null'] }, image: { type: ['string', 'null'] }, role: { type: 'string' }, permissions: { type: 'array', items: { type: 'string' } }, token: { type: ['string', 'null'] } }, additionalProperties: false } }, additionalProperties: false },
@@ -241,8 +316,10 @@ const RESPONSE_EXAMPLES: Record<string, unknown> = {
   PaginatedEnvelope: { success: true, data: [], pagination: { page: 1, limit: 25, total: 0, totalPages: 0 } },
 };
 
-const RESPONSE_RULES: { method: string; path: RegExp; schema: string }[] = [
+const RESPONSE_RULES: { method: string; path: RegExp; schema: string; whenMissing?: boolean }[] = [
   { method: 'POST', path: /^\/api\/auth\/(?:register|login)$/, schema: 'AuthSuccess' },
+  { method: 'GET', path: /^\/api\/rbac\/effective-access$/, schema: 'RbacEffectiveAccess', whenMissing: true },
+  { method: 'GET', path: /^\/api\/rbac\/users\/\{userId\}\/effective-access$/, schema: 'RbacEffectiveAccess', whenMissing: true },
   { method: 'GET', path: /^\/api\/admin\/api-keys\/(?:permissions-catalog|my-permissions)$/, schema: 'SuccessEnvelope' },
   { method: 'GET', path: /^\/api\/admin\/api-keys$/, schema: 'ApiKeyArrayEnvelope' },
   { method: 'POST', path: /^\/api\/admin\/api-keys$/, schema: 'ApiKeyEnvelope' },
@@ -296,7 +373,10 @@ function enrichResponse(response: Record<string, unknown> | undefined, method: s
   if (!response && path === '/health') return { '200': ref('Health'), '503': ref('HealthUnhealthy') };
   if (!response && (path === '/livez' || path === '/api/livez')) return { '200': ref('LivezOk'), '503': ref('LivezShuttingDown') };
   if (!response && (path === '/readyz' || path === '/api/readyz')) return { '200': ref('Readiness'), '503': ref('ReadinessUnhealthy') };
-  if (!response) return response;
+  if (!response) {
+    const rule = RESPONSE_RULES.find((entry) => entry.whenMissing && entry.method === method && entry.path.test(path));
+    return rule ? { '200': ref(rule.schema) } : response;
+  }
   const contract = responseContract(method, path);
   if (!contract) return response;
   const result = { ...response };
@@ -312,7 +392,7 @@ function enrichResponse(response: Record<string, unknown> | undefined, method: s
   return result;
 }
 
-const CONTRACT_RULES: { method: string; path: RegExp; schema: string }[] = [
+const CONTRACT_RULES: { method: string; path: RegExp; schema: string; bodyRequired?: boolean }[] = [
   { method: 'POST', path: /\/api\/servers$/, schema: 'ServerCreate' },
   { method: 'PUT', path: /\/api\/servers\/\{serverId\}$/, schema: 'ServerUpdate' },
   { method: 'POST', path: /\/api\/servers\/\{serverId\}\/clone$/, schema: 'ServerClone' },
@@ -327,10 +407,21 @@ const CONTRACT_RULES: { method: string; path: RegExp; schema: string }[] = [
   { method: 'POST', path: /\/api\/plugins\/install$/, schema: 'PluginInstall' },
   { method: 'POST', path: /\/api\/plugins\/\{name\}\/uninstall$/, schema: 'PluginUninstall' },
   { method: 'POST', path: /\/api\/setup\/complete$/, schema: 'Setup' },
+  { method: 'POST', path: /^\/api\/rbac\/roles$/, schema: 'RbacRoleCreate' },
+  { method: 'PUT', path: /^\/api\/rbac\/roles\/\{roleId\}$/, schema: 'RbacRoleUpdate' },
+  { method: 'PUT', path: /^\/api\/rbac\/users\/\{userId\}\/direct-access$/, schema: 'RbacDirectAccessWrite' },
+  { method: 'POST', path: /^\/api\/rbac\/users\/\{userId\}\/roles\/\{roleId\}$/, schema: 'RbacEmptyBody', bodyRequired: false },
+  { method: 'POST', path: /^\/api\/rbac\/migration\/(?:apply|rollback)$/, schema: 'RbacMigrationChecksum' },
+  { method: 'POST', path: /^\/api\/rbac\/migration\/notes\/\{noteId\}\/dismiss$/, schema: 'RbacMigrationDismissal' },
+  { method: 'POST', path: /^\/api\/rbac\/migration\/quarantines\/\{quarantineId\}\/(?:restore|discard)$/, schema: 'RbacMigrationChecksum' },
 ];
 
+function contractRuleFor(method: string, path: string) {
+  return CONTRACT_RULES.find((rule) => rule.method === method && rule.path.test(path));
+}
+
 function contractFor(method: string, path: string): string | undefined {
-  return CONTRACT_RULES.find((rule) => rule.method === method && rule.path.test(path))?.schema;
+  return contractRuleFor(method, path)?.schema;
 }
 
 function errorStatus(code: string): string {
@@ -774,7 +865,8 @@ function main(): void {
         ? Object.entries(declaredHeaders.properties as Record<string, unknown>).map(([name, schema]) => ({ name, in: 'header', required: Array.isArray(declaredHeaders.required) && declaredHeaders.required.includes(name), schema }))
         : [];
       const parameters = [...params, ...schemaParams.filter((p) => !params.some((existing) => existing.name === p.name)), ...queryParams, ...headerParams];
-      const contract = contractFor(method, key);
+      const contractRule = contractRuleFor(method, key);
+      const contract = contractRule?.schema;
       let declaredResponses = declared.response && typeof declared.response === 'object' ? declared.response as Record<string, unknown> : undefined;
       if (declaredResponses && op.hasSuccessEnvelope) {
         // A handler that statically returns `{ success: true, ... }` satisfies
@@ -844,7 +936,7 @@ function main(): void {
         ...(op.description && op.description !== op.summary ? { description: op.description } : {}),
         tags,
         ...(parameters.length > 0 ? { parameters } : {}),
-        ...((contract || declaredBody) ? { requestBody: { required: true, content: { 'application/json': { schema: requestSchema, ...(contract && EXAMPLES[contract] ? { example: EXAMPLES[contract] } : {}) } } } } : {}),
+        ...((contract || declaredBody) ? { requestBody: { required: contractRule?.bodyRequired ?? true, content: { 'application/json': { schema: requestSchema, ...(contract && EXAMPLES[contract] ? { example: EXAMPLES[contract] } : {}) } } } } : {}),
         responses: generatedResponses,
         security,
         'x-catalyst': {

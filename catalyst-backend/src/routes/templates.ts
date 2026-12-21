@@ -1,6 +1,8 @@
 import { prisma } from "../db.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { hasGrant } from "../lib/permissions.js";
+import { flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
 import { serialize } from "../utils/serialize.js";
 import {
 	fetchRepositoryText,
@@ -90,16 +92,20 @@ void subscribeCacheInvalidations((channel) => {
   if (channel === 'template') templateListCache.clear();
 });
 
-// Catalog permission via the request grant set — hasGrant admits '*', and
-// admin.write for any concrete permission. Reading request.user.permissions
-// makes this the API-key scope ceiling.
+// Catalog permission via the request Principal when one is attached (exact
+// canonical match, intersected with the API-key ceiling, so targeted grants
+// work); the flat-array hasGrant path is the legacy/test fallback and still
+// admits '*' and admin.write for any concrete permission.
 const ensurePermission = (
 	request: FastifyRequest,
 	reply: FastifyReply,
 	requiredPermission: string,
 ) => {
-	const perms: string[] = (request as any).user?.permissions ?? [];
-	if (hasGrant(perms, requiredPermission)) return true;
+	const principal = requestRbacPrincipal(request);
+	const allowed = principal !== null
+		? flatPrincipalPermission(principal, requiredPermission)
+		: hasGrant(request.user?.permissions ?? [], requiredPermission);
+	if (allowed) return true;
 	apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
 	return false;
 };

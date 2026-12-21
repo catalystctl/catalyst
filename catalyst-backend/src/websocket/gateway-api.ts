@@ -1,8 +1,9 @@
 import crypto from "crypto";
 import {ErrorCodes} from "../shared-types.js";
-import {hasGrant, hasNodeAccess} from "../lib/permissions.js";
-import {ALL_SERVER_PERMISSIONS} from "../lib/permissions-catalog.js";
 import {captureSystemError} from "../services/error-logger.js";
+import {resolveActorPrincipal} from "../lib/rbac/request.js";
+import {evaluateServerAction} from "../lib/rbac/check.js";
+import type {Principal} from "../lib/rbac/types.js";
 import {isNodeAutoUpdateEnabled} from "../services/node-update-policy.js";
 import {DEFAULT_RELAY_FLOW_CONFIG, evaluateRelayFlow, initialRelayFlowState} from "./relay-flow-control.js";
 import {publishAgentCommand, type AgentCommandRelayResult} from "../lib/event-bus.js";
@@ -527,59 +528,34 @@ export class GatewayApi extends GatewayRouting {
     serverId: string,
     userId: string,
     command: string,
-    actor?: { permissions?: string[]; apiKeyId?: string },
+    actor?: { permissions?: string[]; apiKeyId?: string | null; rbacPrincipal?: Principal },
   ): Promise<void> {
     const server = await this.prisma.server.findUnique({
       where: { id: serverId },
     });
 
     if (!server) {
-      throw new Error('Server not found');
+      throw Object.assign(new Error('Server not found'), { code: 404 });
     }
 
-    // Permission check — same contract as the WS console_input path:
-    // admin requires admin.write; node assignment alone is not enough.
-    // API-key scope ceiling: a key must itself hold console.write even when
-    // its owner does (sessions carry no apiKeyId and pass through).
-    if (actor?.apiKeyId && !hasGrant(actor.permissions ?? [], 'console.write')) {
-      throw Object.assign(new Error('Permission denied'), { code: 403 });
-    }
-    const access = await this.prisma.serverAccess.findUnique({
-      where: { userId_serverId: { userId, serverId } },
+    // Target-aware principal decision — same contract as the WS console_input
+    // path: owner implicit set, explicit share, role/node-server grant, or
+    // superuser; admin.read and a bare node assignment grant nothing. The
+    // actor's principal carries the API-key ceiling, so a scoped key must
+    // independently cover console.write on THIS server even when its owner
+    // does (sessions carry no apiKeyId and pass through).
+    const principal = await resolveActorPrincipal(actor ?? {}, userId, { client: this.prisma });
+    const failure = evaluateServerAction(principal, server, ['console.write'], {
+      suspensionEnforced: isSuspensionEnforced(),
     });
-    const isAdmin = await this.userHasAdminWrite(userId);
-    // Server-scoped role permissions: global roles + RoleServerGrant +
-    // RoleNodeGrant rows covering this server.
-    const rolePerms = await this.getUserServerRolePermissions(userId, serverId, server.nodeId);
-    const hasScopedGrant = rolePerms.some((p) =>
-      (ALL_SERVER_PERMISSIONS as readonly string[]).includes(p),
-    );
-    const consoleNodeAccess =
-      (await hasNodeAccess(this.prisma, userId, server.nodeId)) &&
-      (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-
-    if (
-      !access &&
-      server.ownerId !== userId &&
-      !isAdmin &&
-      !consoleNodeAccess &&
-      !hasScopedGrant
-    ) {
+    if (failure === 'not_found') {
+      throw Object.assign(new Error('Server not found'), { code: 404 });
+    }
+    if (failure === 'forbidden') {
       throw Object.assign(new Error('Permission denied'), { code: 403 });
     }
-    if (
-      !access?.permissions?.includes('console.write') &&
-      server.ownerId !== userId &&
-      !isAdmin &&
-      !consoleNodeAccess &&
-      !rolePerms.includes('console.write')
-    ) {
-      throw Object.assign(new Error('Permission denied'), { code: 403 });
-    }
-
-    // Suspension check
-    if (isSuspensionEnforced() && server.suspendedAt) {
-      throw new Error('Server is suspended');
+    if (failure === 'suspended') {
+      throw Object.assign(new Error('Server is suspended'), { code: 423 });
     }
 
     // Rate limit — check client-side rate limit (we don't have clientId in HTTP context,

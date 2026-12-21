@@ -18,10 +18,12 @@ import { prisma } from '../db.js';
 import { captureSystemError } from '../services/error-logger.js';
 import { describeError } from '../utils/describe-error.js';
 import { ErrorCodes } from '../shared-types.js';
-import { enforceKeyScope } from './servers/_helpers.js';
 import { openSseStream, formatSse as formatSseMessage } from '../utils/sse.js';
 import { apiError } from "../lib/http-error.js";
 import { registerSseHeartbeat } from '../lib/sse-heartbeat.js';
+import { evaluateServerAction } from '../lib/rbac/check.js';
+import { resolveRequestPrincipal } from '../lib/rbac/request.js';
+import { isSuspensionEnforced } from '../config.js';
 
 interface ConsoleCommandBody {
   command: string;
@@ -34,7 +36,10 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
     '/:serverId/console/stream',
     {
       onRequest: [(app as any).authenticate],
-      config: { rateLimit: false }, // SSE streams are long-lived; per-user rate limits are checked via auth
+      // SSE streams are long-lived; per-user rate limits are checked via auth.
+      // Target-aware route: the in-handler canServer check on the request
+      // principal (user AND API-key ceiling on this server) is the gate.
+      config: { rateLimit: false, requiredPermission: null, keyScopeExemptReason: 'target-aware console.read via request principal' },
       schema: {
         summary: 'Stream server console output',
         tags: ['Console'],
@@ -52,12 +57,8 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
 
       }
 
-      // Check server access with proper permission checks
       const server = await prisma.server.findUnique({
         where: { id: serverId },
-        include: {
-          access: { select: { userId: true, permissions: true } },
-        },
       });
 
       if (!server) {
@@ -65,20 +66,18 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
 
       }
 
-      // Canonical server access decision (owner | explicit access | admin |
-      // role grant | node-manage pairing), single source of truth.
-      const { resolveServerAccess } = await import('../lib/server-access-guard.js');
-      const decision = await resolveServerAccess(userId, server, 'console.read');
-      if (!decision.allowed) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
-
+      // Console output is read-only and explicitly remains available while
+      // suspended; invisible servers are masked before the permission check.
+      const principal = await resolveRequestPrincipal(request);
+      const failure = evaluateServerAction(principal, server, ['console.read'], { allowSuspended: true });
+      if (failure === 'not_found') {
+        return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
       }
-
-      // API-key scope ceiling: the key itself must hold console.read even
-      // when its owner has console access (sessions carry no apiKeyId).
-      if (!enforceKeyScope(request.user, 'console.read')) {
+      if (failure === 'forbidden') {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
-
+      }
+      if (failure === 'suspended') {
+        return apiError(reply, 423, ErrorCodes.SERVER_SUSPENDED, 'Server is suspended');
       }
 
       // Cap check before hijacking so we can still send a JSON 503.
@@ -147,6 +146,9 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
     '/:serverId/console/command',
     {
       onRequest: [(app as any).authenticate],
+      // Target-aware route: the in-handler canServer check on the request
+      // principal (user AND API-key ceiling on this server) is the gate.
+      config: { requiredPermission: null, keyScopeExemptReason: 'target-aware console.write via request principal' },
       schema: {
         summary: 'Send a console command',
         tags: ['Console'],
@@ -173,9 +175,6 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
-        include: {
-          access: { select: { userId: true, permissions: true } },
-        },
       });
 
       if (!server) {
@@ -184,24 +183,20 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
       }
 
       // Console write is a write channel: admin.read must not authorize
-      // command input; canonical decideServerAccess with console.write.
-      const { resolveServerAccess } = await import('../lib/server-access-guard.js');
-      const decision = await resolveServerAccess(userId, server, 'console.write');
-      if (!decision.allowed) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
-
+      // command input. Visibility, permission, then suspension are evaluated
+      // together so an invisible or unauthorized server cannot probe 423.
+      const principal = await resolveRequestPrincipal(request);
+      const failure = evaluateServerAction(principal, server, ['console.write'], {
+        suspensionEnforced: isSuspensionEnforced(),
+      });
+      if (failure === 'not_found') {
+        return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
       }
-
-      // API-key scope ceiling for the write channel: the key itself must
-      // hold console.write even when its owner does.
-      if (!enforceKeyScope(request.user, 'console.write')) {
+      if (failure === 'forbidden') {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, ErrorCodes.PERMISSION_DENIED);
-
       }
-
-      if (server.suspendedAt) {
-        return apiError(reply, 403, ErrorCodes.SERVER_SUSPENDED, 'Server is suspended');
-
+      if (failure === 'suspended') {
+        return apiError(reply, 423, ErrorCodes.SERVER_SUSPENDED, 'Server is suspended');
       }
 
       // Forward the command to the agent via the WebSocket gateway
@@ -222,7 +217,15 @@ export function consoleStreamRoutes(app: FastifyInstance, wsGateway: WebSocketGa
           stack: err.stack,
           metadata: { serverId, userId },
         }).catch(() => {});
-        return apiError(reply, 500, ErrorCodes.AGENT_COMMAND_FAILED, describeError(err) || 'Failed to send command');
+        const status = err?.code === 403 || err?.code === 404 || err?.code === 423 ? err.code : 500;
+        const code = status === 404
+          ? ErrorCodes.SERVER_NOT_FOUND
+          : status === 403
+            ? ErrorCodes.PERMISSION_DENIED
+            : status === 423
+              ? ErrorCodes.SERVER_SUSPENDED
+              : ErrorCodes.AGENT_COMMAND_FAILED;
+        return apiError(reply, status, code, status === 500 ? describeError(err) || 'Failed to send command' : err.message);
       }
     },
   );

@@ -5,7 +5,13 @@ import type {
   HTTPMethods,
   RouteOptions,
 } from 'fastify';
+import { prisma } from '../db.js';
 import { hasGrant } from '../lib/permissions.js';
+import { requestRbacPrincipal } from '../lib/rbac/request.js';
+import { flatPrincipalPermission } from '../lib/rbac/principal.js';
+import { canNodeOnTarget, canNodeServersOnTarget, canServer } from '../lib/rbac/check.js';
+import { permissionFamily } from '../lib/rbac/vocabulary.js';
+import type { Principal, ServerTarget } from '../lib/rbac/types.js';
 
 /**
  * Runtime plugin HTTP routes. Fastify cannot `route()` after listen(), so
@@ -101,6 +107,12 @@ declare module 'fastify' {
     auth?: PluginRouteAuthMode | string;
     /** Host-enforced per-caller permission gates (B3-9). */
     requiredPermissions?: string[];
+    /**
+     * Resolved grant family per requiredPermissions token (design §5.7),
+     * stamped at registration by the plugin context. Missing entries fall
+     * back to the canonical vocabulary, then to panel scope.
+     */
+    requiredPermissionFamilies?: Record<string, 'panel' | 'node' | 'server'>;
   }
 }
 
@@ -115,16 +127,23 @@ export interface PluginRouteDispatcherOptions {
   /**
    * Non-replying session resolution for `config.auth: 'optional'` routes —
    * attaches request.user when a valid session exists, stays anonymous
-   * otherwise.
+   * otherwise. Carries the resolved RBAC principal when available.
    */
   resolveUser?: (request: FastifyRequest) => Promise<{
     userId: string;
     email: string;
     username: string;
     permissions: string[];
+    rbacPrincipal?: Principal;
   } | null>;
   /** Live effective grants for a plugin; `routes.public` unlocks non-required auth modes. */
   permissionsProvider?: (pluginName: string) => string[];
+  /**
+   * Server-target loader for server-family route tokens (design §5.7).
+   * Defaults to a prisma lookup; injectable for tests. Must fail closed:
+   * a null target denies the check.
+   */
+  getServerTarget?: (serverId: string) => Promise<ServerTarget | null>;
 }
 
 /**
@@ -144,6 +163,11 @@ export function registerPluginRouteDispatcher(
   const authenticate = options.authenticate ?? (fastify as FastifyInstance & { authenticate?: Function }).authenticate;
   const resolveUser = options.resolveUser;
   const permissionsProvider = options.permissionsProvider;
+  const getServerTarget = options.getServerTarget ?? (async (serverId: string): Promise<ServerTarget | null> =>
+    prisma.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, nodeId: true, ownerId: true },
+    }));
   const methods: HTTPMethods[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
   fastify.route({
@@ -186,16 +210,55 @@ export function registerPluginRouteDispatcher(
 
       // B3-9: host-enforced per-caller authorization. If the matched route
       // declares a non-empty requiredPermissions list AND the route is not
-      // public, the caller must hold at least one of them (hasGrant
-      // semantics: `*` / admin.write / admin.read-for-read-perms satisfy).
-      // Routes declaring nothing keep today's behaviour (backward compatible).
-      const requiredPermissions = (
-        matched.route.config as { requiredPermissions?: string[] } | undefined
-      )?.requiredPermissions;
+      // public, the caller must hold at least one of them. Evaluation is
+      // principal-first (design §5.7): panel tokens answer via canPanel,
+      // server tokens via canServer on the route's :serverId target (or the
+      // one-release target-less compat check when the route has none), node
+      // tokens via canNode on :nodeId, and every answer intersects the
+      // API-key ceiling inside the shared checks. Requests without an
+      // attached principal keep the legacy flat-array hasGrant semantics for
+      // one release. Routes declaring nothing keep today's behaviour
+      // (backward compatible).
+      const routeConfig = matched.route.config as {
+        requiredPermissions?: string[];
+        requiredPermissionFamilies?: Record<string, 'panel' | 'node' | 'server'>;
+      } | undefined;
+      const requiredPermissions = routeConfig?.requiredPermissions;
       if (authMode !== 'public' && Array.isArray(requiredPermissions) && requiredPermissions.length > 0) {
+        const principal = requestRbacPrincipal(request);
         const userPerms: string[] = (request as any).user?.permissions ?? [];
-        const allowed = requiredPermissions.some((p) => hasGrant(userPerms, p));
-        if (!allowed) {
+        const families = routeConfig?.requiredPermissionFamilies ?? {};
+        const answers = await Promise.all(requiredPermissions.map(async (permission) => {
+          if (principal === null) return hasGrant(userPerms, permission);
+          if (permission === 'admin.write' || permission === 'admin.read') {
+            // Retired admin bits keep their expanded-set meaning one release.
+            return flatPrincipalPermission(principal, permission);
+          }
+          const family = families[permission] ?? permissionFamily(permission) ?? 'panel';
+          if (family === 'server') {
+            const serverId = matched.params.serverId;
+            if (serverId !== undefined) {
+              let target: ServerTarget | null = null;
+              try {
+                target = await getServerTarget(serverId);
+              } catch {
+                target = null;
+              }
+              return target !== null && canServer(principal, permission, target);
+            }
+            // One-release target-less compat for server tokens on routes
+            // without :serverId (registration logs the deprecation warning).
+            return canNodeServersOnTarget(principal, permission, null);
+          }
+          if (family === 'node') {
+            const nodeId = matched.params.nodeId;
+            // A route without a node target must not inherit a grant on an
+            // unrelated node; null requires the all-node grant explicitly.
+            return canNodeOnTarget(principal, permission, nodeId ?? null);
+          }
+          return flatPrincipalPermission(principal, permission);
+        }));
+        if (!answers.some(Boolean)) {
           return reply.status(403).send({
             success: false,
             code: 'PLUGIN_ROUTE_FORBIDDEN',

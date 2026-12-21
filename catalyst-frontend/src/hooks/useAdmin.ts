@@ -3,10 +3,11 @@ import { qk } from '../lib/queryKeys';
 import { adminApi } from '../services/api/admin';
 import { useStreamAwareInterval } from './useStreamAwareInterval';
 
-export function useAdminStats() {
+export function useAdminStats(enabled = true) {
   return useQuery({
     queryKey: qk.adminStats(),
     queryFn: adminApi.stats,
+    enabled,
     staleTime: 60_000,
     // CRUD SSE invalidates; slow safety poll for online/offline counts.
     refetchInterval: 300_000,
@@ -14,10 +15,11 @@ export function useAdminStats() {
   });
 }
 
-export function useAdminHealth() {
+export function useAdminHealth(enabled = true) {
   return useQuery({
     queryKey: qk.adminHealth(),
     queryFn: adminApi.health,
+    enabled,
     staleTime: 15_000,
     // Health is not fully event-driven; keep a moderate poll.
     refetchInterval: 30_000,
@@ -67,10 +69,11 @@ export function useAdminServers(params?: {
   });
 }
 
-export function useAdminNodes(params?: { search?: string }) {
+export function useAdminNodes(params?: { search?: string }, enabled = true) {
   return useQuery({
     queryKey: qk.adminNodes(params as Record<string, unknown> | undefined),
     queryFn: () => adminApi.listNodes(params),
+    enabled,
     staleTime: 60_000,
     // P1-15: node_* + node_updated (online/offline) admin SSE, plus a slow
     // safety poll for narrower admins who never receive the admin stream.

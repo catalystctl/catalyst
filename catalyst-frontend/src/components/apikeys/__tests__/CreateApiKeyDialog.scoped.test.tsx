@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { CreateApiKeyRequest } from '../../../services/apiKeys';
 
 // Radix's Switch measures itself; jsdom has no ResizeObserver.
 class ResizeObserverStub {
@@ -41,7 +42,8 @@ const catalog = [
   },
 ];
 
-type CreatePayload = { allPermissions: boolean; permissions: string[] };
+type CreatePayload = CreateApiKeyRequest & { permissions: string[] };
+const { effectiveAccessCheck } = vi.hoisted(() => ({ effectiveAccessCheck: vi.fn() }));
 const createMutateAsync = vi.fn((_payload: CreatePayload) => Promise.resolve({ key: 'sk_live_new' }));
 
 vi.mock('react-i18next', () => ({
@@ -57,6 +59,15 @@ vi.mock('../../../hooks/useApiKeys', () => ({
   usePermissionsCatalog: () => ({ data: catalog, isLoading: false }),
   useMyPermissions: () => ({ data: ['*'] }),
 }));
+vi.mock('../../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({
+    data: {
+      nodes: [{ nodeId: 'node-1', nodeName: 'Node 1', permissions: [] }],
+      servers: [{ serverId: 'server-1', serverName: 'Server 1', nodeId: 'node-1', permissions: [] }],
+    },
+    check: () => effectiveAccessCheck(),
+  }),
+}));
 vi.mock('../../../services/api/roles', () => ({
   rolesApi: { getPresets: vi.fn() },
 }));
@@ -65,6 +76,7 @@ import { CreateApiKeyDialog } from '../CreateApiKeyDialog';
 
 beforeEach(() => {
   createMutateAsync.mockClear();
+  effectiveAccessCheck.mockReset().mockReturnValue(true);
 });
 
 afterEach(cleanup);
@@ -126,5 +138,55 @@ describe('CreateApiKeyDialog — scoped by default', () => {
     const payload = createMutateAsync.mock.calls[0][0];
     expect(payload.allPermissions).toBe(false);
     expect(payload.permissions).toEqual(['server.start', 'server.stop']);
+  });
+
+  it('submits a targeted grant without global permissions', async () => {
+    open();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'node.read' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common:actions.add' }));
+
+    const submit = screen.getByRole('button', { name: 'apiKeys.createDialog.submit' });
+    expect(submit).toBeEnabled();
+    fireEvent.change(screen.getByPlaceholderText('apiKeys.form.namePlaceholder'), {
+      target: { value: 'Node key' },
+    });
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1));
+    const payload = createMutateAsync.mock.calls[0][0];
+    expect(payload.permissions).toEqual([]);
+    expect(payload.grants).toEqual([{
+      scope: 'node',
+      nodeId: 'node-1',
+      serverId: null,
+      permissions: ['node.read'],
+      expiresAt: null,
+    }]);
+  });
+
+  it('clears selected target permissions when the scope changes', () => {
+    open();
+    const nodePermission = screen.getByRole('checkbox', { name: 'node.read' });
+    fireEvent.click(nodePermission);
+    expect(nodePermission).toBeChecked();
+
+    const scopeSelect = screen.getAllByRole('combobox')[0];
+    fireEvent.change(scopeSelect, { target: { value: 'server' } });
+    fireEvent.change(scopeSelect, { target: { value: 'node' } });
+
+    expect(screen.getByRole('checkbox', { name: 'node.read' })).not.toBeChecked();
+  });
+
+  it('does not keep a revoked permission selected after an access refresh', () => {
+    open();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'node.read' }));
+    effectiveAccessCheck.mockReturnValue(false);
+
+    fireEvent.change(screen.getByPlaceholderText('apiKeys.form.namePlaceholder'), {
+      target: { value: 'Refresh access' },
+    });
+
+    expect(screen.queryByRole('checkbox', { name: 'node.read' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'common:actions.add' })).toBeDisabled();
   });
 });

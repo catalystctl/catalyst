@@ -82,8 +82,8 @@ const TIME_RANGE_LIMITS: Record<TimeRange, number> = {
  * Primary updates: admin SSE `node_metrics_updated` (patches this query cache).
  * `refreshInterval` is a safety poll only (default 60s).
  */
-export function useClusterMetrics(refreshInterval = 60_000) {
-  const { data: nodesData } = useAdminNodes();
+export function useClusterMetrics(refreshInterval = 60_000, enabled = true) {
+  const { data: nodesData } = useAdminNodes(undefined, enabled);
   const nodes = nodesData?.nodes ?? [];
   // Track previous cumulative byte values to compute deltas
   const prevBytesRef = useRef<Map<string, { rx: bigint; tx: bigint; ts: number }>>(new Map());
@@ -177,7 +177,7 @@ export function useClusterMetrics(refreshInterval = 60_000) {
     },
     refetchInterval: refreshInterval,
     staleTime: refreshInterval / 2,
-    enabled: nodes.length > 0,
+    enabled: enabled && nodes.length > 0,
   });
 }
 

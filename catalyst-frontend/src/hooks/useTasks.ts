@@ -17,7 +17,7 @@ export function normalizeTasks(data: unknown): Task[] {
   return EMPTY_TASKS;
 }
 
-export function useTasks(serverId?: string) {
+export function useTasks(serverId?: string, enabled = true) {
   return useQuery({
     queryKey: qk.tasks(serverId!),
     queryFn: async () => {
@@ -33,7 +33,7 @@ export function useTasks(serverId?: string) {
       // Prefer storing an array; select below still guards non-array cache writes.
       return normalizeTasks(await tasksApi.list(serverId));
     },
-    enabled: Boolean(serverId),
+    enabled: Boolean(serverId) && enabled,
     // Every cache read must be Task[] — SSE/setQueryData can write objects.
     select: (data) => normalizeTasks(data),
     placeholderData: (prev) => (Array.isArray(prev) ? prev : undefined),

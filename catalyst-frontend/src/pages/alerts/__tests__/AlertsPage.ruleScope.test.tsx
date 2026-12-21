@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
     { id: 'server-2', name: 'creative' },
   ] as any[],
   nodes: [{ id: 'node-1', name: 'node one' }] as any[],
+  permissions: ['*'] as string[],
 }));
 
 vi.mock('react-i18next', () => ({
@@ -69,6 +70,12 @@ vi.mock('../../../hooks/useStreamAwareInterval', () => ({
 vi.mock('../../../stores/authStore', () => ({
   useAuthStore: (selector: any) => selector({ user: { id: 'admin-1' } }),
 }));
+vi.mock('../../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({
+    check: (required: readonly string[]) =>
+      h.permissions.includes('*') || required.some((permission) => h.permissions.includes(permission)),
+  }),
+}));
 
 vi.mock('../../../utils/notify', () => ({
   notifySuccess: vi.fn(),
@@ -112,6 +119,7 @@ beforeEach(() => {
   h.createRule.mockReset();
   h.createRule.mockResolvedValue({ id: 'rule-new' });
   h.rules = [];
+  h.permissions = ['*'];
 });
 
 afterEach(cleanup);
@@ -181,6 +189,44 @@ describe('alert rule wizard defaults', () => {
       target: 'global',
       targetId: null,
     });
+  });
+
+  it('uses alert.update rather than alert.create for edit target choices', async () => {
+    h.permissions = ['alert.update'];
+    h.rules = [
+      {
+        id: 'rule-edit',
+        userId: 'admin-1',
+        name: 'Editable server rule',
+        enabled: true,
+        target: 'server',
+        targetId: 'server-1',
+        type: 'resource_threshold',
+        conditions: {},
+        actions: {},
+        scopeSupported: true,
+        scopeIssue: null,
+      },
+    ];
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'common:actions.edit' }));
+    expect(await screen.findAllByText('ruleModal.editTitle')).not.toHaveLength(0);
+    expect(optionValues(targetIdSelect())).toContain('server-1');
+  });
+
+  it('hides rule creation from a settings.read-only viewer', async () => {
+    h.permissions = ['settings.read'];
+    renderPage();
+    expect(screen.queryByRole('button', { name: /page\.createRule/ })).not.toBeInTheDocument();
+  });
+
+  it('does not let settings.write imply alert.create on a server', async () => {
+    h.permissions = ['settings.write'];
+    renderPage();
+    await openCreateModal();
+    nameRule();
+    expect(optionValues(targetIdSelect())).toEqual(['']);
+    expect(saveButton()).toBeDisabled();
   });
 });
 

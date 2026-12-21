@@ -5,7 +5,7 @@
  *  - route-level (P-C): the production wiring — a decorated authenticate
  *    that injects request.user with apiKeyId + the app-level preHandler
  *    hook — against routes that declare config.requiredPermission
- *    (metrics server.read, sftp file.read/server.update, tasks
+ *    (metrics server.read, sftp file.read/file.write/server.share, tasks
  *    server.schedule). The owner's DB identity passing the route's own
  *    access checks while a narrow key 403s proves the ceiling comes from
  *    the KEY's scope, not the owner's rights;
@@ -27,6 +27,8 @@ import { metricsRoutes } from '../routes/metrics.js';
 import { sftpRoutes } from '../routes/sftp.js';
 import { taskRoutes } from '../routes/tasks.js';
 import { enforceRouteKeyScope, KEY_SCOPE_ENFORCED } from '../middleware/authenticate.js';
+import { compileKey, compilePrincipal } from '../lib/rbac/compile.js';
+import type { Principal } from '../lib/rbac/types.js';
 import { nanoid } from 'nanoid';
 
 // ── Unit matrix ────────────────────────────────────────────────────────────
@@ -44,59 +46,59 @@ function fakeReq(user: unknown, config: unknown) {
 }
 
 describe('enforceRouteKeyScope unit matrix', () => {
-  it('sessions (no apiKeyId) are never key-scoped', () => {
+  it('sessions (no apiKeyId) are never key-scoped', async () => {
     const { reply, sent } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ permissions: [] }, { requiredPermission: 'file.write' }), reply)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ permissions: [] }, { requiredPermission: 'file.write' }), reply)).toBe(true);
     expect(sent).toHaveLength(0);
   });
 
-  it('missing config and null exemptions pass', () => {
+  it('missing config and null exemptions pass', async () => {
     const { reply } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, {}), reply)).toBe(true);
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: null }), reply)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, {}), reply)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: null }), reply)).toBe(true);
   });
 
-  it('single requiredPermission: exact, *, and admin.write satisfaction', () => {
+  it('single requiredPermission: exact, *, and admin.write satisfaction', async () => {
     const { reply } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: 'file.write' }), reply)).toBe(false);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: 'file.write' }), reply)).toBe(false);
     const { reply: r2 } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['file.write'] }, { requiredPermission: 'file.write' }), r2)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['file.write'] }, { requiredPermission: 'file.write' }), r2)).toBe(true);
     const { reply: r3 } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['*'] }, { requiredPermission: 'mods.manage' }), r3)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['*'] }, { requiredPermission: 'mods.manage' }), r3)).toBe(true);
     const { reply: r4 } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['admin.write'] }, { requiredPermission: 'plugins.manage' }), r4)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['admin.write'] }, { requiredPermission: 'plugins.manage' }), r4)).toBe(true);
   });
 
-  it('post-vocab ceilings: file.write does not satisfy mods.manage', () => {
+  it('post-vocab ceilings: file.write does not satisfy mods.manage', async () => {
     const { reply } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['file.write'] }, { requiredPermission: 'mods.manage' }), reply)).toBe(false);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['file.write'] }, { requiredPermission: 'mods.manage' }), reply)).toBe(false);
     const { reply: r2 } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['mods.manage'] }, { requiredPermission: 'mods.manage' }), r2)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['mods.manage'] }, { requiredPermission: 'mods.manage' }), r2)).toBe(true);
   });
 
-  it('array requiredPermission is ANY-of', () => {
+  it('array requiredPermission is ANY-of', async () => {
     const { reply } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['file.read'] }, { requiredPermission: ['file.write', 'file.read'] }), reply)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['file.read'] }, { requiredPermission: ['file.write', 'file.read'] }), reply)).toBe(true);
     const { reply: r2 } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: ['file.write', 'file.read'] }), r2)).toBe(false);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: ['file.write', 'file.read'] }), r2)).toBe(false);
   });
 
-  it('requiredAllPermissions is ALL-of (restart = start + stop)', () => {
+  it('requiredAllPermissions is ALL-of (restart = start + stop)', async () => {
     const { reply } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.start'] }, { requiredAllPermissions: ['server.start', 'server.stop'] }), reply)).toBe(false);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.start'] }, { requiredAllPermissions: ['server.start', 'server.stop'] }), reply)).toBe(false);
     const { reply: r2 } = fakeReply();
-    expect(enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.start', 'server.stop'] }, { requiredAllPermissions: ['server.start', 'server.stop'] }), r2)).toBe(true);
+    expect(await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.start', 'server.stop'] }, { requiredAllPermissions: ['server.start', 'server.stop'] }), r2)).toBe(true);
   });
 
-  it('sends a 403 with PERMISSION_DENIED when the ceiling fails', () => {
+  it('sends a 403 with PERMISSION_DENIED when the ceiling fails', async () => {
     const { reply, sent } = fakeReply();
-    enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: 'file.write' }), reply);
+    await enforceRouteKeyScope(fakeReq({ apiKeyId: 'k1', permissions: ['server.read'] }, { requiredPermission: 'file.write' }), reply);
     expect(sent).toHaveLength(1);
     expect(sent[0].status).toBe(403);
     expect((sent[0].body as { code?: string }).code).toBe('PERMISSION_DENIED');
   });
 
-  it('KEY_SCOPE_ENFORCE documents the rollback knob', () => {
+  it('KEY_SCOPE_ENFORCE documents the rollback knob', async () => {
     expect(typeof KEY_SCOPE_ENFORCED).toBe('boolean');
   });
 });
@@ -134,7 +136,7 @@ function buildApp() {
   // Production wiring (src/server.ts): the app-level preHandler hook that
   // enforces config.requiredPermission ceilings for API-key requests.
   app.addHook('preHandler', async (request: any, reply: any) => {
-    enforceRouteKeyScope(request as FastifyRequest, reply as FastifyReply);
+    if (!await enforceRouteKeyScope(request as FastifyRequest, reply as FastifyReply)) return reply;
   });
   app.register(metricsRoutes, { prefix: '/api' });
   app.register(sftpRoutes);
@@ -263,6 +265,41 @@ afterAll(async () => {
 });
 
 describe('route-level key ceilings (owner DB identity + narrow key)', () => {
+  it('evaluates a targeted key grant on the concrete server', async () => {
+    const now = new Date();
+    const principal: Principal = {
+      user: compilePrincipal({
+        userId: ownerUserId,
+        now,
+        roles: [{
+          id: 'owner',
+          name: 'Owner',
+          grants: [{ id: 'all', roleId: 'owner', scope: 'panel', nodeId: null, serverId: null, permissions: ['*'], expiresAt: null }],
+        }],
+      }),
+      key: {
+        allPermissions: false,
+        compiled: compileKey({
+          id: 'targeted-key',
+          now,
+          allPermissions: false,
+          grants: [{ id: 'read', roleId: 'apikey:targeted-key', scope: 'server', nodeId: null, serverId, permissions: ['file.read'], expiresAt: null }],
+        }),
+      },
+    };
+    const requestFor = (permission: string) => ({
+      user: { apiKeyId: 'targeted-key', rbacPrincipal: principal },
+      routeOptions: { config: { requiredPermission: permission } },
+      params: { serverId },
+      body: {},
+    }) as unknown as FastifyRequest;
+
+    const { reply: readReply } = fakeReply();
+    expect(await enforceRouteKeyScope(requestFor('file.read'), readReply)).toBe(true);
+    const { reply: writeReply } = fakeReply();
+    expect(await enforceRouteKeyScope(requestFor('file.write'), writeReply)).toBe(false);
+  });
+
   it('metrics stats: key with server.read passes, console.write-only key 403s, session passes', async () => {
     const okKey = await injectAs(ownerUserId, 'GET', `/api/servers/${serverId}/stats`, {
       key: { apiKeyId: 'k-read', permissions: ['server.read'] },

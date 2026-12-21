@@ -35,18 +35,30 @@ export interface CloneRequest {
 
 export interface CloneAuth {
   userId: string;
-  /** server.create (or admin.write) */
+  /** panel server.create OR node.create_servers on the target node. */
   canCreate: boolean;
   /** user.create (or admin.write) — required to set a different owner. */
   canSetOwner: boolean;
-  /** server.transfer (or admin.write) — required for a cross-node target. */
+  /** server.migrate on the source — required for a cross-node target. */
   canTransfer: boolean;
   /** admin.write — may clone a suspended source / copy backup credentials. */
   canManageSuspended: boolean;
   /** admin.write — may override undeclared process-environment keys. */
   canSetArbitraryEnvironment: boolean;
-  /** Caller can reach the target node. */
+  /** Caller can create on the target node; no separate node grant is implied. */
   canAccessTargetNode: boolean;
+  /** Source file.read — required for a full file copy and retry. */
+  canReadFiles: boolean;
+  /** Source server.share — required to copy shares or server-role links. */
+  canShare: boolean;
+  /** Source server.schedule — required to copy scheduled tasks. */
+  canSchedule: boolean;
+  /** Source database.read + database.create — required to copy databases. */
+  canCopyDatabases: boolean;
+  /** Source mods.manage — required to copy installed-mod records. */
+  canManageMods: boolean;
+  /** Effective source permissions (user ∧ key), used to cover copied grants. */
+  sourcePermissions: readonly string[];
 }
 
 export interface CloneProbe {
@@ -141,7 +153,7 @@ export interface ClonePlan {
     backupStorageMode: string;
     environment: Record<string, string>;
     image: string;
-    /** True once the owner row + include-* surfaces are written. */
+    /** True when installed mods are copied to the clone. */
     includeInstalledMods: boolean;
   };
   allocations: {

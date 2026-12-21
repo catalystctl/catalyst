@@ -4,6 +4,8 @@ import Fastify from 'fastify';
 import { nanoid } from 'nanoid';
 import { prisma } from '../db.js';
 import { roleRoutes } from '../routes/roles.js';
+import { prepareRoleScope } from '../routes/roles-shared.js';
+import { compilePrincipal } from '../lib/rbac/compile.js';
 
 /**
  * Regression for audit finding 2: replace-all role scoping validated AFTER
@@ -232,5 +234,34 @@ describe('wildcard grant uniqueness (partial unique indexes)', () => {
     } finally {
       await prisma.nodeAssignment.delete({ where: { id: first.id } }).catch(() => {});
     }
+  });
+});
+
+describe('target-aware role scope validation', () => {
+  it('allows an editor to delegate an exact grant on the selected server', async () => {
+    const editor = {
+      user: compilePrincipal({
+        userId: 'targeted-scope-editor',
+        now: new Date(),
+        grants: [{
+          id: 'targeted-scope-grant',
+          roleId: 'targeted-scope-role',
+          scope: 'server' as const,
+          nodeId: null,
+          serverId,
+          permissions: ['server.read'],
+          expiresAt: null,
+        }],
+      }),
+      key: null,
+    };
+    await expect(prepareRoleScope({
+      mode: 'servers',
+      serverIds: [serverId],
+      permissions: ['server.read'],
+    }, editor)).resolves.toMatchObject({
+      mode: 'servers',
+      serverGrants: [{ serverId, permissions: ['server.read'] }],
+    });
   });
 });

@@ -1,8 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { prisma } from "../../db.js";
-import { hasGrant } from "../../lib/permissions.js";
-import { canAccessServer, checkIsAdmin, collectUsedHostPortsByIp, enforceKeyScope, ensureNotSuspended, findPortConflict, parsePortValue, parseStoredPortBindings, shouldUseIpam, validateRequestBody } from './_helpers.js';
+import { collectUsedHostPortsByIp, ensureServerAction, findPortConflict, parsePortValue, parseStoredPortBindings, shouldUseIpam, validateRequestBody } from './_helpers.js';
 import { apiError } from "../../lib/http-error.js";
 import { lockNodeAllocation } from "../../lib/db-lock.js";
 import { ErrorCodes } from "../../shared-types.js";
@@ -51,17 +50,8 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
+      if (!(await ensureServerAction(server, userId, ['server.read'], reply, request.user))) {
         return reply;
-      }
-
-      // decideServerAccess contract (owner | ServerAccess | node+node.update | admin.write/*)
-      if (!(await canAccessServer(userId, {
-        id: serverId,
-        ownerId: server.ownerId,
-        nodeId: server.nodeId,
-      }, request.user, "server.read"))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
       const bindings = parseStoredPortBindings(server.portBindings);
@@ -126,33 +116,8 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
+      if (!(await ensureServerAction(server, userId, ['server.network'], reply, request.user))) {
         return reply;
-      }
-
-      // API keys act within their own scope; server.network is the allocation
-      // capability (legacy server.update stays valid via hasGrant aliases).
-      if (!enforceKeyScope(request.user, "server.network")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-      }
-
-      // Write path: owner | ServerAccess(server.network) | role server.network |
-      // node manager (node.server_manage, legacy node.update) | admin.write/*.
-      // Bare node assignment / admin.read alone is NOT enough.
-      const hasWriteAccess = server.access.some(
-        (access) => access.userId === userId &&
-          (access.permissions.some((p) => hasGrant([p], 'server.network')))
-      );
-      if (server.ownerId !== userId && !hasWriteAccess && !checkIsAdmin(request, "admin.write")) {
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const { hasNodeAccess } = await import("../../lib/permissions.js");
-        const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-        const nodeManage =
-          (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-          (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-        if (!hasGrant(rolePerms, "server.network") && !nodeManage) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        }
       }
 
       // Allow allocation changes on stopped, running, crashed, and error servers (hot-add)
@@ -386,30 +351,8 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
+      if (!(await ensureServerAction(server, userId, ['server.network'], reply, request.user))) {
         return reply;
-      }
-
-      // API keys act within their own scope; server.network is the allocation
-      // capability (legacy server.update stays valid via hasGrant aliases).
-      if (!enforceKeyScope(request.user, "server.network")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-      }
-
-      const hasWriteAccess = server.access.some(
-        (access) => access.userId === userId &&
-          (access.permissions.some((p) => hasGrant([p], 'server.network')))
-      );
-      if (server.ownerId !== userId && !hasWriteAccess && !checkIsAdmin(request, "admin.write")) {
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const { hasNodeAccess } = await import("../../lib/permissions.js");
-        const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-        const nodeManage =
-          (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-          (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-        if (!hasGrant(rolePerms, "server.network") && !nodeManage) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        }
       }
 
       // Allow allocation removal on stopped, running, crashed, and error servers (hot-remove)
@@ -536,30 +479,8 @@ export async function serverNetworkRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
+      if (!(await ensureServerAction(server, userId, ['server.network'], reply, request.user))) {
         return reply;
-      }
-
-      // API keys act within their own scope; server.network is the allocation
-      // capability (legacy server.update stays valid via hasGrant aliases).
-      if (!enforceKeyScope(request.user, "server.network")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-      }
-
-      const hasWriteAccess = server.access.some(
-        (access) => access.userId === userId &&
-          (access.permissions.some((p) => hasGrant([p], 'server.network')))
-      );
-      if (server.ownerId !== userId && !hasWriteAccess && !checkIsAdmin(request, "admin.write")) {
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const { hasNodeAccess } = await import("../../lib/permissions.js");
-        const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-        const nodeManage =
-          (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-          (rolePerms.includes("node.server_manage") || rolePerms.includes("node.update"));
-        if (!hasGrant(rolePerms, "server.network") && !nodeManage) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        }
       }
 
       // Primary allocation change is allowed on stopped, running, crashed, and error servers

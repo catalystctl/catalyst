@@ -375,7 +375,6 @@
     "clearAll": "全部清除",
     "clearFilters": "清除筛选条件",
     "clearSelection": "清除",
-    "deleteAccessLoadFailed": "无法检查您可以删除哪些节点。",
     "deleteDialog": {
       "message": "您即将删除 <1>{{label}}</1>。",
       "title": "删除节点",

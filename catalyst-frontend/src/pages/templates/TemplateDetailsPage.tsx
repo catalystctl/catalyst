@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
@@ -18,11 +18,11 @@ import { templatesApi } from '../../services/api/templates';
 import type { TemplateVariable } from '../../types/template';
 import { effectiveRuntimePolicy } from '../../utils/runtimePolicy';
 import { notifyError, notifySuccess } from '../../utils/notify';
-import { hasAnyPermission } from '../../components/auth/ProtectedRoute';
 import { useTemplate } from '../../hooks/useTemplates';
 import TemplateVariablesList from '../../components/templates/TemplateVariablesList';
-import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import TemplateEditModal from '../../components/templates/TemplateEditModal';
+import NestsManagerModal from '../../components/templates/NestsManagerModal';
 import TemplateDeleteDialog from '../../components/templates/TemplateDeleteDialog';
 import ServerTabCard from '../../components/servers/tabs/ServerTabCard';
 import SectionHeader from '../../components/servers/tabs/SectionHeader';
@@ -36,8 +36,9 @@ function TemplateDetailsPage() {
   const { templateId } = useParams();
   const navigate = useNavigate();
   const { data: template, isLoading, isError, refetch } = useTemplate(templateId);
-  const user = useAuthStore((s) => s.user);
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showNestsModal, setShowNestsModal] = useState(false);
 
   const [pendingCreatedNestId, setPendingCreatedNestId] = useState<string | null>(null);
   useEffect(() => {
@@ -51,17 +52,19 @@ function TemplateDetailsPage() {
     return () => window.removeEventListener('catalyst:return-to-template-edit', handler);
   }, []);
 
+  useEffect(() => {
+    const handler = () => setShowNestsModal(true);
+    window.addEventListener('catalyst:open-nests-modal', handler);
+    return () => window.removeEventListener('catalyst:open-nests-modal', handler);
+  }, []);
+
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const canWrite = useMemo(
-    () => user?.permissions?.includes('admin.write') || user?.permissions?.includes('*'),
-    [user?.permissions],
-  );
-  // The pencil on a variable row is gated by `template.update`, the permission
-  // the PUT /api/templates/:id route actually enforces.
-  const canUpdateVariables = useMemo(
-    () => hasAnyPermission(user?.permissions, ['template.update', 'admin.write']),
-    [user?.permissions],
-  );
+  const canCreate = checkEffectiveAccess(['template.create'], { scope: 'panel', includeTargets: false });
+  const canUpdate = checkEffectiveAccess(['template.update'], { scope: 'panel', includeTargets: false });
+  const canDelete = checkEffectiveAccess(['template.delete'], { scope: 'panel', includeTargets: false });
+  const canManageNests = canCreate || canUpdate || canDelete;
+  // The pencil on a variable row uses the same permission as the PUT route.
+  const canUpdateVariables = canUpdate;
 
   /**
    * D18: edit one variable's value without loading the whole edit form. Only
@@ -173,8 +176,9 @@ function TemplateDetailsPage() {
           </div>
         </div>
 
-        {canWrite && (
+        {(canUpdate || canDelete) && (
           <div className="flex flex-wrap items-center gap-2">
+            {canUpdate && (
             <Button
               variant="outline"
               size="sm"
@@ -184,6 +188,8 @@ function TemplateDetailsPage() {
               <Settings className="h-3.5 w-3.5" />
               {t('common:actions.edit')}
             </Button>
+            )}
+            {canDelete && (
             <Button
               variant="outline"
               size="sm"
@@ -193,6 +199,7 @@ function TemplateDetailsPage() {
               <Trash2 className="h-3.5 w-3.5" />
               {t('common:actions.delete')}
             </Button>
+            )}
           </div>
         )}
       </header>
@@ -280,10 +287,18 @@ function TemplateDetailsPage() {
         />
       </ServerTabCard>
 
-      {/* ── Controlled Edit & Delete Modals ── */}
-      {showEditModal && template && (
+      {/* ── Controlled Nests, Edit & Delete Modals ── */}
+      <NestsManagerModal
+        open={canManageNests && showNestsModal}
+        onOpenChange={setShowNestsModal}
+        canCreate={canCreate}
+        canUpdate={canUpdate}
+        canDelete={canDelete}
+      />
+      {canUpdate && showEditModal && template && (
         <TemplateEditModal
           template={template}
+          canCreateNest={canCreate}
           open
           onOpenChange={(open) => {
             if (!open) {
@@ -294,7 +309,7 @@ function TemplateDetailsPage() {
           createdNestId={pendingCreatedNestId}
         />
       )}
-      {showDeleteModal && (
+      {canDelete && showDeleteModal && (
         <TemplateDeleteDialog
           templateId={template.id}
           templateName={template.name}

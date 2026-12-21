@@ -34,6 +34,13 @@ const invite = {
 const renderTab = (overrides: Record<string, unknown> = {}) => {
   const props = {
     ownerId: 'owner-1',
+    canManage: true,
+    grantablePermissions: ['console.read', 'console.write', 'file.read'],
+    presets: {
+      readOnly: ['console.read'],
+      power: ['console.read', 'console.write'],
+      full: ['console.read', 'console.write', 'file.read'],
+    },
     inviteEmail: '',
     onInviteEmailChange: vi.fn(),
     invitePreset: 'readOnly' as const,
@@ -102,5 +109,84 @@ describe('ServerUsersTab confirmations', () => {
     expect(email).toHaveClass('truncate');
     expect(email).toHaveAttribute('title', 'bob.with.a.very.long.address@example.com');
     expect(email.parentElement).toHaveClass('min-w-0');
+  });
+});
+
+describe('ServerUsersTab grantability and read-only access', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('disables preset options that hold permissions the manager cannot grant', () => {
+    renderTab({
+      grantablePermissions: ['console.read'],
+      presets: {
+        readOnly: ['console.read'],
+        power: ['console.read', 'server.restart'],
+        full: ['console.read'],
+      },
+    });
+    expect(screen.getByRole('option', { name: 'tabs.users.preset.readOnly' })).not.toBeDisabled();
+    expect(screen.getByRole('option', { name: 'tabs.users.preset.power' })).toBeDisabled();
+    expect(screen.getByRole('option', { name: 'tabs.users.preset.full' })).not.toBeDisabled();
+    expect(screen.getByRole('option', { name: 'tabs.users.preset.custom' })).not.toBeDisabled();
+  });
+
+  it('blocks the invite when the selected preset holds an ungrantable permission', () => {
+    const props = renderTab({
+      inviteEmail: 'new@example.com',
+      invitePreset: 'power',
+      grantablePermissions: ['console.read'],
+      presets: {
+        readOnly: ['console.read'],
+        power: ['console.read', 'server.restart'],
+        full: ['console.read'],
+      },
+    });
+    const send = screen.getByRole('button', { name: 'tabs.users.sendInvite' });
+    expect(send).toBeDisabled();
+    fireEvent.click(send);
+    expect(props.onCreateInvite).not.toHaveBeenCalled();
+  });
+
+  it('limits custom invite options to the effective grantable permissions', () => {
+    renderTab({
+      invitePreset: 'custom',
+      permissionOptions: ['console.read', 'console.write', 'file.read', 'server.share'],
+      grantablePermissions: ['console.read', 'file.read'],
+    });
+    expect(screen.getByRole('checkbox', { name: 'console.read' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'file.read' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'console.write' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'server.share' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  });
+
+  it('disables access chips for permissions the manager cannot grant', () => {
+    renderTab({
+      permissionOptions: ['console.read', 'server.share'],
+      grantablePermissions: ['console.read'],
+    });
+    expect(screen.getByRole('button', { name: 'read' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'share' })).toBeDisabled();
+  });
+
+  it('hides invite tokens and every mutating action from read-only users', () => {
+    renderTab({ canManage: false });
+    // The invite form and its send action are manager-only.
+    expect(screen.queryByPlaceholderText('user@example.com')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'tabs.users.sendInvite' })).not.toBeInTheDocument();
+    // No remove or save actions on active access.
+    expect(screen.queryByRole('button', { name: 'common:actions.remove' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'tabs.users.savePermissions' })).not.toBeInTheDocument();
+    // The invite row still lists the email, but no token copy, regenerate or cancel.
+    expect(screen.getByText('bob.with.a.very.long.address@example.com')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tabs\.users\.copyLink/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tabs\.users\.regenerate/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'common:actions.cancel' })).not.toBeInTheDocument();
+    expect(screen.queryByText('tok')).not.toBeInTheDocument();
+    // Permission chips render, but read-only.
+    expect(screen.getByRole('button', { name: 'read' })).toBeDisabled();
   });
 });

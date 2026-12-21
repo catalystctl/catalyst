@@ -1,8 +1,7 @@
 import { Link, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
-import { useAuthStore } from '../../stores/authStore';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { buildHubs, hubForPath } from './navSections';
 import { prefetchRoute } from '../../lib/routePrefetch';
 
@@ -10,10 +9,9 @@ import { prefetchRoute } from '../../lib/routePrefetch';
 export default function HubTabs() {
   const { t } = useTranslation('layout');
   const { pathname } = useLocation();
-  const userPermissions = useAuthStore((s) => s.user?.permissions);
-  const permissions = userPermissions ?? [];
+  const { check: hasAccess } = useEffectiveAccess();
   const hubs = buildHubs(t)
-    .map((hub) => ({ ...hub, members: hub.members.filter((m) => hasAnyPermission(permissions, m.permissions ?? [])) }))
+    .map((hub) => ({ ...hub, members: hub.members.filter((m) => hasAccess(m.permissions ?? [])) }))
     .filter((hub) => hub.members.length > 0);
   const hub = hubForPath(hubs, pathname);
   if (!hub || hub.members.length < 2) return null;

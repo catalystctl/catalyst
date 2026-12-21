@@ -4,19 +4,24 @@ import { hasGrant } from "../lib/permissions.js";
 import { serialize } from '../utils/serialize.js';
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
+import { flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
 
 // There is no nest.* permission. Nests group templates, so nest reads follow
 // template.read and nest mutations follow the matching template.* permission.
-// hasGrant admits '*', admin.write for any concrete permission, and admin.read
-// for read-class entries — reading request.user.permissions makes this the
-// API-key scope ceiling.
+// The attached request Principal is authoritative when present (exact
+// canonical match, intersected with the API-key ceiling); the flat-array
+// hasGrant path is the legacy/test fallback for callers with no principal.
 const ensureAnyPermission = (
   request: FastifyRequest,
   reply: FastifyReply,
   required: string[]
 ) => {
-  const perms: string[] = (request as any).user?.permissions ?? [];
-  if (required.some((permission) => hasGrant(perms, permission))) return true;
+  const principal = requestRbacPrincipal(request);
+  const allowed = principal !== null
+    ? required.some((permission) => flatPrincipalPermission(principal, permission))
+    : required.some((permission) => hasGrant(request.user?.permissions ?? [], permission));
+  if (allowed) return true;
   apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
   return false;
 };

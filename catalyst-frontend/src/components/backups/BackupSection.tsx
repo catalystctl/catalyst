@@ -24,7 +24,6 @@ import { useSeedOnIdentity } from '../../hooks/useSeedOnIdentity';
 import { notifySuccess } from '../../utils/notify';
 import { formatBytes, formatPercent } from '../../utils/formatters';
 import { useBackupDownloadStore } from '../../stores/backupDownloadStore';
-import { useAuthStore } from '../../stores/authStore';
 import { Shield } from 'lucide-react';
 import { reportSystemError } from '../../services/api/systemErrors';
 
@@ -57,7 +56,6 @@ function BackupSection({
   const [page, setPage] = useState(1);
   const { t } = useTranslation('server-tabs');
   const { data: server } = useServer(serverId);
-  const user = useAuthStore((s) => s.user);
   const [storageMode, setStorageMode] = useState<BackupStorageMode>('local');
   const [retentionCount, setRetentionCount] = useState('');
   const [retentionDays, setRetentionDays] = useState('');
@@ -108,39 +106,25 @@ function BackupSection({
   const progressByBackup = useBackupDownloadStore((s) => s.progressByBackup);
  const setProgress = useBackupDownloadStore((s) => s.setProgress);
  const clearProgress = useBackupDownloadStore((s) => s.clearProgress);
- const { data, isLoading, isError, refetch } = useBackups(serverId, { page, limit: 10 });
+ const { data, isLoading, isError, refetch } = useBackups(serverId, {
+  page,
+  limit: 10,
+  enabled: Boolean(server?.effectivePermissions?.includes('backup.read')),
+ });
  const progressKeyPrefix = useMemo(() => `server:${serverId}:backup:`, [serverId]);
  const backupAllocationMb = server?.backupAllocationMb ?? 0;
  const backupBlocked = backupAllocationMb <= 0 && (storageMode === 'local' || storageMode === 'stream');
  const localDisabled = backupAllocationMb <= 0;
- const isOwner = Boolean(server && user?.id && server.ownerId === user.id);
- const globalPerms = user?.permissions ?? [];
  const serverPerms = server?.effectivePermissions ?? [];
- const hasPerm = (perm: string) =>
- globalPerms.includes('*') ||
- globalPerms.includes(perm) ||
- serverPerms.includes(perm) ||
- isOwner;
+ const hasPerm = (perm: string) => serverPerms.includes(perm);
 
- // Backup ACL — never treat file.* as backup privileges
- const canCreate = hasPerm('backup.create') || globalPerms.includes('admin.write');
- const canRestore = hasPerm('backup.restore') || globalPerms.includes('admin.write');
- const canDelete = hasPerm('backup.delete') || globalPerms.includes('admin.write');
- // Pinning bypasses the retention limit, so ownership does NOT imply it: only
- // an explicit backup.pin grant (global role, scoped role, or subuser row)
- // unlocks it. admin.write / * still satisfy it.
- const canPin =
-   globalPerms.includes('*') ||
-   globalPerms.includes('admin.write') ||
-   globalPerms.includes('backup.pin') ||
-   (!isOwner && serverPerms.includes('backup.pin'));
- const canRead =
- hasPerm('backup.read') ||
- canCreate ||
- canRestore ||
- canDelete ||
- globalPerms.includes('admin.read') ||
- globalPerms.includes('admin.write');
+ // Backup ACL — evaluated only on this server. Ownership and panel-wide admin
+ // flags are already reflected by the backend's effective permission set.
+ const canCreate = hasPerm('backup.create');
+ const canRestore = hasPerm('backup.restore');
+ const canDelete = hasPerm('backup.delete');
+ const canPin = hasPerm('backup.pin');
+ const canRead = hasPerm('backup.read');
  // Settings / create use create; list actions split restore vs delete
  const canWrite = canCreate;
 

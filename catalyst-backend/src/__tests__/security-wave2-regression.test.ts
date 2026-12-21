@@ -38,8 +38,8 @@ function makeClientSocket() {
 }
 
 function makePrismaStub(): any {
-  return {
-    systemSetting: { findUnique: async () => null },
+  const stub: any = {
+    systemSetting: { findUnique: async () => null, findFirst: async () => null },
     node: { findUnique: async () => null, update: async () => ({}) },
     server: {
       findUnique: async () => ({
@@ -54,7 +54,58 @@ function makePrismaStub(): any {
     serverAccess: { findUnique: async () => null },
     nodeAssignment: { findFirst: async () => null, findMany: async () => [] },
     role: { findMany: async () => [] },
+    roleGrant: { findMany: async () => [] },
+    roleServerGrant: { findMany: async () => [] },
+    roleNodeGrant: { findMany: async () => [] },
+    apikey: { findUnique: async () => null },
   };
+  stub.user = {
+    findUnique: async ({ where }: any) => ({
+      id: where?.id,
+      banned: false,
+      lockedUntil: null,
+      roles: (await stub.role.findMany({ where: { users: { some: { id: where?.id } } } })).map(
+        (role: any, index: number) => ({
+          id: role.id ?? `role-${index}`,
+          name: role.name ?? `Role ${index}`,
+          permissions: role.permissions ?? [],
+          personalForUserId: null,
+          migratedFrom: [],
+          administratorLevel: false,
+        }),
+      ),
+      personalRole: null,
+    }),
+  };
+  stub.serverAccess.findMany = async ({ where }: any) => {
+    const userId = where?.userId ?? "subuser";
+    const serverId = where?.serverId ?? "s1";
+    const access = await stub.serverAccess.findUnique({
+      where: { userId_serverId: { userId, serverId } },
+    });
+    if (!access) return [];
+    const server = await stub.server.findUnique({ where: { id: serverId } });
+    return [{
+      id: `access-${userId}-${serverId}`,
+      userId,
+      serverId,
+      permissions: access.permissions ?? [],
+      grantedById: null,
+      systemOwnerGrant: false,
+      server: { ownerId: server?.ownerId ?? "owner" },
+    }];
+  };
+  stub.nodeAssignment.findMany = async ({ where }: any) => {
+    const userId = where?.OR?.[0]?.userId;
+    const assignment = await stub.nodeAssignment.findFirst({ where: { userId } });
+    return assignment ? [{
+      ...assignment,
+      userId: assignment.userId ?? userId,
+      roleId: assignment.roleId ?? null,
+      expiresAt: assignment.expiresAt ?? null,
+    }] : [];
+  };
+  return stub;
 }
 
 describe("WS server_control payload whitelist", () => {
@@ -165,6 +216,12 @@ describe("WS server_control payload whitelist", () => {
 describe("WS subscribe authorization (bare node grant)", () => {
   it("denies subscribe for a bare node assignment without node.update", async () => {
     const prisma: any = makePrismaStub();
+    prisma.nodeAssignment.findFirst = async () => ({
+      id: "na-bare-node",
+      nodeId: "n1",
+      userId: "nodeuser",
+      expiresAt: null,
+    });
     const gw: any = new WebSocketGateway(prisma, loggerStub);
     const client = {
       userId: "nodeuser",
@@ -190,12 +247,15 @@ describe("WS subscribe authorization (bare node grant)", () => {
   it("allows subscribe when node assignment is paired with node.update", async () => {
     const prisma: any = makePrismaStub();
     const gw: any = new WebSocketGateway(prisma, loggerStub);
-    // Resolve the server-scoped permission set the same way the production
-    // code does (node assignment + node.update pairing).
-    (gw as any).getUserServerRolePermissions = async () => [
-      "node.update",
-      "server.read",
-    ];
+    // Pair the legacy node.manage permission with an assignment through the
+    // same resolver path used in production.
+    prisma.role.findMany = async () => [{ permissions: ["node.update", "server.read"] }];
+    prisma.nodeAssignment.findFirst = async () => ({
+      id: "na-node-manager",
+      nodeId: "n1",
+      userId: "nodemanager",
+      expiresAt: null,
+    });
     (gw as any).requestConsoleStream = async () => {};
     (gw as any).sendToAgent = async () => true;
     const client = {
@@ -232,23 +292,23 @@ describe("plugin config redaction (static contract)", () => {
     expect(src).not.toMatch(/config:\s*ensureAdmin/);
   });
 
-  it("only admin.write (or *) reveals the stored config (GHSA-35wg-f6pg-pwwh)", async () => {
+  it("only settings.write (or *) reveals the stored config (GHSA-35wg-f6pg-pwwh)", async () => {
     const fs = await import("fs");
     const src = await fs.promises.readFile(
       new URL("../routes/plugins.ts", import.meta.url),
       "utf8",
     );
     // Both projections — plugin detail and frontend manifest — must gate the
-    // plaintext config on the write tier; admin.read is read-only delegated.
+    // plaintext config on the write tier; settings.read is read-only delegated.
     expect(src).not.toMatch(
-      /isAdminCaller\(request, 'admin\.read'\)\s*\?\s*plugin\.manifest\.config/,
+      /isAdminCaller\(request, 'settings\.read'\)\s*\?\s*plugin\.manifest\.config/,
     );
     const writeGates = (
-      src.match(/isAdminCaller\(request, 'admin\.write'\)/g) ?? []
+      src.match(/isAdminCaller\(request, 'settings\.write'\)/g) ?? []
     ).length;
     expect(writeGates).toBeGreaterThanOrEqual(2); // plugin detail + frontend manifest
-    // The save route itself stays admin.write.
-    expect(src).toContain("ensureAdmin(request, reply, 'admin.write')");
+    // The save route itself stays settings.write.
+    expect(src).toContain("ensureAdmin(request, reply, 'settings.write')");
     // Masked secrets are write-only on the save path.
     expect(src).toContain("PLUGIN_SECRET_MASK");
     expect(src).toContain("isPasswordConfigKey");
@@ -262,25 +322,25 @@ describe("role assignment scoped-grant authority (static contract)", () => {
       new URL("../routes/roles.ts", import.meta.url),
       "utf8",
     );
+    const shared = await fs.promises.readFile(
+      new URL("../routes/roles-shared.ts", import.meta.url),
+      "utf8",
+    );
     expect(src).toContain("roleServerGrant.findMany");
     expect(src).toContain("roleNodeGrant.findMany");
-    expect(src).toContain("scoped permissions you don't have");
+    expect(src).toContain("assertGrantChangesCovered");
+    expect(shared).toContain("Cannot grant permissions you don't have");
   });
 });
 
 describe("node agent-key minting requires node-manage path (static contract)", () => {
-  it("deployment-token and api-key routes check hasNodeAccess + node.server_manage", async () => {
+  it("deployment-token and api-key routes check target-aware node.agent_control", async () => {
     const fs = await import("fs");
     const src = await fs.promises.readFile(
       new URL("../routes/nodes/core.ts", import.meta.url),
       "utf8",
     );
-    const deployIdx = src.indexOf("deployment flow provisions an agent API key");
-    const apiKeyIdx = src.indexOf("minting an agent API key makes the caller");
-    expect(deployIdx).toBeGreaterThan(-1);
-    expect(apiKeyIdx).toBeGreaterThan(-1);
-    // Both mint routes must pair hasNodeAccess with the node-manage grant
-    // (hasGrant honors the legacy node.update alias for stored roles).
-    expect(src).toContain('hasGrant(rolePerms, "node.server_manage")');
+    const gates = src.match(/canNode\(principal, "node\.agent_control", nodeId\)/g) ?? [];
+    expect(gates.length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -15,6 +15,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify from 'fastify';
 import { prisma } from '../db.js';
 import { nodeRoutes } from '../routes/nodes.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
+import { compilePrincipal } from '../lib/rbac/compile.js';
 import { nanoid } from 'nanoid';
 
 let testLocationId: string;
@@ -24,6 +26,11 @@ let assignedUserId: string;
 let assignedRoleId: string;
 let adminWriteUserId: string;
 let adminWriteRoleId: string;
+let allocationUserId: string;
+let allocationRoleId: string;
+let otherNodeId: string;
+let panelCreatorUserId: string;
+let panelCreatorRoleId: string;
 
 function buildTestApp(userId: string, permissions: string[], overrides: Record<string, any> = {}) {
   const app = Fastify({ logger: false });
@@ -127,17 +134,68 @@ beforeAll(async () => {
     },
   });
   adminWriteUserId = adminWrite.id;
+
+  const allocationRole = await prisma.role.create({
+    data: {
+      name: `gates-allocation-${nanoid(8)}`,
+      permissions: ['node.read', 'node.manage_allocation'],
+    },
+  });
+  allocationRoleId = allocationRole.id;
+  const allocationUser = await prisma.user.create({
+    data: {
+      email: `gates-allocation-${nanoid(8)}@example.com`,
+      username: `gatesalloc${nanoid(4)}`,
+      name: 'Gates Allocation',
+      emailVerified: true,
+      roles: { connect: { id: allocationRoleId } },
+    },
+  });
+  allocationUserId = allocationUser.id;
+  await prisma.nodeAssignment.create({
+    data: { nodeId: testNodeId, userId: allocationUserId, assignedBy: plainUserId },
+  });
+
+  const otherNode = await prisma.node.create({
+    data: {
+      name: `gates-other-node-${nanoid(8)}`,
+      hostname: 'gates-other-host',
+      publicAddress: '10.99.0.2',
+      secret: `gates-${nanoid(12)}`,
+      maxMemoryMb: 8192,
+      maxCpuCores: 4,
+      locationId: testLocationId,
+    },
+  });
+  otherNodeId = otherNode.id;
+
+  const panelCreatorRole = await prisma.role.create({
+    data: { name: `gates-panel-creator-${nanoid(8)}`, permissions: ['server.create'] },
+  });
+  panelCreatorRoleId = panelCreatorRole.id;
+  const panelCreator = await prisma.user.create({
+    data: {
+      email: `gates-panel-creator-${nanoid(8)}@example.com`,
+      username: `gatescreator${nanoid(4)}`,
+      name: 'Gates Panel Creator',
+      emailVerified: true,
+      roles: { connect: { id: panelCreatorRoleId } },
+    },
+  });
+  panelCreatorUserId = panelCreator.id;
 });
 
 afterAll(async () => {
   await prisma.deploymentToken.deleteMany({ where: { nodeId: testNodeId } }).catch(() => {});
   await prisma.apikey.deleteMany({ where: { name: `agent-${testNodeId.slice(0, 8)}` } }).catch(() => {});
-  await prisma.nodeAssignment.deleteMany({ where: { nodeId: testNodeId } }).catch(() => {});
+  await prisma.nodeAssignment.deleteMany({ where: { nodeId: { in: [testNodeId, otherNodeId] } } }).catch(() => {});
+  await prisma.nodeAllocation.deleteMany({ where: { nodeId: { in: [testNodeId, otherNodeId] } } }).catch(() => {});
   if (testNodeId) await prisma.node.delete({ where: { id: testNodeId } }).catch(() => {});
-  for (const id of [plainUserId, assignedUserId, adminWriteUserId]) {
+  if (otherNodeId) await prisma.node.delete({ where: { id: otherNodeId } }).catch(() => {});
+  for (const id of [plainUserId, assignedUserId, adminWriteUserId, allocationUserId, panelCreatorUserId]) {
     if (id) await prisma.user.delete({ where: { id } }).catch(() => {});
   }
-  for (const id of [assignedRoleId, adminWriteRoleId]) {
+  for (const id of [assignedRoleId, adminWriteRoleId, allocationRoleId, panelCreatorRoleId]) {
     if (id) await prisma.role.delete({ where: { id } }).catch(() => {});
   }
   if (testLocationId) await prisma.location.delete({ where: { id: testLocationId } }).catch(() => {});
@@ -275,6 +333,189 @@ describe('read-route any-of expansions', () => {
   });
 });
 
+describe('server creation target inventory', () => {
+  it('gives a panel-only creator minimal targets for every node', async () => {
+    const res = await injectAs(panelCreatorUserId, [], 'GET', '/api/nodes/creation-targets');
+    expect(res.statusCode).toBe(200);
+    const nodes = res.json().data;
+    expect(nodes.map((node: any) => node.id).sort()).toEqual([testNodeId, otherNodeId].sort());
+    for (const node of nodes) {
+      expect(node.name).toBeTruthy();
+      expect(node.locationId).toBe(testLocationId);
+      expect(node).not.toHaveProperty('hostname');
+      expect(node).not.toHaveProperty('secret');
+      expect(node).not.toHaveProperty('maxMemoryMb');
+      expect(node).not.toHaveProperty('_count');
+    }
+  });
+
+  it('intersects creation targets with node scope and the API-key ceiling', async () => {
+    const assigned = await injectAs(assignedUserId, [], 'GET', '/api/nodes/creation-targets');
+    expect(assigned.statusCode).toBe(200);
+    expect(assigned.json().data.map((node: any) => node.id)).toEqual([testNodeId]);
+
+    const narrowKey = await injectAs(
+      panelCreatorUserId,
+      ['node.read'],
+      'GET',
+      '/api/nodes/creation-targets',
+      undefined,
+      { apiKeyId: 'creation-target-narrow-key' },
+    );
+    expect(narrowKey.statusCode).toBe(200);
+    expect(narrowKey.json().data).toEqual([]);
+
+    const panelKey = await injectAs(
+      panelCreatorUserId,
+      ['server.create'],
+      'GET',
+      '/api/nodes/creation-targets',
+      undefined,
+      { apiKeyId: 'creation-target-panel-key' },
+    );
+    expect(panelKey.statusCode).toBe(200);
+    expect(panelKey.json().data.map((node: any) => node.id).sort()).toEqual([testNodeId, otherNodeId].sort());
+
+    const scopedNodeKey = await injectAs(
+      assignedUserId,
+      ['node.create_servers'],
+      'GET',
+      '/api/nodes/creation-targets',
+      undefined,
+      { apiKeyId: 'creation-target-node-key' },
+    );
+    expect(scopedNodeKey.statusCode).toBe(200);
+    expect(scopedNodeKey.json().data.map((node: any) => node.id)).toEqual([testNodeId]);
+  });
+
+  it('limits creation inventory to free rows and creation-authorized callers', async () => {
+    const allocation = await prisma.nodeAllocation.create({
+      data: {
+        nodeId: testNodeId,
+        ip: '192.0.2.50',
+        port: 25200,
+        alias: 'creation-free',
+        notes: 'administrative-only-note',
+      },
+    });
+    try {
+      const allowed = await injectAs(
+        panelCreatorUserId,
+        [],
+        'GET',
+        `/api/nodes/${testNodeId}/creation-inventory`,
+      );
+      expect(allowed.statusCode).toBe(200);
+      const row = allowed.json().data.allocations.find((entry: any) => entry.id === allocation.id);
+      expect(row).toEqual({
+        id: allocation.id,
+        ip: '192.0.2.50',
+        port: 25200,
+        alias: 'creation-free',
+      });
+      expect(row).not.toHaveProperty('notes');
+      expect(row).not.toHaveProperty('serverId');
+
+      const noCreate = await injectAs(
+        allocationUserId,
+        [],
+        'GET',
+        `/api/nodes/${testNodeId}/creation-inventory`,
+      );
+      expect(noCreate.statusCode).toBe(403);
+      const wrongNode = await injectAs(
+        assignedUserId,
+        [],
+        'GET',
+        `/api/nodes/${otherNodeId}/creation-inventory`,
+      );
+      expect(wrongNode.statusCode).toBe(403);
+      const narrowKey = await injectAs(
+        panelCreatorUserId,
+        ['node.read'],
+        'GET',
+        `/api/nodes/${testNodeId}/creation-inventory`,
+        undefined,
+        { apiKeyId: 'creation-inventory-narrow-key' },
+      );
+      expect(narrowKey.statusCode).toBe(403);
+
+      const missingPool = await injectAs(
+        panelCreatorUserId,
+        [],
+        'GET',
+        `/api/nodes/${testNodeId}/creation-inventory/ips?networkName=missing`,
+      );
+      expect(missingPool.statusCode).toBe(404);
+      expect(missingPool.json().code).toBe('NODE_IP_POOL_NOT_FOUND');
+    } finally {
+      await prisma.nodeAllocation.delete({ where: { id: allocation.id } }).catch(() => {});
+    }
+  });
+});
+
+describe('target-aware node allocation authorization', () => {
+  it('scopes allocation reads and writes to the concrete assigned node', async () => {
+    const readAllowed = await injectAs(allocationUserId, [], 'GET', `/api/nodes/${testNodeId}/allocations`);
+    expect(readAllowed.statusCode).toBe(200);
+    const readDenied = await injectAs(allocationUserId, [], 'GET', `/api/nodes/${otherNodeId}/allocations`);
+    expect(readDenied.statusCode).toBe(403);
+
+    const writeAllowed = await injectAs(allocationUserId, [], 'POST', `/api/nodes/${testNodeId}/allocations`, {
+      ip: '192.0.2.10',
+      ports: '25101',
+    });
+    expect(writeAllowed.statusCode).toBe(201);
+    const writeDenied = await injectAs(allocationUserId, [], 'POST', `/api/nodes/${otherNodeId}/allocations`, {
+      ip: '192.0.2.11',
+      ports: '25102',
+    });
+    expect(writeDenied.statusCode).toBe(403);
+  });
+
+  it('intersects read and manage permissions independently with the API-key ceiling', async () => {
+    const readKey = { apiKeyId: 'allocation-read-key' };
+    const readAllowed = await injectAs(
+      allocationUserId,
+      ['node.read'],
+      'GET',
+      `/api/nodes/${testNodeId}/allocations`,
+      undefined,
+      readKey,
+    );
+    expect(readAllowed.statusCode).toBe(200);
+    const readKeyWrite = await injectAs(
+      allocationUserId,
+      ['node.read'],
+      'POST',
+      `/api/nodes/${testNodeId}/allocations`,
+      { ip: '192.0.2.12', ports: '25103' },
+      readKey,
+    );
+    expect(readKeyWrite.statusCode).toBe(403);
+
+    const manageKey = { apiKeyId: 'allocation-manage-key' };
+    const manageKeyWrite = await injectAs(
+      allocationUserId,
+      ['node.manage_allocation'],
+      'POST',
+      `/api/nodes/${testNodeId}/allocations`,
+      { ip: '192.0.2.13', ports: '25104' },
+      manageKey,
+    );
+    expect(manageKeyWrite.statusCode).toBe(201);
+    const manageKeyRead = await injectAs(
+      allocationUserId,
+      ['node.manage_allocation'],
+      'GET',
+      `/api/nodes/${testNodeId}/allocations`,
+      undefined,
+      manageKey,
+    );
+    expect(manageKeyRead.statusCode).toBe(403);
+  });
+});
+
 describe('server-creation contract on import-server (TARGET-§2.4)', () => {
   it('server.create passes the gate (validation-blocked, not 403)', async () => {
     const res = await injectAs(plainUserId, ['server.create'], 'POST', `/api/nodes/${testNodeId}/import-server`, {});
@@ -344,5 +585,112 @@ describe('GET /accessible widens for admin.read', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.payload);
     expect(body.data.some((n: any) => n.id === testNodeId)).toBe(true);
+  });
+});
+
+describe('target-aware RoleGrant node gates', () => {
+  it('allows node.update only on the granted node', async () => {
+    const role = await prisma.role.create({
+      data: { name: `gates-targeted-${nanoid(8)}`, permissions: [] },
+    });
+    const user = await prisma.user.create({
+      data: {
+        email: `gates-targeted-${nanoid(8)}@example.com`,
+        username: `gatestargeted${nanoid(4)}`,
+        name: 'Gates Targeted',
+        emailVerified: true,
+        roles: { connect: { id: role.id } },
+      },
+    });
+    const otherNode = await prisma.node.create({
+      data: {
+        name: `gates-other-${nanoid(8)}`,
+        hostname: 'gates-other-host',
+        publicAddress: '10.99.0.2',
+        secret: `gates-other-${nanoid(12)}`,
+        maxMemoryMb: 8192,
+        maxCpuCores: 4,
+        locationId: testLocationId,
+      },
+    });
+    await prisma.roleGrant.create({
+      data: {
+        roleId: role.id,
+        scope: 'node',
+        nodeId: testNodeId,
+        permissions: ['node.update'],
+      },
+    });
+
+    const app = buildTestApp(user.id, [], {
+      rbacPrincipal: await resolvePrincipal({ userId: user.id, bypassCache: true }),
+    });
+    try {
+      await app.register(nodeRoutes, { prefix: '/api/nodes' });
+      const allowed = await app.inject({
+        method: 'PUT',
+        url: `/api/nodes/${testNodeId}`,
+        payload: { name: `gates-targeted-renamed-${nanoid(6)}` },
+      });
+      const denied = await app.inject({
+        method: 'PUT',
+        url: `/api/nodes/${otherNode.id}`,
+        payload: { name: `gates-targeted-denied-${nanoid(6)}` },
+      });
+      expect(allowed.statusCode).toBe(200);
+      expect(denied.statusCode).toBe(403);
+    } finally {
+      await app.close();
+      await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
+      await prisma.role.delete({ where: { id: role.id } }).catch(() => {});
+      await prisma.node.delete({ where: { id: otherNode.id } }).catch(() => {});
+    }
+  });
+});
+
+describe('node import owner delegation', () => {
+  it('requires user.create before importing a container for another owner', async () => {
+    const user = await prisma.user.create({
+      data: {
+        email: `gates-import-owner-${nanoid(8)}@example.com`,
+        username: `gatesimport${nanoid(4)}`,
+        name: 'Gates Import Owner',
+        emailVerified: true,
+      },
+    });
+    const principal = {
+      user: compilePrincipal({
+        userId: user.id,
+        now: new Date(),
+        grants: [{
+          id: 'import-create-only',
+          roleId: 'import-create-only',
+          scope: 'panel' as const,
+          nodeId: null,
+          serverId: null,
+          permissions: ['server.create'],
+          expiresAt: null,
+        }],
+      }),
+      key: null,
+    };
+    try {
+      const res = await injectAs(
+        user.id,
+        [],
+        'POST',
+        `/api/nodes/${testNodeId}/import-server`,
+        {
+          containerId: 'missing-container',
+          name: 'Imported server',
+          templateId: 'missing-template',
+          ownerId: plainUserId,
+        },
+        { rbacPrincipal: principal },
+      );
+      expect(res.statusCode).toBe(403);
+    } finally {
+      await prisma.user.delete({ where: { id: user.id } }).catch(() => {});
+    }
   });
 });

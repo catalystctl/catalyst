@@ -1,9 +1,11 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog } from '../../middleware/audit.js';
-import { canAccessServer, captureSystemError, checkIsAdmin, checkPerm, hasNodeAccess, serverCloneSchema, ServerState, validateRequestBody, withConnectionInfo } from './_helpers.js';
+import { canAccessServer, captureSystemError, serverCloneSchema, ServerState, validateRequestBody, withConnectionInfo } from './_helpers.js';
+import { canCreateServerOn, canPanel, canServer, effectiveServerPermissions, mayHaveServerPermission } from "../../lib/rbac/check.js";
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
+import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
 import { emitServerOperationProgress } from "../../lib/server-operation-progress.js";
-import { decideServerAccess } from "../../lib/server-access.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import {
@@ -41,20 +43,116 @@ export async function cloneRoutes(app: FastifyInstance) {
  */
 async function buildCloneAuth(
   request: FastifyRequest,
-  source: { ownerId: string; nodeId: string },
+  source: { id: string; ownerId: string; nodeId: string },
   targetNodeId: string,
 ): Promise<CloneAuth> {
   const userId = request.user.userId;
-  const isAdmin = checkIsAdmin(request, 'admin.write');
-  const nodeAccess = await hasNodeAccess(prisma, userId, targetNodeId);
+  const principal = await resolveRequestPrincipal(request);
+  const sourceTarget = { id: source.id, nodeId: source.nodeId, ownerId: source.ownerId };
+  // Admin-tier capabilities (suspended-source clone, backup-credential copy,
+  // undeclared environment keys) keep the legacy admin.write equivalence,
+  // evaluated on the compiled principal so the API-key ceiling applies.
+  const isAdmin = flatPrincipalPermission(principal, 'admin.write');
+  const canCreate = canCreateServerOn(principal, targetNodeId);
   return {
     userId,
-    canCreate: isAdmin || checkPerm(request, 'server.clone'),
-    canSetOwner: isAdmin || checkPerm(request, 'user.create'),
-    canTransfer: isAdmin || checkPerm(request, 'server.transfer'),
+    // Cloning creates a server on the target node: panel server.create OR
+    // node.create_servers on that node.
+    canCreate,
+    // Assigning a different owner is a panel user.create capability.
+    canSetOwner: canPanel(principal, 'user.create'),
+    // Cross-node cloning follows the canonical migrate permission. The
+    // legacy adapter expands server.transfer to server.migrate for old roles.
+    canTransfer: canServer(principal, 'server.migrate', sourceTarget),
     canManageSuspended: isAdmin,
     canSetArbitraryEnvironment: isAdmin,
-    canAccessTargetNode: nodeAccess,
+    // Target reachability is deliberately the same creation rule, not a
+    // separate node-management grant.
+    canAccessTargetNode: canCreate,
+    canReadFiles: canServer(principal, 'file.read', sourceTarget),
+    canShare: canServer(principal, 'server.share', sourceTarget),
+    canSchedule: canServer(principal, 'server.schedule', sourceTarget),
+    canCopyDatabases:
+      canServer(principal, 'database.read', sourceTarget) &&
+      canServer(principal, 'database.create', sourceTarget),
+    canManageMods: canServer(principal, 'mods.manage', sourceTarget),
+    // This is the user ∧ key effective set on the concrete source. It is used
+    // to ensure copied shares and role links cannot grant new privileges.
+    sourcePermissions: [...effectiveServerPermissions(principal, sourceTarget)],
+  };
+}
+
+// Clone reads the source configuration and retry overwrites the target's
+// files. Keep those checks separate from the global clone gate so a narrow
+// share cannot ride a clone grant held for another server. canAccessServer
+// resolves the request principal and intersects the API-key ceiling inside
+// canServer, so no separate key-scope gate is needed here.
+async function canReadCloneSource(
+  request: FastifyRequest,
+  source: { id: string; ownerId: string; nodeId: string },
+): Promise<boolean> {
+  return canAccessServer(
+    request.user.userId,
+    { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId },
+    request.user,
+    'server.read',
+  );
+}
+
+async function canReadCloneFiles(
+  request: FastifyRequest,
+  source: { id: string; ownerId: string; nodeId: string },
+): Promise<boolean> {
+  return canAccessServer(
+    request.user.userId,
+    { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId },
+    request.user,
+    'file.read',
+  );
+}
+
+async function canWriteCloneTarget(
+  request: FastifyRequest,
+  target: { id: string; ownerId: string; nodeId: string },
+): Promise<boolean> {
+  return canAccessServer(
+    request.user.userId,
+    { id: target.id, ownerId: target.ownerId, nodeId: target.nodeId },
+    request.user,
+    'file.write',
+  );
+}
+
+/**
+ * Conservative pre-load gate. The concrete source check after loading remains
+ * authoritative; this gate only avoids reading a source for callers who could
+ * not clone anything. Targeted grants must pass here too, and ownership is
+ * potential access for a session user but never a scoped-key bypass.
+ */
+async function cloneGlobalGates(request: FastifyRequest): Promise<{
+  canClone: boolean;
+  isAdmin: boolean;
+}> {
+  const principal = await resolveRequestPrincipal(request);
+  const explicitOrTargeted = mayHaveServerPermission(principal, 'server.clone', false);
+  const keyAwarePotential = mayHaveServerPermission(principal, 'server.clone', true);
+  let canClone = explicitOrTargeted;
+  if (!canClone && principal.key !== null) {
+    // For a scoped key, keyAwarePotential includes the user's ownership
+    // potential and requires the key to cover clone on some target.
+    canClone = keyAwarePotential;
+  } else if (!canClone && keyAwarePotential) {
+    // ownerImplicit is intentionally potential for every active user, so a
+    // session needs an actual owned row to pass this pre-load gate. The
+    // target-aware check below still decides the requested source.
+    canClone = (await prisma.server.findFirst({
+      where: { ownerId: request.user.userId },
+      select: { id: true },
+    })) !== null;
+  }
+  return {
+    canClone,
+    isAdmin: flatPrincipalPermission(principal, 'admin.write'),
   };
 }
 
@@ -253,12 +351,11 @@ async function runCloneFileCopy(args: {
       const body = request.body as any;
       const userId = request.user.userId;
 
-      // server.clone is the clone gate; legacy server.create grants keep
-      // working through the hasGrant alias window.
-      if (!checkPerm(request, 'server.clone')) {
+      const gates = await cloneGlobalGates(request);
+      if (!gates.canClone) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to create a server');
       }
-      if (body.copyBackupCredentials && !checkIsAdmin(request, 'admin.write')) {
+      if (body.copyBackupCredentials && !gates.isAdmin) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Only administrators may copy backup credentials');
       }
 
@@ -266,7 +363,7 @@ async function runCloneFileCopy(args: {
       if (!source) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Source server not found');
       }
-      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone"))) {
+      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone")) || !(await canReadCloneSource(request, source))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access source server');
       }
 
@@ -356,14 +453,15 @@ async function runCloneFileCopy(args: {
         if (idempotencyHash) await releaseIdempotency(idempotencyScope, idempotencyHash);
       };
 
-      // Cloning creates a new server: server.clone is the gate (legacy
-      // server.create grants keep working via the alias window). The source
-      // access check below additionally scopes which server may be read.
-      if (!checkPerm(request, 'server.clone')) {
+      // Cloning creates a new server. The conservative pre-load gate accepts
+      // targeted grants and actual ownership; the source access check below
+      // authorizes the concrete server and intersects the API-key ceiling.
+      const gates = await cloneGlobalGates(request);
+      if (!gates.canClone) {
         await releaseCloneClaim();
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to create a server');
       }
-      if (body.copyBackupCredentials && !checkIsAdmin(request, 'admin.write')) {
+      if (body.copyBackupCredentials && !gates.isAdmin) {
         await releaseCloneClaim();
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Only administrators may copy backup credentials');
       }
@@ -373,7 +471,7 @@ async function runCloneFileCopy(args: {
         await releaseCloneClaim();
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Source server not found');
       }
-      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone"))) {
+      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone")) || !(await canReadCloneSource(request, source))) {
         await releaseCloneClaim();
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access source server');
       }
@@ -678,7 +776,8 @@ async function runCloneFileCopy(args: {
       const { serverId, cloneId } = request.params as { serverId: string; cloneId: string };
       const userId = request.user.userId;
 
-      if (!checkPerm(request, 'server.clone')) {
+      const gates = await cloneGlobalGates(request);
+      if (!gates.canClone) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to create a server');
       }
 
@@ -686,7 +785,9 @@ async function runCloneFileCopy(args: {
       if (!source) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Source server not found');
       }
-      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone"))) {
+      if (!(await canAccessServer(userId, { id: source.id, ownerId: source.ownerId, nodeId: source.nodeId }, request.user, "server.clone")) ||
+        !(await canReadCloneSource(request, source)) ||
+        !(await canReadCloneFiles(request, source))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access source server');
       }
 
@@ -704,29 +805,18 @@ async function runCloneFileCopy(args: {
       if (!clone) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Clone server not found');
       }
-      // Authorize the TARGET clone too: a global server.clone role must not
-      // let a caller copy one tenant's files over another tenant's clone. The
-      // caller must own the clone, have an explicit ServerAccess row on it, be
-      // an administrator, or manage its node (node.server_manage + assignment).
-      {
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const [cloneRolePerms, cloneAccess, cloneNodeAccess] = await Promise.all([
-          resolveServerPermissions(userId, clone.id, clone.nodeId),
-          prisma.serverAccess.findFirst({
-            where: { serverId: clone.id, userId },
-            select: { userId: true },
-          }),
-          hasNodeAccess(prisma, userId, clone.nodeId),
-        ]);
-        const cloneDecision = decideServerAccess({
-          isOwner: clone.ownerId === userId,
-          hasExplicitServerAccess: Boolean(cloneAccess),
-          rolePermissions: cloneRolePerms,
-          hasNodeAccess: cloneNodeAccess,
-        });
-        if (!cloneDecision.allowed) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access clone server');
-        }
+      // Retry overwrites the target's files. Require both clone capability and
+      // write access on this specific target; a row's existence is not enough.
+      if (
+        !(await canAccessServer(
+          userId,
+          { id: clone.id, ownerId: clone.ownerId, nodeId: clone.nodeId },
+          request.user,
+          'server.clone',
+        )) ||
+        !(await canWriteCloneTarget(request, clone))
+      ) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot access clone server');
       }
 
       if (String(source.status) !== 'stopped' && String(source.status) !== 'crashed') {

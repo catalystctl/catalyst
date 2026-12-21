@@ -11,7 +11,35 @@ import {
   type PluginPermissionSource,
 } from '../plugins/custom-permissions.js';
 import { serialize } from '../utils/serialize.js';
-import { revokeSftpForRoleMembers, revokeSftpForUser, assertCanAffectAdminRole, anotherAdminTierRemains, flushAllPermissionCaches, emitPermissionsUpdated, emitRoleMembersPermissionsUpdated, freshEditorPermissions, type RoleScopePayload, type PreparedRoleScope, prepareRoleScope, writePreparedRoleScope, respondScopeError } from './roles-shared.js';
+import {
+  assertCanChangeUserAccess,
+  assertCanEditRole,
+  assertGrantChangesCovered,
+  assertInvariantHoldersRemain,
+  assertSuperuser,
+  invariantHolderCounts,
+  isProtectedRole,
+  RbacGuardError,
+  rbacGrantsOnly,
+} from '../lib/rbac/guards.js';
+import type { PrismaClient } from '../generated/prisma/client.js';
+import { getGrantsRoleNodeAssignments, getGrantsUserNodeAssignments } from '../lib/rbac/node-assignment-adapter.js';
+import { legacyNodeFamilyPermissions, stripNodeFamilyLegacyPermissions } from '../lib/rbac/node-pairing.js';
+import { narrowAssignmentsForHolders } from '../lib/rbac/assignment-narrowing.js';
+import {
+  applyLegacyPermissionTranslation,
+  applyPreparedScopeTranslation,
+  expandLegacyRolePermissions,
+  fatalLegacyIssues,
+  flattenGrantsForLegacy,
+  mergeNormalizedGrants,
+  normalizeGrantInputsToRows,
+  runSerializableGrantRetry,
+  translatePreparedRoleScope,
+  writeRoleGrantDiff,
+} from '../lib/rbac/role-grants.js';
+import type { NormalizedGrant } from '../lib/rbac/types.js';
+import { revokeSftpForRoleMembers, revokeSftpForUser, flushAllPermissionCaches, emitPermissionsUpdated, emitRoleMembersPermissionsUpdated, resolveGuardPrincipal, respondRbacGuard, legacyRoleGrantFootprint, legacyRoleFootprint, loadLegacyRoleForGuard, buildGrantCoverageContext, footprintHasProtectedPanelAccess, roleCoverageFootprint, roleGrantsForMode, withLegacyNodeFamilyCoverage, type RoleScopePayload, type PreparedRoleScope, prepareRoleScope, writePreparedRoleScope } from './roles-shared.js';
 
 /**
  * @param options.pluginLoader Live plugin registry. Supplied so the permission
@@ -30,8 +58,8 @@ export async function roleRoutes(
   // Request-based permission gate (Phase 3 key-scope swap): reads
   // request.user.permissions — the API key's own scope for key auth, the
   // role-resolved set for sessions — instead of re-resolving the owner's
-  // DB permissions. Escalation guards below intentionally stay on live DB
-  // resolution (freshEditorPermissions).
+  // DB permissions. Escalation guards below resolve the live request
+  // principal (user ∧ API-key ceiling) via resolveGuardPrincipal.
   const checkPermission = (
     request: FastifyRequest,
     permission: string,
@@ -44,6 +72,23 @@ export async function roleRoutes(
     return true;
   };
 
+  // Grants mode rejects malformed/scoped/retired values with 400
+  // VALIDATION_ERROR via apiError-shaped problem responses, matching the new
+  // role editor and prepareRoleScope adapters. Preserved unknown panel tokens
+  // (plugin tokens) are non-fatal so a GET -> PUT round-trip keeps them.
+  const throwLegacyPermissionIssues = (
+    issues: Parameters<typeof fatalLegacyIssues>[0],
+  ): void => {
+    const fatal = fatalLegacyIssues(issues);
+    if (fatal.length === 0) return;
+    throw new RbacGuardError(
+      `Invalid role permissions: ${fatal.map((issue) => issue.message).join('; ')}`,
+      400,
+      ErrorCodes.VALIDATION_ERROR,
+      fatal,
+    );
+  };
+
   // GET /api/roles - List all roles
   app.get(
     '/',
@@ -51,7 +96,10 @@ export async function roleRoutes(
     async (request: FastifyRequest, reply: FastifyReply) => {
       if (!checkPermission(request, 'role.read', reply)) return reply;
 
+      const grantsMode = await rbacGrantsOnly(prisma);
       const roles = await prisma.role.findMany({
+        // Personal Direct-access roles never appear in role lists.
+        where: { personalForUserId: null },
         orderBy: { name: 'asc' },
         include: {
           _count: {
@@ -60,19 +108,43 @@ export async function roleRoutes(
         },
       });
 
+      // Grants mode counts unexpired server/node_servers scope grants from the
+      // authoritative RoleGrant rows (not the legacy scope tables).
+      const scopeCounts = new Map<string, { server: number; node: number }>();
+      if (grantsMode && roles.length > 0) {
+        const now = new Date();
+        const grantRows = await prisma.roleGrant.findMany({
+          where: {
+            roleId: { in: roles.map((role) => role.id) },
+            scope: { in: ['server', 'node_servers'] },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+          select: { roleId: true, scope: true },
+        });
+        for (const grant of grantRows) {
+          const entry = scopeCounts.get(grant.roleId) ?? { server: 0, node: 0 };
+          if (grant.scope === 'server') entry.server += 1;
+          else entry.node += 1;
+          scopeCounts.set(grant.roleId, entry);
+        }
+      }
+
       return reply.send({
         success: true,
-        data: roles.map((role) => ({
-          id: role.id,
-          name: role.name,
-          description: role.description,
-          permissions: role.permissions,
-          userCount: role._count.users,
-          serverGrantCount: role._count.serverGrants,
-          nodeGrantCount: role._count.nodeGrants,
-          createdAt: role.createdAt,
-          updatedAt: role.updatedAt,
-        })),
+        data: roles.map((role) => {
+          const counts = scopeCounts.get(role.id);
+          return {
+            id: role.id,
+            name: role.name,
+            description: role.description,
+            permissions: role.permissions,
+            userCount: role._count.users,
+            serverGrantCount: grantsMode ? (counts?.server ?? 0) : role._count.serverGrants,
+            nodeGrantCount: grantsMode ? (counts?.node ?? 0) : role._count.nodeGrants,
+            createdAt: role.createdAt,
+            updatedAt: role.updatedAt,
+          };
+        }),
       });
     }
   );
@@ -124,23 +196,103 @@ export async function roleRoutes(
         },
       });
 
-      if (!role) {
+      if (!role || role.personalForUserId !== null) {
+        // Personal Direct-access roles are invisible to the legacy role API.
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
       }
 
       // Keep the wizard's scope complete even when the display relations are
       // explicitly paginated. These lean queries avoid loading related server
       // and node objects while preserving the existing scope contract.
-      const scopeRelations: [
-        Array<{ serverId: string; permissions: string[] }>,
-        Array<{ nodeId: string | null; permissions: string[] }>,
-      ] = paginatedRelations
-        ? await Promise.all([
-            prisma.roleServerGrant.findMany({ where: { roleId }, select: { serverId: true, permissions: true } }),
-            prisma.roleNodeGrant.findMany({ where: { roleId }, select: { nodeId: true, permissions: true } }),
-          ])
-        : [role.serverGrants, role.nodeGrants];
-      const [scopeServerGrants, scopeNodeGrants] = scopeRelations;
+      const grantsMode = await rbacGrantsOnly(prisma);
+      let derivedPermissions: string[] | null = null;
+      let scopeServerGrants: Array<{ serverId: string; permissions: string[] }>;
+      let scopeNodeGrants: Array<{ nodeId: string | null; permissions: string[] }>;
+      let displayServerGrants: unknown;
+      let displayNodeGrants: unknown;
+      let serverGrantTotal = role._count.serverGrants;
+      let nodeGrantTotal = role._count.nodeGrants;
+      if (grantsMode) {
+        // Grants mode: derive the legacy scope shape from unexpired RoleGrant
+        // rows; expired scope grants grant nothing and are excluded from
+        // scope/serverGrants/nodeGrants/counts.
+        const now = new Date();
+        const grantRows = await prisma.roleGrant.findMany({
+          where: {
+            roleId,
+            scope: { in: ['server', 'node_servers'] },
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+          select: {
+            scope: true,
+            nodeId: true,
+            serverId: true,
+            permissions: true,
+            server: { select: { name: true, node: { select: { name: true } } } },
+            node: { select: { name: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        const serverRows = grantRows.flatMap((grant) =>
+          grant.scope === 'server' && grant.serverId !== null
+            ? [{
+                serverId: grant.serverId,
+                permissions: grant.permissions,
+                server: grant.server,
+              }]
+            : [],
+        );
+        const nodeRows = grantRows.flatMap((grant) =>
+          grant.scope === 'node_servers'
+            ? [{
+                nodeId: grant.nodeId,
+                permissions: grant.permissions,
+                node: grant.node,
+              }]
+            : [],
+        );
+        scopeServerGrants = serverRows;
+        scopeNodeGrants = nodeRows;
+        displayServerGrants = paginatedRelations
+          ? serverRows.slice((relationPage - 1) * relationLimit, relationPage * relationLimit)
+          : serverRows;
+        displayNodeGrants = paginatedRelations
+          ? nodeRows.slice((relationPage - 1) * relationLimit, relationPage * relationLimit)
+          : nodeRows;
+        serverGrantTotal = serverRows.length;
+        nodeGrantTotal = nodeRows.length;
+
+        // Spec §6.1: in grants mode the response carries permissions derived
+        // from the role's grants, not the raw (possibly stale) column. The
+        // projection matches the legacy column format the new editor writes:
+        // the /auth/me flatten of the grants with node-family values stripped.
+        const allGrantRows = await prisma.roleGrant.findMany({
+          where: { roleId },
+          select: {
+            scope: true,
+            nodeId: true,
+            serverId: true,
+            permissions: true,
+            expiresAt: true,
+          },
+        });
+        derivedPermissions = stripNodeFamilyLegacyPermissions(
+          flattenGrantsForLegacy(normalizeGrantInputsToRows(allGrantRows)),
+        );
+      } else {
+        const scopeRelations: [
+          Array<{ serverId: string; permissions: string[] }>,
+          Array<{ nodeId: string | null; permissions: string[] }>,
+        ] = paginatedRelations
+          ? await Promise.all([
+              prisma.roleServerGrant.findMany({ where: { roleId }, select: { serverId: true, permissions: true } }),
+              prisma.roleNodeGrant.findMany({ where: { roleId }, select: { nodeId: true, permissions: true } }),
+            ])
+          : [role.serverGrants, role.nodeGrants];
+        [scopeServerGrants, scopeNodeGrants] = scopeRelations;
+        displayServerGrants = role.serverGrants;
+        displayNodeGrants = role.nodeGrants;
+      }
 
       // Derive the wizard scope shape from the stored grants (single mode).
       const scopePermissions = [
@@ -169,20 +321,20 @@ export async function roleRoutes(
           id: role.id,
           name: role.name,
           description: role.description,
-          permissions: role.permissions,
+          permissions: derivedPermissions ?? role.permissions,
           userCount: role._count.users,
           users: role.users,
           scope,
-          serverGrants: role.serverGrants,
-          nodeGrants: role.nodeGrants,
+          serverGrants: displayServerGrants,
+          nodeGrants: displayNodeGrants,
           ...(paginatedRelations
             ? {
                 relationPagination: {
                   page: relationPage,
                   limit: relationLimit,
                   users: { total: role._count.users, totalPages: Math.ceil(role._count.users / relationLimit) },
-                  serverGrants: { total: role._count.serverGrants, totalPages: Math.ceil(role._count.serverGrants / relationLimit) },
-                  nodeGrants: { total: role._count.nodeGrants, totalPages: Math.ceil(role._count.nodeGrants / relationLimit) },
+                  serverGrants: { total: serverGrantTotal, totalPages: Math.ceil(serverGrantTotal / relationLimit) },
+                  nodeGrants: { total: nodeGrantTotal, totalPages: Math.ceil(nodeGrantTotal / relationLimit) },
                 },
               }
             : {}),
@@ -216,43 +368,78 @@ export async function roleRoutes(
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Permissions must be an array');
       }
 
-      // Validate user can grant these permissions (prevent privilege
-      // escalation). Freshly resolved perms + hasGrant semantics: an
-      // admin.write-only editor can grant any concrete permission and
-      // legacy alias holders can grant the split values; '*' still needs '*'.
-      const userPerms: string[] = await freshEditorPermissions(userId, request.user?.permissions ?? []);
-      const cantGrant = permissions.filter(
-        (p) => !hasGrant(userPerms, p),
-      );
-      if (cantGrant.length > 0) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant permissions you don't have: ${cantGrant.join(', ')}`, {
-          params: { permissions: cantGrant.join(', ') },
-        });
-      }
+      // Resolve the editor's live principal (user ∧ API-key ceiling) for the
+      // target-aware scope validator and the authoritative diff guard below.
+      const editor = await resolveGuardPrincipal(request);
 
-      // Check for duplicate name
-      const existing = await prisma.role.findFirst({
-        where: { name: { equals: name.trim(), mode: 'insensitive' } },
-      });
-
-      if (existing) {
-        return apiError(reply, 409, ErrorCodes.ROLE_NAME_TAKEN, 'Role with this name already exists');
-      }
-
-      // Scoped access (role wizard step 3) — optional on create. Validate it
-      // before creating the role so a rejected scope never leaves a row behind.
+      // Scoped access (role wizard step 3) — optional on create.
       const scope = (request.body as { scope?: RoleScopePayload }).scope;
-      let preparedScope: PreparedRoleScope | null = null;
-      if (scope) {
-        try {
-          preparedScope = await prepareRoleScope(scope, userPerms);
-        } catch (err) {
-          if (respondScopeError(reply, err)) return reply;
-          throw err;
-        }
-      }
 
-      const role = await prisma.$transaction(async (tx) => {
+      // Role-diff guard and write share one Serializable snapshot: every retry
+      // re-reads the role/grants and recomputes coverage and holder counts.
+      const grantsMode = await rbacGrantsOnly(prisma);
+
+      const createRole = async (tx: PrismaClient, client: PrismaClient) => {
+        const existing = await tx.role.findFirst({
+          where: { name: { equals: name.trim(), mode: 'insensitive' } },
+          select: { id: true },
+        });
+
+        if (existing !== null) {
+          throw new RbacGuardError('Role with this name already exists', 409, ErrorCodes.ROLE_NAME_TAKEN);
+        }
+
+        // Scoped access (role wizard step 3) — optional on create. Validate it
+        // before creating the role so a rejected scope never leaves a row behind.
+        let preparedScope: PreparedRoleScope | null = null;
+        if (scope) {
+          try {
+            preparedScope = await prepareRoleScope(scope, editor, client);
+          } catch (err) {
+            const e = err as { statusCode?: number; message?: string };
+            if (e?.statusCode) {
+              const code = e.statusCode === 403 ? ErrorCodes.PERMISSION_DENIED : ErrorCodes.VALIDATION_ERROR;
+              throw new RbacGuardError(e.message as string, e.statusCode as 400 | 403, code);
+            }
+            throw err;
+          }
+        }
+
+        let translatedGrants: NormalizedGrant[] | null = null;
+        let nodeFamilyPermissions: string[] = [];
+        if (grantsMode) {
+          const expanded = await expandLegacyRolePermissions(client, permissions, {
+            keepUnknownInPanel: true,
+          });
+          throwLegacyPermissionIssues(expanded.issues);
+          const scopeGrants = preparedScope ? translatePreparedRoleScope(preparedScope) : [];
+          translatedGrants = mergeNormalizedGrants([...expanded.grants, ...scopeGrants]);
+          nodeFamilyPermissions = expanded.nodePermissions;
+        }
+        // The editor must cover every grant the new role would hold (target-aware,
+        // intersecting the API-key ceiling); protected-class panel access is
+        // superuser-only. Runs before any write.
+        const after = translatedGrants ?? legacyRoleGrantFootprint({
+          permissions,
+          nodeGrants: preparedScope?.nodeGrants ?? [],
+          serverGrants: preparedScope?.serverGrants ?? [],
+        });
+        // Unscoped node-family values take effect through assignment pairing
+        // (§7.1 step 8), never as grants; feed them to the coverage diff as a
+        // null-target node grant so a grants-mode write is at least as strict
+        // as legacy mode (which sees them via legacyRoleGrantFootprint).
+        const coverageAfter = grantsMode
+          ? withLegacyNodeFamilyCoverage(after, nodeFamilyPermissions)
+          : after;
+        if (footprintHasProtectedPanelAccess(after)) assertSuperuser(editor);
+        assertGrantChangesCovered(
+          editor,
+          [],
+          coverageAfter,
+          await buildGrantCoverageContext(coverageAfter, client),
+        );
+        const beforeHolders = grantsMode ? await invariantHolderCounts(client) : null;
+
         const created = await tx.role.create({
           data: {
             name: name.trim(),
@@ -260,11 +447,44 @@ export async function roleRoutes(
             permissions,
           },
         });
-        if (preparedScope) {
+        if (grantsMode) {
+          if (translatedGrants && translatedGrants.length > 0) {
+            await tx.roleGrant.createMany({
+              data: translatedGrants.map((grant) => ({
+                roleId: created.id,
+                scope: grant.scope,
+                nodeId: grant.nodeId,
+                serverId: grant.serverId,
+                permissions: [...grant.permissions],
+                expiresAt: grant.expiresAt,
+              })),
+            });
+          }
+          await narrowAssignmentsForHolders(client, { roleIds: [created.id] });
+          if (beforeHolders) {
+            await assertInvariantHoldersRemain(client, beforeHolders);
+          }
+        } else if (preparedScope) {
           await writePreparedRoleScope(tx, created.id, preparedScope);
         }
         return created;
-      }, { maxWait: 10_000, timeout: 60_000 });
+      };
+
+      let role: Awaited<ReturnType<typeof prisma.role.create>>;
+      try {
+        role = grantsMode
+          ? await runSerializableGrantRetry(prisma, async (tx) =>
+              createRole(tx, tx as unknown as PrismaClient),
+            )
+          : await prisma.$transaction(
+              async (tx) =>
+                createRole(tx as unknown as PrismaClient, tx as unknown as PrismaClient),
+              { maxWait: 10_000, timeout: 60_000 },
+            );
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
+      }
 
       await createAuditLog(userId, {
         request,
@@ -279,7 +499,7 @@ export async function roleRoutes(
       });
 
       // Scoped grants change what members can do — flush caches
-      if (scope) {
+      if (scope || grantsMode) {
         flushAllPermissionCaches();
       }
 
@@ -319,90 +539,218 @@ export async function roleRoutes(
         scope?: RoleScopePayload;
       };
 
-      const role = await prisma.role.findUnique({
-        where: { id: roleId },
-      });
+      // Load the role for guard evaluation; personal Direct-access roles are
+      // rejected here (null → 404) on every legacy role path. This pre-check
+      // preserves the authorization-before-grants-mode error order; the
+      // transaction callback re-reads the role and re-evaluates every guard on
+      // the transaction snapshot.
+      const role = await loadLegacyRoleForGuard(roleId);
 
       if (!role) {
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
       }
 
-      // Hierarchy guard (TARGET §2.14): editing an admin-equivalent role
-      // (any role holding '*', admin.write or admin.read) requires '*'.
-      if (!assertCanAffectAdminRole(role, request.user?.permissions ?? [])) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify an admin-equivalent role');
+      const editor = await resolveGuardPrincipal(request);
+
+      // Protected-role guard: editing a protected role (administratorLevel,
+      // protected-class panel grants, or a protected member) is superuser-only;
+      // otherwise role.update is required. Evaluated on the live principal.
+      try {
+        await assertCanEditRole(prisma, editor, role, { allowSelf: true });
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
       }
 
-      // Prevent self-modification: users cannot update a role they are assigned to
-      const selfAssigned = await prisma.user.findFirst({
-        where: { id: userId, roles: { some: { id: roleId } } },
-      });
-      if (selfAssigned) {
-        return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot modify a role you are assigned to');
-      }
+      const grantsMode = await rbacGrantsOnly(prisma);
 
-      // Check for duplicate name
-      if (name && name.trim() !== role.name) {
-        const existing = await prisma.role.findFirst({
-          where: {
-            name: { equals: name.trim(), mode: 'insensitive' },
-            id: { not: roleId },
-          },
-        });
-
-        if (existing) {
-          return apiError(reply, 409, ErrorCodes.ROLE_NAME_TAKEN, 'Role with this name already exists');
+      const applyUpdate = async (tx: PrismaClient, client: PrismaClient) => {
+        const freshRole = await loadLegacyRoleForGuard(roleId, tx);
+        if (!freshRole) {
+          throw new RbacGuardError('Role not found', 404, ErrorCodes.ROLE_NOT_FOUND);
         }
-      }
+        await assertCanEditRole(client, editor, freshRole, { allowSelf: true });
 
-      const updateData: any = {};
-      if (name !== undefined) updateData.name = name.trim();
-      if (description !== undefined) updateData.description = description?.trim() || null;
-      if (permissions !== undefined) {
-        if (!Array.isArray(permissions)) {
-          return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Permissions must be an array');
+        // Prevent self-modification: users cannot update a role they are assigned to
+        if (freshRole.users.some((member) => member.id === userId)) {
+          throw new RbacGuardError(
+            'Cannot modify a role you are assigned to',
+            403,
+            ErrorCodes.ADMIN_SELF_MODIFICATION,
+          );
         }
 
-        // Validate user can grant these permissions (prevent privilege
-        // escalation). Freshly resolved perms + hasGrant semantics — an
-        // admin.write-only editor can grant any concrete permission;
-        // '*' still needs '*'.
-        const userPerms: string[] = await freshEditorPermissions(userId, request.user?.permissions ?? []);
-        const cantGrant = permissions.filter(
-          (p) => !hasGrant(userPerms, p),
-        );
-        if (cantGrant.length > 0) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant permissions you don't have: ${cantGrant.join(', ')}`, {
-            params: { permissions: cantGrant.join(', ') },
+        // Check for duplicate name
+        if (name && name.trim() !== freshRole.name) {
+          const existing = await tx.role.findFirst({
+            where: {
+              name: { equals: name.trim(), mode: 'insensitive' },
+              id: { not: roleId },
+            },
+            select: { id: true },
           });
+          if (existing !== null) {
+            throw new RbacGuardError(
+              'Role with this name already exists',
+              409,
+              ErrorCodes.ROLE_NAME_TAKEN,
+            );
+          }
         }
 
-        updateData.permissions = permissions;
-      }
-
-      // Validate the scoped-access payload BEFORE any write. A rejected scope
-      // must leave both the role row and its existing grants untouched.
-      let preparedScope: PreparedRoleScope | null = null;
-      if (scope !== undefined) {
-        try {
-          const editorPerms: string[] = await freshEditorPermissions(userId, request.user?.permissions ?? []);
-          preparedScope = await prepareRoleScope(scope, editorPerms);
-        } catch (err) {
-          if (respondScopeError(reply, err)) return reply;
-          throw err;
+        const updateData: any = {};
+        if (name !== undefined) updateData.name = name.trim();
+        if (description !== undefined) updateData.description = description?.trim() || null;
+        if (permissions !== undefined) {
+          if (!Array.isArray(permissions)) {
+            throw new RbacGuardError('Permissions must be an array', 400, ErrorCodes.VALIDATION_ERROR);
+          }
+          updateData.permissions = permissions;
         }
-      }
 
-      const updated = await prisma.$transaction(async (tx) => {
+        // Validate the scoped-access payload BEFORE any write. A rejected scope
+        // must leave both the role row and its existing grants untouched.
+        let preparedScope: PreparedRoleScope | null = null;
+        if (scope !== undefined) {
+          try {
+            preparedScope = await prepareRoleScope(scope, editor, client);
+          } catch (err) {
+            const e = err as { statusCode?: number; message?: string };
+            if (e?.statusCode) {
+              const code = e.statusCode === 403 ? ErrorCodes.PERMISSION_DENIED : ErrorCodes.VALIDATION_ERROR;
+              throw new RbacGuardError(e.message as string, e.statusCode as 400 | 403, code);
+            }
+            throw err;
+          }
+        }
+
+        // Role-diff guard: when grants change, every added/removed permission
+        // and expiry change requires editor coverage on the same target (live
+        // principal ∧ API-key ceiling). Protected-class panel access is
+        // superuser-only. Name/description-only edits skip the diff and
+        // last-holder scans (assertCanEditRole still gates protected roles).
+        const grantsChanged = permissions !== undefined || preparedScope !== null;
+        let beforeHolders: Awaited<ReturnType<typeof invariantHolderCounts>> | null = null;
+        let grantsBefore: NormalizedGrant[] | null = null;
+        let grantsAfter: NormalizedGrant[] | null = null;
+        if (grantsChanged) {
+          if (grantsMode) {
+            grantsBefore = roleGrantsForMode(freshRole);
+            let nextGrants = grantsBefore;
+            let nodeFamilyBefore: string[] = [];
+            let nodeFamilyAfter: string[] = [];
+            const oldColumnExpanded = await expandLegacyRolePermissions(client, freshRole.permissions, {
+              keepUnknownInPanel: true,
+            });
+            // Scope replacement runs first, then the permissions delta, so a
+            // permission-derived unscoped server grant is not dropped by the
+            // scope save (matches POST with both permissions and scope).
+            if (preparedScope !== null) {
+              nextGrants = applyPreparedScopeTranslation(
+                nextGrants,
+                translatePreparedRoleScope(preparedScope, { current: nextGrants }),
+              );
+              nodeFamilyBefore = oldColumnExpanded.nodePermissions;
+              nodeFamilyAfter = oldColumnExpanded.nodePermissions;
+            }
+            if (permissions !== undefined) {
+              const afterExpanded = await expandLegacyRolePermissions(client, permissions, {
+                keepUnknownInPanel: true,
+              });
+              throwLegacyPermissionIssues(afterExpanded.issues);
+              nextGrants = applyLegacyPermissionTranslation(
+                nextGrants,
+                oldColumnExpanded.grants,
+                afterExpanded.grants,
+              );
+              nodeFamilyBefore = oldColumnExpanded.nodePermissions;
+              nodeFamilyAfter = afterExpanded.nodePermissions;
+            }
+            grantsAfter = mergeNormalizedGrants(nextGrants);
+            // Node-family column values pair through assignments (§7.1 step 8);
+            // include them in the coverage diff as null-target node grants.
+            const coverageBefore = withLegacyNodeFamilyCoverage(grantsBefore, nodeFamilyBefore);
+            const coverageAfter = withLegacyNodeFamilyCoverage(grantsAfter, nodeFamilyAfter);
+            if (footprintHasProtectedPanelAccess(grantsAfter)) assertSuperuser(editor);
+            assertGrantChangesCovered(
+              editor,
+              coverageBefore,
+              coverageAfter,
+              await buildGrantCoverageContext([...coverageBefore, ...coverageAfter], client),
+            );
+            beforeHolders = await invariantHolderCounts(client);
+            // Keep Role.permissions derived from the final grants (node-family
+            // stripped) plus the legacy route's node-family values retained for
+            // pairing on a scope save, matching the new editor's derived column.
+            // A permissions-only PUT keeps the legacy array the route wrote.
+            if (preparedScope !== null) {
+              const retainedNodeFamily = legacyNodeFamilyPermissions(
+                permissions !== undefined ? permissions : freshRole.permissions,
+              );
+              updateData.permissions = [...new Set([
+                ...retainedNodeFamily,
+                ...stripNodeFamilyLegacyPermissions(flattenGrantsForLegacy(grantsAfter)),
+              ])];
+            }
+          } else {
+            const before = legacyRoleFootprint(freshRole);
+            const after = legacyRoleGrantFootprint({
+              permissions: permissions !== undefined ? permissions : freshRole.permissions,
+              nodeGrants: preparedScope ? preparedScope.nodeGrants : freshRole.nodeGrants,
+              serverGrants: preparedScope ? preparedScope.serverGrants : freshRole.serverGrants,
+            });
+            if (footprintHasProtectedPanelAccess(after)) assertSuperuser(editor);
+            assertGrantChangesCovered(
+              editor,
+              before,
+              after,
+              await buildGrantCoverageContext([...before, ...after], client),
+            );
+            beforeHolders = await invariantHolderCounts(client);
+          }
+        }
+
         const next = await tx.role.update({
           where: { id: roleId },
           data: updateData,
         });
-        if (preparedScope) {
+        if (grantsMode) {
+          if (grantsBefore !== null && grantsAfter !== null) {
+            await writeRoleGrantDiff(tx, roleId, grantsBefore, grantsAfter);
+          }
+          if (grantsChanged) {
+            await narrowAssignmentsForHolders(client, {
+              userIds: freshRole.users.map((user) => user.id),
+              roleIds: [roleId],
+            });
+          }
+        } else if (preparedScope) {
           await writePreparedRoleScope(tx, roleId, preparedScope);
         }
-        return next;
-      }, { maxWait: 10_000, timeout: 60_000 });
+        // Last-holder invariant runs in the same transaction so a violation
+        // rolls the write back.
+        if (beforeHolders) {
+          await assertInvariantHoldersRemain(client, beforeHolders);
+        }
+        return { updated: next, oldName: freshRole.name, updateData, preparedScope };
+      };
+
+      let updateResult: Awaited<ReturnType<typeof applyUpdate>>;
+      try {
+        updateResult = grantsMode
+          ? await runSerializableGrantRetry(prisma, async (tx) =>
+              applyUpdate(tx, tx as unknown as PrismaClient),
+            )
+          : await prisma.$transaction(
+              async (tx) =>
+                applyUpdate(tx as unknown as PrismaClient, tx as unknown as PrismaClient),
+              { maxWait: 10_000, timeout: 60_000, isolationLevel: 'Serializable' },
+            );
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
+      }
+      const { updated, oldName, updateData, preparedScope } = updateResult;
 
       // Scoped access replace-all (role wizard step 3)
       const scopeChanged = preparedScope !== null;
@@ -420,7 +768,7 @@ export async function roleRoutes(
         resource: 'role',
         resourceId: roleId,
         details: {
-          name: role.name,
+          name: oldName,
           changes: updateData,
           scope: scopeChanged && scope ? { mode: scope.mode } : undefined,
         },
@@ -456,40 +804,56 @@ export async function roleRoutes(
 
       const { roleId } = request.params as { roleId: string };
 
-      const role = await prisma.role.findUnique({
-        where: { id: roleId },
-        include: {
-          _count: {
-            select: { users: true },
-          },
-        },
-      });
+      // Personal Direct-access roles are rejected here (null → 404).
+      const role = await loadLegacyRoleForGuard(roleId);
 
       if (!role) {
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
       }
 
-      if (role._count.users > 0) {
+      // Role deletion refuses while members remain (status-quo rule).
+      if (role.users.length > 0) {
         return apiError(reply, 409, ErrorCodes.ROLE_IN_USE, 'Cannot delete role with assigned users', {
-          params: { userCount: role._count.users },
+          params: { userCount: role.users.length },
         });
       }
 
+      const editor = await resolveGuardPrincipal(request);
+
       // F27: capture members before the delete (the guard above rejects
       // assigned roles, so normally none; this stays correct under races).
-      const memberIds = await prisma.user
-        .findMany({ where: { roles: { some: { id: roleId } } }, select: { id: true } })
-        .catch(() => [] as { id: string }[]);
+      const memberIds = role.users.map((member) => member.id);
 
-      await prisma.role.delete({
-        where: { id: roleId },
-      });
+      try {
+        // Protected-role check, holder counts and the delete share one
+        // Serializable snapshot so a retry re-evaluates from fresh reads.
+        await runSerializableGrantRetry(prisma, async (tx) => {
+          const client = tx as unknown as PrismaClient;
+          const freshRole = await loadLegacyRoleForGuard(roleId, client);
+          if (freshRole === null) {
+            throw new RbacGuardError('Role not found', 404, ErrorCodes.ROLE_NOT_FOUND);
+          }
+          if (freshRole.users.length > 0) {
+            throw new RbacGuardError('Cannot delete role with assigned users', 409, ErrorCodes.ROLE_IN_USE, undefined, {
+              params: { userCount: freshRole.users.length },
+            });
+          }
+          // Deleting a protected role is a protected-role edit: superuser-only.
+          if (await isProtectedRole(client, freshRole)) assertSuperuser(editor);
+          const beforeHolders = await invariantHolderCounts(client);
+          await client.role.delete({ where: { id: roleId } });
+          await assertInvariantHoldersRemain(client, beforeHolders);
+        });
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
+      }
 
       // Grants cascade with the role; members may lose scoped access
       flushAllPermissionCaches();
-      for (const member of memberIds) {
-        emitPermissionsUpdated(app, member.id);
-        await revokeSftpForUser(member.id);
+      for (const memberId of memberIds) {
+        emitPermissionsUpdated(app, memberId);
+        await revokeSftpForUser(memberId);
       }
 
       await createAuditLog(userId, {
@@ -532,47 +896,131 @@ export async function roleRoutes(
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Permission is required');
       }
 
-      // Validate user can grant this permission (prevent privilege
-      // escalation). Freshly resolved perms + hasGrant semantics.
-      const userPerms: string[] = await freshEditorPermissions(userId, request.user?.permissions ?? []);
-      if (!hasGrant(userPerms, permission)) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot grant permission you don't have: ${permission}`, {
-          params: { permission },
-        });
-      }
-
-      const role = await prisma.role.findUnique({
-        where: { id: roleId },
-      });
+      // Personal Direct-access roles are rejected here (null → 404). Pre-check
+      // preserves error order; the write callback re-reads and re-evaluates on
+      // the transaction snapshot so a retry never reuses stale grants.
+      const role = await loadLegacyRoleForGuard(roleId);
 
       if (!role) {
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
       }
 
-      // Hierarchy guard (TARGET §2.14): adding permissions to an
-      // admin-equivalent role requires '*'.
-      if (!assertCanAffectAdminRole(role, request.user?.permissions ?? [])) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify an admin-equivalent role');
+      const editor = await resolveGuardPrincipal(request);
+
+      // Protected-role guard: adding permissions to a protected role is
+      // superuser-only; otherwise role.update is required.
+      try {
+        await assertCanEditRole(prisma, editor, role, { allowSelf: true });
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
       }
 
-      // Prevent self-modification: users cannot add permissions to a role they are assigned to
-      const selfAssigned = await prisma.user.findFirst({
-        where: { id: userId, roles: { some: { id: roleId } } },
-      });
-      if (selfAssigned) {
-        return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot modify a role you are assigned to');
-      }
+      const grantsMode = await rbacGrantsOnly(prisma);
 
-      if (role.permissions.includes(permission)) {
-        return apiError(reply, 409, ErrorCodes.ROLE_PERMISSION_EXISTS, 'Role already has this permission');
-      }
+      const addPermission = async (tx: PrismaClient, client: PrismaClient) => {
+        const freshRole = await loadLegacyRoleForGuard(roleId, tx);
+        if (!freshRole) {
+          throw new RbacGuardError('Role not found', 404, ErrorCodes.ROLE_NOT_FOUND);
+        }
+        await assertCanEditRole(client, editor, freshRole, { allowSelf: true });
 
-      const updated = await prisma.role.update({
-        where: { id: roleId },
-        data: {
-          permissions: [...role.permissions, permission],
-        },
-      });
+        // Prevent self-modification: users cannot add permissions to a role they are assigned to
+        if (freshRole.users.some((member) => member.id === userId)) {
+          throw new RbacGuardError(
+            'Cannot modify a role you are assigned to',
+            403,
+            ErrorCodes.ADMIN_SELF_MODIFICATION,
+          );
+        }
+
+        if (freshRole.permissions.includes(permission)) {
+          throw new RbacGuardError(
+            'Role already has this permission',
+            409,
+            ErrorCodes.ROLE_PERMISSION_EXISTS,
+          );
+        }
+
+        const newPermissions = [...freshRole.permissions, permission];
+        let grantsBefore: NormalizedGrant[] | null = null;
+        let grantsAfter: NormalizedGrant[] | null = null;
+        let beforeHolders: Awaited<ReturnType<typeof invariantHolderCounts>> | null = null;
+
+        // Role-diff guard: the editor must cover the added grant (target-aware,
+        // intersecting the API-key ceiling); protected-class panel access is
+        // superuser-only. Runs before the write.
+        if (grantsMode) {
+          grantsBefore = roleGrantsForMode(freshRole);
+          const beforeExpanded = await expandLegacyRolePermissions(client, freshRole.permissions, {
+            keepUnknownInPanel: true,
+          });
+          const afterExpanded = await expandLegacyRolePermissions(client, newPermissions, {
+            keepUnknownInPanel: true,
+          });
+          throwLegacyPermissionIssues(afterExpanded.issues);
+          grantsAfter = applyLegacyPermissionTranslation(
+            grantsBefore,
+            beforeExpanded.grants,
+            afterExpanded.grants,
+          );
+          const coverageBefore = withLegacyNodeFamilyCoverage(grantsBefore, beforeExpanded.nodePermissions);
+          const coverageAfter = withLegacyNodeFamilyCoverage(grantsAfter, afterExpanded.nodePermissions);
+          if (footprintHasProtectedPanelAccess(grantsAfter)) assertSuperuser(editor);
+          assertGrantChangesCovered(
+            editor,
+            coverageBefore,
+            coverageAfter,
+            await buildGrantCoverageContext([...coverageBefore, ...coverageAfter], client),
+          );
+          beforeHolders = await invariantHolderCounts(client);
+        } else {
+          const before = legacyRoleFootprint(freshRole);
+          const after = legacyRoleGrantFootprint({
+            permissions: newPermissions,
+            nodeGrants: freshRole.nodeGrants,
+            serverGrants: freshRole.serverGrants,
+          });
+          if (footprintHasProtectedPanelAccess(after)) assertSuperuser(editor);
+          assertGrantChangesCovered(
+            editor,
+            before,
+            after,
+            await buildGrantCoverageContext([...before, ...after], client),
+          );
+        }
+
+        const next = await tx.role.update({
+          where: { id: roleId },
+          data: {
+            permissions: newPermissions,
+          },
+        });
+        if (grantsMode && grantsBefore !== null && grantsAfter !== null) {
+          await writeRoleGrantDiff(tx, roleId, grantsBefore, grantsAfter);
+          await narrowAssignmentsForHolders(client, {
+            userIds: freshRole.users.map((user) => user.id),
+            roleIds: [roleId],
+          });
+        }
+        if (beforeHolders) {
+          await assertInvariantHoldersRemain(client, beforeHolders);
+        }
+        return { updated: next, roleName: freshRole.name };
+      };
+
+      let addResult: Awaited<ReturnType<typeof addPermission>>;
+      try {
+        addResult = grantsMode
+          ? await runSerializableGrantRetry(prisma, async (tx) =>
+              addPermission(tx, tx as unknown as PrismaClient),
+            )
+          : await addPermission(prisma, prisma);
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
+      }
+      const { updated, roleName } = addResult;
 
       // Permission set changed for all users with this role
       flushAllPermissionCaches();
@@ -584,7 +1032,7 @@ export async function roleRoutes(
         action: 'role.permission.add',
         resource: 'role',
         resourceId: roleId,
-        details: { name: role.name, permission },
+        details: { name: roleName, permission },
       });
 
       reply.send(serialize({
@@ -627,59 +1075,135 @@ export async function roleRoutes(
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Permission is required');
       }
 
-      const role = await prisma.role.findUnique({
-        where: { id: roleId },
-      });
+      // Personal Direct-access roles are rejected here (null → 404). Pre-check
+      // preserves error order; the write callback re-reads and re-evaluates on
+      // the transaction snapshot so a retry never reuses stale grants.
+      const role = await loadLegacyRoleForGuard(roleId);
 
       if (!role) {
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
       }
 
-      // Hierarchy guard (TARGET §2.14): removing a permission from an
-      // admin-equivalent role requires '*'.
-      if (!assertCanAffectAdminRole(role, request.user?.permissions ?? [])) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify an admin-equivalent role');
+      const editor = await resolveGuardPrincipal(request);
+
+      // Protected-role guard: removing a permission from a protected role is
+      // superuser-only; otherwise role.update is required.
+      try {
+        await assertCanEditRole(prisma, editor, role, { allowSelf: true });
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
       }
 
-      // Prevent self-modification: users cannot remove permissions from a role they are assigned to
-      const selfAssigned = await prisma.user.findFirst({
-        where: { id: userId, roles: { some: { id: roleId } } },
-      });
-      if (selfAssigned) {
-        return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot modify a role you are assigned to');
-      }
+      const grantsMode = await rbacGrantsOnly(prisma);
 
-      if (!role.permissions.includes(permission)) {
-        return apiError(reply, 404, ErrorCodes.ROLE_PERMISSION_NOT_FOUND, 'Role does not have this permission');
-      }
-
-      // Last-admin guard: stripping '*' or 'admin.write' from the last
-      // admin-capable role that still has members would lock the panel.
-      if ((permission === '*' || permission === 'admin.write') && role.permissions.includes(permission)) {
-        const remaining = role.permissions.filter((p) => p !== permission);
-        const roleStillAdminCapable = remaining.includes('*') || remaining.includes('admin.write');
-        if (!roleStillAdminCapable) {
-          const otherAdminCapableRoles = await prisma.role.count({
-            where: {
-              id: { not: roleId },
-              permissions: { hasSome: ['*', 'admin.write'] },
-            },
-          });
-          const memberCount = await prisma.user.count({
-            where: { roles: { some: { id: roleId } } },
-          });
-          if (otherAdminCapableRoles === 0 && memberCount > 0) {
-            return apiError(reply, 409, ErrorCodes.ADMIN_LAST_ADMIN, 'Cannot remove the last admin-capable permission from the last admin role');
-          }
+      const removePermission = async (tx: PrismaClient, client: PrismaClient) => {
+        const freshRole = await loadLegacyRoleForGuard(roleId, tx);
+        if (!freshRole) {
+          throw new RbacGuardError('Role not found', 404, ErrorCodes.ROLE_NOT_FOUND);
         }
-      }
+        await assertCanEditRole(client, editor, freshRole, { allowSelf: true });
 
-      const updated = await prisma.role.update({
-        where: { id: roleId },
-        data: {
-          permissions: role.permissions.filter((p) => p !== permission),
-        },
-      });
+        // Prevent self-modification: users cannot remove permissions from a role they are assigned to
+        if (freshRole.users.some((member) => member.id === userId)) {
+          throw new RbacGuardError(
+            'Cannot modify a role you are assigned to',
+            403,
+            ErrorCodes.ADMIN_SELF_MODIFICATION,
+          );
+        }
+
+        if (!freshRole.permissions.includes(permission)) {
+          throw new RbacGuardError(
+            'Role does not have this permission',
+            404,
+            ErrorCodes.ROLE_PERMISSION_NOT_FOUND,
+          );
+        }
+
+        const newPermissions = freshRole.permissions.filter((p) => p !== permission);
+        let beforeHolders: Awaited<ReturnType<typeof invariantHolderCounts>> | null = null;
+        let grantsBefore: NormalizedGrant[] | null = null;
+        let grantsAfter: NormalizedGrant[] | null = null;
+
+        // Role-diff guard: removals and narrowing require editor coverage on the
+        // same target (live principal ∧ API-key ceiling). The last-holder
+        // invariant replaces the ad-hoc last-admin check and runs in the same
+        // transaction as the write so a violation rolls it back.
+        if (grantsMode) {
+          grantsBefore = roleGrantsForMode(freshRole);
+          const beforeExpanded = await expandLegacyRolePermissions(client, freshRole.permissions, {
+            keepUnknownInPanel: true,
+          });
+          const afterExpanded = await expandLegacyRolePermissions(client, newPermissions, {
+            keepUnknownInPanel: true,
+          });
+          throwLegacyPermissionIssues(afterExpanded.issues);
+          grantsAfter = applyLegacyPermissionTranslation(
+            grantsBefore,
+            beforeExpanded.grants,
+            afterExpanded.grants,
+          );
+          const coverageBefore = withLegacyNodeFamilyCoverage(grantsBefore, beforeExpanded.nodePermissions);
+          const coverageAfter = withLegacyNodeFamilyCoverage(grantsAfter, afterExpanded.nodePermissions);
+          assertGrantChangesCovered(
+            editor,
+            coverageBefore,
+            coverageAfter,
+            await buildGrantCoverageContext([...coverageBefore, ...coverageAfter], client),
+          );
+          beforeHolders = await invariantHolderCounts(client);
+        } else {
+          const before = legacyRoleFootprint(freshRole);
+          const after = legacyRoleGrantFootprint({
+            permissions: newPermissions,
+            nodeGrants: freshRole.nodeGrants,
+            serverGrants: freshRole.serverGrants,
+          });
+          assertGrantChangesCovered(
+            editor,
+            before,
+            after,
+            await buildGrantCoverageContext([...before, ...after], client),
+          );
+          beforeHolders = await invariantHolderCounts(client);
+        }
+
+        const next = await tx.role.update({
+          where: { id: roleId },
+          data: {
+            permissions: newPermissions,
+          },
+        });
+        if (grantsMode && grantsBefore !== null && grantsAfter !== null) {
+          await writeRoleGrantDiff(tx, roleId, grantsBefore, grantsAfter);
+          await narrowAssignmentsForHolders(client, {
+            userIds: freshRole.users.map((user) => user.id),
+            roleIds: [roleId],
+          });
+        }
+        if (beforeHolders) {
+          await assertInvariantHoldersRemain(client, beforeHolders);
+        }
+        return { updated: next, roleName: freshRole.name };
+      };
+
+      let removeResult: Awaited<ReturnType<typeof removePermission>>;
+      try {
+        removeResult = grantsMode
+          ? await runSerializableGrantRetry(prisma, async (tx) =>
+              removePermission(tx, tx as unknown as PrismaClient),
+            )
+          : await prisma.$transaction(
+              async (tx) =>
+                removePermission(tx as unknown as PrismaClient, tx as unknown as PrismaClient),
+              { isolationLevel: 'Serializable' },
+            );
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
+      }
+      const { updated, roleName } = removeResult;
 
       flushAllPermissionCaches();
       void emitRoleMembersPermissionsUpdated(app, roleId);
@@ -690,7 +1214,7 @@ export async function roleRoutes(
         action: 'role.permission.remove',
         resource: 'role',
         resourceId: roleId,
-        details: { name: role.name, permission },
+        details: { name: roleName, permission },
       });
 
       reply.send(serialize({
@@ -727,7 +1251,8 @@ export async function roleRoutes(
       const { roleId, userId } = request.params as { roleId: string; userId: string };
 
       const [role, user] = await Promise.all([
-        prisma.role.findUnique({ where: { id: roleId } }),
+        // Personal Direct-access roles cannot be assigned (null → 404).
+        loadLegacyRoleForGuard(roleId),
         prisma.user.findUnique({ where: { id: userId } }),
       ]);
 
@@ -744,71 +1269,55 @@ export async function roleRoutes(
         return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot assign roles to yourself');
       }
 
-      // Validate current user has all permissions in the target role
-      // This prevents privilege escalation via role assignment.
-      // Freshly resolved perms + hasGrant semantics — an admin.write-only
-      // assigner can assign roles holding concrete permissions.
-      const currentUserPerms: string[] = await freshEditorPermissions(currentUserId, request.user?.permissions ?? []);
-      const hasWildcard = currentUserPerms.includes('*');
-      if (!hasWildcard && role.permissions.length > 0) {
-        const cantGrant = role.permissions.filter(
-          (p) => !hasGrant(currentUserPerms, p),
-        );
-        if (cantGrant.length > 0) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot assign role with permissions you don't have: ${cantGrant.join(', ')}`, {
-            params: { permissions: cantGrant.join(', ') },
+      const editor = await resolveGuardPrincipal(request);
+
+      let roleName: string;
+      try {
+        // Role/user reads, coverage footprint and holder counts all run inside
+        // the transaction callback so a Serializable retry recomputes from its
+        // snapshot instead of reusing stale pre-transaction reads.
+        const result = await runSerializableGrantRetry(prisma, async (tx) => {
+          const client = tx as unknown as PrismaClient;
+          const freshRole = await loadLegacyRoleForGuard(roleId, client);
+          if (freshRole === null) {
+            throw new RbacGuardError('Role not found', 404, ErrorCodes.ROLE_NOT_FOUND);
+          }
+          const freshUser = await client.user.findUnique({ where: { id: userId } });
+          if (freshUser === null) {
+            throw new RbacGuardError('User not found', 404, ErrorCodes.ADMIN_USER_NOT_FOUND);
+          }
+          // Protected-account guard: changing a protected user's roles is
+          // superuser-only; otherwise user.set_roles is required.
+          await assertCanChangeUserAccess(client, editor, userId);
+          // Protected-role membership is superuser-only too.
+          if (await isProtectedRole(client, freshRole)) assertSuperuser(editor);
+          // Role-diff guard: the assigner must cover every grant the role holds
+          // (grants-mode RoleGrant rows AND legacy stores in legacy mode),
+          // target-aware and intersecting the API-key ceiling.
+          const grants = await roleCoverageFootprint(freshRole, { client });
+          assertGrantChangesCovered(editor, [], grants, await buildGrantCoverageContext(grants, client));
+
+          const existingRole = await client.user.findFirst({
+            where: { id: userId, roles: { some: { id: roleId } } },
           });
-        }
-      }
+          if (existingRole) {
+            throw new RbacGuardError('User already has this role', 409, ErrorCodes.ROLE_ALREADY_ASSIGNED);
+          }
 
-      // SECURITY: role scopes carry their own permissions (RoleServerGrant /
-      // RoleNodeGrant) that the global-permission check above never sees.
-      // A functionary holding only user.set_roles could otherwise assign a
-      // scoped role granting file.write/backup.restore on servers or nodes
-      // they do not manage. Require the assigner to hold every scoped
-      // permission too (wildcard still bypasses).
-      if (!hasWildcard) {
-        const scopedGrants = await prisma.roleServerGrant.findMany({
-          where: { roleId },
-          select: { permissions: true },
-        });
-        const scopedNodeGrants = await prisma.roleNodeGrant.findMany({
-          where: { roleId },
-          select: { permissions: true },
-        });
-        const scopedPerms = [
-          ...new Set(
-            [...scopedGrants, ...scopedNodeGrants].flatMap((g) => g.permissions),
-          ),
-        ];
-        const cantGrantScoped = scopedPerms.filter(
-          (p) => !hasGrant(currentUserPerms, p),
-        );
-        if (cantGrantScoped.length > 0) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot assign role with scoped permissions you don't have: ${cantGrantScoped.join(', ')}`, {
-            params: { permissions: cantGrantScoped.join(', ') },
+          const beforeHolders = await invariantHolderCounts(client);
+          await client.user.update({
+            where: { id: userId },
+            data: { roles: { connect: { id: roleId } } },
           });
-        }
+          await narrowAssignmentsForHolders(client, { userIds: [userId], roleIds: [roleId] });
+          await assertInvariantHoldersRemain(client, beforeHolders);
+          return { roleName: freshRole.name };
+        });
+        roleName = result.roleName;
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
       }
-
-      // Check if user already has this role
-      const existingRole = await prisma.user.findFirst({
-        where: {
-          id: userId,
-          roles: { some: { id: roleId } },
-        },
-      });
-
-      if (existingRole) {
-        return apiError(reply, 409, ErrorCodes.ROLE_ALREADY_ASSIGNED, 'User already has this role');
-      }
-
-      await prisma.user.update({
-        where: { id: userId },
-        data: {
-          roles: { connect: { id: roleId } },
-        },
-      });
 
       invalidateUserPermissions(userId);
       invalidateAdminUserCache(userId);
@@ -823,7 +1332,7 @@ export async function roleRoutes(
         action: 'user.role.assign',
         resource: 'user',
         resourceId: userId,
-        details: { roleId, roleName: role.name },
+        details: { roleId, roleName },
       });
 
       reply.send({ success: true });
@@ -856,7 +1365,8 @@ export async function roleRoutes(
 
       const { roleId, userId } = request.params as { roleId: string; userId: string };
 
-      const role = await prisma.role.findUnique({ where: { id: roleId } });
+      // Personal Direct-access roles are rejected here (null → 404).
+      const role = await loadLegacyRoleForGuard(roleId);
 
       if (!role) {
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
@@ -879,25 +1389,46 @@ export async function roleRoutes(
         return apiError(reply, 403, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot remove roles from yourself');
       }
 
-      // Hierarchy guard (TARGET §2.14, mirrors admin.ts PUT /users demotion
-      // guard): removing an admin-equivalent role from a user requires '*'.
-      if (!assertCanAffectAdminRole(role, request.user?.permissions ?? [])) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to remove an admin-equivalent role');
-      }
+      const editor = await resolveGuardPrincipal(request);
 
-      // Last-admin guard (mirrors admin.ts:951-970): removing the last
-      // admin-tier role from the last admin-tier user locks the panel.
-      const roleIsAdminTier = role.permissions.includes('*') || role.permissions.includes('admin.write');
-      if (roleIsAdminTier && !(await anotherAdminTierRemains(roleId, userId))) {
-        return apiError(reply, 409, ErrorCodes.ADMIN_LAST_ADMIN, 'Cannot remove the last administrator');
+      let roleName: string;
+      try {
+        const result = await runSerializableGrantRetry(prisma, async (tx) => {
+          const client = tx as unknown as PrismaClient;
+          const freshRole = await loadLegacyRoleForGuard(roleId, client);
+          if (freshRole === null) {
+            throw new RbacGuardError('Role not found', 404, ErrorCodes.ROLE_NOT_FOUND);
+          }
+          const userWithRole = await client.user.findFirst({
+            where: { id: userId, roles: { some: { id: roleId } } },
+          });
+          if (!userWithRole) {
+            throw new RbacGuardError('User does not have this role', 404, ErrorCodes.ROLE_NOT_ASSIGNED);
+          }
+          // Protected-account guard: removing a role from a protected member is
+          // superuser-only; otherwise user.set_roles is required.
+          await assertCanChangeUserAccess(client, editor, userId);
+          // Protected-role membership is superuser-only too.
+          if (await isProtectedRole(client, freshRole)) assertSuperuser(editor);
+          // Role-diff guard: removals require editor coverage of the removed
+          // grants on the same target (live principal ∧ API-key ceiling), using
+          // the authoritative store for the current mode.
+          const grants = await roleCoverageFootprint(freshRole, { client });
+          assertGrantChangesCovered(editor, grants, [], await buildGrantCoverageContext(grants, client));
+          const beforeHolders = await invariantHolderCounts(client);
+          await client.user.update({
+            where: { id: userId },
+            data: { roles: { disconnect: { id: roleId } } },
+          });
+          await narrowAssignmentsForHolders(client, { userIds: [userId], roleIds: [roleId] });
+          await assertInvariantHoldersRemain(client, beforeHolders);
+          return { roleName: freshRole.name };
+        });
+        roleName = result.roleName;
+      } catch (err) {
+        if (respondRbacGuard(reply, err)) return reply;
+        throw err;
       }
-
-      await prisma.user.update({
-        where: { id: userId },
-        data: {
-          roles: { disconnect: { id: roleId } },
-        },
-      });
 
       invalidateUserPermissions(userId);
       invalidateAdminUserCache(userId);
@@ -912,7 +1443,7 @@ export async function roleRoutes(
         action: 'user.role.remove',
         resource: 'user',
         resourceId: userId,
-        details: { roleId, roleName: role.name },
+        details: { roleId, roleName },
       });
 
       reply.send({ success: true });
@@ -1034,17 +1565,89 @@ export async function roleRoutes(
 
       const { roleId } = request.params as { roleId: string };
 
-      const role = await prisma.role.findUnique({
-        where: { id: roleId },
+      const role = await prisma.role.findFirst({
+        where: { id: roleId, personalForUserId: null },
       });
 
       if (!role) {
         return apiError(reply, 404, ErrorCodes.ROLE_NOT_FOUND, 'Role not found');
       }
 
+      if (await rbacGrantsOnly(prisma)) {
+        // Grants mode lists only grants-mode NodeAssignment rows (unexpired) —
+        // the same store the assignment DELETE/PATCH routes accept, so every
+        // listed assignmentId is actionable. node_servers RoleGrant rows are
+        // scope grants, not assignments, and are never folded into this list.
+        const { wildcard, specific } = await getGrantsRoleNodeAssignments(prisma, role);
+        if (wildcard) {
+          const allNodes = await prisma.node.findMany({
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              isOnline: true,
+              location: { select: { id: true, name: true } },
+            },
+          });
+          const nodes = allNodes.map((node) => ({
+            ...node,
+            assignmentId: wildcard.id,
+            assignedAt: wildcard.assignedAt,
+            expiresAt: wildcard.expiresAt,
+            isWildcard: true,
+          }));
+          return reply.send(serialize({
+            success: true,
+            data: nodes,
+            hasWildcard: true,
+            wildcardAssignmentId: wildcard.id,
+          }));
+        }
+        const entries = new Map<string, { id: string; assignedAt: Date; expiresAt: Date | null }>();
+        for (const assignment of specific) {
+          if (assignment.nodeId === null) continue;
+          entries.set(assignment.nodeId, {
+            id: assignment.id,
+            assignedAt: assignment.assignedAt,
+            expiresAt: assignment.expiresAt,
+          });
+        }
+        const nodeIds = [...entries.keys()];
+        const nodeRows = nodeIds.length > 0
+          ? await prisma.node.findMany({
+              where: { id: { in: nodeIds } },
+              select: {
+                id: true,
+                name: true,
+                description: true,
+                isOnline: true,
+                location: { select: { id: true, name: true } },
+              },
+            })
+          : [];
+        const nodesById = new Map(nodeRows.map((node) => [node.id, node]));
+        const nodes = nodeIds.flatMap((nodeId) => {
+          const node = nodesById.get(nodeId);
+          const entry = entries.get(nodeId);
+          if (node === undefined || entry === undefined) return [];
+          return [{
+            ...node,
+            assignmentId: entry.id,
+            assignedAt: entry.assignedAt,
+            expiresAt: entry.expiresAt,
+          }];
+        });
+        return reply.send(serialize({
+          success: true,
+          data: nodes,
+          hasWildcard: false,
+        }));
+      }
+
       // Check for wildcard assignment first
       const wildcardAssignment = await prisma.nodeAssignment.findFirst({
         where: {
+          grantsMode: false,
           roleId,
           nodeId: null,
           OR: [
@@ -1090,6 +1693,7 @@ export async function roleRoutes(
       // Get all nodes assigned to this role (specific nodes)
       const assignments = await prisma.nodeAssignment.findMany({
         where: {
+          grantsMode: false,
           roleId,
           nodeId: { not: null },
           OR: [
@@ -1152,6 +1756,68 @@ export async function roleRoutes(
         return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
       }
 
+      if (await rbacGrantsOnly(prisma)) {
+        const { wildcard, assignments } = await getGrantsUserNodeAssignments(prisma, userId);
+        if (wildcard) {
+          const allNodes = await prisma.node.findMany({
+            omit: { secret: true },
+            include: {
+              location: { select: { id: true, name: true } },
+            },
+          });
+          const nodesWithAssignments = allNodes.map((node) => ({
+            ...node,
+            assignments: [{
+              id: wildcard.id,
+              userId: wildcard.userId,
+              roleId: wildcard.roleId,
+              roleName: wildcard.roleName,
+              assignedBy: wildcard.assignedBy,
+              assignedAt: wildcard.assignedAt,
+              expiresAt: wildcard.expiresAt,
+              source: wildcard.source,
+            }],
+          }));
+          return reply.send(serialize({
+            success: true,
+            data: nodesWithAssignments,
+            hasWildcard: true,
+            wildcardSource: wildcard.source === 'user' ? 'user' : 'role',
+          }));
+        }
+        const specific = assignments.filter((assignment) => assignment.nodeId !== null);
+        const nodeIds = [...new Set(specific.map((assignment) => assignment.nodeId).filter((id): id is string => id !== null))];
+        const nodeRows = nodeIds.length > 0
+          ? await prisma.node.findMany({
+              where: { id: { in: nodeIds } },
+              omit: { secret: true },
+              include: {
+                location: { select: { id: true, name: true } },
+              },
+            })
+          : [];
+        const nodesWithAssignments = nodeRows.map((node) => {
+          const nodeAssignments = specific
+            .filter((assignment) => assignment.nodeId === node.id)
+            .map((assignment) => ({
+              id: assignment.id,
+              userId: assignment.userId,
+              roleId: assignment.roleId,
+              roleName: assignment.roleName,
+              assignedBy: assignment.assignedBy,
+              assignedAt: assignment.assignedAt,
+              expiresAt: assignment.expiresAt,
+              source: assignment.source,
+            }));
+          return { ...node, assignments: nodeAssignments };
+        });
+        return reply.send(serialize({
+          success: true,
+          data: nodesWithAssignments,
+          hasWildcard: false,
+        }));
+      }
+
       // Get user's roles
       const userRoleIds = (await prisma.role.findMany({
         where: {
@@ -1165,6 +1831,7 @@ export async function roleRoutes(
       // Check for wildcard assignment (direct or role-based)
       const directWildcard = await prisma.nodeAssignment.findFirst({
         where: {
+          grantsMode: false,
           userId,
           nodeId: null,
           OR: [
@@ -1176,6 +1843,7 @@ export async function roleRoutes(
 
       const roleWildcard = await prisma.nodeAssignment.findFirst({
         where: {
+          grantsMode: false,
           roleId: { in: userRoleIds },
           nodeId: null,
           OR: [
@@ -1236,6 +1904,7 @@ export async function roleRoutes(
       // Get all node assignments for this user (direct + role-based)
       const allAssignments = await prisma.nodeAssignment.findMany({
         where: {
+          grantsMode: false,
           nodeId: { not: null },
           OR: [
             { expiresAt: null },

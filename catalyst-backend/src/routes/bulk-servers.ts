@@ -8,9 +8,8 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { serialize } from '../utils/serialize.js';
-import { getUserAccessibleNodes, hasGrant, hasNodeAccess } from '../lib/permissions.js';
-import { decideServerAccess } from '../lib/server-access.js';
-import { resolveServerPermissions } from '../lib/permissions-catalog.js';
+import { canServer, filterVisibleServers, mayHaveServerPermission } from '../lib/rbac/check.js';
+import { resolveRequestPrincipal } from '../lib/rbac/request.js';
 import { enrichAuditDetails, resolveActorDetails, buildServerAuditDetails, emitAuditLogSse, summarizeDetails } from '../middleware/audit.js';
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
@@ -25,53 +24,13 @@ const BULK_CONCURRENCY = 8;
 export async function bulkServerRoutes(app: FastifyInstance) {
   const authenticate = (app as any).authenticate;
 
-  /**
-   * Helper: check the global permission for a bulk operation class.
-   * Suspend/unsuspend require server.suspend (same as the single-server
-   * routes); delete requires server.delete. hasGrant semantics: admin.write
-   * and `*` satisfy any required permission. The gate is intentionally
-   * panel-global — there is no per-server scoping layer for bulk actions.
-   */
-  const ensureBulkPermission = (request: any, reply: FastifyReply, required: string[]) => {
-    const perms: string[] = request.user?.permissions ?? [];
-    if (required.some((p) => hasGrant(perms, p))) {
-      return true;
-    }
-    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
-    return false;
-  };
-
-  /**
-   * Per-server authorization for bulk suspend/unsuspend. Mirrors the single
-   * /:serverId/suspend contract (decideServerAccess + key-scope ceiling):
-   * admins pass, otherwise the caller must own the server, hold an explicit
-   * ServerAccess grant of server.suspend, hold a matching role grant, or hold
-   * node.server_manage on the server's node.
-   */
+  /** Per-server authorization for bulk suspend/unsuspend, including the key. */
   const canSuspendServer = async (
     request: any,
-    userId: string,
     server: { id: string; ownerId: string; nodeId: string },
   ): Promise<boolean> => {
-    const perms: string[] = request.user?.permissions ?? [];
-    if (perms.includes('*') || perms.includes('admin.write')) return true;
-    if (request.user?.apiKeyId && !hasGrant(perms, 'server.suspend')) return false;
-    if (server.ownerId === userId) return true;
-    const [access, rolePerms, nodeAccess] = await Promise.all([
-      prisma.serverAccess.findFirst({
-        where: { serverId: server.id, userId },
-        select: { permissions: true },
-      }),
-      resolveServerPermissions(userId, server.id, server.nodeId),
-      hasNodeAccess(prisma, userId, server.nodeId),
-    ]);
-    return decideServerAccess({
-      isOwner: false,
-      hasExplicitServerAccess: access ? hasGrant(access.permissions, 'server.suspend') : false,
-      rolePermissions: rolePerms,
-      hasNodeAccess: nodeAccess,
-      requiredPermission: 'server.suspend',
-    }).allowed;
+    const principal = await resolveRequestPrincipal(request);
+    return canServer(principal, 'server.suspend', server);
   };
 
   /**
@@ -99,7 +58,10 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 100 servers per bulk operation');
       }
 
-      if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return reply;
+      const principal = await resolveRequestPrincipal(request);
+      if (!mayHaveServerPermission(principal, 'server.suspend')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
+      }
 
       const webhookService = (app as any).webhookService as import('../services/webhook-service.js').WebhookService | undefined;
       const scheduler = (app as any).taskScheduler;
@@ -114,6 +76,13 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         select: { id: true, name: true, suspendedAt: true, status: true, nodeId: true, uuid: true, ownerId: true, node: { select: { isOnline: true } } },
       });
 
+      const anyAuthorized = servers.length === 0
+        ? mayHaveServerPermission(principal, 'server.suspend', false)
+        : servers.some((server) => canServer(principal, 'server.suspend', server));
+      if (!anyAuthorized) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
+      }
+
       const serverMap = new Map(servers.map((s) => [s.id, s]));
       const actorDetails = await resolveActorDetails(userId);
       const auditLogs: Array<{ userId: string; action: string; resource: string; resourceId: string; details: any }> = [];
@@ -127,7 +96,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
           return;
         }
 
-        if (!(await canSuspendServer(request, userId, server))) {
+        if (!(await canSuspendServer(request, server))) {
           result.failed.push({ id: serverId, error: 'Forbidden' });
           return;
         }
@@ -299,7 +268,10 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 100 servers per bulk operation');
       }
 
-      if (!(ensureBulkPermission(request, reply, ['server.suspend']))) return reply;
+      const principal = await resolveRequestPrincipal(request);
+      if (!mayHaveServerPermission(principal, 'server.suspend')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
+      }
 
       const scheduler = (app as any).taskScheduler;
       const result: BulkResult = { success: [], failed: [] };
@@ -308,6 +280,12 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         where: { id: { in: serverIds } },
         select: { id: true, name: true, suspendedAt: true, ownerId: true, nodeId: true },
       });
+      const anyAuthorized = servers.length === 0
+        ? mayHaveServerPermission(principal, 'server.suspend', false)
+        : servers.some((server) => canServer(principal, 'server.suspend', server));
+      if (!anyAuthorized) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
+      }
       const serverMap = new Map(servers.map((s) => [s.id, s]));
       const actorDetails = await resolveActorDetails(userId);
       const auditLogs: Array<{ userId: string; action: string; resource: string; resourceId: string; details: any }> = [];
@@ -321,7 +299,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
           return;
         }
 
-        if (!(await canSuspendServer(request, userId, server))) {
+        if (!(await canSuspendServer(request, server))) {
           result.failed.push({ id: serverId, error: 'Forbidden' });
           return;
         }
@@ -482,7 +460,10 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 100 servers per bulk operation');
       }
 
-      if (!(ensureBulkPermission(request, reply, ['server.delete']))) return reply;
+      const principal = await resolveRequestPrincipal(request);
+      if (!mayHaveServerPermission(principal, 'server.delete')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
+      }
 
       const webhookService = (app as any).webhookService as import('../services/webhook-service.js').WebhookService | undefined;
       const gateway = (app as any).wsGateway;
@@ -494,6 +475,12 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         where: { id: { in: serverIds } },
         select: { id: true, name: true, status: true, nodeId: true, uuid: true, suspendedAt: true, ownerId: true, node: { select: { isOnline: true } } },
       });
+      const anyAuthorized = servers.length === 0
+        ? mayHaveServerPermission(principal, 'server.delete', false)
+        : servers.some((server) => canServer(principal, 'server.delete', server));
+      if (!anyAuthorized) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required for bulk operations');
+      }
       const serverMap = new Map(servers.map((s) => [s.id, s]));
       const actorDetails = await resolveActorDetails(userId);
       const auditLogs: Array<{ userId: string; action: string; resource: string; resourceId: string; details: any }> = [];
@@ -504,6 +491,11 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         const server = serverMap.get(serverId);
         if (!server) {
           result.failed.push({ id: serverId, error: 'Server not found' });
+          return;
+        }
+
+        if (!canServer(principal, 'server.delete', server)) {
+          result.failed.push({ id: serverId, error: 'Forbidden' });
           return;
         }
 
@@ -673,7 +665,6 @@ export async function bulkServerRoutes(app: FastifyInstance) {
     '/bulk/status',
     { onRequest: [authenticate], config: { requiredPermission: 'server.read' } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const userId = request.user.userId;
       const { serverIds } = request.body as { serverIds?: string[] };
 
       if (!Array.isArray(serverIds) || serverIds.length === 0) {
@@ -684,10 +675,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Maximum 200 servers per status check');
       }
 
-      // Get user's accessible nodes for filtering
-      const accessibleNodes = await getUserAccessibleNodes(prisma, userId);
-      const hasAccessToAllNodes = accessibleNodes.hasWildcard;
-      const allowedNodeIds = accessibleNodes.nodeIds;
+      const principal = await resolveRequestPrincipal(request);
 
       const servers = await prisma.server.findMany({
         where: { id: { in: serverIds } },
@@ -707,43 +695,7 @@ export async function bulkServerRoutes(app: FastifyInstance) {
         },
       });
 
-      // Check if user has admin read permissions (can see all servers).
-      // hasGrant: admin.read admits admin.write and `*` too — the read
-      // everything contract covers bulk status.
-      const perms: string[] = request.user?.permissions ?? [];
-      const isAdmin = hasGrant(perms, 'admin.read');
-      const canManageNode = (nodeId: string) =>
-        (hasAccessToAllNodes || allowedNodeIds.includes(nodeId)) &&
-        hasGrant(perms, 'node.update');
-      const grantedServerIds = isAdmin
-        ? new Set<string>()
-        : new Set(
-            (
-              await prisma.serverAccess.findMany({
-                where: { userId, serverId: { in: serverIds } },
-                select: { serverId: true },
-              })
-            ).map((r) => r.serverId),
-          );
-
-      // Filter servers based on authorization
-      const filteredServers = servers.filter((server) => {
-        // Admins can see all servers
-        if (isAdmin) return true;
-
-        // Users can see their own servers
-        if (server.ownerId === userId) return true;
-
-        // Explicit per-server grant.
-        if (grantedServerIds.has(server.id)) return true;
-
-        // Node assignment alone is not enough; require the node.update pairing.
-        if (canManageNode(server.nodeId)) return true;
-
-        return false;
-      });
-
-      const serverMap = new Map(filteredServers.map((s) => [s.id, s]));
+      const serverMap = new Map(filterVisibleServers(principal, servers).map((server) => [server.id, server]));
       const data = serverIds.map((id) => {
         const server = serverMap.get(id);
         if (!server) {

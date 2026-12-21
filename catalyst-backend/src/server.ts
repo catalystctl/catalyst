@@ -45,6 +45,7 @@ import { backupRoutes } from "./routes/backups.js";
 import { adminRoutes } from "./routes/admin.js";
 import { envRoutes } from "./routes/env.js";
 import { roleRoutes } from "./routes/roles.js";
+import { rbacRoutes } from "./routes/rbac.js";
 import { taskRoutes } from "./routes/tasks.js";
 import { bulkServerRoutes } from "./routes/bulk-servers.js";
 import { consoleStreamRoutes } from "./routes/console-stream.js";
@@ -478,7 +479,7 @@ const authenticate = createAuthenticate({ logger });
 // are covered by the tail-check inside authenticate itself; both
 // checks are idempotent.
 app.addHook("preHandler", async (request: FastifyRequest, reply: FastifyReply) => {
-	if (!enforceRouteKeyScope(request, reply)) return reply;
+	if (!await enforceRouteKeyScope(request, reply)) return reply;
 });
 (app as any).wsGateway = wsGateway;
 (app as any).fileTunnel = fileTunnel;
@@ -963,6 +964,7 @@ await app.register(settingsRoutes, { prefix: "/api/settings" });
 			prefix: "/api/admin/events",
 		});
 		await app.register((app) => roleRoutes(app, { pluginLoader }), { prefix: "/api/roles" });
+		await app.register(rbacRoutes, { prefix: "/api/rbac" });
 		await app.register(taskRoutes, { prefix: "/api/servers" });
 		await app.register(bulkServerRoutes, { prefix: "/api/servers" });
 		await app.register(alertRoutes, { prefix: "/api" });

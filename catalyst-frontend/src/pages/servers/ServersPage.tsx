@@ -8,7 +8,7 @@ import ServerBulkBar from '../../components/servers/ServerBulkBar';
 import { selectAllState, toggleAllVisible } from '../../components/servers/serverBulk';
 import { Checkbox } from '../../components/ui/checkbox';
 import { useServers } from '../../hooks/useServers';
-import { useAccessibleNodes } from '../../hooks/useNodes';
+import { useCreationNodes } from '../../hooks/useNodes';
 import type { Server, ServerListParams, ServerStatus } from '../../types/server';
 import { useAuthStore } from '../../stores/authStore';
 import {
@@ -284,7 +284,7 @@ function ServersPage() {
   const listRef = useRef<HTMLDivElement>(null);
 
   const { data, isLoading, isError, refetch } = useServers(debounced);
-  const { data: accessibleNodes } = useAccessibleNodes();
+  const { data: creationNodes = [] } = useCreationNodes();
   const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const cols = useColumns();
@@ -304,22 +304,7 @@ function ServersPage() {
     return () => clearTimeout(timer);
   }, [search, status]);
 
-  const canCreateServer =
-    user?.permissions?.includes('*') ||
-    user?.permissions?.includes('admin.write') ||
-    user?.permissions?.includes('server.create') ||
-    accessibleNodes?.hasWildcard ||
-    Boolean(accessibleNodes?.nodes.length);
-
-  const isAdmin = useMemo(
-    () =>
-      Boolean(
-        user?.permissions?.includes('*') ||
-        user?.permissions?.includes('admin.read') ||
-        user?.permissions?.includes('admin.write'),
-      ),
-    [user?.permissions],
-  );
+  const canCreateServer = creationNodes.length > 0;
 
   const accessFiltered = useMemo(() => {
     if (!data) return [] as Server[];
@@ -478,7 +463,7 @@ function ServersPage() {
               label={t('page.access.owned')}
               count={accessCounts.owned}
             />
-            {(isAdmin || accessCounts.other > 0) && (
+            {accessCounts.other > 0 && (
               <RailTab
                 active={accessFilter === 'other'}
                 onClick={() => setAccessFilter('other')}

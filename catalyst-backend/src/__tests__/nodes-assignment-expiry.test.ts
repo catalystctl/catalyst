@@ -94,6 +94,9 @@ async function createRole(permissions: string[]) {
 }
 
 async function createAssignment(userId: string, nodeId = testNodeId, expiresAt?: Date) {
+  // Keep fixture setup idempotent even when an earlier assertion interrupted
+  // its cleanup.
+  await prisma.nodeAssignment.deleteMany({ where: { nodeId, userId } });
   return prisma.nodeAssignment.create({
     data: { nodeId, userId, assignedBy: adminWriteUserId, expiresAt },
   });
@@ -302,7 +305,7 @@ describe('PATCH /api/nodes/:nodeId/assignments/:assignmentId', () => {
       { expiresAt: futureIso() },
     );
     expect(res.statusCode).toBe(403);
-    expect(res.json().error).toContain('admin-tier');
+    expect(res.json().error).toContain('protected-account');
     await prisma.nodeAssignment.delete({ where: { id: assignment.id } }).catch(() => {});
   });
 

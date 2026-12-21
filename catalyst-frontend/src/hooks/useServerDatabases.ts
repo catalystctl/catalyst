@@ -3,7 +3,7 @@ import { qk } from '../lib/queryKeys';
 import { databasesApi } from '../services/api/databases';
 import { reportSystemError } from '../services/api/systemErrors';
 
-export function useServerDatabases(serverId?: string) {
+export function useServerDatabases(serverId?: string, enabled = true) {
   return useQuery({
     queryKey: qk.serverDatabases(serverId!),
     queryFn: () => {
@@ -13,16 +13,17 @@ export function useServerDatabases(serverId?: string) {
       }
       return databasesApi.list(serverId);
     },
-    enabled: Boolean(serverId),
+    enabled: Boolean(serverId) && enabled,
     placeholderData: (prev) => prev,
     staleTime: 5 * 60 * 1000,
   });
 }
 
-export function useAvailableDatabaseHosts() {
+export function useAvailableDatabaseHosts(enabled = true) {
   return useQuery({
     queryKey: qk.databaseHosts(),
     queryFn: databasesApi.listHosts,
+    enabled,
     staleTime: 5 * 60 * 1000,
     placeholderData: (prev) => prev,
     // Host list can change under a non-admin; 60s safety poll (U3). The

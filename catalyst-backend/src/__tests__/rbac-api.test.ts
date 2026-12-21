@@ -25,7 +25,7 @@ describe('RBAC - Route Protection Verification', () => {
   let moderatorUserId: string;
   let basicUserId: string;
   let testNodeId: string;
-  let testServerId: string;
+  let testLocationId: string;
   let testAdminRoleId: string;
   let testModeratorRoleId: string;
   let testBasicRoleId: string;
@@ -107,12 +107,30 @@ describe('RBAC - Route Protection Verification', () => {
       data: { roles: { set: [{ id: testBasicRoleId }] } },
     });
 
-    // Generate test IDs for permission checking (no actual resource creation needed)
-    testNodeId = `test-node-${nanoid(8)}`;
-    testServerId = `test-server-${nanoid(8)}`;
+    const location = await prisma.location.create({
+      data: { name: `route-rbac-location-${nanoid(8)}` },
+    });
+    testLocationId = location.id;
+    const node = await prisma.node.create({
+      data: {
+        name: `route-rbac-node-${nanoid(8)}`,
+        hostname: 'route-rbac-node',
+        publicAddress: '10.99.0.21',
+        secret: `route-rbac-secret-${nanoid(12)}`,
+        maxMemoryMb: 8192,
+        maxCpuCores: 4,
+        locationId: testLocationId,
+      },
+    });
+    testNodeId = node.id;
+    await prisma.nodeAssignment.create({
+      data: { nodeId: testNodeId, userId: moderatorUserId, assignedBy: adminUserId },
+    });
   });
 
   afterAll(async () => {
+    if (testNodeId) await prisma.node.delete({ where: { id: testNodeId } }).catch(() => {});
+    if (testLocationId) await prisma.location.delete({ where: { id: testLocationId } }).catch(() => {});
     // Cleanup test users and roles
     await prisma.user.delete({ where: { id: adminUserId } }).catch(() => {});
     await prisma.user.delete({ where: { id: moderatorUserId } }).catch(() => {});
@@ -134,10 +152,16 @@ describe('RBAC - Route Protection Verification', () => {
       { method: 'GET', path: '/api/nodes/:id/stats', permission: 'node.view_stats', description: 'View node stats' },
       { method: 'POST', path: '/api/nodes/:id/allocations', permission: 'node.manage_allocation', description: 'Manage allocation' },
     ];
+    const nodeAccess = (userId: string, permission: string) => hasPermission(
+      prisma,
+      userId,
+      permission,
+      permission === 'node.create' ? undefined : testNodeId,
+    );
 
     it('admin should have access to all node routes', async () => {
       for (const route of nodeRoutes) {
-        const hasAccess = await hasPermission(prisma, adminUserId, route.permission);
+        const hasAccess = await nodeAccess(adminUserId, route.permission);
         expect(hasAccess).toBe(true);
       }
     });
@@ -146,7 +170,7 @@ describe('RBAC - Route Protection Verification', () => {
       const moderatorAccessibleRoutes = ['node.read', 'node.update', 'node.view_stats'];
 
       for (const route of nodeRoutes) {
-        const hasAccess = await hasPermission(prisma, moderatorUserId, route.permission);
+        const hasAccess = await nodeAccess(moderatorUserId, route.permission);
         if (moderatorAccessibleRoutes.includes(route.permission)) {
           expect(hasAccess).toBe(true);
         } else {
@@ -157,7 +181,7 @@ describe('RBAC - Route Protection Verification', () => {
 
     it('basic user should not have access to node routes', async () => {
       for (const route of nodeRoutes) {
-        const hasAccess = await hasPermission(prisma, basicUserId, route.permission);
+        const hasAccess = await nodeAccess(basicUserId, route.permission);
         expect(hasAccess).toBe(false);
       }
     });
@@ -483,11 +507,15 @@ describe('RBAC - Route Protection Verification', () => {
         where: { id: multiRoleUser.id },
         data: { roles: { set: [{ id: role1.id }, { id: role2.id }] } },
       });
+      await prisma.nodeAssignment.create({
+        data: { nodeId: testNodeId, userId: multiRoleUser.id },
+      });
 
       // Check that user has permissions from both roles
       const permissions = await getUserPermissions(prisma, multiRoleUser.id);
 
-      expect(permissions.has('node.read')).toBe(true);
+      expect(permissions.has('node.read')).toBe(false);
+      expect(await hasPermission(prisma, multiRoleUser.id, 'node.read', testNodeId)).toBe(true);
       expect(permissions.has('location.read')).toBe(true);
       expect(permissions.has('server.read')).toBe(true);
       expect(permissions.has('template.read')).toBe(true);

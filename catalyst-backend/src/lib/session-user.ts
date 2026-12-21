@@ -2,13 +2,16 @@ import { fromNodeHeaders } from 'better-auth/node';
 import type { FastifyRequest } from 'fastify';
 import { prisma } from '../db.js';
 import { auth } from '../auth.js';
-import { resolveUserPermissions } from './permissions-catalog.js';
+import { resolvePrincipal } from './rbac/resolver.js';
+import { flattenPrincipalForLegacy } from './rbac/principal.js';
+import type { Principal } from './rbac/types.js';
 
 export interface ResolvedSessionUser {
   userId: string;
   email: string;
   username: string;
   permissions: string[];
+  rbacPrincipal?: Principal;
 }
 
 export type SessionResolutionFailureReason =
@@ -62,12 +65,11 @@ export async function resolveSessionUserFromHeaders(
     return { ok: false, reason: 'ACCOUNT_LOCKED' };
   }
 
-  let permissions: string[] = [];
+  let principal: Principal;
   try {
-    permissions = await resolveUserPermissions(session.user.id);
+    principal = await resolvePrincipal({ userId: session.user.id });
   } catch {
-    // Mirror authenticate: unknown permissions rather than failed auth.
-    permissions = [];
+    return { ok: false, reason: 'UNAUTHORIZED' };
   }
 
   return {
@@ -76,7 +78,8 @@ export async function resolveSessionUserFromHeaders(
       userId: session.user.id,
       email: account.email,
       username: account.username,
-      permissions,
+      permissions: flattenPrincipalForLegacy(principal),
+      rbacPrincipal: principal,
     },
   };
 }

@@ -23,6 +23,7 @@ const formatTaskDateTime = (value?: string | null) =>
 interface Props {
  serverId: string;
  isSuspended: boolean;
+ canManage: boolean;
  tasks: Task[];
  tasksLoading: boolean;
  onPause: (task: { id: string; enabled: boolean }) => void;
@@ -34,6 +35,7 @@ interface Props {
 export default function ServerTasksTab({
  serverId,
  isSuspended,
+ canManage,
  tasks: tasksProp,
  tasksLoading,
  onPause,
@@ -74,7 +76,7 @@ export default function ServerTasksTab({
  <div className="flex flex-wrap items-center justify-end gap-2">
  {/* Task list is event-driven (task_*) — the stamp shows it is current. */}
  <LastUpdated queryKey={qk.tasks(serverId)} />
- <ScheduleTaskModal serverId={serverId} trigger="primary" disabled={isSuspended} />
+ {canManage && <ScheduleTaskModal serverId={serverId} trigger="primary" disabled={isSuspended} />}
  </div>
  }
  />
@@ -86,9 +88,9 @@ export default function ServerTasksTab({
  <TabEmptyState
  title={t('tabs.tasks.emptyTitle')}
  description={t('tabs.tasks.emptyDescription')}
- action={
+ action={canManage ? (
  <ScheduleTaskModal serverId={serverId} trigger="primary" disabled={isSuspended} />
- }
+ ) : undefined}
  />
  ) : (
  <div className="space-y-2">
@@ -146,6 +148,7 @@ export default function ServerTasksTab({
  </div>
  )}
 
+ {canManage && (
  <div className="mt-3 flex flex-wrap gap-2 text-xs">
  <button
  type="button"
@@ -154,7 +157,7 @@ export default function ServerTasksTab({
    setRunningTaskId(task.id);
    runNowMutation.mutate(task.id, { onSettled: () => setRunningTaskId(null) });
  }}
- // server.schedule gates the whole tab; a suspended server cannot act.
+ // Run-now is a schedule mutation; a suspended server cannot act.
  disabled={isSuspended || runningTaskId === task.id}
  >
  {runningTaskId === task.id ? (
@@ -192,6 +195,7 @@ export default function ServerTasksTab({
  {t('common:actions.delete')}
  </button>
  </div>
+ )}
  </div>
  ))}
  </div>

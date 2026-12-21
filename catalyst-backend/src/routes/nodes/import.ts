@@ -7,8 +7,11 @@ import { createAuditLog } from "../../middleware/audit.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { findDisallowedServerEnvironmentKeys } from "../../lib/server-environment.js";
-import { hasGrant, hasNodeAccess } from "../../lib/permissions.js";
 import { ensurePermission, hasNodeScope } from './shared.js';
+import { canCreateServerOn, canPanel } from "../../lib/rbac/check.js";
+import { hasGrant } from "../../lib/permissions.js";
+import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
 
 export async function registerNodeImportRoutes(app: FastifyInstance) {
 
@@ -212,24 +215,14 @@ export async function registerNodeImportRoutes(app: FastifyInstance) {
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const { nodeId } = request.params as { nodeId: string };
 
-			// Server creation contract (audit TARGET-§2.4): server.create, or
-			// the node-manage path (node access + node.server_manage).
+			// Server creation is panel server.create OR node.create_servers on
+			// this node. Legacy node managers gain create_servers by pairing.
 			const actorPerms: string[] = request.user?.permissions ?? [];
-			if (!hasGrant(actorPerms, "server.create")) {
-				const { resolveServerPermissions } = await import(
-					"../../lib/permissions-catalog.js"
-				);
-				const rolePerms = await resolveServerPermissions(
-					request.user.userId,
-					"",
-					nodeId,
-				);
-				const nodeManage =
-					(await hasNodeAccess(prisma, request.user.userId, nodeId)) &&
-					hasGrant(rolePerms, "node.server_manage");
-				if (!nodeManage) {
-					return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
-				}
+			const principal = await resolveRequestPrincipal(request);
+			const canCreate = canCreateServerOn(principal, nodeId) ||
+				(!request.user.rbacPrincipal && hasGrant(actorPerms, "server.create"));
+			if (!canCreate) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
 			}
 			const {
 				containerId,
@@ -258,6 +251,18 @@ export async function registerNodeImportRoutes(app: FastifyInstance) {
 			// Validate required fields
 			if (!containerId || !name || !templateId || !ownerId) {
 				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "containerId, name, templateId, and ownerId are required");
+			}
+
+			// Importing for another owner is the same delegated operation as
+			// normal server creation; create permission alone must not reassign
+			// a container to an arbitrary account.
+			if (ownerId !== request.user.userId) {
+				const canSetOwner = request.user.rbacPrincipal
+					? canPanel(principal, 'user.create')
+					: hasGrant(actorPerms, 'user.create');
+				if (!canSetOwner) {
+					return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to create server for other user');
+				}
 			}
 
 			// Validate node
@@ -303,7 +308,9 @@ export async function registerNodeImportRoutes(app: FastifyInstance) {
 
 			// Resolve environment with template defaults
 			const templateVariables = (template.variables as any[]) || [];
-			if (!hasGrant(actorPerms, "admin.write")) {
+			if (request.user.rbacPrincipal
+				? !flatPrincipalPermission(principal, "admin.write")
+				: !hasGrant(actorPerms, "admin.write")) {
 				const disallowed = findDisallowedServerEnvironmentKeys(environment, templateVariables);
 				if (disallowed.length > 0) {
 					return apiError(

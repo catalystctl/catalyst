@@ -20,7 +20,8 @@
  */
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';
-import { hasGrant } from '../lib/permissions.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
+import { flatPrincipalPermission } from '../lib/rbac/principal.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
 import { openSseStream } from '../utils/sse.js';
@@ -120,8 +121,10 @@ export function adminEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGate
       }
       const userId = resolution.userId;
 
-      // Authorize: require admin.read permission
-      if (!hasGrant(resolution.permissions, 'admin.read')) {
+      // Unfiltered admin events require the broad read-admin set, evaluated
+      // through the same live principal as the periodic re-auth sweep.
+      const principal = resolution.rbacPrincipal ?? await resolvePrincipal({ userId, bypassCache: true });
+      if (!flatPrincipalPermission(principal, 'admin.read')) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
       }
 

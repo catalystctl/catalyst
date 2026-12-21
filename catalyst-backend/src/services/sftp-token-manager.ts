@@ -12,6 +12,8 @@ import crypto from "crypto";
 import { prisma } from "../db.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus.js";
 import { decryptSftpToken, encryptSftpToken } from "../lib/sftp-token-vault.js";
+import { canUseSftp } from "../lib/rbac/check.js";
+import { resolvePrincipal } from "../lib/rbac/resolver.js";
 import { getWsGateway } from "../websocket/gateway.js";
 
 function broadcastSftpRevoke(): void {
@@ -357,9 +359,9 @@ async function refreshUserStatusSnapshots(userId: string): Promise<void> {
 
 /**
  * Heartbeat revalidation for live SFTP sessions: returns false when the
- * holder was banned/locked, the server is gone/suspended, or the effective
- * permission set (explicit ServerAccess + role grants + node-manage path) no
- * longer includes any file capability. Agents call this on session heartbeat
+ * holder was banned/locked, the server is gone/suspended, or the live compiled
+ * principal no longer has file.read or file.write on the target. Agents call
+ * this on session heartbeat
  * (directly or via validate-token); a false return must kill the session.
  */
 export async function revalidateSftpSession(
@@ -391,32 +393,11 @@ export async function revalidateSftpSession(
     if (process.env.SUSPENSION_ENFORCED !== "false" && server.suspendedAt) {
       return false;
     }
-    if (server.ownerId === userId) return true;
-
-    const { hasGrant, hasNodeAccess } = await import("../lib/permissions.js");
-    const { resolveServerPermissions } = await import("../lib/permissions-catalog.js");
-    const { decideServerAccess } = await import("../lib/server-access.js");
-    const [access, rolePerms, nodeAccess] = await Promise.all([
-      prisma.serverAccess.findFirst({
-        where: { serverId, userId },
-        select: { permissions: true },
-      }),
-      resolveServerPermissions(userId, serverId, server.nodeId),
-      hasNodeAccess(prisma, userId, server.nodeId),
-    ]);
-    const explicitHasFile = access
-      ? hasGrant(access.permissions, "file.read") || hasGrant(access.permissions, "file.write")
-      : false;
-    const decisionFor = (permission: string) =>
-      decideServerAccess({
-        isOwner: false,
-        hasExplicitServerAccess: explicitHasFile,
-        rolePermissions: rolePerms,
-        hasNodeAccess: nodeAccess,
-        requiredPermission: permission,
-      }).allowed;
-    const hasFileAccess = decisionFor("file.read") || decisionFor("file.write");
-    if (!hasFileAccess) {
+    // Heartbeats must use the same live target-aware answer as token minting.
+    // Bypass the snapshot cache so a revoked or expired grant ends the session
+    // on this revalidation rather than up to 30 seconds later.
+    const principal = await resolvePrincipal({ userId, bypassCache: true });
+    if (!canUseSftp(principal, server)) {
       await revokeSftpTokensForUser(userId, serverId);
       return false;
     }

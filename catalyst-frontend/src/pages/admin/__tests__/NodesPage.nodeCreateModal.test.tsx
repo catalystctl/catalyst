@@ -28,6 +28,10 @@ vi.mock('../../../hooks/useUpdateCheck', () => ({
   useUpdateCheck: () => ({ data: undefined }),
 }));
 
+vi.mock('../../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({ check: () => true }),
+}));
+
 vi.mock('../../../services/api/locations', () => ({
   locationsApi: { list: vi.fn().mockResolvedValue([]) },
 }));

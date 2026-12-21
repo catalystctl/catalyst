@@ -229,19 +229,21 @@ describe('permanent SFTP tokens', () => {
 			url: '/api/sftp/permanent-token',
 			payload: { serverId },
 		});
-		expect(forbidden.statusCode).toBe(403);
+		// Outsiders cannot see the server, so its existence is masked.
+		expect(forbidden.statusCode).toBe(404);
 
 		// The permanent token list is not exposed to outsiders either.
 		const outsiderList = await app.inject({
 			method: 'GET',
 			url: `/api/sftp/tokens?serverId=${serverId}`,
 		});
-		expect(outsiderList.statusCode).toBe(403);
+		expect(outsiderList.statusCode).toBe(404);
 
 		currentUserId = ownerId;
 	});
 
 	it('revokes the permanent token through the session revoke endpoint', async () => {
+		currentUserId = ownerId;
 		const before = await getPermanentSftpToken(ownerId, serverId);
 		expect(before?.token).toBeTruthy();
 
@@ -249,7 +251,7 @@ describe('permanent SFTP tokens', () => {
 			method: 'DELETE',
 			url: `/api/sftp/tokens/${ownerId}?serverId=${serverId}`,
 		});
-		expect(revoked.statusCode).toBe(200);
+		expect(revoked.statusCode, revoked.body).toBe(200);
 		expect(await getPermanentSftpToken(ownerId, serverId)).toBeNull();
 		expect(await validateSftpTokenAsync(before!.token!, serverId)).toBeNull();
 	});

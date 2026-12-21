@@ -4,17 +4,24 @@ import { hasGrant } from "../lib/permissions.js";
 import { serialize } from "../utils/serialize.js";
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
+import { flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
 
-// Catalog permission via the request grant set — hasGrant admits '*', and
-// admin.write for any concrete permission, so admin.read alone never mutates.
-// Reading request.user.permissions makes this the API-key scope ceiling.
+// Catalog permission via the request Principal when one is attached (exact
+// canonical match, intersected with the API-key ceiling, so targeted grants
+// work); the flat-array hasGrant path is the legacy/test fallback and still
+// admits '*' and admin.write for any concrete permission, so admin.read alone
+// never mutates.
 const ensureAnyPermission = (
 	request: FastifyRequest,
 	reply: FastifyReply,
 	required: string[],
 ) => {
-	const perms: string[] = (request as any).user?.permissions ?? [];
-	if (required.some((permission) => hasGrant(perms, permission))) return true;
+	const principal = requestRbacPrincipal(request);
+	const allowed = principal !== null
+		? required.some((permission) => flatPrincipalPermission(principal, permission))
+		: required.some((permission) => hasGrant(request.user?.permissions ?? [], permission));
+	if (allowed) return true;
 	apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
 	return false;
 };

@@ -3,8 +3,11 @@ import { prisma as defaultPrisma } from "../db.js";
 import { apiError } from "./http-error.js";
 import { ErrorCodes } from "../shared-types.js";
 import { resolveServerPermissions } from "./permissions-catalog.js";
-import { hasNodeAccess } from "./permissions.js";
+import { hasGrant, hasNodeAccess } from "./permissions.js";
 import { decideServerAccess, type ServerAccessDecision } from "./server-access.js";
+import { resolvePrincipal } from './rbac/resolver.js';
+import { canServer, serverAccessSources } from './rbac/check.js';
+import { OWNER_IMPLICIT_PERMISSIONS } from './rbac/vocabulary.js';
 
 export type ServerAccessTarget = {
 	id?: string;
@@ -15,44 +18,43 @@ export type ServerAccessTarget = {
 
 export type ServerAccessOptions = {
 	prismaClient?: PrismaClient;
+	apiKeyId?: string | null;
+	bypassCache?: boolean;
 };
 
-/** Console streams require console.read/console.write on explicit rows too. */
-function requiresExplicitPermission(requiredPermission: string): boolean {
-	return requiredPermission === "console.read" || requiredPermission === "console.write";
+function fullClient(client: PrismaClient): boolean {
+	const candidate = client as unknown as {
+		user?: { findUnique?: unknown };
+		roleGrant?: { findMany?: unknown };
+		systemSetting?: { findFirst?: unknown };
+	};
+	return typeof candidate.user?.findUnique === 'function' &&
+		typeof candidate.roleGrant?.findMany === 'function' &&
+		typeof candidate.systemSetting?.findFirst === 'function';
 }
 
-/**
- * Single canonical server authorization check: loads the explicit access row,
- * resolves server-scoped role permissions and node access, then applies
- * decideServerAccess with the required permission.
- */
-export async function resolveServerAccess(
+async function legacyResolve(
+	client: PrismaClient,
 	userId: string,
 	server: ServerAccessTarget,
 	requiredPermission: string,
-	options: ServerAccessOptions = {},
 ): Promise<ServerAccessDecision> {
-	const client = options.prismaClient ?? defaultPrisma;
 	let accessRow: { permissions: string[] } | undefined;
 	if (server.access) {
-		accessRow = server.access.find((a) => a.userId === userId);
+		accessRow = server.access.find((entry) => entry.userId === userId);
 	} else if (server.id) {
-		accessRow =
-			(await client.serverAccess.findFirst({
-				where: { serverId: server.id, userId },
-				select: { permissions: true },
-			})) ?? undefined;
+		accessRow = (await client.serverAccess.findFirst({
+			where: { serverId: server.id, userId },
+			select: { permissions: true },
+		})) ?? undefined;
 	}
-	const hasExplicitServerAccess = requiresExplicitPermission(requiredPermission)
-		? Boolean(accessRow?.permissions?.includes(requiredPermission))
-		: Boolean(accessRow);
-
+	const hasExplicitServerAccess = accessRow
+		? hasGrant(accessRow.permissions ?? [], requiredPermission)
+		: false;
 	const [rolePermissions, nodeAccess] = await Promise.all([
 		resolveServerPermissions(userId, server.id ?? "", server.nodeId, client),
 		hasNodeAccess(client, userId, server.nodeId),
 	]);
-
 	return decideServerAccess({
 		isOwner: server.ownerId === userId,
 		hasExplicitServerAccess,
@@ -60,6 +62,46 @@ export async function resolveServerAccess(
 		hasNodeAccess: nodeAccess,
 		requiredPermission,
 	});
+}
+
+/** Resolve one user/key against one concrete server target. Errors deny. */
+export async function resolveServerAccess(
+	userId: string,
+	server: ServerAccessTarget,
+	requiredPermission: string,
+	options: ServerAccessOptions = {},
+): Promise<ServerAccessDecision> {
+	const client = options.prismaClient ?? defaultPrisma;
+	if (!server.id || !fullClient(client)) {
+		return legacyResolve(client, userId, server, requiredPermission);
+	}
+	try {
+		const principal = await resolvePrincipal({
+			client,
+			userId,
+			apiKeyId: options.apiKeyId ?? null,
+			bypassCache: options.bypassCache ?? false,
+			shareOverrides: server.access?.map((entry) => ({
+				id: `preloaded:${server.id}:${entry.userId}`,
+				userId: entry.userId,
+				serverId: server.id as string,
+				serverOwnerId: server.ownerId,
+				permissions: entry.permissions,
+				systemOwnerGrant: false,
+			})),
+		});
+		const target = { id: server.id, nodeId: server.nodeId, ownerId: server.ownerId };
+		if (!canServer(principal, requiredPermission, target)) return { allowed: false, reason: 'forbidden' };
+		if (principal.user.ownerImplicit && principal.user.userId === server.ownerId && OWNER_IMPLICIT_PERMISSIONS.includes(requiredPermission)) {
+			return { allowed: true, reason: 'owner' };
+		}
+		const sources = serverAccessSources(principal.user, requiredPermission, target);
+		if (sources.some((source) => source.kind === 'superuser')) return { allowed: true, reason: 'admin' };
+		if (sources.some((source) => source.kind === 'share')) return { allowed: true, reason: 'server_access' };
+		return { allowed: true, reason: 'role_permission' };
+	} catch {
+		return { allowed: false, reason: 'forbidden' };
+	}
 }
 
 /**

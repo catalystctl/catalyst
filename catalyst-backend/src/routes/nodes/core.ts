@@ -13,8 +13,12 @@ import { parsePaginationParams, buildPaginationMeta } from "../../lib/pagination
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { config } from "../../config.js";
-import { hasGrant, hasNodeAccess, getUserAccessibleNodes, invalidateNodeAccessCache } from "../../lib/permissions.js";
+import { hasGrant, getUserAccessibleNodes, invalidateNodeAccessCache } from "../../lib/permissions.js";
+import { rbacGrantsOnly } from "../../lib/rbac/guards.js";
 import { ID_PATTERN, MAX_AUTO_UPDATE_BATCH, validateOverallocatePercent, nodeListCache, invalidateNodeListCache, ensurePermission, hasNodeScope } from './shared.js';
+import { canCreateServerOn, canNode, filterVisibleServers, visibleNodeIds } from "../../lib/rbac/check.js";
+import { resolveRequestPrincipal, requestRbacPrincipal } from "../../lib/rbac/request.js";
+import { flatPrincipalPermission, principalCacheShape } from "../../lib/rbac/principal.js";
 
 export async function registerNodeCoreRoutes(app: FastifyInstance) {
 	// Using shared prisma instance from db.ts
@@ -64,6 +68,10 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 			});
 			if (found.length !== ids.length) {
 				return apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, "One or more nodes were not found");
+			}
+			const principal = await resolveRequestPrincipal(request);
+			if (!ids.every((id) => canNode(principal, "node.update", id))) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Node update access required for every selected node");
 			}
 
 			const result = await prisma.node.updateMany({
@@ -253,6 +261,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 			// Log warning about wildcard node assignments if any exist
 			const wildcardAssignments = await prisma.nodeAssignment.findMany({
 				where: {
+					grantsMode: await rbacGrantsOnly(prisma),
 					nodeId: null,
 					OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
 				},
@@ -319,24 +328,51 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 		},
 	);
 
+	// Minimal node inventory for server creation, cloning and migration.
+	// Administrative node visibility is intentionally not required here.
+	app.get(
+		"/creation-targets",
+		{ schema: { summary: "List server creation targets", description: "List nodes on which the caller can create a server.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } }, onRequest: [app.authenticate], config: { requiredPermission: null, keyScopeExemptReason: "target-aware canCreateServerOn filtering with API-key intersection" } },
+		async (request: FastifyRequest, reply: FastifyReply) => {
+			const principal = await resolveRequestPrincipal(request);
+			const nodes = await prisma.node.findMany({
+				select: {
+					id: true,
+					name: true,
+					locationId: true,
+					hostCpuSet: true,
+					location: { select: { id: true, name: true } },
+				},
+				orderBy: { name: "asc" },
+			});
+			return reply.send(serialize({
+				success: true,
+				data: nodes.filter((node) => canCreateServerOn(principal, node.id)),
+			}));
+		},
+	);
+
 	// List nodes
 	app.get(
 		"/",
 		{ schema: { summary: "List nodes", description: "List nodes.", tags: ["Nodes"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return reply;
+			const attachedPrincipal = requestRbacPrincipal(request);
+			// Incomplete legacy harnesses retain their old flat gate. Real
+			// authentication attaches a Principal and uses visibility below.
+			if (attachedPrincipal === null && !ensurePermission(request, reply, "node.read")) return reply;
 
 			const userId = request.user.userId;
-
-			// Admins (admin.read+) see all nodes
 			const perms: string[] = request.user?.permissions ?? [];
-			const isAdmin = hasGrant(perms, "admin.read");
-
-			// Short TTL on the pre-serialized response: this list is polled by
-			// the dashboard and each node card, and every miss pays a findMany
-			// with a _count GROUP BY per node. Mutations flush it via the
-			// 'node-list' cache-bus channel; the 5s TTL bounds any drift.
-			const cacheKey = isAdmin ? "admin" : `user:${userId}`;
+			const isAdmin = attachedPrincipal !== null
+				? flatPrincipalPermission(attachedPrincipal, "admin.read")
+				: hasGrant(perms, "admin.read");
+			const principalKey = attachedPrincipal === null
+				? `legacy:${userId}`
+				: `${userId}:${request.user.apiKeyId ?? 'session'}:${principalCacheShape(attachedPrincipal)}`;
+			// A user-only key mixed session and scoped-key inventories. Keep
+			// the key ceiling in the cache identity as well as the check.
+			const cacheKey = `${isAdmin ? 'admin' : 'user'}:${principalKey}`;
 			const cached = nodeListCache.get(cacheKey);
 			if (cached !== undefined) {
 				reply.header("X-Cache", "HIT");
@@ -346,28 +382,42 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 
 			let nodes;
 			if (isAdmin) {
-				// Admins see all nodes
 				nodes = await prisma.node.findMany({
 					omit: { secret: true },
 					include: {
-						_count: {
-							select: { servers: true },
-						},
+						_count: { select: { servers: true } },
 						location: { select: { id: true, name: true } },
 					},
 				});
-			} else {
-				// Non-admins only see nodes they have access to
-				const accessibleResult = await getUserAccessibleNodes(prisma, userId);
+			} else if (attachedPrincipal !== null) {
+				const [allNodes, servers] = await Promise.all([
+					prisma.node.findMany({ select: { id: true } }),
+					prisma.server.findMany({ select: { id: true, nodeId: true, ownerId: true } }),
+				]);
+				const visible = visibleNodeIds(attachedPrincipal, allNodes, servers);
+				if (visible.size === 0 && attachedPrincipal.user.activeGrants.length === 0) {
+					return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to any nodes");
+				}
+				const visibleServers = filterVisibleServers(attachedPrincipal, servers);
 				nodes = await prisma.node.findMany({
-					where: {
-						id: { in: accessibleResult.nodeIds },
-					},
+					where: { id: { in: [...visible] } },
 					omit: { secret: true },
 					include: {
-						_count: {
-							select: { servers: true },
-						},
+						_count: { select: { servers: true } },
+						location: { select: { id: true, name: true } },
+					},
+				});
+				nodes = nodes.map((node) => ({
+					...node,
+					_count: { servers: visibleServers.filter((server) => server.nodeId === node.id).length },
+				}));
+			} else {
+				const accessibleResult = await getUserAccessibleNodes(prisma, userId);
+				nodes = await prisma.node.findMany({
+					where: { id: { in: accessibleResult.nodeIds } },
+					omit: { secret: true },
+					include: {
+						_count: { select: { servers: true } },
 						location: { select: { id: true, name: true } },
 					},
 				});
@@ -431,28 +481,15 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 	// Generate deployment token
 	app.post(
 		"/:nodeId/deployment-token",
-		{ schema: { summary: "Generate a deployment token", description: "Generate a deployment token.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Generate a deployment token", description: "Generate a deployment token.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { keyScopeExemptReason: "target-aware node.agent_control check includes the API-key ceiling" } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.server_manage")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 
-			// SECURITY: the deployment flow provisions an agent API key for this
-			// node. Require the node-manage path (write-admin, or node
-			// assignment + node.server_manage — hasGrant honors the legacy
-			// node.update grant), not just a catalog create permission.
-			const { resolveServerPermissions } = await import(
-				"../../lib/permissions-catalog.js"
-			);
-			const rolePerms = await resolveServerPermissions(
-				request.user.userId,
-				"",
-				nodeId,
-			);
-			const nodeManageAllowed =
-				(await hasNodeAccess(prisma, request.user.userId, nodeId)) &&
-				hasGrant(rolePerms, "node.server_manage");
-			if (!nodeManageAllowed) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Node management access required");
+			// Minting an agent credential makes the caller a valid agent for this
+			// node. Require agent_control on the concrete node, including the key.
+			const principal = await resolveRequestPrincipal(request);
+			if (!canNode(principal, "node.agent_control", nodeId)) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Node agent control access required");
 			}
 
 			const node = await prisma.node.findUnique({
@@ -594,30 +631,15 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 	// Generate API key for agent
 	app.post(
 		"/:nodeId/api-key",
-		{ schema: { summary: "Manage the node API key", description: "Manage the node API key.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+		{ schema: { summary: "Manage the node API key", description: "Manage the node API key.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { keyScopeExemptReason: "target-aware node.agent_control check includes the API-key ceiling" } },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.server_manage")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const { regenerate } = (request.body as { regenerate?: boolean }) || {};
 
-			// SECURITY: minting an agent API key makes the caller a valid agent
-			// for this node (verifyAgentApiKey keys on nodeId+key). Require the
-			// node-manage path (write-admin, or node assignment +
-			// node.server_manage — hasGrant honors the legacy node.update
-			// grant), not just a catalog create permission.
-			const { resolveServerPermissions } = await import(
-				"../../lib/permissions-catalog.js"
-			);
-			const rolePerms = await resolveServerPermissions(
-				request.user.userId,
-				"",
-				nodeId,
-			);
-			const nodeManageAllowed =
-				(await hasNodeAccess(prisma, request.user.userId, nodeId)) &&
-				hasGrant(rolePerms, "node.server_manage");
-			if (!nodeManageAllowed) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Node management access required");
+			// Agent keys are node credentials, not server-creation credentials.
+			const principal = await resolveRequestPrincipal(request);
+			if (!canNode(principal, "node.agent_control", nodeId)) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Node agent control access required");
 			}
 
 			const node = await prisma.node.findUnique({

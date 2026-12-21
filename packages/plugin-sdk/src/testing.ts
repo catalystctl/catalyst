@@ -429,6 +429,8 @@ export function createMockContext(
         return reply.status(403).send({ success: false, error: 'Permission denied' });
       };
     },
+    canServer: async () => false,
+    canNode: async () => false,
     fileTunnel: options.fileTunnel ?? defaultFileTunnel,
     auth: options.auth ?? defaultAuth,
     routes,

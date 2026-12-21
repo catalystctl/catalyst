@@ -122,6 +122,8 @@ export const PluginManifestSchema = z.object({
           .refine((id) => id !== '*', { message: 'A plugin cannot expose the wildcard permission' }),
         label: z.string().min(1).max(USER_PERMISSION_LABEL_MAX),
         description: z.string().min(1).max(PERMISSION_DESCRIPTION_MAX).optional(),
+        // Grant family for the token (design §5.7); defaults to panel.
+        scope: z.enum(['panel', 'server']).optional(),
       }),
     )
     .max(MAX_USER_PERMISSIONS)

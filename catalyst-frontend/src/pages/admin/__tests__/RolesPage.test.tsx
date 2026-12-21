@@ -8,6 +8,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     const key = String(queryKey?.[0] ?? '');
     if (key === 'admin-roles') return { data: roles, isLoading: false };

@@ -42,6 +42,8 @@ export interface UserPermissionDefinition {
   label: string;
   /** Optional role-editor sentence, max 200 chars. */
   description?: string;
+  /** Grant family used by the panel role editor. Defaults to `panel`. */
+  scope?: 'panel' | 'server';
 }
 
 export interface UserPermissionsManifestFragment {
@@ -115,11 +117,15 @@ export function defineUserPermissions(
         `defineUserPermissions: permission "${def.id}" description must be 1-${USER_PERMISSION_DESCRIPTION_MAX} characters`,
       );
     }
+    if (def.scope !== undefined && def.scope !== 'panel' && def.scope !== 'server') {
+      throw new Error(`defineUserPermissions: permission "${def.id}" scope must be "panel" or "server"`);
+    }
     seen.add(def.id);
     userPermissions.push({
       id: def.id,
       label: def.label,
       ...(def.description ? { description: def.description } : {}),
+      ...(def.scope ? { scope: def.scope } : {}),
     });
   }
 

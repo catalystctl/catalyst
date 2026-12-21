@@ -61,6 +61,11 @@ model User {
   pluginsAccepted Plugin[]             @relation("PluginSafetyAcceptedBy")
   marketplaceSources MarketplaceSource[] @relation("MarketplaceSourceCreator")
   backupRestores  BackupRestore[]
+  personalRole    Role?                     @relation("RolePersonalForUser")
+  grantedServerAccesses ServerAccess[]      @relation("ServerAccessGrantedBy")
+  rbacMigrationNotes        RbacMigrationNote[]
+  rbacMigrationNoteDismissals RbacMigrationNoteDismissal[]
+  quarantinedShares RbacQuarantinedShare[]
 }
 
 model session {
@@ -182,6 +187,7 @@ model apikey {
   expiresAt           DateTime?
   allPermissions      Boolean   @default(false)
   permissions         String[]
+  grants              Json?   // Scoped key ceiling in RoleGrant shape; NULL = legacy ceiling
   metadata            Json?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
@@ -196,11 +202,22 @@ model apikey {
 // ROLES & PERMISSIONS
 // ============================================================================
 
+enum GrantScope {
+  panel
+  node
+  node_servers
+  server
+}
+
 model Role {
   id          String   @id @default(cuid())
   name        String   @unique
   description String?
-  permissions String[] // Permission enum values
+  permissions String[] // Legacy flat values; retained for rollback and plugin compatibility
+  personalForUserId String? @unique
+  personalForUser   User?   @relation("RolePersonalForUser", fields: [personalForUserId], references: [id], onDelete: Cascade)
+  migratedFrom      String[]
+  administratorLevel Boolean @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -209,6 +226,8 @@ model Role {
   nodeAssignments NodeAssignment[]
   serverGrants    RoleServerGrant[]
   nodeGrants      RoleNodeGrant[]
+  grants          RoleGrant[]
+  migrationNotes  RbacMigrationNote[]
 }
 
 model ServerRole {
@@ -256,18 +275,46 @@ model RoleNodeGrant {
   @@index([nodeId])
 }
 
+/// Additive target-aware grant. The migration keeps this @@unique index name
+/// but declares it NULLS NOT DISTINCT so wildcard (NULL target) rows cannot
+/// duplicate. Future migrations must preserve that index property.
+model RoleGrant {
+  id          String     @id @default(cuid())
+  roleId      String
+  role        Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  scope       GrantScope
+  nodeId      String?
+  node        Node?      @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  serverId    String?
+  server      Server?    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  permissions String[]
+  expiresAt   DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([roleId, scope, nodeId, serverId])
+  @@index([nodeId])
+  @@index([serverId])
+  @@index([roleId])
+  @@index([scope])
+}
+
 model ServerAccess {
   id          String   @id @default(cuid())
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   serverId    String
   server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
-  permissions String[] // Permission enum values
+  permissions String[] // Server-family permission values
+  grantedById String?
+  grantedBy   User?    @relation("ServerAccessGrantedBy", fields: [grantedById], references: [id], onDelete: SetNull)
+  systemOwnerGrant Boolean @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@unique([userId, serverId])
   @@index([serverId, userId])
+  @@index([grantedById])
 }
 
 model ServerAccessInvite {
@@ -308,6 +355,13 @@ model NodeAssignment {
   assignedByUser User? @relation("NodeAssignmentAssigner", fields: [assignedBy], references: [id], onDelete: SetNull)
   assignedAt DateTime @default(now())
   expiresAt  DateTime? // Optional expiration for temporary access
+
+  // Grants mode (after the RBAC switch): rows written by the legacy-endpoint
+  // adapter carry the exact step-8 pairing they grant. The resolver reads
+  // only these rows; pre-switch rows were converted by the migration.
+  grantsMode        Boolean  @default(false)
+  nodePermissions   String[] @default([])
+  serverPermissions String[] @default([])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -402,6 +456,9 @@ model SystemSetting {
   alertRetentionDays           Int?
   migrationRetentionDays       Int?
   lockoutRetentionDays         Int?
+  // Read on an existing settings row; custom SystemSetting ids are restricted.
+  rbacGrantsVersion           Int?
+  rbacGrantsChecksum          String?
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 }
@@ -520,6 +577,7 @@ model Node {
   allocations      NodeAllocation[]
   nodeAssignments  NodeAssignment[]
   roleNodeGrants   RoleNodeGrant[]
+  grants           RoleGrant[]
 }
 
 model IpPool {
@@ -726,6 +784,8 @@ model Server {
   stats          ServerStat[]
   permanentSftpTokens SftpPermanentToken[]
   backupRestores BackupRestore[]
+  rbacGrants     RoleGrant[]
+  quarantinedShares RbacQuarantinedShare[]
 
   @@index([status])
   @@index([nodeId])
@@ -1264,4 +1324,58 @@ model IdempotencyKey {
   createdAt DateTime @default(now())
 
   @@index([expiresAt])
+}
+
+// ============================================================================
+// RBAC MIGRATION REVIEW
+// ============================================================================
+
+model RbacMigrationNote {
+  id        String   @id @default(cuid())
+  kind      String
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  roleId    String?
+  role      Role?    @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  detail    Json
+  createdAt DateTime @default(now())
+  dismissals RbacMigrationNoteDismissal[]
+
+  @@index([userId])
+  @@index([roleId])
+  @@index([createdAt])
+}
+
+model RbacMigrationNoteDismissal {
+  noteId String
+  note   RbacMigrationNote @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  userId String
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([noteId, userId])
+  @@index([userId])
+}
+
+/// Definitive stale system-owner rows are preserved here for explicit restore
+/// or discard. Permission-set similarity alone never quarantines a live share.
+model RbacQuarantinedShare {
+  id                String    @id @default(cuid())
+  originalShareId   String    @unique
+  userId            String
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  serverId          String
+  server            Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  permissions       String[]
+  grantedById       String?
+  systemOwnerGrant  Boolean   @default(false)
+  reason            String
+  detail            Json?
+  originalCreatedAt DateTime?
+  originalUpdatedAt DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([userId])
+  @@index([serverId])
+  @@index([createdAt])
 }

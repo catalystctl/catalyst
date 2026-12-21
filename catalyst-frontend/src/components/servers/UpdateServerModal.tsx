@@ -54,6 +54,8 @@ const NETWORK_MODE_LABELS: Record<string, string> = {
 type Props = {
   serverId: string;
   disabled?: boolean;
+  /** Exact effective permissions on this server. */
+  permissions: string[];
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
@@ -66,8 +68,15 @@ type Props = {
  * mode — which IP or allocation it is reachable on. The aside mirrors the
  * form live so the resize consequences stay visible while typing.
  */
-function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, onOpenChange }: Props) {
+function UpdateServerModal({ serverId, disabled = false, permissions, open: controlledOpen, onOpenChange }: Props) {
   const { t } = useTranslation('servers');
+  const permissionSet = new Set(permissions);
+  const canUpdateName = permissionSet.has('server.update');
+  const canUpdateResources = permissionSet.has('server.resources');
+  const canResizeStorage = permissionSet.has('server.storage');
+  const canUpdateNetwork = permissionSet.has('server.network');
+  const canUpdateBackupSettings = permissionSet.has('backup.create');
+  const hasAnyUpdatePermission = canUpdateName || canUpdateResources || canResizeStorage || canUpdateNetwork || canUpdateBackupSettings;
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
   const setOpen = (value: boolean) => {
@@ -85,6 +94,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
   const [name, setName] = useState('');
   const [primaryIp, setPrimaryIp] = useState('');
   const [allocationId, setAllocationId] = useState('');
+  const [currentAllocationId, setCurrentAllocationId] = useState('');
   const [availableAllocations, setAvailableAllocations] = useState<
     Array<{ id: string; ip: string; port: number; alias?: string | null }>
   >([]);
@@ -118,12 +128,12 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
   const existingMemoryMb = server?.allocatedMemoryMb ?? memoryValue;
   const existingCpuCores = server?.allocatedCpuCores ?? cpuValue;
   const existingDiskMb = server?.allocatedDiskMb ?? (diskValue || 10240);
-  const isShrink = Number.isFinite(diskValue) && diskValue > 0 && diskValue < existingDiskMb;
+  const isShrink = canResizeStorage && Number.isFinite(diskValue) && diskValue > 0 && diskValue < existingDiskMb;
 
   // CPU pinning: the form holds the raw text, the request carries the canonical
   // mask, and only a real change is sent (a mask that canonicalises to what is
   // stored is a no-op, not an update).
-  const { data: nodes = [] } = useNodes();
+  const { data: nodes = [] } = useNodes(canUpdateResources);
   const nodeCpuSet = nodes.find((node) => node.id === server?.nodeId)?.hostCpuSet ?? null;
   const affinity = normalizeCpuAffinity(cpuAffinity);
   const storedAffinity = normalizeCpuAffinity(server?.cpuAffinity ?? null);
@@ -138,58 +148,70 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
     affinity.mask !== null &&
     affinityCpus < resolvedCpuCores;
 
+  // Plain (non-retention) changes, collected in one place so handleSave (which
+  // decides which mutations to fire) and the mutation itself never disagree
+  // about what counts as a change.
+  const collectPlainChanges = () => {
+    const updates: UpdateServerPayload = {};
+    if (canUpdateName && name && name !== server?.name) updates.name = name;
+    if (canUpdateResources && Number.isFinite(memoryValue) && memoryValue > 0 && memoryValue !== existingMemoryMb) {
+      updates.allocatedMemoryMb = memoryValue;
+    }
+    if (canUpdateResources && Number.isFinite(cpuValue) && cpuValue > 0 && cpuValue !== existingCpuCores) {
+      updates.allocatedCpuCores = cpuValue;
+    }
+    const databaseAllocationValue =
+      databaseAllocation.trim() === '' ? undefined : Number(databaseAllocation);
+    if (
+      canUpdateResources &&
+      databaseAllocationValue !== undefined &&
+      Number.isFinite(databaseAllocationValue) &&
+      databaseAllocationValue >= 0 &&
+      databaseAllocationValue !== (server?.databaseAllocation ?? 0)
+    ) {
+      updates.databaseAllocation = databaseAllocationValue;
+    }
+    const backupAllocationValue =
+      backupAllocationMb.trim() === '' ? undefined : Number(backupAllocationMb);
+    if (
+      canUpdateResources &&
+      backupAllocationValue !== undefined &&
+      Number.isFinite(backupAllocationValue) &&
+      backupAllocationValue >= 0 &&
+      backupAllocationValue !== (server?.backupAllocationMb ?? 0)
+    ) {
+      updates.backupAllocationMb = backupAllocationValue;
+    }
+    if (canUpdateNetwork && isIpamNetwork && primaryIp !== (server?.primaryIp ?? '')) {
+      updates.primaryIp = primaryIp.trim() || null;
+    }
+    if (canUpdateResources && affinityChanged) {
+      // `null` clears the pin; the API reads it the same as an empty list.
+      updates.cpuAffinity = affinity.ok ? affinity.mask : null;
+    }
+    if (canUpdateNetwork && isBridgeNetwork && allocationId && allocationId !== currentAllocationId) {
+      updates.allocationId = allocationId;
+    }
+    const resizeDisk =
+      canResizeStorage && Number.isFinite(diskValue) && diskValue > 0 && diskValue !== existingDiskMb
+        ? diskValue
+        : null;
+    return { updates, resizeDisk };
+  };
+
   const mutation = useMutation({
     mutationFn: async () => {
-      const updates: UpdateServerPayload = {};
-      if (name && name !== server?.name) updates.name = name;
-      if (Number.isFinite(memoryValue) && memoryValue > 0 && memoryValue !== existingMemoryMb) {
-        updates.allocatedMemoryMb = memoryValue;
-      }
-      if (Number.isFinite(cpuValue) && cpuValue > 0 && cpuValue !== existingCpuCores) {
-        updates.allocatedCpuCores = cpuValue;
-      }
-      const databaseAllocationValue =
-        databaseAllocation.trim() === '' ? undefined : Number(databaseAllocation);
-      if (
-        databaseAllocationValue !== undefined &&
-        Number.isFinite(databaseAllocationValue) &&
-        databaseAllocationValue >= 0 &&
-        databaseAllocationValue !== (server?.databaseAllocation ?? 0)
-      ) {
-        updates.databaseAllocation = databaseAllocationValue;
-      }
-      const backupAllocationValue =
-        backupAllocationMb.trim() === '' ? undefined : Number(backupAllocationMb);
-      if (
-        backupAllocationValue !== undefined &&
-        Number.isFinite(backupAllocationValue) &&
-        backupAllocationValue >= 0 &&
-        backupAllocationValue !== (server?.backupAllocationMb ?? 0)
-      ) {
-        updates.backupAllocationMb = backupAllocationValue;
-      }
-      if (isIpamNetwork && primaryIp !== (server?.primaryIp ?? '')) {
-        updates.primaryIp = primaryIp.trim() || null;
-      }
-      if (affinityChanged) {
-        // `null` clears the pin; the API reads it the same as an empty list.
-        updates.cpuAffinity = affinity.ok ? affinity.mask : null;
-      }
-      if (isBridgeNetwork && allocationId) {
-        updates.allocationId = allocationId;
-      }
-
+      const { updates, resizeDisk } = collectPlainChanges();
       if (Object.keys(updates).length) {
         await serversApi.update(serverId, updates);
       }
-
-      if (Number.isFinite(diskValue) && diskValue > 0 && diskValue !== existingDiskMb) {
-        return serversApi.resizeStorage(serverId, diskValue);
+      if (resizeDisk !== null) {
+        return serversApi.resizeStorage(serverId, resizeDisk);
       }
       return undefined;
     },
     onSuccess: () => {
-      if (diskValue !== existingDiskMb) {
+      if (canResizeStorage && diskValue !== existingDiskMb) {
         notifySuccess(t('updateServer.resizeInitiated'));
         // Wait for SSE event to close modal (with a timeout guard above)
         setAwaitingResize(true);
@@ -208,9 +230,15 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
   // Retention rides the dedicated backup-settings endpoint; the plain server
   // update payload doesn't carry it.
   const backupSettingsMutation = useMutation({
-    mutationFn: async (retentionCount: number) =>
+    mutationFn: async ({ retentionCount }: { retentionCount: number; closeOnSuccess: boolean }) =>
       serversApi.updateBackupSettings(serverId, { retentionCount }),
-    onSuccess: () => notifySuccess(t('updateServer.backupRetentionUpdated')),
+    onSuccess: (_data, variables) => {
+      notifySuccess(t('updateServer.backupRetentionUpdated'));
+      // A retention-only save has no plain mutation to close the modal, so
+      // this mutation owns the close; when plain changes ride along, the
+      // plain mutation closes (or waits for the resize SSE event) instead.
+      if (variables.closeOnSuccess) setOpen(false);
+    },
     // Retention is read from the server object by the backups panel and this
     // form, so a toast alone left both showing the old value (audit C6).
     onSettled: () => {
@@ -265,7 +293,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
   }
 
   useEffect(() => {
-    if (!server?.nodeId || !isIpamNetwork) {
+    if (!open || !canUpdateNetwork || !server?.nodeId || !isIpamNetwork) {
       return;
     }
 
@@ -286,7 +314,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
     return () => {
       active = false;
     };
-  }, [server?.nodeId, server?.networkMode, isIpamNetwork]);
+  }, [server?.nodeId, server?.networkMode, isIpamNetwork, open, canUpdateNetwork]);
 
   const [prevAllocDeps, setPrevAllocDeps] = useState({
     nodeId: server?.nodeId,
@@ -300,6 +328,8 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
     prevAllocDeps.serverId !== server?.id ||
     prevAllocDeps.isBridgeNetwork !== isBridgeNetwork
   ) {
+    setAllocationId('');
+    setCurrentAllocationId('');
     setPrevAllocDeps({
       nodeId: server?.nodeId,
       networkMode: server?.networkMode,
@@ -315,7 +345,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
   }
 
   useEffect(() => {
-    if (!server?.nodeId || !isBridgeNetwork) {
+    if (!open || !canUpdateNetwork || !server?.nodeId || !isBridgeNetwork) {
       return;
     }
     let active = true;
@@ -333,6 +363,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
         );
         const current = allocations.find((allocation) => allocation.serverId === server.id);
         setAllocationId(current?.id ?? '');
+        setCurrentAllocationId(current?.id ?? '');
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -342,7 +373,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
     return () => {
       active = false;
     };
-  }, [server?.nodeId, server?.networkMode, server?.id, isBridgeNetwork]);
+  }, [server?.nodeId, server?.networkMode, server?.id, isBridgeNetwork, open, canUpdateNetwork]);
 
   // SSE resize handler closes the modal directly via the callback above
 
@@ -351,15 +382,17 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
   const retentionRaw = backupRetentionCount.trim();
   const retentionValue = Number(retentionRaw);
   const retentionChanged =
+    canUpdateBackupSettings &&
     retentionRaw !== '' &&
     Number.isFinite(retentionValue) &&
     retentionValue >= 0 &&
     retentionValue !== (server?.backupRetentionCount ?? 0);
   const retentionInvalid =
-    retentionRaw !== '' && (!Number.isFinite(retentionValue) || retentionValue < 0);
+    canUpdateBackupSettings && retentionRaw !== '' && (!Number.isFinite(retentionValue) || retentionValue < 0);
   const backupAllocationRaw = backupAllocationMb.trim();
   const backupAllocationParsed = Number(backupAllocationRaw);
   const backupAllocationInvalid =
+    canUpdateResources &&
     backupAllocationRaw !== '' &&
     (!Number.isFinite(backupAllocationParsed) || backupAllocationParsed < 0);
 
@@ -379,10 +412,22 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
     : '';
 
   const handleSave = () => {
-    if (retentionChanged) {
-      backupSettingsMutation.mutate(retentionValue);
+    const { updates, resizeDisk } = collectPlainChanges();
+    const hasPlainChanges = Object.keys(updates).length > 0 || resizeDisk !== null;
+    if (!hasPlainChanges && !retentionChanged) {
+      // Nothing changed: close without firing either API.
+      setOpen(false);
+      return;
     }
-    mutation.mutate();
+    if (retentionChanged) {
+      backupSettingsMutation.mutate({
+        retentionCount: retentionValue,
+        closeOnSuccess: !hasPlainChanges,
+      });
+    }
+    if (hasPlainChanges) {
+      mutation.mutate();
+    }
   };
 
   return (
@@ -393,10 +438,10 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
           size="sm"
           className="h-8 gap-1.5 px-3 text-mini text-foreground"
           onClick={() => {
-            if (!disabled) setOpen(true);
+            if (!disabled && hasAnyUpdatePermission) setOpen(true);
           }}
-          disabled={disabled}
-          title={disabled ? t('updateServer.triggerDisabledHint') : t('updateServer.title')}
+          disabled={disabled || !hasAnyUpdatePermission}
+          title={disabled || !hasAnyUpdatePermission ? t('updateServer.triggerDisabledHint') : t('updateServer.title')}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           {t('updateServer.trigger')}
@@ -413,6 +458,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
               {/* ── Editor ── */}
               <div className="min-w-0 space-y-3 overflow-y-auto p-4 lg:pr-5">
                 {/* 1 — Identity */}
+                {canUpdateName && (
                 <FormSection index={1} title={t('createServer.fields.name')}>
                   <label className="block space-y-1.5">
                     <span className="text-micro font-medium text-muted-foreground">
@@ -426,8 +472,10 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                     />
                   </label>
                 </FormSection>
+                )}
 
                 {/* 2 — Resource & allocation limits */}
+                {(canUpdateResources || canResizeStorage || canUpdateBackupSettings) && (
                 <FormSection index={2} title={t('createServer.resources.title')}>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <label className="block space-y-1.5">
@@ -441,6 +489,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                         type="number"
                         min={MIN_MEMORY_MB}
                         max={MAX_MEMORY_MB}
+                        disabled={!canUpdateResources}
                       />
                     </label>
                     <label className="block space-y-1.5">
@@ -455,6 +504,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                         min={MIN_CPU_CORES}
                         max={MAX_CPU_CORES}
                         step={1}
+                        disabled={!canUpdateResources}
                       />
                     </label>
                     <label className="block space-y-1.5">
@@ -468,6 +518,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                         type="number"
                         min={1024}
                         step={1024}
+                        disabled={!canResizeStorage}
                       />
                       {isRunning && isShrink ? (
                         <span className="text-micro text-warning">
@@ -489,6 +540,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                         min={0}
                         max={MAX_DATABASE_ALLOCATION}
                         step={1}
+                        disabled={!canUpdateResources}
                       />
                       <span className="type-meta">
                         {t('updateServer.databaseAllocationHint')}
@@ -506,6 +558,7 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                         min={0}
                         max={MAX_BACKUP_ALLOCATION_MB}
                         step={128}
+                        disabled={!canUpdateResources}
                       />
                       <span className="type-meta">
                         {t('updateServer.backupAllocationHint')}
@@ -523,12 +576,14 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                         min={0}
                         max={1000}
                         step={1}
+                        disabled={!canUpdateBackupSettings}
                       />
                       <span className="type-meta">
                         {t('updateServer.backupRetentionHint')}
                       </span>
                     </label>
                   </div>
+                  {canUpdateResources && (
                   <div className="mt-3 border-t border-border/60 pt-3">
                     <CpuAffinityField
                       hostCpuSet={nodeCpuSet}
@@ -538,10 +593,12 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                       appliesOnNextStart={isRunning}
                     />
                   </div>
+                  )}
                 </FormSection>
+                )}
 
                 {/* 3 — Network: which IP / allocation answers for this server */}
-                {(isIpamNetwork || isBridgeNetwork) && (
+                {canUpdateNetwork && (isIpamNetwork || isBridgeNetwork) && (
                   <FormSection index={3} title={t('cloneServer.networkAllocation')}>
                     {isIpamNetwork ? (
                       <div className="space-y-3">
@@ -670,10 +727,10 @@ function UpdateServerModal({ serverId, disabled = false, open: controlledOpen, o
                 backupSettingsMutation.isPending ||
                 retentionInvalid ||
                 backupAllocationInvalid ||
-                !affinity.ok ||
-                affinityBelowCores ||
+                (canUpdateResources && (!affinity.ok || affinityBelowCores)) ||
                 (isRunning && isShrink) ||
-                disabled
+                disabled ||
+                !hasAnyUpdatePermission
               }
             >
               {t('updateServer.save')}

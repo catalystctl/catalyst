@@ -5,8 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { useCreateApiKey, usePermissionsCatalog, useMyPermissions } from '../../hooks/useApiKeys';
 import { rolesApi } from '../../services/api/roles';
-import { CreateApiKeyRequest, PermissionCategory } from '../../services/apiKeys';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import type { CreateApiKeyRequest, PermissionCategory } from '../../services/apiKeys';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -14,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { BracketLabel } from '@/components/deck/primitives';
 import { FormSection } from '@/components/ui/form-section';
+import ApiKeyTargetGrantsEditor from './ApiKeyTargetGrantsEditor';
 import {
   Dialog,
   DialogBody,
@@ -50,6 +50,7 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
     // admin had to toggle "all" off and then expand every category by hand.
     allPermissions: false,
     permissions: [],
+    grants: [],
     rateLimitMax: 100,
     rateLimitTimeWindow: 60000,
   });
@@ -73,18 +74,18 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
     if (!catalog) return [];
     return catalog.map((cat) => ({
       ...cat,
-      // Only include permissions the user actually has (unless wildcard)
-      // hasAnyPermission admits the permission itself, its legacy alias, or
-      // admin.read for read-tier entries — mirrors the backend grant
-      // validator (paired fix; the backend side is admin-people's).
+      // Flat key grants are global. The compatibility array contains panel
+      // and all-target grants only; targeted node/server grants never become
+      // global key permissions and legacy aliases are not re-applied here.
       permissions: cat.permissions.filter(
-        (p) => userHasWildcard || hasAnyPermission(myPermissions, [p.value]),
+        (p) => userHasWildcard || myPermissions.includes(p.value),
       ),
       // Exclude the wildcard '*' from category permissions — handled by allPermissions toggle
     }));
   }, [catalog, myPermissions, userHasWildcard]);
 
-  const selectedCount = formData.allPermissions ? -1 : formData.permissions.length;
+  const selectedCount = formData.allPermissions ? -1 : formData.permissions.length +
+    (formData.grants ?? []).reduce((count, grant) => count + grant.permissions.length, 0);
 
   /** Every permission this key could be granted — used to filter presets. */
   const grantable = useMemo(
@@ -162,7 +163,7 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
       toast.error(t('apiKeys.createDialog.nameRequired'));
       return;
     }
-    if (!formData.allPermissions && formData.permissions.length === 0) {
+    if (!formData.allPermissions && formData.permissions.length === 0 && (formData.grants ?? []).length === 0) {
       toast.error(t('apiKeys.createDialog.permissionRequired'));
       return;
     }
@@ -275,7 +276,7 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
                         </div>
                         <Switch
                           checked={formData.allPermissions}
-                          onCheckedChange={(checked) => setFormData({ ...formData, allPermissions: checked, permissions: [] })}
+                          onCheckedChange={(checked) => setFormData({ ...formData, allPermissions: checked, permissions: [], grants: [] })}
                           aria-label={t('apiKeys.form.allMine')}
                         />
                       </div>
@@ -312,8 +313,8 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
                               ))}
                               <button
                                 type="button"
-                                onClick={() => setFormData((prev) => ({ ...prev, permissions: [] }))}
-                                disabled={formData.permissions.length === 0}
+                                onClick={() => setFormData((prev) => ({ ...prev, permissions: [], grants: [] }))}
+                                disabled={formData.permissions.length === 0 && (formData.grants ?? []).length === 0}
                                 className="rounded-sm border border-border bg-card px-2 py-1 text-micro text-muted-foreground transition-colors hover:border-primary/30 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 {t('apiKeys.form.clearSelection')}
@@ -401,6 +402,13 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
                         </div>
                       )}
 
+                      {!formData.allPermissions && (
+                        <ApiKeyTargetGrantsEditor
+                          value={formData.grants ?? []}
+                          onChange={(grants) => setFormData((prev) => ({ ...prev, grants }))}
+                        />
+                      )}
+
                       {!formData.allPermissions && selectedCount === 0 && (
                         <p className="flex items-center gap-1.5 text-mini text-warning dark:text-warning">
                           <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -478,7 +486,7 @@ export function CreateApiKeyDialog({ open, onOpenChange }: CreateApiKeyDialogPro
             </DialogBody>
             <DialogFooter className="sm:justify-between">
               <Button variant="outline" size="sm" type="button" className="h-8 px-3 text-mini" onClick={handleClose}>{t('common:actions.cancel')}</Button>
-              <Button size="sm" type="submit" className="h-8 px-3 text-mini" disabled={createApiKey.isPending || (!formData.allPermissions && formData.permissions.length === 0)}>
+              <Button size="sm" type="submit" className="h-8 px-3 text-mini" disabled={createApiKey.isPending || (!formData.allPermissions && formData.permissions.length === 0 && (formData.grants ?? []).length === 0)}>
                 {createApiKey.isPending ? t('apiKeys.createDialog.creating') : t('apiKeys.createDialog.submit')}
               </Button>
             </DialogFooter>

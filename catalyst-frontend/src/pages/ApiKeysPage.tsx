@@ -16,9 +16,8 @@ import {
 } from 'lucide-react';
 import { useApiKeys, useDeleteApiKey, usePermissionsCatalog } from '../hooks/useApiKeys';
 import { useNodes } from '../hooks/useNodes';
-import { useAuthStore } from '../stores/authStore';
-import { hasAnyPermission } from '../components/auth/ProtectedRoute';
-import { ApiKey, PermissionCategory, getPermissionLabel } from '../services/apiKeys';
+import { useEffectiveAccess } from '../hooks/useEffectiveAccess';
+import { getPermissionLabel, type ApiKey, type PermissionCategory } from '../services/apiKeys';
 import i18n from '@/i18n';
 import { formatDateTime } from '@/i18n/format';
 import { CreateApiKeyDialog } from '../components/apikeys/CreateApiKeyDialog';
@@ -317,14 +316,16 @@ function LegendCount({ label, value }: { label: string; value: number }) {
 // ── Main Page ──
 export function ApiKeysPage() {
   const { t } = useTranslation('profile');
-  const { data: apiKeys, isLoading, isError, refetch } = useApiKeys();
-  const { data: catalog = [] } = usePermissionsCatalog();
-  const { data: nodes = [] } = useNodes();
-  // Mutating API keys requires apikey.write (legacy apikey.manage stays
-  // valid via the alias window); read-only admins (admin.read) get a
-  // working list view with the mutation UI hidden.
-  const userPerms = useAuthStore((s) => s.user?.permissions) ?? [];
-  const canManage = hasAnyPermission(userPerms, ['apikey.write']);
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
+  const canReadKeys = checkEffectiveAccess(['apikey.read', 'apikey.read_all'], {
+    scope: 'panel',
+    includeTargets: false,
+  });
+  const canManage = canReadKeys && checkEffectiveAccess(['apikey.write'], { scope: 'panel', includeTargets: false });
+  const canViewNodes = checkEffectiveAccess(['node.read']);
+  const { data: apiKeys, isLoading, isError, refetch } = useApiKeys(canReadKeys);
+  const { data: catalog = [] } = usePermissionsCatalog(canReadKeys);
+  const { data: nodes = [] } = useNodes(canViewNodes);
   const deleteApiKey = useDeleteApiKey();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editKey, setEditKey] = useState<ApiKey | null>(null);
@@ -554,7 +555,9 @@ export function ApiKeysPage() {
         </div>
       </div>
 
-      <CreateApiKeyDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
+      {canManage && createDialogOpen && (
+        <CreateApiKeyDialog open onOpenChange={setCreateDialogOpen} />
+      )}
 
       {editKey && (
         <EditApiKeyDialog

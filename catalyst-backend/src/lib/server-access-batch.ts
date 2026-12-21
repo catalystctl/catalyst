@@ -1,6 +1,9 @@
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { decideServerAccess } from "./server-access.js";
 import { mergeServerPermissions } from "./permissions-catalog.js";
+import { hasGrant } from "./permissions.js";
+import { resolvePrincipal } from "./rbac/resolver.js";
+import { canServer } from "./rbac/check.js";
 
 export type BatchServerRow = {
 	id: string;
@@ -15,21 +18,19 @@ export type BatchServerRow = {
  * connected clients/subscribers are candidates.
  *
  * Mirrors resolveServerAccess/decideServerAccess exactly:
- *   baseline = owner + explicit access rows (console.* additionally requires
- *              the row itself to carry the permission)
+ *   baseline = owner + explicit access rows carrying the required permission
  *   candidates = role grants (global, RoleServerGrant, RoleNodeGrant),
  *                node assignments (direct or via a role), admin bits
  */
-export async function resolveAllowedUsersForServerBatch(
+async function legacyResolveAllowedUsersForServerBatch(
 	prisma: PrismaClient,
 	server: BatchServerRow,
 	requiredPermission: string,
 	candidateIds: Iterable<string>,
 ): Promise<Set<string>> {
-	const requireExplicit = requiredPermission === "console.read" || requiredPermission === "console.write";
-	const baselineAccess = requireExplicit
-		? server.access.filter((a) => (a.permissions ?? []).includes(requiredPermission))
-		: server.access;
+	const baselineAccess = server.access.filter((a) =>
+		hasGrant(a.permissions ?? [], requiredPermission),
+	);
 	const allowedUsers = new Set<string>([server.ownerId, ...baselineAccess.map((a) => a.userId)]);
 
 	const ids = [...new Set(candidateIds)].filter((id) => !allowedUsers.has(id));
@@ -76,6 +77,7 @@ export async function resolveAllowedUsersForServerBatch(
 		}),
 		prisma.nodeAssignment.findMany({
 			where: {
+				grantsMode: false,
 				AND: [userOrRoleFilter, nodeFilter, activeAssignment],
 			},
 			select: {
@@ -123,9 +125,9 @@ export async function resolveAllowedUsersForServerBatch(
 			nodeGrantPerms.get(candidate) ?? [],
 		);
 		const explicitRow = server.access.find((a) => a.userId === candidate);
-		const hasExplicitServerAccess = requireExplicit
-			? Boolean(explicitRow?.permissions?.includes(requiredPermission))
-			: Boolean(explicitRow);
+		const hasExplicitServerAccess = explicitRow
+			? hasGrant(explicitRow.permissions ?? [], requiredPermission)
+			: false;
 		const isWriteAdmin =
 			rolePermissions.includes("*") || rolePermissions.includes("admin.write");
 		const decision = decideServerAccess({
@@ -138,4 +140,56 @@ export async function resolveAllowedUsersForServerBatch(
 		if (decision.allowed) allowedUsers.add(candidate);
 	}
 	return allowedUsers;
+}
+
+
+export const BATCH_MIN_EXPIRY = Symbol.for('catalyst.rbac.batchMinExpiry');
+
+export function batchMinExpiry(allowed: Set<string>): Date | null {
+  const value = (allowed as unknown as Record<symbol, unknown>)[BATCH_MIN_EXPIRY];
+  return value instanceof Date ? value : null;
+}
+
+function fullClient(prisma: PrismaClient): boolean {
+  const candidate = prisma as unknown as {
+    user?: { findUnique?: unknown };
+    roleGrant?: { findMany?: unknown };
+    systemSetting?: { findFirst?: unknown };
+  };
+  return typeof candidate.user?.findUnique === 'function' &&
+    typeof candidate.roleGrant?.findMany === 'function' &&
+    typeof candidate.systemSetting?.findFirst === 'function';
+}
+
+export async function resolveAllowedUsersForServerBatch(
+  prisma: PrismaClient,
+  server: BatchServerRow,
+  requiredPermission: string,
+  candidateIds: Iterable<string>,
+  bypassCache = false,
+): Promise<Set<string>> {
+  if (!fullClient(prisma)) {
+    return legacyResolveAllowedUsersForServerBatch(prisma, server, requiredPermission, candidateIds);
+  }
+  const ids = [...new Set([
+    server.ownerId,
+    ...candidateIds,
+    ...server.access.map((entry) => entry.userId),
+  ])];
+  const target = { id: server.id, nodeId: server.nodeId, ownerId: server.ownerId };
+  const results = await Promise.all(ids.map(async (userId) => {
+    const principal = await resolvePrincipal({ client: prisma, userId, bypassCache });
+    return {
+      userId,
+      allowed: canServer(principal, requiredPermission, target),
+      minExpiry: principal.user.minExpiry,
+    };
+  }));
+  const allowed = new Set(results.filter((result) => result.allowed).map((result) => result.userId));
+  const expiries = results.map((result) => result.minExpiry).filter((date): date is Date => date !== null);
+  if (expiries.length > 0) {
+    const minExpiry = new Date(Math.min(...expiries.map((date) => date.getTime())));
+    Object.defineProperty(allowed, BATCH_MIN_EXPIRY, { value: minExpiry, enumerable: false });
+  }
+  return allowed;
 }

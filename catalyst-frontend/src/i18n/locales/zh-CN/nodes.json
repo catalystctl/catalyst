@@ -261,6 +261,7 @@
     "name": "名称",
     "new": "新建位置",
     "nodeCount_other": "{{count}} 个节点",
+    "readDenied": "您需要 location.read 权限才能查看位置列表。",
     "saving": "正在保存…",
     "title": "管理位置",
     "update": "更新",

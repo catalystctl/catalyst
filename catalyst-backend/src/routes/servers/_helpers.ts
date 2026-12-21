@@ -8,22 +8,31 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { captureSystemError } from "../../services/error-logger.js";
 import { normalizeHostIp } from "../../utils/ipam.js";
-import { hasGrant, hasNodeAccess } from "../../lib/permissions.js";
-import { READ_PERMISSIONS, expandPermissionAliases } from "../../lib/permission-vocabulary.js";
-import { decideServerAccess } from "../../lib/server-access.js";
+import { hasGrant } from "../../lib/permissions.js";
 
 import { getSecuritySettings } from "../../services/mailer.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { config } from "../../config.js";
+import { resolvePrincipal } from "../../lib/rbac/resolver.js";
+import {
+  canServer,
+  effectiveServerPermissions,
+  effectiveServerPermissionsUser,
+  evaluateServerAction,
+  type ServerActionOptions,
+  type ServerActionTarget,
+} from "../../lib/rbac/check.js";
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
+import { requestRbacPrincipal, resolveActorPrincipal } from "../../lib/rbac/request.js";
+import type { Principal } from "../../lib/rbac/types.js";
 
 
 export const INVITE_EXPIRY_DAYS = 7;
 
 export * from './_helpers-providers.js';
 
-// Owner permission presets live in lib/server-lifecycle.ts so the clone
-// service can grant them without importing this HTTP module.
+// Legacy owner permission presets remain re-exported for compatibility.
 export {
   DEFAULT_PERMISSION_PRESETS,
   OWNER_SERVER_PERMISSIONS,
@@ -276,40 +285,14 @@ export const maxBufferErrorResponse = () => {
 
 
 
-// Re-export pure access decision helper for unit tests / callers.
-export { decideServerAccess } from "../../lib/server-access.js";
-export type { ServerAccessDecision } from "../../lib/server-access.js";
-
-/**
- * Whether the user may manage subusers/invites on this server: the owner,
- * or a manage path (admin.write/*, node access + node.server_manage).
- *
- * Deliberately NOT granted by plain ServerAccess rows or scoped role grants
- * (RoleServerGrant/RoleNodeGrant): inviting and removing users is an
- * ownership-level action, not a server permission a subuser can hold.
- */
+/** Manage shares only with server.share on this server; owners always have it. */
 export const canManageSubusers = async (
   userId: string,
   server: { id: string; ownerId: string; nodeId: string },
   actor: Actor,
 ): Promise<boolean> => {
-  // Key-scope ceiling (interim): subuser management is an ownership-level
-  // capability with no catalog permission yet — a key must hold a full
-  // admin bit to exercise it. Owner-via-key cannot mint an unrepresentable
-  // capability; allPermissions and admin keys still work.
-  if (!enforceKeyScope(actor, "admin.write")) return false;
-  if (server.ownerId === userId) return true;
-  const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-  const { decideServerAccess } = await import("../../lib/server-access.js");
-  const rolePerms = await resolveServerPermissions(userId, server.id, server.nodeId);
-  const decision = decideServerAccess({
-    isOwner: false,
-    // ServerAccess rows are excluded by design — see doc comment.
-    hasExplicitServerAccess: false,
-    rolePermissions: rolePerms,
-    hasNodeAccess: await hasNodeAccess(prisma, userId, server.nodeId),
-  });
-  return decision.allowed && (decision.reason === "admin" || decision.reason === "node_manage");
+  const principal = await resolveActorPrincipal(actor, userId);
+  return canServer(principal, 'server.share', server);
 };
 
 /**
@@ -320,6 +303,7 @@ export const canManageSubusers = async (
 export interface Actor {
   permissions?: string[];
   apiKeyId?: string;
+  rbacPrincipal?: Principal;
   /** Present only on the SYSTEM_ACTOR sentinel. */
   system?: true;
 }
@@ -331,11 +315,19 @@ export interface Actor {
  */
 export const SYSTEM_ACTOR: Actor = { system: true };
 
+/**
+ * @deprecated Legacy standalone key-scope gate. Retained only for consumers
+ * outside the server-route cutover (routes/sftp.ts, routes/console-stream.ts,
+ * authz-fixes.test.ts). The target-aware canServer/canPanel/canNode checks
+ * already intersect the API-key ceiling via the principal, so server routes
+ * must not call this separately.
+ */
 export const enforceKeyScope = (
   actor: Actor | undefined,
   permission: string,
 ): boolean => {
   if (!actor?.apiKeyId) return true;
+  if (actor.rbacPrincipal) return flatPrincipalPermission(actor.rbacPrincipal, permission);
   return hasGrant(actor.permissions ?? [], permission);
 };
 
@@ -344,67 +336,9 @@ export const ensureServerAccess = async (
   userId: string,
   permission: string,
   reply: FastifyReply,
-  // Mandatory actor: the key-scope ceiling below must never be silently
-  // skipped. System/cron callers pass SYSTEM_ACTOR.
   actor: Actor,
   options?: { allowSuspended?: boolean },
-) => {
-  const server = await prisma.server.findUnique({
-    where: { id: serverId },
-    include: { template: true },
-  });
-  if (!server) {
-    apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-    return null;
-  }
-  if (!options?.allowSuspended && !ensureNotSuspended(server, reply)) {
-    return null;
-  }
-
-  // Explicit per-server permission grant (only needed for non-owners).
-  // hasGrant — not a raw `permissions: { has }` DB filter — so legacy split
-  // values on unmigrated rows keep satisfying the new requirements.
-  let hasExplicitServerAccess = false;
-  if (server.ownerId !== userId) {
-    const access = await prisma.serverAccess.findFirst({
-      where: { serverId, userId },
-      select: { permissions: true },
-    });
-    hasExplicitServerAccess = access ? hasGrant(access.permissions, permission) : false;
-  }
-
-  // Server-scoped resolution: global role perms + RoleServerGrant +
-  // RoleNodeGrant rows covering this server.
-  const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-  const rolePerms =
-    server.ownerId === userId
-      ? []
-      : await resolveServerPermissions(userId, serverId, server.nodeId);
-  const hasNodeAccessToServer =
-    server.ownerId === userId
-      ? false
-      : await hasNodeAccess(prisma, userId, server.nodeId);
-
-  const decision = decideServerAccess({
-    isOwner: server.ownerId === userId,
-    hasExplicitServerAccess,
-    rolePermissions: rolePerms,
-    hasNodeAccess: hasNodeAccessToServer,
-    // A global role granting exactly this server permission counts the same
-    // as a per-server grant (mirrored by getEffectiveServerPermissions).
-    requiredPermission: permission,
-  });
-
-  if (!decision.allowed) {
-    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-    return null;
-  }
-  if (!enforceKeyScope(actor, permission)) {
-    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-    return null;
-  }
-  return server;
-};
+) => loadServerForAction(serverId, userId, [permission], reply, actor, options);
 
 /**
  * Like {@link ensureServerAccess}, but the caller must hold EVERY permission in
@@ -422,52 +356,13 @@ export const ensureServerAccessAll = async (
   permissions: string[],
   reply: FastifyReply,
   actor: Actor,
-) => {
-  const server = await prisma.server.findUnique({
-    where: { id: serverId },
-    include: { template: true },
-  });
-  if (!server) {
-    apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-    return null;
-  }
-  if (!ensureNotSuspended(server, reply)) {
-    return null;
-  }
-
-  const required = permissions.length > 0 ? permissions : ["server.update"];
-  const isOwner = server.ownerId === userId;
-
-  if (!isOwner) {
-    const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-    const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-    const isFullAdmin =
-      rolePerms.includes("*") || rolePerms.includes("admin.write");
-    if (!isFullAdmin) {
-      const access = await prisma.serverAccess.findFirst({
-        where: { serverId, userId },
-        select: { permissions: true },
-      });
-      const rowPerms = (access?.permissions as string[] | undefined) ?? [];
-      const missing = required.filter(
-        (permission) =>
-          !hasGrant(rowPerms, permission) && !hasGrant(rolePerms, permission),
-      );
-      if (missing.length > 0) {
-        apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        return null;
-      }
-    }
-  }
-
-  for (const permission of required) {
-    if (!enforceKeyScope(actor, permission)) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-      return null;
-    }
-  }
-  return server;
-};
+) => loadServerForAction(
+  serverId,
+  userId,
+  permissions.length > 0 ? permissions : ["server.update"],
+  reply,
+  actor,
+);
 
 export const isSuspensionEnforced = () => config.suspension.enforced;
 
@@ -490,63 +385,93 @@ export const ensureNotSuspended = (server: any, reply: FastifyReply, message?: s
   return false;
 };
 
-// Check permissions from request.user.permissions (populated by auth middleware)
-export const checkPerm = (request: any, permission: string): boolean => {
-  const perms: string[] = request.user?.permissions ?? [];
-  return hasGrant(perms, permission);
-};
+export interface LoadServerActionOptions extends ServerActionOptions {
+  deniedMessage?: string;
+  suspendedMessage?: string;
+  includeNode?: boolean;
+}
 
-export const checkAnyPerm = (request: any, permissions: string[]): boolean => {
-  const perms: string[] = request.user?.permissions ?? [];
-  return permissions.some((p) => hasGrant(perms, p));
-};
-
-export const checkIsAdmin = (request: any, required: "admin.read" | "admin.write" = "admin.read"): boolean => {
-  const perms: string[] = request.user?.permissions ?? [];
-  return perms.includes('*') || perms.includes('admin.write') || (required === 'admin.read' && perms.includes('admin.read'));
-};
-
-export const ensureSuspendPermission = (
-  request: any,
+/** Authorize an already-loaded server using the canonical action ordering. */
+export async function ensureServerAction(
+  server: ServerActionTarget | null,
+  userId: string,
+  permissions: readonly string[],
   reply: FastifyReply,
-  message?: string
-) => {
-  if (checkAnyPerm(request, ['*', 'admin.write', 'server.suspend'])) {
-    return true;
+  actor: Actor,
+  options: LoadServerActionOptions = {},
+): Promise<boolean> {
+  if (server === null) {
+    apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
+    return false;
   }
-  apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message || "Admin access required");
-  return false;
-};
+  const principal = await resolveActorPrincipal(actor, userId);
+  const failure = evaluateServerAction(principal, server, permissions, {
+    ...options,
+    suspensionEnforced: options.suspensionEnforced ?? isSuspensionEnforced(),
+  });
+  if (failure === 'not_found') {
+    apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
+    return false;
+  }
+  if (failure === 'forbidden') {
+    apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, options.deniedMessage ?? "Forbidden");
+    return false;
+  }
+  if (failure === 'suspended') {
+    ensureNotSuspended(server, reply, options.suspendedMessage);
+    return false;
+  }
+  return true;
+}
 
 /**
- * Check if user can access a server for `requiredPermission`.
- * Delegates to the canonical resolveServerAccess/decideServerAccess contract
- * (single source of truth) after enforcing the API-key scope ceiling.
+ * Load and authorize one server for an action. The returned row includes the
+ * template for existing server-route callers; includeNode opts into the node
+ * relation for power/lifecycle handlers.
  */
+export async function loadServerForAction(
+  serverId: string,
+  userId: string,
+  permissions: readonly string[],
+  reply: FastifyReply,
+  actor: Actor,
+  options: LoadServerActionOptions = {},
+) {
+  const server = await prisma.server.findUnique({
+    where: { id: serverId },
+    include: { template: true, ...(options.includeNode ? { node: true } : {}) },
+  });
+  if (!(await ensureServerAction(server, userId, permissions, reply, actor, options))) return null;
+  return server;
+}
+
+/**
+ * @deprecated Legacy flat any-of gate over request.user.permissions. Retained
+ * only for consumers outside the server-route cutover (authz-fixes.test.ts).
+ * New code must resolve the request principal and use the target-aware
+ * canServer/canPanel/canNode checks from lib/rbac/check.js.
+ */
+export const checkAnyPerm = (request: any, permissions: string[]): boolean => {
+  const principal = requestRbacPrincipal(request);
+  if (principal) return permissions.some((permission) => flatPrincipalPermission(principal, permission));
+  const perms: string[] = request.user?.permissions ?? [];
+  return permissions.some((permission) => hasGrant(perms, permission));
+};
+
+/** Check one user/key principal against one concrete server target. */
 export const canAccessServer = async (
   userId: string,
   server: { id?: string; ownerId: string; nodeId: string },
-  // Mandatory actor (request.user or SYSTEM_ACTOR): the key ceiling below
-  // must never be silently skipped by an unthreaded call site.
   actor: Actor,
   requiredPermission = "server.read",
 ): Promise<boolean> => {
-  // Key-scope ceiling: an API key must itself cover at least one
-  // server-scoped permission (or an admin bit) — the owner's grants never
-  // widen a key. Mirrors the route-config hook: a key holding no
-  // server-scoped value cannot see or act on servers at all.
-  if (
-    actor.apiKeyId &&
-    !(ALL_SERVER_PERMISSION_KEYS as readonly string[]).some((p) =>
-      hasGrant(actor.permissions ?? [], p),
-    )
-  ) {
-    return false;
-  }
-  if (server.ownerId === userId) return true;
-  const { resolveServerAccess } = await import("../../lib/server-access-guard.js");
-  const decision = await resolveServerAccess(userId, server, requiredPermission);
-  return decision.allowed;
+  if (!server.id) return false;
+  const principal = await resolveActorPrincipal(actor, userId);
+  return canServer(principal, requiredPermission, {
+    id: server.id,
+    nodeId: server.nodeId,
+    ownerId: server.ownerId,
+  });
 };
 
 /**
@@ -556,96 +481,34 @@ export const canAccessServer = async (
  * for existing import sites.
  */
 export { ALL_SERVER_PERMISSIONS } from '../../lib/permissions-catalog.js';
-import { ALL_SERVER_PERMISSIONS as ALL_SERVER_PERMISSION_KEYS } from '../../lib/permissions-catalog.js';
 
-/**
- * Effective server-scoped permissions.
- * Same AuthZ contract as decideServerAccess:
- * - owner / admin.write|`*` / (node access + node.update) → ALL_SERVER_PERMISSIONS
- * - explicit ServerAccess → that row's permissions, UNION role-granted
- *   server permissions (global roles may grant granular server perms —
- *   they apply across all servers, mirroring decideServerAccess's
- *   requiredPermission branch)
- * - RoleServerGrant / RoleNodeGrant rows (role wizard scoped access) are
- *   part of the scoped resolution when server.id is provided
- * - bare node assignment → [] (NOT a grant)
- *
- * preComputedNodeAccess only means "user is assigned to the node"; it does NOT
- * imply full server powers. Callers must not treat it as a bypass.
- */
+/** Effective server permissions from the same compiled set used for enforcement. */
 export const getEffectiveServerPermissions = async (
   userId: string,
   server: { id?: string; ownerId: string; nodeId: string },
-  serverAccess?: Array<{ userId: string; permissions: string[] }>,
+  serverAccessOrActor?: Array<{ userId: string; permissions: string[] }> | Actor,
   preComputedOwner?: boolean,
   preComputedExplicitAccess?: boolean,
   preComputedNodeAccess?: boolean,
 ): Promise<string[]> => {
-  if (preComputedOwner ?? server.ownerId === userId) {
-    return [...ALL_SERVER_PERMISSION_KEYS];
+  // Legacy row/boolean hints remain in the signature for existing callers;
+  // live compiled access is authoritative and cannot be widened by a stale hint.
+  const actor = Array.isArray(serverAccessOrActor) ? undefined : serverAccessOrActor;
+  void preComputedOwner;
+  void preComputedExplicitAccess;
+  void preComputedNodeAccess;
+  if (!server.id) return [];
+  const target = {
+    id: server.id,
+    nodeId: server.nodeId,
+    ownerId: server.ownerId,
+  };
+  if (actor !== undefined) {
+    const principal = await resolveActorPrincipal(actor, userId);
+    return [...effectiveServerPermissions(principal, target)];
   }
-
-  // Server-scoped resolution: global role perms + RoleServerGrant +
-  // RoleNodeGrant covering this server (when server.id is known).
-  const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-  const rolePermissions = server.id
-    ? await resolveServerPermissions(userId, server.id, server.nodeId)
-    : await (
-        await import("../../lib/permissions-catalog.js")
-      ).resolveUserPermissions(userId);
-
-  const hasExplicitServerAccess =
-    preComputedExplicitAccess ??
-    Boolean(serverAccess?.some((a) => a.userId === userId));
-
-  const hasNodeAccessToServer =
-    preComputedNodeAccess ?? (await hasNodeAccess(prisma, userId, server.nodeId));
-
-  // Full-admin / node-manage win full permission sets even if a narrower
-  // ServerAccess row also exists (manage paths are superset grants). The
-  // node-manage path is node.server_manage (legacy node.update alias).
-  if (
-    rolePermissions.includes("*") ||
-    rolePermissions.includes("admin.write") ||
-    (hasNodeAccessToServer &&
-      (rolePermissions.includes("node.server_manage") ||
-        rolePermissions.includes("node.update")))
-  ) {
-    return [...ALL_SERVER_PERMISSION_KEYS];
-  }
-
-  // Global roles may grant granular server permissions (e.g. a "game manager"
-  // role holding server.start / file.write); scoped role grants are already
-  // merged into rolePermissions by resolveServerPermissions. Legacy split
-  // values expand to their alias targets so unmigrated rows keep rendering
-  // the new capabilities (mirrors what hasGrant enforces).
-  const roleGranted = rolePermissions
-    .filter((p) => (ALL_SERVER_PERMISSION_KEYS as readonly string[]).includes(p))
-    .flatMap((p) => expandPermissionAliases(p))
-    .filter((p) => (ALL_SERVER_PERMISSION_KEYS as readonly string[]).includes(p));
-
-  // admin.read is read-everything: add the server-scoped READ subset (the
-  // canonical READ_PERMISSIONS set, intersected with server-scoped values).
-  // Union, never replace — an explicit ServerAccess row may still grant writes.
-  const adminReadSubset = rolePermissions.includes("admin.read")
-    ? (ALL_SERVER_PERMISSION_KEYS as readonly string[]).filter((p) =>
-        READ_PERMISSIONS.has(p),
-      )
-    : [];
-
-  if (hasExplicitServerAccess) {
-    const access = serverAccess?.find((a) => a.userId === userId);
-    // Row permissions expand the same way — enforcement (hasGrant) and the
-    // effective-set mapping must agree.
-    const rowPerms = (access?.permissions ?? []).flatMap((p) =>
-      expandPermissionAliases(p),
-    );
-    return [
-      ...new Set([...roleGranted, ...adminReadSubset, ...rowPerms]),
-    ];
-  }
-
-  return [...new Set([...roleGranted, ...adminReadSubset])];
+  const principal = await resolvePrincipal({ userId });
+  return [...effectiveServerPermissionsUser(principal.user, target)];
 };
 
 export const isArchiveName = (value: string) => {
@@ -663,73 +526,12 @@ export const ensureDatabasePermission = async (
   reply: FastifyReply,
   permission: string,
   message: string,
-  // Mandatory actor: the key-scope ceiling inside must never be silently
-  // skipped. System/cron callers pass SYSTEM_ACTOR.
   actor: Actor,
 ) => {
-  const server = await prisma.server.findUnique({
-    where: { id: serverId },
-    select: { ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
+  const server = await loadServerForAction(serverId, userId, [permission], reply, actor, {
+    deniedMessage: message,
   });
-
-  if (!server) {
-    apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-    return false;
-  }
-
-  if (config.suspension.enforced && server.suspendedAt) {
-    reply.status(423).send({
-      error: "Server is suspended",
-      code: ErrorCodes.SERVER_SUSPENDED,
-      suspendedAt: server.suspendedAt,
-      suspensionReason: server.suspensionReason ?? null,
-    });
-    return false;
-  }
-
-  if (server.ownerId === userId) {
-    if (!enforceKeyScope(actor, permission)) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-      return false;
-    }
-    return true;
-  }
-
-  // Row check via hasGrant (alias-aware) — the DB `has:` filter would miss
-  // legacy split values on unmigrated rows.
-  const access = await prisma.serverAccess.findFirst({
-    where: { serverId, userId },
-    select: { permissions: true },
-  });
-
-  if (access && hasGrant(access.permissions, permission)) {
-    if (!enforceKeyScope(actor, permission)) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-      return false;
-    }
-    return true;
-  }
-
-  // Server-scoped role resolution: global roles + RoleServerGrant +
-  // RoleNodeGrant rows covering this server.
-  const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-  const rolePermissions = await resolveServerPermissions(userId, serverId, server.nodeId);
-  // decideServerAccess parity: hasGrant covers '*' / admin.write / exact /
-  // legacy aliases / admin.read+read. The node manage path is node
-  // assignment + node.server_manage (legacy node.update keeps working).
-  const canManageViaNode =
-    (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-    (rolePermissions.includes("node.server_manage") ||
-      rolePermissions.includes("node.update"));
-  if (hasGrant(rolePermissions, permission) || canManageViaNode) {
-    if (!enforceKeyScope(actor, permission)) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-      return false;
-    }
-    return true;
-  }
-  apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, message);
-  return false;
+  return server !== null;
 };
 
 // Database identifier helpers live in lib/server-lifecycle.ts so the clone
@@ -779,6 +581,9 @@ export {
   normalizeHostIp,
   shouldUseIpam,
 } from "../../utils/ipam.js";
+// @deprecated Legacy node-access lookup retained for routes/sftp.ts (outside
+// the server-route cutover). Server routes must use hasAnyNodeGrant/canNode
+// from lib/rbac/check.js against the resolved request principal instead.
 export { hasNodeAccess, getUserAccessibleNodes } from "../../lib/permissions.js";
 export { serverCloneSchema, serverClonePreflightSchema, cloneModeSchema, serverCreateSchema, serverUpdateSchema, validateRequestBody } from "../../lib/validation.js";
 export {

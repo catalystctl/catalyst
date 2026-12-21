@@ -206,13 +206,15 @@ describe("SEC-M contracts (static)", () => {
     expect(src).toContain("SFTP validate-token node mismatch");
   });
 
-  it("SEC-M-02 admin bulk uses decideServerAccess (no bare hasNodeAccess grant)", async () => {
+  it("SEC-M-02 admin bulk checks every target through the compiled principal", async () => {
     const src = await readSrc("routes/admin/servers.ts");
     const bulkIdx = src.indexOf("/servers/actions");
     expect(bulkIdx).toBeGreaterThan(-1);
     const bulkBlock = src.slice(bulkIdx, bulkIdx + 4000);
-    expect(bulkBlock).toContain("decideServerAccess");
-    expect(bulkBlock).toContain("requiredPermission");
+    expect(bulkBlock).toContain("resolveRequestPrincipal");
+    expect(bulkBlock).toContain("requiredPerms.every((permission) => canServer(principal, permission, server))");
+    expect(bulkBlock).toContain("const denied = accessResults.find");
+    expect(bulkBlock).not.toContain("hasNodeAccess");
   });
 
   it("SEC-M-03 deploy takes the key from Authorization, refuses ?apiKey=", async () => {

@@ -106,6 +106,9 @@ export function collectManifestErrors(data: unknown): string[] {
         ) {
           fail(`${at}.description`, `must be 1-${USER_PERMISSION_DESCRIPTION_MAX} characters`);
         }
+        if (entry.scope !== undefined && entry.scope !== 'panel' && entry.scope !== 'server') {
+          fail(`${at}.scope`, 'must be "panel" or "server"');
+        }
       });
     }
   }

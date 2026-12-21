@@ -10,18 +10,42 @@ function renderPalette(ui: React.ReactElement) {
 }
 
 const navigate = vi.fn();
+const h = vi.hoisted(() => ({
+  permissions: ['*'] as string[],
+  targetServerId: null as string | null,
+  targetNodeId: null as string | null,
+  servers: [] as any[],
+  nodes: [] as any[],
+  creationNodes: [{ id: 'node-1' }] as any[],
+}));
 vi.mock('react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useNavigate: () => navigate,
 }));
-vi.mock('../../stores/authStore', () => ({
-  useAuthStore: (selector: (state: { user: { permissions: string[] } }) => unknown) =>
-    selector({ user: { permissions: ['*'] } }),
+vi.mock('../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({
+    check: (
+      required: readonly string[],
+      options?: { target?: { serverId?: string; nodeId?: string } },
+    ) => {
+      if (h.permissions.includes('*')) return true;
+      return required.some((permission) => {
+        if (!h.permissions.includes(permission)) return false;
+        if (options?.target?.serverId && h.targetServerId && options.target.serverId !== h.targetServerId) {
+          return false;
+        }
+        if (options?.target?.nodeId && h.targetNodeId && options.target.nodeId !== h.targetNodeId) {
+          return false;
+        }
+        return true;
+      });
+    },
+  }),
 }));
-vi.mock('../../hooks/useServers', () => ({ useServers: () => ({ data: [], isLoading: false }) }));
+vi.mock('../../hooks/useServers', () => ({ useServers: () => ({ data: h.servers, isLoading: false }) }));
 vi.mock('../../hooks/useNodes', () => ({
-  useNodes: () => ({ data: [], isLoading: false }),
-  useAccessibleNodes: () => ({ data: { nodes: [], hasWildcard: false } }),
+  useNodes: () => ({ data: h.nodes, isLoading: false }),
+  useCreationNodes: () => ({ data: h.creationNodes, isLoading: false }),
 }));
 vi.mock('../../hooks/useTemplates', () => ({ useTemplates: () => ({ data: [], isLoading: false }) }));
 vi.mock('../../hooks/useServerDatabases', () => ({ useAvailableDatabaseHosts: () => ({ data: [] }) }));
@@ -34,6 +58,12 @@ vi.mock('../../plugins/hooks', () => ({
 
 beforeEach(() => {
   navigate.mockClear();
+  h.permissions = ['*'];
+  h.targetServerId = null;
+  h.targetNodeId = null;
+  h.servers = [];
+  h.nodes = [];
+  h.creationNodes = [{ id: 'node-1' }];
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(cleanup);
@@ -129,6 +159,66 @@ describe('SearchPalette', () => {
     const option = await screen.findByRole('option', { name: /New User/i });
     fireEvent.click(option);
     expect(navigate).toHaveBeenCalledWith('/admin/users');
+  });
+
+  it('shows node admin links only for nodes with a target read grant', async () => {
+    h.permissions = ['node.read'];
+    h.targetNodeId = 'node-1';
+    h.nodes = [
+      { id: 'node-1', name: 'Node One', hostname: 'one', _count: { servers: 0 } },
+      { id: 'node-2', name: 'Node Two', hostname: 'two', _count: { servers: 0 } },
+    ];
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: /search pages/i });
+    fireEvent.change(input, { target: { value: 'Node Two' } });
+    expect(screen.queryByRole('option', { name: /Node Two/i })).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'Node One' } });
+    expect(await screen.findAllByRole('option', { name: /Node One/i })).toHaveLength(2);
+  });
+
+  it('filters server tabs on the concrete server instead of flat admin rights', async () => {
+    h.permissions = ['console.read'];
+    h.targetServerId = 'server-1';
+    h.servers = [
+      { id: 'server-1', name: 'Alpha', status: 'running', node: { name: 'Node' } },
+      { id: 'server-2', name: 'Beta', status: 'running', node: { name: 'Node' } },
+    ];
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: /search pages/i });
+    fireEvent.change(input, { target: { value: 'Alpha' } });
+    const alphaOptions = await screen.findAllByRole('option');
+    expect(alphaOptions.some((option) => option.textContent?.includes('Console'))).toBe(true);
+    expect(alphaOptions.some((option) => option.textContent?.includes('Files'))).toBe(false);
+
+    fireEvent.change(input, { target: { value: 'Beta' } });
+    const betaOptions = await screen.findAllByRole('option');
+    expect(betaOptions.some((option) => option.textContent?.includes('Console'))).toBe(false);
+  });
+
+  it('uses creation targets rather than panel-wide admin rights for create-server', async () => {
+    h.permissions = [];
+    h.creationNodes = [];
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: /search pages/i });
+    fireEvent.change(input, { target: { value: 'Create New Server' } });
+    expect(screen.queryByRole('option', { name: /Create New Server/i })).not.toBeInTheDocument();
+    cleanup();
+
+    h.creationNodes = [{ id: 'node-1' }];
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const nextInput = screen.getByRole('combobox', { name: /search pages/i });
+    fireEvent.change(nextInput, { target: { value: 'Create New Server' } });
+    expect(await screen.findByRole('option', { name: /Create New Server/i })).toBeInTheDocument();
+  });
+
+  it('admits explicit settings.read without admitting unrelated admin pages', async () => {
+    h.permissions = ['settings.read'];
+    renderPalette(<SearchPalette isOpen onClose={vi.fn()} />);
+    const input = screen.getByRole('combobox', { name: /search pages/i });
+    fireEvent.change(input, { target: { value: 'Admin Overview' } });
+    expect(await screen.findByRole('option', { name: /Admin Overview/i })).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'New User' } });
+    expect(screen.queryByRole('option', { name: /New User/i })).not.toBeInTheDocument();
   });
 
   it('finds API keys already in the cache without fetching', async () => {

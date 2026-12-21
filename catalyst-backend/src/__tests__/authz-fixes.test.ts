@@ -27,8 +27,8 @@ function makeSocket() {
 }
 
 function makePrisma(accessPerms: string[] | null, rolePerms: string[] = []) {
-  return {
-    systemSetting: { findUnique: async () => null },
+  const stub: any = {
+    systemSetting: { findUnique: async () => null, findFirst: async () => null },
     node: { findUnique: async () => null, update: async () => ({}) },
     server: {
       findUnique: async () => ({
@@ -45,9 +45,48 @@ function makePrisma(accessPerms: string[] | null, rolePerms: string[] = []) {
     },
     nodeAssignment: { findFirst: async () => null, findMany: async () => [] },
     role: { findMany: async () => [{ permissions: rolePerms }] },
+    roleGrant: { findMany: async () => [] },
     roleServerGrant: { findMany: async () => [] },
     roleNodeGrant: { findMany: async () => [] },
+    apikey: { findUnique: async () => null },
   };
+  stub.user = {
+    findUnique: async ({ where }: any) => ({
+      id: where?.id,
+      banned: false,
+      lockedUntil: null,
+      roles: (await stub.role.findMany({ where: { users: { some: { id: where?.id } } } })).map(
+        (role: any, index: number) => ({
+          id: role.id ?? `role-${index}`,
+          name: role.name ?? `Role ${index}`,
+          permissions: role.permissions ?? [],
+          personalForUserId: null,
+          migratedFrom: [],
+          administratorLevel: false,
+        }),
+      ),
+      personalRole: null,
+    }),
+  };
+  stub.serverAccess.findMany = async ({ where }: any) => {
+    const userId = where?.userId ?? "subuser";
+    const serverId = where?.serverId ?? "s1";
+    const access = await stub.serverAccess.findUnique({
+      where: { userId_serverId: { userId, serverId } },
+    });
+    if (!access) return [];
+    const server = await stub.server.findUnique({ where: { id: serverId } });
+    return [{
+      id: `access-${userId}-${serverId}`,
+      userId,
+      serverId,
+      permissions: access.permissions ?? [],
+      grantedById: null,
+      systemOwnerGrant: false,
+      server: { ownerId: server?.ownerId ?? "owner" },
+    }];
+  };
+  return stub;
 }
 
 async function sendControl(accessPerms: string[] | null, action: string) {
@@ -113,7 +152,13 @@ describe("authorization fix regressions", () => {
 
   it("WS console_input requires console.write, not just any grant", async () => {
     const deniedPrisma: any = {
-      systemSetting: { findUnique: async () => null },
+      systemSetting: { findUnique: async () => null, findFirst: async () => null },
+      user: {
+        findUnique: async () => ({
+          id: 'subuser', banned: false, lockedUntil: null, roles: [], personalRole: null,
+        }),
+      },
+      roleGrant: { findMany: async () => [] },
       node: { findUnique: async () => null, update: async () => ({}) },
       server: {
         findUnique: async () => ({
@@ -125,7 +170,18 @@ describe("authorization fix regressions", () => {
         }),
         findMany: async () => [],
       },
-      serverAccess: { findUnique: async () => ({ permissions: ["console.read"] }) },
+      serverAccess: {
+        findUnique: async () => ({ permissions: ["console.read"] }),
+        findMany: async () => [{
+          id: 'share1',
+          userId: 'subuser',
+          serverId: 's1',
+          permissions: ['console.read'],
+          grantedById: null,
+          systemOwnerGrant: false,
+          server: { ownerId: 'owner' },
+        }],
+      },
       nodeAssignment: { findFirst: async () => null, findMany: async () => [] },
       role: { findMany: async () => [] },
       roleServerGrant: { findMany: async () => [] },

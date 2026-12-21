@@ -6,6 +6,11 @@ import { ErrorCodes } from "../../shared-types.js";
 import { hasGrant, hasNodeAccess } from "../../lib/permissions.js";
 import { SimpleCache } from "../../lib/cache.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "../../lib/cache-bus.js";
+import { canNodeOnTarget, canPanel, hasAnyNodeGrant } from "../../lib/rbac/check.js";
+import { isProtectedAccount, isProtectedRole } from "../../lib/rbac/guards.js";
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../../lib/rbac/request.js";
+import { permissionFamily } from "../../lib/rbac/vocabulary.js";
 
 
 
@@ -58,6 +63,12 @@ export function invalidateNodeListCache(): void {
 
 onCacheInvalidate("node-list", () => nodeListCache.clear());
 
+const approvedNodePermissions = new WeakMap<object, readonly string[]>();
+
+function canonicalNodeGate(permission: string): string {
+	return permission === 'node.assign' ? 'node.grant_access' : permission;
+}
+
 export const ensurePermission = (
 	request: any,
 	reply: FastifyReply,
@@ -67,22 +78,51 @@ export const ensurePermission = (
 	const required = Array.isArray(requiredPermission)
 		? requiredPermission
 		: [requiredPermission];
-	// hasGrant: '*' passes everything, admin.write any concrete permission,
-	// admin.read any read permission. Reading request.user.permissions makes
-	// this the API-key scope ceiling for static-permission routes.
-	if (required.some((permission) => hasGrant(perms, permission))) return true;
+	const principal = requestRbacPrincipal(request);
+	if (principal === null) {
+		// Legacy/test authentication without an attached principal retains the
+		// old flat-array behavior. Production authentication always attaches one.
+		if (required.some((permission) => hasGrant(perms, permission))) return true;
+		apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
+		return false;
+	}
+
+	const canonical = required.map(canonicalNodeGate);
+	const nodeId = (request.params as { nodeId?: string } | undefined)?.nodeId;
+	const allowed = canonical.some((permission) => {
+		if (permissionFamily(permission) === 'node' && nodeId !== undefined) {
+			return canNodeOnTarget(principal, permission, nodeId);
+		}
+		return flatPrincipalPermission(principal, permission);
+	});
+	if (allowed) {
+		approvedNodePermissions.set(request, canonical);
+		return true;
+	}
 	apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions");
 	return false;
 };
 
-// Admin bits pass the request gate; every other caller needs node access
-// (assignment, or the admin fast path inside hasNodeAccess — read mode
-// also counts admin.read).
+// Re-check the exact permission approved by ensurePermission on this node.
+// Panel-level assignment rights additionally need some node grant on the target.
 export const hasNodeScope = async (
 	request: any,
 	nodeId: string,
 	mode: "read" | "write",
 ): Promise<boolean> => {
+	const principal = requestRbacPrincipal(request);
+	if (principal !== null) {
+		const required = approvedNodePermissions.get(request) ?? [];
+		return required.some((permission) => {
+			if (permissionFamily(permission) === 'node') {
+				return canNodeOnTarget(principal, permission, nodeId);
+			}
+			if (permission === 'admin.read' || permission === 'admin.write' || permission === '*') {
+				return flatPrincipalPermission(principal, permission);
+			}
+			return flatPrincipalPermission(principal, permission) && hasAnyNodeGrant(principal, nodeId);
+		});
+	}
 	const perms: string[] = request.user?.permissions ?? [];
 	if (hasGrant(perms, mode === "read" ? "admin.read" : "admin.write")) {
 		return true;
@@ -98,24 +138,46 @@ export const assertCanAffectAssignmentTarget = async (
 	targetId: string,
 	reply: FastifyReply,
 ): Promise<boolean> => {
+	const principal = requestRbacPrincipal(request);
 	const actorPerms: string[] = request.user?.permissions ?? [];
-	if (actorPerms.includes("*")) return true;
-	const targetPerms =
-		targetType === "user"
-			? (
-					await prisma.user.findUnique({
-						where: { id: targetId },
-						select: { roles: { select: { permissions: true } } },
-					})
-				)?.roles.flatMap((role) => role.permissions) ?? []
-			: (
-					await prisma.role.findUnique({
-						where: { id: targetId },
-						select: { permissions: true },
-					})
-				)?.permissions ?? [];
-	if (targetPerms.includes("*") || targetPerms.includes("admin.write")) {
-		apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Cannot modify admin-tier assignments");
+	if (principal ? canPanel(principal, '*') : actorPerms.includes("*")) return true;
+
+	if (targetType === "user") {
+		if (await isProtectedAccount(prisma, targetId)) {
+			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Cannot modify protected-account assignments");
+			return false;
+		}
+		return true;
+	}
+
+	const role = await prisma.role.findUnique({
+		where: { id: targetId },
+		select: {
+			id: true,
+			name: true,
+			permissions: true,
+			personalForUserId: true,
+			migratedFrom: true,
+			administratorLevel: true,
+			grants: {
+				select: {
+					id: true,
+					roleId: true,
+					scope: true,
+					nodeId: true,
+					serverId: true,
+					permissions: true,
+					expiresAt: true,
+				},
+			},
+		},
+	});
+	if (role?.personalForUserId) {
+		apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Personal Direct access roles cannot be assigned");
+		return false;
+	}
+	if (role && await isProtectedRole(prisma, role)) {
+		apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Cannot modify protected-role assignments");
 		return false;
 	}
 	return true;

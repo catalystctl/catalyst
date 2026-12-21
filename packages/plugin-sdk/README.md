@@ -99,6 +99,20 @@ context.registerRoute({
 });
 ```
 
+`hasPermission` and `requirePermission` retain their target-less compatibility
+behavior. For a concrete server or node, use the target-aware host checks so
+owner grants, node/server grants and API-key ceilings are evaluated on that
+target. They are optional when supporting older panel hosts, so fail closed if
+they are unavailable:
+
+```typescript
+const allowed = await context.canServer?.(request, 'server.update', serverId) ?? false;
+const nodeAllowed = await context.canNode?.(request, 'node.read', nodeId) ?? false;
+```
+
+A manifest `userPermissions` entry accepts `scope: 'panel' | 'server'` (default
+`'panel'`). Server-scoped custom tokens can then be checked with `canServer`.
+
 ### Middleware and route hooks
 
 `registerMiddleware()` installs plugin-wide middleware: it runs for every route
@@ -174,7 +188,8 @@ and throws typed errors with stable `code`s (`NO_LICENSE_KEY`,
 the same rules as the panel validator: name/version shapes, semver
 `catalystVersion` ranges, `permissions`/`permissionDescriptions` pairing,
 `userPermissions` limits (id regex, 64-char labels, 200-char descriptions,
-at most 32 entries, no duplicates), entry blocks, licensing URLs and TTL.
+`panel`/`server` scopes, at most 32 entries, no duplicates), entry blocks,
+licensing URLs and TTL.
 `CATALYST_MIN_VERSION` is the minimum panel version requirement written into
 scaffolded templates.
 

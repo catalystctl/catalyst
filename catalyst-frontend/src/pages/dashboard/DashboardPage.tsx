@@ -16,7 +16,7 @@ import { BracketLabel, Meter, StatusLed } from '../../components/deck/primitives
 import { Skeleton } from '../../components/shared/Skeleton';
 import { buttonVariants } from '../../components/ui/button';
 import { cn } from '@/lib/utils';
-import { hasAnyPermission } from '../../components/auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 
 // Statuses that mean "this server needs an operator" on the fleet wall.
 const DOWN_STATUSES = new Set(['crashed', 'error', 'suspended', 'unhealthy']);
@@ -187,21 +187,16 @@ function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const { t } = useTranslation('dashboard');
 
-  const isAdmin = useMemo(
-    () =>
-      Boolean(
-        user?.permissions?.includes('*') ||
-          user?.permissions?.includes('admin.write') ||
-          user?.permissions?.includes('admin.read'),
-      ),
-    [user?.permissions],
+  const { check: hasAccess } = useEffectiveAccess();
+  // Fleet aggregates are meaningful only with node visibility; targeted
+  // grants count only for the nodes and servers the viewer can actually see.
+  const canReadNodes = hasAccess(['node.read', 'admin.read', 'admin.write']);
+  const canReadNodeStats = hasAccess(['node.read', 'node.view_stats', 'admin.read', 'admin.write']);
+  const canReadGlobalAlerts = hasAccess(
+    ['settings.read', 'admin.read', 'admin.write'],
+    { includeTargets: false },
   );
-  // Mirrors the backend /dashboard/resources gate: fleet aggregates are only
-  // meaningful with node visibility, otherwise the API returns fake zeros.
-  const canReadNodes = useMemo(
-    () => isAdmin || Boolean(user?.permissions?.includes('node.read')),
-    [isAdmin, user?.permissions],
-  );
+  const canReadAudit = hasAccess(['settings.read', 'admin.read', 'admin.write'], { includeTargets: false });
 
   const { data: stats, isLoading: statsLoading, isError: statsError } = useDashboardStats();
   const { data: activities, isLoading: activitiesLoading, isError: activitiesError } = useDashboardActivity(8);
@@ -213,9 +208,9 @@ function DashboardPage() {
   const nodesOnline = stats?.nodesOnline ?? 0;
   const nodesTotal = stats?.nodes ?? 0;
   const alertsUnacked = stats?.alertsUnacknowledged ?? 0;
-  const canCreateNodes = hasAnyPermission(user?.permissions, ['node.create']);
-  const canManageTemplates = hasAnyPermission(user?.permissions, ['template.create']);
-  const canCreateServers = hasAnyPermission(user?.permissions, ['server.create']);
+  const canCreateNodes = hasAccess(['node.create', 'admin.write'], { includeTargets: false });
+  const canManageTemplates = hasAccess(['template.create', 'admin.write'], { includeTargets: false });
+  const canCreateServers = hasAccess(['server.create', 'node.create_servers', 'admin.write']);
 
   // ── Attention feed: only what needs an operator, most severe first ──
   const attentionFeed = useMemo<AttentionItem[]>(() => {
@@ -248,11 +243,11 @@ function DashboardPage() {
         tone: 'warning',
         title: t('attention.alertsOpen', { count: alertsUnacked }),
         detail: t('vitals.alerts'),
-        to: isAdmin ? '/admin/alerts' : '/servers',
+        to: canReadGlobalAlerts ? '/admin/alerts' : '/servers',
       });
     }
     return items;
-  }, [servers, nodesTotal, nodesOnline, alertsUnacked, canReadNodes, isAdmin, t]);
+  }, [servers, nodesTotal, nodesOnline, alertsUnacked, canReadNodes, canReadGlobalAlerts, t]);
 
   // Keep the dashboard's operator feed bounded even on a large unhealthy fleet,
   // while reserving room for the aggregate node/alert entries — and say so
@@ -260,8 +255,8 @@ function DashboardPage() {
   const attentionItems = attentionFeed.slice(0, MAX_ATTENTION_ITEMS);
   const hiddenAttentionCount = attentionFeed.length - attentionItems.length;
 
-  const showAlertsTile = isAdmin || alertsUnacked > 0;
-  const showResourceTiles = canReadNodes;
+  const showAlertsTile = canReadGlobalAlerts || alertsUnacked > 0;
+  const showResourceTiles = canReadNodeStats;
 
   // Relative times tick on their own instead of freezing at refetch time.
   const newestActivity = useMemo(() => {
@@ -276,7 +271,7 @@ function DashboardPage() {
   useTickingNow(newestActivity);
 
   // Operators see the alert queue; everyone else is pointed at their fleet.
-  const alertsHref = isAdmin ? '/admin/alerts' : '/servers';
+  const alertsHref = canReadGlobalAlerts ? '/admin/alerts' : '/servers';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -380,12 +375,12 @@ function DashboardPage() {
               sub={t('overview.serversRunning', { servers: serversOnline })}
               to="/servers"
             />
-            {canReadNodes && (
+            {canReadNodeStats && (
               <VitalsRow
                 label={t('vitals.nodes')}
                 value={`${formatNumber(nodesOnline)}/${formatNumber(nodesTotal)}`}
                 sub={t('overview.nodesConnected', { nodes: nodesOnline })}
-                to="/admin/nodes"
+                to={canReadNodes ? '/admin/nodes' : undefined}
               />
             )}
             {showResourceTiles && (
@@ -420,7 +415,7 @@ function DashboardPage() {
                     : t('overview.allResolved')
                 }
                 tone={alertsUnacked > 0 ? 'warning' : 'default'}
-                to={isAdmin ? '/admin/alerts' : '/servers'}
+                to={canReadGlobalAlerts ? '/admin/alerts' : '/servers'}
               />
             )}
           </div>
@@ -464,7 +459,7 @@ function DashboardPage() {
         <section className="deck-panel overflow-hidden lg:col-span-3">
           <div className="flex items-center justify-between gap-3 border-b border-border/50 bg-surface-1/40 px-3 py-2">
             <BracketLabel>{t('activity.title')}</BracketLabel>
-            {isAdmin && (
+            {canReadAudit && (
               <Link
                 to="/admin/audit-logs"
                 className="flex min-h-7 -my-1 items-center gap-1 text-micro text-muted-foreground transition-colors hover:text-primary"
@@ -507,7 +502,7 @@ function DashboardPage() {
                         <span className="shrink-0 font-mono tabular-nums text-micro">{time}</span>
                       </div>
                     </div>
-                    {isAdmin && (
+                    {canReadAudit && (
                       <ArrowRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                     )}
                   </>
@@ -518,7 +513,7 @@ function DashboardPage() {
 
                 // Admins land on the entry in the audit trail; the raw detail
                 // blob is readable there and never rendered in this feed.
-                return isAdmin ? (
+                return canReadAudit ? (
                   <Link key={item.id} to="/admin/audit-logs" className={rowClass}>
                     {row}
                   </Link>

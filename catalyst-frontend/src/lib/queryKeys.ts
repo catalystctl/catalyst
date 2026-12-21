@@ -58,6 +58,7 @@ export const qk = {
   nodeAssignments: (nodeId: string) => ['nodes', nodeId, 'assignments'] as const,
   nodeApiKey: (nodeId: string) => ['nodes', nodeId, 'api-key'] as const,
   accessibleNodes: () => ['nodes', 'accessible'] as const,
+  creationTargets: () => ['nodes', 'creation-targets'] as const,
   nodeStats: (id: string) => ['nodes', id, 'stats'] as const,
   nodeMetrics: (id: string) => ['nodes', id, 'metrics'] as const,
   unregisteredContainers: (nodeId: string) => ['nodes', nodeId, 'unregistered-containers'] as const,

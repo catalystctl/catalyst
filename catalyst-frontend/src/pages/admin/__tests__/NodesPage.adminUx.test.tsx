@@ -10,12 +10,36 @@ const h = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
   update: undefined as { latestVersion: string } | undefined,
+  deleteNodeIds: new Set<string>(),
 }));
 
 vi.mock('../../../hooks/useAdmin', () => ({
   useAdminNodes: () => ({ data: h.isError ? undefined : { nodes: h.nodes }, isLoading: false, isError: h.isError, refetch: h.refetch }),
 }));
 vi.mock('../../../hooks/useUpdateCheck', () => ({ useUpdateCheck: () => ({ data: h.update }) }));
+vi.mock('../../../hooks/useEffectiveAccess', async () => {
+  const { useAuthStore } = await import('../../../stores/authStore');
+  const { hasAnyPermission } = await import('../../../utils/permissions');
+  return {
+    useEffectiveAccess: () => {
+      const permissions = useAuthStore((state) => state.user?.permissions) ?? [];
+      return {
+        check: (required: readonly string[], options?: { target?: { nodeId?: string } }) => {
+          const nodeId = options?.target?.nodeId;
+          if (
+            nodeId &&
+            required.includes('node.delete') &&
+            hasAnyPermission(permissions, ['node.delete']) &&
+            !hasAnyPermission(permissions, ['*', 'admin.write'])
+          ) {
+            return h.deleteNodeIds.has(nodeId) || permissions.includes(`node.delete:${nodeId}`);
+          }
+          return hasAnyPermission(permissions, required);
+        },
+      };
+    },
+  };
+});
 vi.mock('../../../services/api/locations', () => ({ locationsApi: { list: vi.fn().mockResolvedValue([]) } }));
 vi.mock('../../../services/api/nodes', () => ({ nodesApi: { remove: h.remove } }));
 vi.mock('../../../components/nodes/LocationsManagerModal', () => ({ default: () => null }));
@@ -67,6 +91,7 @@ describe('Admin nodes list access and failures', () => {
     h.nodes = [];
     h.isError = false;
     h.update = undefined;
+    h.deleteNodeIds = new Set<string>();
     h.remove.mockReset();
     h.refetch.mockReset();
     h.success.mockReset();
@@ -113,7 +138,7 @@ describe('Admin nodes list access and failures', () => {
 
   it('does not offer delete on nodes outside a node.delete holder’s assignments', async () => {
     h.nodes = [node('node-1'), node('node-2')];
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [node('node-2')] }) }));
+    h.deleteNodeIds = new Set(['node-2']);
     useAuthStore.setState({ user: { id: 'deleter', permissions: ['node.delete'] } as never });
     page();
     const rows = screen.getAllByRole('listitem');
@@ -123,7 +148,7 @@ describe('Admin nodes list access and failures', () => {
 
   it('reports successful and failed deletions separately and retains failed selection', async () => {
     h.nodes = [node('node-1'), node('node-2')];
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: h.nodes }) }));
+    h.deleteNodeIds = new Set(['node-1', 'node-2']);
     h.remove.mockImplementation((id: string) => id === 'node-2' ? Promise.reject(new Error('blocked')) : Promise.resolve());
     useAuthStore.setState({ user: { id: 'deleter', permissions: ['node.delete'] } as never });
     page();

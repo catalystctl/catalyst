@@ -24,11 +24,12 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useNode, useNodeStats } from '../../hooks/useNodes';
 import NodeUpdateModal from '../../components/nodes/NodeUpdateModal';
+import LocationsManagerModal from '../../components/nodes/LocationsManagerModal';
 import NodeDeleteDialog from '../../components/nodes/NodeDeleteDialog';
 import NodeAssignmentsList from '../../components/nodes/NodeAssignmentsList';
 import NodeAssignmentModal from '../../components/nodes/NodeAssignmentModal';
 import { nodesApi } from '../../services/api/nodes';
-import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import ServerImportModal from '../../components/nodes/ServerImportModal';
 import { reportSystemError } from '../../services/api/systemErrors';
@@ -92,10 +93,31 @@ function ModalShell({
 function NodeDetailsPage() {
   const { t } = useTranslation('nodes');
   const { nodeId } = useParams();
-  const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
   const { data: node, isLoading, isError, refetch } = useNode(nodeId);
   const { data: stats } = useNodeStats(nodeId);
+  const { check: hasAccess } = useEffectiveAccess();
+  const target = { nodeId };
+  const canReadNode = hasAccess(['node.read', 'admin.read'], { target });
+  const canAgentControl = hasAccess(['node.agent_control', 'admin.write'], { target });
+  const canUpdateNode = hasAccess(['node.update', 'admin.write'], { target });
+  const canDeleteNode = hasAccess(['node.delete', 'admin.write'], { target });
+  const canCreateOnNode = hasAccess(['server.create'], { includeTargets: false }) ||
+    hasAccess(['node.create_servers', 'admin.write'], { target });
+  const canGrantNodeAccess = hasAccess(['node.grant_access', 'node.assign', 'admin.write'], {
+    includeTargets: false,
+  });
+  const hasNodeGrant = hasAccess([
+    'node.read', 'node.view_stats', 'node.update', 'node.delete',
+    'node.agent_control', 'node.manage_allocation', 'node.create_servers',
+    'admin.read', 'admin.write',
+  ], { target });
+  const canAssignNodes = canGrantNodeAccess && hasNodeGrant;
+  const canReadLocations = hasAccess(['location.read', 'admin.read', 'admin.write'], { includeTargets: false });
+  const canCreateLocation = hasAccess(['location.create', 'admin.write'], { includeTargets: false });
+  const canUpdateLocation = hasAccess(['location.update', 'admin.write'], { includeTargets: false });
+  const canDeleteLocation = hasAccess(['location.delete', 'admin.write'], { includeTargets: false });
+  const canManageLocations = canReadLocations || canCreateLocation || canUpdateLocation || canDeleteLocation;
 
   const [deployInfo, setDeployInfo] = useState<{
     deployUrl: string;
@@ -106,6 +128,7 @@ function NodeDetailsPage() {
   const [generatedApiKey, setGeneratedApiKey] = useState<string | null>(null);
   const [showAssignmentModal, setShowAssignmentModal] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [showLocationsModal, setShowLocationsModal] = useState(false);
   const [pendingCreatedLocationId, setPendingCreatedLocationId] = useState<string | null>(null);
 
   // Re-open the update modal after creating a location from within it
@@ -120,6 +143,12 @@ function NodeDetailsPage() {
     return () => window.removeEventListener('catalyst:return-to-node-update', handler);
   }, []);
 
+  useEffect(() => {
+    const handler = () => setShowLocationsModal(true);
+    window.addEventListener('catalyst:open-locations-modal', handler);
+    return () => window.removeEventListener('catalyst:open-locations-modal', handler);
+  }, []);
+
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
 
@@ -127,7 +156,7 @@ function NodeDetailsPage() {
   const { data: apiKeyStatus } = useQuery({
     queryKey: qk.nodeApiKey(nodeId!),
     queryFn: () => nodesApi.checkApiKey(nodeId!),
-    enabled: !!nodeId,
+    enabled: Boolean(nodeId && canReadNode),
     staleTime: 30_000,
     placeholderData: (prev) => prev,
   });
@@ -183,31 +212,16 @@ function NodeDetailsPage() {
     },
   });
 
-  const canWrite = useMemo(
-    () => user?.permissions?.includes('admin.write') || user?.permissions?.includes('*'),
-    [user?.permissions],
-  );
-
   const { data: unregisteredContainers = [] } = useQuery({
     queryKey: qk.unregisteredContainers(nodeId!),
     queryFn: () => nodesApi.getUnregisteredContainers(nodeId!),
-    enabled: !!nodeId,
+    enabled: Boolean(nodeId && canReadNode),
     staleTime: 60_000,
     // P0-G: discovered_servers_updated SSE invalidates this; poll as defense
     // in depth for tabs that never receive the admin stream.
     refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });
-
-  const canAssignNodes = useMemo(
-    () =>
-      !!(
-        user?.permissions?.includes('node.assign') ||
-        user?.permissions?.includes('*') ||
-        user?.permissions?.includes('admin.write')
-      ),
-    [user?.permissions],
-  );
 
   const serverList = useMemo(() => node?.servers ?? [], [node]);
   const serverListRef = useRef<HTMLDivElement>(null);
@@ -303,58 +317,70 @@ function NodeDetailsPage() {
           .filter(Boolean)
           .join(' · ')}
         actions={
-          canWrite ? (
+          canReadNode || canAgentControl || canUpdateNode || canDeleteNode ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                variant={apiKeyStatus?.exists ? 'outline' : 'default'}
-                size="sm"
-                onClick={() => apiKeyMutation.mutate()}
-                disabled={apiKeyMutation.isPending}
-                className="gap-1.5"
-              >
-                <Key className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {apiKeyMutation.isPending
-                    ? t('details.generating')
-                    : apiKeyStatus?.exists
-                      ? t('apiKey.regenerate')
-                      : t('apiKey.generate')}
-                </span>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => deployMutation.mutate()}
-                disabled={deployMutation.isPending}
-                className="gap-1.5"
-              >
-                <Terminal className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {deployMutation.isPending ? t('details.generating') : t('details.deploy')}
-                </span>
-              </Button>
-              <Button asChild size="sm" variant="outline">
-                <Link to={`/admin/nodes/${node.id}/allocations`} className="gap-1.5">
-                  <Shield className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t('details.allocations')}</span>
-                </Link>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowUpdateModal(true)}
-                className="gap-1.5"
-              >
-                <Settings className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowDeleteModal(true)}
-                className="gap-1.5 text-destructive hover:border-destructive/30 hover:bg-destructive/5 hover:text-destructive"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+              {canAgentControl && (
+                <>
+                  <Button
+                    variant={apiKeyStatus?.exists ? 'outline' : 'default'}
+                    size="sm"
+                    onClick={() => apiKeyMutation.mutate()}
+                    disabled={apiKeyMutation.isPending}
+                    className="gap-1.5"
+                  >
+                    <Key className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {apiKeyMutation.isPending
+                        ? t('details.generating')
+                        : apiKeyStatus?.exists
+                          ? t('apiKey.regenerate')
+                          : t('apiKey.generate')}
+                    </span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => deployMutation.mutate()}
+                    disabled={deployMutation.isPending}
+                    className="gap-1.5"
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {deployMutation.isPending ? t('details.generating') : t('details.deploy')}
+                    </span>
+                  </Button>
+                </>
+              )}
+              {canReadNode && (
+                <Button asChild size="sm" variant="outline">
+                  <Link to={`/admin/nodes/${node.id}/allocations`} className="gap-1.5">
+                    <Shield className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{t('details.allocations')}</span>
+                  </Link>
+                </Button>
+              )}
+              {canUpdateNode && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowUpdateModal(true)}
+                  className="gap-1.5"
+                  aria-label={t('common:actions.edit')}
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </Button>
+              )}
+              {canDeleteNode && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowDeleteModal(true)}
+                  className="gap-1.5 text-destructive hover:border-destructive/30 hover:bg-destructive/5 hover:text-destructive"
+                  aria-label={t('common:actions.delete')}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
           ) : null
         }
@@ -366,7 +392,7 @@ function NodeDetailsPage() {
           Also contains live resource bars and capacity info
           (previously duplicated in the hero + separate cards).
       ══════════════════════════════════════════════════════════════════ */}
-      <AgentControlPanel node={node} stats={stats ?? null} />
+      <AgentControlPanel node={node} stats={stats ?? null} canControl={canAgentControl} />
 
       {/* ══════════════════════════════════════════════════════════════════
           SERVERS ON NODE
@@ -434,7 +460,7 @@ function NodeDetailsPage() {
       {/* ══════════════════════════════════════════════════════════════════
           DISCOVERED SERVERS
       ══════════════════════════════════════════════════════════════════ */}
-      {canWrite && unregisteredContainers.length > 0 && (
+      {canReadNode && unregisteredContainers.length > 0 && (
         <div className="deck-panel overflow-hidden border-warning/30 px-3 py-2.5">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -443,10 +469,12 @@ function NodeDetailsPage() {
             </div>
             <div className="flex items-center gap-2">
               <LastUpdated queryKey={qk.unregisteredContainers(nodeId!)} />
-              <Button size="sm" onClick={() => setShowImportModal(true)} className="gap-1.5">
-                <Download className="h-3.5 w-3.5" />
-                {t('import.button')}
-              </Button>
+              {canCreateOnNode && (
+                <Button size="sm" onClick={() => setShowImportModal(true)} className="gap-1.5">
+                  <Download className="h-3.5 w-3.5" />
+                  {t('import.button')}
+                </Button>
+              )}
             </div>
           </div>
           <div className="text-mini text-muted-foreground/50">
@@ -500,7 +528,7 @@ function NodeDetailsPage() {
       {/* ══════════════════════════════════════════════════════════════════
           NODE ASSIGNMENTS
       ══════════════════════════════════════════════════════════════════ */}
-      {canWrite || canAssignNodes ? (
+      {canReadNode || canAssignNodes ? (
         <div className="space-y-3">
           <NodeAssignmentsList nodeId={nodeId!} canManage={canAssignNodes} />
           {canAssignNodes && (
@@ -599,8 +627,16 @@ function NodeDetailsPage() {
         </div>
       </ModalShell>
 
-      {/* Controlled Update & Delete Modals */}
-      {showUpdateModal && node && (
+      {/* Controlled Locations, Update & Delete Modals */}
+      <LocationsManagerModal
+        open={canManageLocations && showLocationsModal}
+        onOpenChange={setShowLocationsModal}
+        canRead={canReadLocations}
+        canCreate={canCreateLocation}
+        canUpdate={canUpdateLocation}
+        canDelete={canDeleteLocation}
+      />
+      {canUpdateNode && showUpdateModal && node && (
         <NodeUpdateModal
           node={node}
           open
@@ -613,7 +649,7 @@ function NodeDetailsPage() {
           createdLocationId={pendingCreatedLocationId}
         />
       )}
-      {showDeleteModal && (
+      {canDeleteNode && showDeleteModal && (
         <NodeDeleteDialog
           nodeId={node.id}
           nodeName={node.name}
@@ -627,13 +663,13 @@ function NodeDetailsPage() {
       {/* Assignment Modal */}
       <NodeAssignmentModal
         nodeId={nodeId!}
-        open={showAssignmentModal}
+        open={canAssignNodes && showAssignmentModal}
         onClose={() => setShowAssignmentModal(false)}
       />
 
       {/* Server Import Modal */}
       <ServerImportModal
-        open={showImportModal}
+        open={canCreateOnNode && showImportModal}
         onClose={() => setShowImportModal(false)}
         nodeId={nodeId!}
         containers={unregisteredContainers}

@@ -5,7 +5,9 @@ import { qk } from '@/lib/queryKeys';
 import { queryClient } from '@/lib/queryClient';
 import { serversApi } from '../../services/api/servers';
 import type { BackupStorageMode } from '../../types/server';
-import { useNodes } from '../../hooks/useNodes';
+import { useCreationNodes } from '../../hooks/useNodes';
+import { useServer } from '../../hooks/useServer';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -45,7 +47,20 @@ function TransferServerModal({ serverId, disabled = false }: Props) {
   const [open, setOpen] = useState(false);
   const [targetNodeId, setTargetNodeId] = useState('');
   const [transferMode, setTransferMode] = useState<BackupStorageMode>('local');
-  const { data: nodes = [], isLoading: nodesLoading } = useNodes();
+  const { data: server } = useServer(serverId);
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
+  const canMigrate = Boolean(server?.effectivePermissions?.includes('server.migrate'));
+  const canCreatePanel = checkEffectiveAccess(['server.create'], {
+    scope: 'panel',
+    includeTargets: false,
+  });
+  const { data: creationTargets = [], isLoading: nodesLoading } = useCreationNodes();
+  const nodes = creationTargets.filter((node) =>
+    node.id !== server?.nodeId && (canCreatePanel || checkEffectiveAccess(['node.create_servers'], {
+      target: { nodeId: node.id },
+      scope: 'node',
+    })),
+  );
   const selectedTargetNodeId = targetNodeId || nodes[0]?.id || '';
 
   const mutation = useMutation({
@@ -70,8 +85,8 @@ function TransferServerModal({ serverId, disabled = false }: Props) {
         variant="outline"
         size="sm"
         className="h-8 px-3 text-mini"
-        onClick={() => { if (!disabled) setOpen(true); }}
-        disabled={disabled}
+        onClick={() => { if (!disabled && canMigrate) setOpen(true); }}
+        disabled={disabled || !canMigrate}
       >
         {t('transferServer.transfer')}
       </Button>
@@ -130,7 +145,7 @@ function TransferServerModal({ serverId, disabled = false }: Props) {
               size="sm"
               className="h-8 px-3 text-mini"
               onClick={() => mutation.mutate()}
-              disabled={mutation.isPending || !selectedTargetNodeId || !nodes.length || disabled}
+              disabled={mutation.isPending || !selectedTargetNodeId || !nodes.length || disabled || !canMigrate}
             >
               {t('transferServer.transfer')}
             </Button>

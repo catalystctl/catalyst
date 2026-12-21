@@ -4,8 +4,8 @@ import type {FastifyRequest} from "fastify";
 import {resolveSessionUserFromHeaders} from "../lib/session-user.js";
 import {verifyAgentApiKey} from "../lib/agent-auth.js";
 import {ErrorCodes} from "../shared-types.js";
-import {hasPermission} from "../lib/permissions.js";
-import {resolveServerPermissions} from "../lib/permissions-catalog.js";
+import {resolvePrincipal} from "../lib/rbac/resolver.js";
+import {flatPrincipalPermission} from "../lib/rbac/principal.js";
 import {captureSystemError} from "../services/error-logger.js";
 import {getSecuritySettings, maxUploadBytesFromMb} from "../services/mailer.js";
 import {getMetrics} from "../services/metrics-exporter.js";
@@ -546,43 +546,14 @@ export class GatewayConnection extends GatewayBase {
     }
   }
 
-  async userHasAdminRead(userId: string) {
+  /** Broad read-admin compatibility for unfiltered realtime feeds. */
+  async userHasAdminRead(userId: string): Promise<boolean> {
     try {
-      return await hasPermission(this.prisma, userId, "admin.read");
+      const principal = await resolvePrincipal({ client: this.prisma, userId, bypassCache: true });
+      return flatPrincipalPermission(principal, 'admin.read');
     } catch (err) {
-      this.logger.warn({ err, userId }, "Failed to evaluate admin.read permission");
+      this.logger.warn({ err, userId }, "Failed to evaluate read-admin access");
       return false;
-    }
-  }
-
-  /** Full-admin (manage) permission: '*' or admin.write — mirrors
-   *  decideServerAccess in lib/server-access.ts. admin.read alone must NOT
-   *  authorize power actions or console writes. */
-  async userHasAdminWrite(userId: string) {
-    try {
-      return await hasPermission(this.prisma, userId, "admin.write");
-    } catch (err) {
-      this.logger.warn({ err, userId }, "Failed to evaluate admin.write permission");
-      return false;
-    }
-  }
-
-  /**
-   * Server-scoped role permissions: global role perms UNION RoleServerGrant
-   * UNION RoleNodeGrant rows covering this server. Used by the subscribe,
-   * server_control, and console authz paths so role-scoped grants apply
-   * over the WebSocket exactly like over the REST routes.
-   */
-  async getUserServerRolePermissions(
-    userId: string,
-    serverId: string,
-    nodeId: string,
-  ): Promise<string[]> {
-    try {
-      return await resolveServerPermissions(userId, serverId, nodeId);
-    } catch (err) {
-      this.logger.warn({ err, userId, serverId }, "Failed to load server-scoped role permissions");
-      return [];
     }
   }
 

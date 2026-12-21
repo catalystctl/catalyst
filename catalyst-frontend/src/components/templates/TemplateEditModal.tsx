@@ -63,11 +63,12 @@ type EditProps = {
  template: Template;
  open?: boolean;
  onOpenChange?: (open: boolean) => void;
+ canCreateNest: boolean;
  /** ID of a newly-created nest to auto-select (passed from parent after return-from-nests flow) */
  createdNestId?: string | null;
 };
 
-function TemplateEditModal({ template, open: controlledOpen, onOpenChange, createdNestId }: EditProps) {
+function TemplateEditModal({ template, open: controlledOpen, onOpenChange, canCreateNest, createdNestId }: EditProps) {
  const { t } = useTranslation('templates');
  const [internalOpen, setInternalOpen] = useState(false);
  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
@@ -579,18 +580,23 @@ function TemplateEditModal({ template, open: controlledOpen, onOpenChange, creat
            </label>
            {nests.length === 0 && (
             <p className="type-meta mt-1">
-             {t('edit.noNests')}{' '}
-             <Link
-              to="/admin/templates"
-              onClick={(e) => {
-               e.preventDefault();
-               window.dispatchEvent(new CustomEvent('catalyst:open-nests-modal', { detail: { returnTo: 'template-edit' } }));
-              }}
-              className="inline-flex items-center gap-0.5 font-medium text-primary hover:text-primary"
-             >
-              {t('edit.createOne')}
-             </Link>{' '}
-             {t('edit.noNestsSuffix')}
+             {t('edit.noNests')}
+             {canCreateNest && (
+              <>
+               {' '}
+               <Link
+                to="/admin/templates"
+                onClick={(e) => {
+                 e.preventDefault();
+                 window.dispatchEvent(new CustomEvent('catalyst:open-nests-modal', { detail: { returnTo: 'template-edit' } }));
+                }}
+                className="inline-flex items-center gap-0.5 font-medium text-primary hover:text-primary"
+               >
+                {t('edit.createOne')}
+               </Link>{' '}
+               {t('edit.noNestsSuffix')}
+              </>
+             )}
             </p>
            )}
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus } from 'lucide-react';
 import {
@@ -18,11 +18,11 @@ import { FormSection } from '@/components/ui/form-section';
 import { useNodeAllocations } from './useNodeAllocations';
 import { serversApi } from '../../services/api/servers';
 import { useTemplate, useTemplates } from '../../hooks/useTemplates';
-import { useNodes, useAccessibleNodes } from '../../hooks/useNodes';
+import { useCreationNodes } from '../../hooks/useNodes';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { getLocalizedErrorMessage, getLocalizedFieldErrors } from '../../i18n/api-errors';
 import { nodesApi } from '../../services/api/nodes';
-import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { adminApi } from '../../services/api/admin';
 import { useQuery } from '@tanstack/react-query';
 import type { AdminUser } from '../../types/admin';
@@ -67,24 +67,26 @@ class InstallStartError extends Error {
  */
 function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIntent?: boolean; onIntentHandled?: () => void }) {
   const { t } = useTranslation('servers');
-  const user = useAuthStore((s) => s.user);
-  const { data: accessibleNodesData } = useAccessibleNodes();
-  const accessibleNodes = accessibleNodesData?.nodes || [];
-  const hasNodeWildcard = accessibleNodesData?.hasWildcard || false;
-
-  const canCreateServer =
-    user?.permissions?.includes('*') ||
-    user?.permissions?.includes('admin.write') ||
-    user?.permissions?.includes('server.create') ||
-    hasNodeWildcard ||
-    accessibleNodes.length > 0;
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
+  const { data: creationTargets = [] } = useCreationNodes();
+  const canCreatePanel = checkEffectiveAccess(['server.create'], {
+    scope: 'panel',
+    includeTargets: false,
+  });
+  const canCreateOnNode = useCallback((targetNodeId: string) =>
+    canCreatePanel || checkEffectiveAccess(['node.create_servers'], {
+      target: { nodeId: targetNodeId },
+      scope: 'node',
+    }),
+  [canCreatePanel, checkEffectiveAccess]);
+  const canCreateServer = canCreatePanel || creationTargets.some((node) => canCreateOnNode(node.id));
 
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (!openOnIntent) return;
+    if (!openOnIntent || !canCreateServer) return;
     setOpen(true);
     onIntentHandled?.();
-  }, [openOnIntent, onIntentHandled]);
+  }, [openOnIntent, onIntentHandled, canCreateServer]);
   const [createdServerId, setCreatedServerId] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -110,11 +112,27 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   const [primaryIp, setPrimaryIp] = useState('');
   const [allocationId, setAllocationId] = useState('');
   const [allocRefreshKey, setAllocRefreshKey] = useState(0);
+  const canReadSelectedNode = Boolean(nodeId) && checkEffectiveAccess(['node.read'], {
+    target: { nodeId },
+    scope: 'node',
+  });
+  const canManageAllocations = Boolean(nodeId) && checkEffectiveAccess(['node.manage_allocation'], {
+    target: { nodeId },
+    scope: 'node',
+  });
+  const canCreateSelectedNode = Boolean(nodeId) && creationTargets.some((node) => node.id === nodeId);
+  const canReadNetworkInventory = canReadSelectedNode || canCreateSelectedNode;
+  const useCreationInventory = !canReadSelectedNode && canCreateSelectedNode;
   const {
     free: availableAllocations,
     all: nodeAllocations,
     error: allocLoadError,
-  } = useNodeAllocations(nodeId, networkMode === 'host', allocRefreshKey);
+  } = useNodeAllocations(
+    nodeId,
+    open && networkMode === 'host' && canReadNetworkInventory,
+    allocRefreshKey,
+    useCreationInventory,
+  );
   const [nodeIpPools, setNodeIpPools] = useState<
     Array<{ id: string; networkName: string; cidr: string; availableCount: number }>
   >([]);
@@ -122,9 +140,10 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   const queryClient = useQueryClient();
 
   const { data: templates = [] } = useTemplates();
-  const { data: nodes = [] } = useNodes();
-  const canSelectOwner = Boolean(user?.permissions?.some((permission) =>
-    permission === '*' || permission === 'admin.write' || permission === 'user.create'));
+  const canSelectOwner = checkEffectiveAccess(['user.create'], {
+    scope: 'panel',
+    includeTargets: false,
+  });
   const { data: ownerOptions = [], isLoading: ownersLoading, error: ownersError } = useQuery({
     queryKey: ['server-create-owners'],
     queryFn: async () => {
@@ -147,11 +166,8 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   const [availableIps, setAvailableIps] = useState<string[]>([]);
   const [ipLoadError, setIpLoadError] = useState<string | null>(null);
 
-  const isAdmin = user?.permissions?.includes('*') || user?.permissions?.includes('admin.write');
-  const canManageAllocations = isAdmin || Boolean(user?.permissions?.includes('node.manage_allocation') &&
-    (hasNodeWildcard || accessibleNodes.some((node) => node.id === nodeId)));
   const availableNodes: Array<{ id: string; name: string; locationId?: string }> =
-    isAdmin || hasNodeWildcard ? nodes : accessibleNodes;
+    creationTargets.filter((node) => canCreateOnNode(node.id));
 
   const selectedTemplate = useMemo(
     () => templates.find((t) => t.id === templateId),
@@ -242,9 +258,9 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   // offer what that agent reported. A node that has not reported a set (old
   // agent, offline) leaves it unknown and the form asks for a CPU list instead.
   const selectedNodeCpuSet = useMemo(() => {
-    const match = [...nodes, ...accessibleNodes].find((node) => node.id === nodeId);
+    const match = creationTargets.find((node) => node.id === nodeId);
     return match?.hostCpuSet ?? null;
-  }, [nodes, accessibleNodes, nodeId]);
+  }, [creationTargets, nodeId]);
   // Canonical form of the pin: the payload never carries a non-canonical list,
   // and an unparseable one blocks submit with a reason the form can show.
   const affinity = normalizeCpuAffinity(cpuAffinity);
@@ -262,10 +278,12 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   }
 
   useEffect(() => {
-    if (!nodeId || networkMode !== 'macvlan') return;
+    if (!open || !canReadNetworkInventory || !nodeId || networkMode !== 'macvlan') return;
     let active = true;
-    nodesApi
-      .ipPools(nodeId)
+    const request = useCreationInventory
+      ? nodesApi.creationInventory(nodeId).then((inventory) => inventory.ipPools)
+      : nodesApi.ipPools(nodeId);
+    request
       .then((pools) => {
         if (!active) return;
         setNodeIpPools(pools);
@@ -278,7 +296,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
     return () => {
       active = false;
     };
-  }, [nodeId, networkMode]);
+  }, [nodeId, networkMode, open, canReadNetworkInventory, useCreationInventory]);
 
   // Load available IPs when macvlan interface is selected
   const [prevIpDeps, setPrevIpDeps] = useState({ nodeId, networkMode, macvlanInterface });
@@ -298,13 +316,15 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
   }
 
   useEffect(() => {
-    if (!nodeId || networkMode !== 'macvlan' || !macvlanInterface) {
+    if (!open || !canReadNetworkInventory || !nodeId || networkMode !== 'macvlan' || !macvlanInterface) {
       return;
     }
 
     let active = true;
-    nodesApi
-      .availableIps(nodeId, macvlanInterface, 200)
+    const request = useCreationInventory
+      ? nodesApi.creationAvailableIps(nodeId, macvlanInterface, 200)
+      : nodesApi.availableIps(nodeId, macvlanInterface, 200);
+    request
       .then((ips) => {
         if (!active) return;
         setAvailableIps(ips);
@@ -318,7 +338,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
     return () => {
       active = false;
     };
-  }, [nodeId, networkMode, macvlanInterface]);
+  }, [nodeId, networkMode, macvlanInterface, open, canReadNetworkInventory, useCreationInventory]);
 
   // Load allocations for host (port mapping) mode
   const [prevAllocDeps, setPrevAllocDeps] = useState({ nodeId, networkMode, allocRefreshKey });
@@ -354,11 +374,11 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
 
   // Auto-refresh allocations when user returns from another tab
   useEffect(() => {
-    if (!nodeId || networkMode !== 'host') return;
+    if (!open || !canReadNetworkInventory || !nodeId || networkMode !== 'host') return;
     const onFocus = () => setAllocRefreshKey((k) => k + 1);
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [nodeId, networkMode]);
+  }, [nodeId, networkMode, open, canReadNetworkInventory, useCreationInventory]);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -757,7 +777,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
                                 {/* Inline create: the old link opened the node's
                                     allocation page in a NEW TAB, stranding the
                                     half-filled form (audit A1/D-dead-end). */}
-                                {canManageAllocations && nodeId && (
+                                {canManageAllocations && canReadSelectedNode && nodeId && (
                                   <CreateAllocationInline
                                     nodeId={nodeId}
                                     allocations={nodeAllocations}
@@ -770,7 +790,7 @@ function CreateServerModal({ openOnIntent = false, onIntentHandled }: { openOnIn
                             {!allocLoadError && availableAllocations.length === 0 ? (
                               <p className="type-meta">
                                 {t('fields.noAllocations')}
-                                {canManageAllocations && nodeId ? <> <CreateAllocationInline
+                                {canManageAllocations && canReadSelectedNode && nodeId ? <> <CreateAllocationInline
                                   nodeId={nodeId}
                                   allocations={nodeAllocations}
                                   variant="link"

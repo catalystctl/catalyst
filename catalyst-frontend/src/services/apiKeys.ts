@@ -44,6 +44,13 @@ export interface CreateApiKeyRequest {
   expiresIn?: number;
   allPermissions?: boolean;
   permissions?: string[];
+  grants?: Array<{
+    scope: 'panel' | 'node' | 'node_servers' | 'server';
+    nodeId: string | null;
+    serverId: string | null;
+    permissions: string[];
+    expiresAt: string | null;
+  }>;
   metadata?: Record<string, any>;
   rateLimitMax?: number;
   rateLimitTimeWindow?: number;

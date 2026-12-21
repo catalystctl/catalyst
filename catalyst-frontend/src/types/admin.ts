@@ -1,3 +1,5 @@
+import type { AccessGrant } from '../components/admin/rbac/types';
+
 export interface AdminStats {
   users: number;
   servers: number;
@@ -355,6 +357,11 @@ export interface Role {
   scope?: RoleScope;
   serverGrants?: Array<{ serverId: string; permissions: string[]; server?: { name: string; node?: { name: string } } }>;
   nodeGrants?: Array<{ nodeId: string | null; permissions: string[]; node?: { name: string } | null }>;
+  grants?: AccessGrant[];
+  administratorLevel?: boolean;
+  personalForUserId?: string | null;
+  migratedFrom?: string[];
+  users?: Array<{ id: string; email: string; username: string }>;
   createdAt: string;
   updatedAt: string;
 }

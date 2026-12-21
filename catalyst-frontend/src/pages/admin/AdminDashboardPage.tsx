@@ -10,21 +10,24 @@ import TabEmptyState from '../../components/servers/tabs/TabEmptyState';
 import { BracketLabel, StatusLed } from '../../components/deck/primitives';
 import { Button } from '@/components/ui/button';
 import LastUpdated from '@/components/shared/LastUpdated';
-import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { Server, Activity, ArrowUpRight, Database } from 'lucide-react';
 
 function AdminDashboardPage() {
   const { t } = useTranslation('admin');
-  const permissions = useAuthStore((state) => state.user?.permissions);
-  const canManageSettings = permissions?.includes('*') || permissions?.includes('admin.write');
-  const { data: stats } = useAdminStats();
-  const { data: health, isLoading: healthLoading } = useAdminHealth();
-  const { data: nodesData } = useAdminNodes();
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
+  const canReadSettings = checkEffectiveAccess(['settings.read'], { scope: 'panel', includeTargets: false });
+  const canManageSettings = checkEffectiveAccess(['settings.write'], { scope: 'panel', includeTargets: false });
+  const canViewNodes = checkEffectiveAccess(['node.read', 'node.create']);
+  const canCreateNode = checkEffectiveAccess(['node.create'], { scope: 'panel', includeTargets: false });
+  const { data: stats } = useAdminStats(canReadSettings);
+  const { data: health, isLoading: healthLoading } = useAdminHealth(canReadSettings);
+  const { data: nodesData } = useAdminNodes(undefined, canViewNodes);
   const {
     data: clusterMetrics,
     isLoading: metricsLoading,
     dataUpdatedAt: metricsUpdatedAt,
-  } = useClusterMetrics(60_000);
+  } = useClusterMetrics(60_000, canViewNodes);
 
   const nodes = nodesData?.nodes ?? [];
   const onlineNodes = nodes.filter((n) => n.isOnline).length;
@@ -43,9 +46,11 @@ function AdminDashboardPage() {
         })}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" className="h-8 px-3 text-mini" asChild>
-              <Link to="/admin/nodes">{t('dashboard.nav.nodes')}</Link>
-            </Button>
+            {canViewNodes && (
+              <Button variant="outline" size="sm" className="h-8 px-3 text-mini" asChild>
+                <Link to="/admin/nodes">{t('dashboard.nav.nodes')}</Link>
+              </Button>
+            )}
             {canManageSettings && (
               <Button variant="outline" size="sm" className="h-8 px-3 text-mini" asChild>
                 <Link to="/admin/system">{t('dashboard.nav.settings')}</Link>
@@ -57,9 +62,11 @@ function AdminDashboardPage() {
 
       {/* ── Charts & Health ── */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <ClusterResourcesChart data={clusterMetrics} isLoading={metricsLoading} />
-        </div>
+        {canViewNodes && (
+          <div className="lg:col-span-2">
+            <ClusterResourcesChart data={clusterMetrics} isLoading={metricsLoading} />
+          </div>
+        )}
 
         <div className="deck-panel lg:col-span-1">
           <div className="flex items-center border-b border-border/50 bg-surface-1/40 px-3 py-1.5">
@@ -72,14 +79,16 @@ function AdminDashboardPage() {
               loading={healthLoading}
               icon={Database}
             />
-            <HealthRow
-              label={t('dashboard.health.clusterNodes')}
-              status={onlineNodes > 0 && offlineNodes === 0}
-              loading={healthLoading}
-              detail={`${onlineNodes}/${nodes.length}`}
-              icon={Server}
-            />
-            {!healthLoading && (
+            {canViewNodes && (
+              <HealthRow
+                label={t('dashboard.health.clusterNodes')}
+                status={onlineNodes > 0 && offlineNodes === 0}
+                loading={healthLoading}
+                detail={`${onlineNodes}/${nodes.length}`}
+                icon={Server}
+              />
+            )}
+            {canViewNodes && !healthLoading && (
               <div className="flex items-center justify-between px-3 py-1.5 text-mini text-muted-foreground">
                 <span>{t('dashboard.health.lastChecked')}</span>
                 {/* Real cluster-metrics fetch time, not a render-time fake. */}
@@ -90,6 +99,7 @@ function AdminDashboardPage() {
         </div>
       </div>
 
+      {canViewNodes && (
       <div className="deck-panel">
         <div className="flex items-center justify-between border-b border-border/50 bg-surface-1/40 px-3 py-1.5">
           <BracketLabel>{t('dashboard.nodes.title')}</BracketLabel>
@@ -103,11 +113,11 @@ function AdminDashboardPage() {
           <TabEmptyState
             title={t('dashboard.nodes.emptyTitle')}
             description={t('dashboard.nodes.emptyDescription')}
-            action={
+            action={canCreateNode ? (
               <Button variant="outline" size="sm" className="h-8 px-3 text-mini" asChild>
                 <Link to="/admin/nodes">{t('dashboard.nodes.addNode')}</Link>
               </Button>
-            }
+            ) : undefined}
           />
         ) : (
           <div className="divide-y divide-border/40">
@@ -129,6 +139,7 @@ function AdminDashboardPage() {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

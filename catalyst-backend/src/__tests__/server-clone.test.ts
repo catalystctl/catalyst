@@ -20,6 +20,7 @@ import {
   clearCloneProvenanceMemory,
   cloneFingerprint,
   loadCloneSource,
+  persistClone,
   resolveCloneMode,
   storeClonePreflight,
   storeCloneProvenance,
@@ -51,6 +52,23 @@ const adminAuth: CloneAuth = {
   canManageSuspended: true,
   canSetArbitraryEnvironment: true,
   canAccessTargetNode: true,
+  canReadFiles: true,
+  canShare: true,
+  canSchedule: true,
+  canCopyDatabases: true,
+  canManageMods: true,
+  sourcePermissions: [
+    'server.read',
+    'server.clone',
+    'server.migrate',
+    'server.share',
+    'server.schedule',
+    'file.read',
+    'file.write',
+    'database.read',
+    'database.create',
+    'mods.manage',
+  ],
 };
 
 function getNextPort() {
@@ -111,10 +129,52 @@ async function createServer(nodeId: string, overrides: Record<string, any> = {})
   return server;
 }
 
-function buildTestApp(gateway: Record<string, unknown> = {}) {
+async function createTargetedCloneActor(
+  sourceId: string,
+  targetNodeId: string,
+  createScope: 'panel' | 'node',
+) {
+  const role = await prisma.role.create({
+    data: { name: `clone-targeted-${nanoid(8)}`, permissions: [] },
+  });
+  const user = await prisma.user.create({
+    data: {
+      email: `clone-targeted-${nanoid(8)}@example.com`,
+      username: `clonetargeted${nanoid(4)}`,
+      name: 'Targeted Clone Tester',
+      emailVerified: true,
+      roles: { connect: { id: role.id } },
+    },
+  });
+  await prisma.roleGrant.createMany({
+    data: [
+      createScope === 'panel'
+        ? { roleId: role.id, scope: 'panel', nodeId: null, serverId: null, permissions: ['server.create'] }
+        : { roleId: role.id, scope: 'node', nodeId: targetNodeId, serverId: null, permissions: ['node.create_servers'] },
+      {
+        roleId: role.id,
+        scope: 'server',
+        nodeId: null,
+        serverId: sourceId,
+        permissions: ['server.clone', 'server.read'],
+      },
+    ],
+  });
+  return { role, user };
+}
+
+async function deleteTargetedCloneActor(actor: { role: { id: string }; user: { id: string } }) {
+  await prisma.user.delete({ where: { id: actor.user.id } }).catch(() => {});
+  await prisma.role.delete({ where: { id: actor.role.id } }).catch(() => {});
+}
+
+function buildTestApp(
+  gateway: Record<string, unknown> = {},
+  actor?: { userId: string; permissions?: string[]; apiKeyId?: string },
+) {
   const app = Fastify({ logger: false });
   app.decorate('authenticate', async (request: any) => {
-    request.user = {
+    request.user = actor ?? {
       userId,
       email: 'clone@example.com',
       username: 'cloneuser',
@@ -361,7 +421,7 @@ describe('buildClonePlan', () => {
     expect(denied.blockers.map((b) => b.code)).toContain('CLONE_SOURCE_SUSPENDED');
   });
 
-  it('blocks a cross-node clone without server.transfer', async () => {
+  it('blocks a cross-node clone without server.migrate', async () => {
     const source = await createServer(nodeAId);
     const loaded = await loadCloneSource(source.id);
     const plan = await buildClonePlan({
@@ -370,6 +430,120 @@ describe('buildClonePlan', () => {
       auth: { ...adminAuth, canTransfer: false },
     });
     expect(plan.blockers.map((b) => b.code)).toContain('PERMISSION_DENIED');
+  });
+  it('denies target creation and full file copying without the respective grants', async () => {
+    const source = await createServer(nodeAId);
+    const loaded = await loadCloneSource(source.id);
+    const plan = await buildClonePlan({
+      source: loaded,
+      raw: baseRequest({ mode: 'full', includeAccess: false, includeRoleGrants: false }),
+      auth: { ...adminAuth, canCreate: false, canReadFiles: false },
+    });
+    expect(plan.blockers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'PERMISSION_DENIED', field: 'nodeId' }),
+      expect.objectContaining({ code: 'PERMISSION_DENIED', field: 'source' }),
+    ]));
+  });
+
+  it('denies each requested optional surface without its own permission', async () => {
+    const source = await createServer(nodeAId);
+    const loaded = await loadCloneSource(source.id);
+    const plan = await buildClonePlan({
+      source: loaded,
+      raw: baseRequest({
+        includeAccess: true,
+        includeRoleGrants: true,
+        includeScheduledTasks: true,
+        includeDatabases: true,
+        includeInstalledMods: true,
+      }),
+      auth: {
+        ...adminAuth,
+        canShare: false,
+        canSchedule: false,
+        canCopyDatabases: false,
+        canManageMods: false,
+      },
+    });
+    expect(plan.blockers.filter((blocker) => blocker.code === 'PERMISSION_DENIED').map((blocker) => blocker.field))
+      .toEqual(expect.arrayContaining([
+        'includeAccess',
+        'includeRoleGrants',
+        'includeScheduledTasks',
+        'includeDatabases',
+        'includeInstalledMods',
+      ]));
+  });
+
+  it('blocks copying a share whose permissions exceed the effective source set', async () => {
+    const source = await createServer(nodeAId);
+    await prisma.serverAccess.create({
+      data: {
+        serverId: source.id,
+        userId: otherUserId,
+        permissions: ['server.delete'],
+        systemOwnerGrant: false,
+      },
+    });
+    try {
+      const loaded = await loadCloneSource(source.id);
+      const raw = baseRequest({ includeAccess: true, includeRoleGrants: false });
+      const denied = await buildClonePlan({ source: loaded, raw, auth: adminAuth });
+      expect(denied.blockers).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'PERMISSION_DENIED', field: 'includeAccess' }),
+      ]));
+
+      const allowed = await buildClonePlan({
+        source: loaded,
+        raw,
+        auth: { ...adminAuth, sourcePermissions: [...adminAuth.sourcePermissions, 'server.delete'] },
+      });
+      expect(allowed.blockers.filter((blocker) => blocker.field === 'includeAccess')).toHaveLength(0);
+    } finally {
+      await prisma.serverAccess.deleteMany({ where: { serverId: source.id, userId: otherUserId } });
+    }
+  });
+
+  it('blocks copying a role link whose role exceeds the effective source set', async () => {
+    const source = await createServer(nodeAId);
+    const role = await prisma.role.create({
+      data: { name: `clone-limited-${nanoid(8)}`, permissions: ['server.delete'] },
+    });
+    await prisma.serverRole.create({ data: { serverId: source.id, roleId: role.id } });
+    try {
+      const loaded = await loadCloneSource(source.id);
+      const raw = baseRequest({ includeAccess: false, includeRoleGrants: true });
+      const denied = await buildClonePlan({ source: loaded, raw, auth: adminAuth });
+      expect(denied.blockers).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'PERMISSION_DENIED', field: 'includeRoleGrants' }),
+      ]));
+
+      const allowed = await buildClonePlan({
+        source: loaded,
+        raw,
+        auth: { ...adminAuth, sourcePermissions: [...adminAuth.sourcePermissions, 'server.delete'] },
+      });
+      expect(allowed.blockers.filter((blocker) => blocker.field === 'includeRoleGrants')).toHaveLength(0);
+    } finally {
+      await prisma.serverRole.deleteMany({ where: { serverId: source.id, roleId: role.id } });
+      await prisma.role.delete({ where: { id: role.id } }).catch(() => {});
+    }
+  });
+
+  it('revalidates surface authorization in persistence before writing', async () => {
+    const source = await createServer(nodeAId);
+    const loaded = await loadCloneSource(source.id);
+    const plan = await buildClonePlan({
+      source: loaded,
+      raw: baseRequest({ includeAccess: true, includeRoleGrants: false }),
+      auth: adminAuth,
+    });
+    const before = await prisma.server.count();
+    await expect(persistClone(plan, { ...adminAuth, canShare: false })).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+      status: 403,
+    });
+    expect(await prisma.server.count()).toBe(before);
   });
 });
 
@@ -503,6 +677,91 @@ describe('POST /:serverId/clone/preflight (disk probe)', () => {
   });
 });
 
+describe('clone target-aware route authorization', () => {
+  const configurationPayload = (targetNodeId: string) => ({
+    mode: 'configuration',
+    targetNodeId,
+    includeAccess: false,
+    includeRoleGrants: false,
+    includeScheduledTasks: false,
+    includeDatabases: false,
+    includeInstalledMods: false,
+  });
+
+  it('allows a targeted source grant without making it global', async () => {
+    const source = await createServer(nodeAId);
+    const otherSource = await createServer(nodeAId);
+    const actor = await createTargetedCloneActor(source.id, nodeAId, 'panel');
+    const app = buildTestApp({}, { userId: actor.user.id });
+    await app.register(serverRoutes, { prefix: '/api/servers' });
+    try {
+      const allowed = await app.inject({
+        method: 'POST',
+        url: `/api/servers/${source.id}/clone/preflight`,
+        payload: configurationPayload(nodeAId),
+      });
+      expect(allowed.statusCode).toBe(200);
+      expect(JSON.parse(allowed.body).data.blockers.filter((blocker: any) => blocker.code === 'PERMISSION_DENIED'))
+        .toHaveLength(0);
+
+      const denied = await app.inject({
+        method: 'POST',
+        url: `/api/servers/${otherSource.id}/clone/preflight`,
+        payload: configurationPayload(nodeAId),
+      });
+      expect(denied.statusCode).toBe(403);
+    } finally {
+      await app.close();
+      await deleteTargetedCloneActor(actor);
+    }
+  });
+
+  it('intersects targeted clone and target creation grants with the API-key ceiling', async () => {
+    const source = await createServer(nodeAId);
+    const actor = await createTargetedCloneActor(source.id, nodeAId, 'node');
+    const keyBase = {
+      userId: actor.user.id,
+      apiKeyId: 'targeted-clone-key',
+    };
+    const allowedApp = buildTestApp({}, {
+      ...keyBase,
+      permissions: [
+        `node.create_servers:${nodeAId}`,
+        `server.clone:${source.id}`,
+        `server.read:${source.id}`,
+      ],
+    });
+    await allowedApp.register(serverRoutes, { prefix: '/api/servers' });
+    const deniedApp = buildTestApp({}, {
+      ...keyBase,
+      apiKeyId: 'targeted-clone-key-no-clone',
+      permissions: [`node.create_servers:${nodeAId}`, `server.read:${source.id}`],
+    });
+    await deniedApp.register(serverRoutes, { prefix: '/api/servers' });
+    try {
+      const allowed = await allowedApp.inject({
+        method: 'POST',
+        url: `/api/servers/${source.id}/clone/preflight`,
+        payload: configurationPayload(nodeAId),
+      });
+      expect(allowed.statusCode).toBe(200);
+      expect(JSON.parse(allowed.body).data.blockers.filter((blocker: any) => blocker.code === 'PERMISSION_DENIED'))
+        .toHaveLength(0);
+
+      const denied = await deniedApp.inject({
+        method: 'POST',
+        url: `/api/servers/${source.id}/clone/preflight`,
+        payload: configurationPayload(nodeAId),
+      });
+      expect(denied.statusCode).toBe(403);
+    } finally {
+      await allowedApp.close();
+      await deniedApp.close();
+      await deleteTargetedCloneActor(actor);
+    }
+  });
+});
+
 describe('clone preflight store', () => {
   it('is single-use and scoped to the issuing user', async () => {
     const source = await createServer(nodeAId);
@@ -580,6 +839,11 @@ describe('POST /:serverId/clone', () => {
     expect(stored.description).toBe(source.description);
     expect(stored.templateId).toBe(templateId);
     expect(stored.nodeId).toBe(nodeAId);
+    expect(
+      await prisma.serverAccess.findUnique({
+        where: { userId_serverId: { userId: stored.ownerId, serverId: clone.id } },
+      }),
+    ).toBeNull();
 
     const install = sent.find((message) => message.type === 'install_server');
     expect(install).toBeTruthy();

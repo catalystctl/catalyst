@@ -21,6 +21,8 @@ import type { UpdateLevel } from '../lib/update-levels.js';
 import { hasGrant } from '../lib/permissions.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
+import { flatPrincipalPermission } from '../lib/rbac/principal.js';
+import { requestRbacPrincipal } from '../lib/rbac/request.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -32,9 +34,13 @@ function isCacheStale(status: ReturnType<typeof getUpdateStatus>): boolean {
 export async function updateRoutes(app: FastifyInstance) {
 	const authenticate = (app as any).authenticate;
 
-	// hasGrant semantics: '*' / admin.write satisfy anything; admin.read
-	// satisfies read-class requirements only.
+	// The attached request Principal is authoritative when present (exact
+	// canonical match, intersected with the API-key ceiling); the flat-array
+	// hasGrant path is the legacy/test fallback ('*' / admin.write satisfy
+	// anything, admin.read satisfies read-class requirements only).
 	const checkPerm = (request: any, permission: string): boolean => {
+		const principal = requestRbacPrincipal(request);
+		if (principal !== null) return flatPrincipalPermission(principal, permission);
 		const perms: string[] = request.user?.permissions ?? [];
 		return hasGrant(perms, permission);
 	};
@@ -44,8 +50,8 @@ export async function updateRoutes(app: FastifyInstance) {
 		'/status',
 		{ schema: { summary: 'Get panel update status', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!checkPerm(request, 'admin.read')) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+			if (!checkPerm(request, 'settings.read')) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
 			}
 
 			if (isCacheStale(getUpdateStatus())) {
@@ -78,8 +84,8 @@ export async function updateRoutes(app: FastifyInstance) {
 		'/settings',
 		{ schema: { summary: 'Get automatic update settings', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!checkPerm(request, 'admin.read')) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+			if (!checkPerm(request, 'settings.read')) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
 			}
 
 			const stored = await readStoredAutoUpdateSettings();
@@ -107,8 +113,8 @@ export async function updateRoutes(app: FastifyInstance) {
 		'/settings',
      { schema: { summary: 'Update automatic update settings', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 400: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true }, 409: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!checkPerm(request, 'admin.write')) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+			if (!checkPerm(request, 'settings.write')) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
 			}
 
 			const capability = await resolveUpdateCapability();
@@ -180,8 +186,8 @@ export async function updateRoutes(app: FastifyInstance) {
 		},
 	);
 
-	// Force a release check now (update.trigger; admin.write/* still pass
-	// via hasGrant implications).
+	// Force a release check now. update.trigger is the canonical gate;
+	// admin.write and * still pass because their expansion includes it.
 	app.post(
 		'/check',
 		{ schema: { summary: 'Check for a panel update', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
@@ -202,8 +208,8 @@ export async function updateRoutes(app: FastifyInstance) {
 		},
 	);
 
-	// Trigger update (update.trigger; admin.write/* still pass via hasGrant
-	// implications). Optional `level` restricts how far the update may go:
+	// Trigger update (update.trigger; admin.write/* still pass because their
+	// expansion includes it). Optional `level` restricts how far the update may go:
 	// patch (same major.minor), minor (same major) or major (latest overall).
 	// The host service still resolves and verifies the actual release.
 	app.post(
@@ -288,8 +294,8 @@ export async function updateRoutes(app: FastifyInstance) {
 		'/state',
 		{ schema: { summary: 'Get live panel update state', tags: ['Update'], response: { 200: { type: 'object', additionalProperties: true }, 403: { type: 'object', additionalProperties: true } } }, preHandler: [authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!checkPerm(request, 'admin.read')) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+			if (!checkPerm(request, 'settings.read')) {
+				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
 			}
 			return reply.send(getUpdateState());
 		},

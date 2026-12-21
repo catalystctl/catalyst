@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState, useEffect, useRef } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useTranslation, Trans } from 'react-i18next';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -41,8 +41,7 @@ import {
 } from '../../components/ui/dropdown-menu';
 import { useAdminNodes } from '../../hooks/useAdmin';
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
-import { useAuthStore } from '../../stores/authStore';
-import { hasAnyPermission } from '../../components/auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import type { NodeInfo } from '../../types/node';
 import { nodesApi } from '../../services/api/nodes';
 import { locationsApi } from '../../services/api/locations';
@@ -289,48 +288,28 @@ function AdminNodesPage() {
   const { data, isLoading, isError, refetch } = useAdminNodes({
     search: deferredSearch.trim() || undefined,
   });
-  const { data: updateData } = useUpdateCheck();
-  const user = useAuthStore((s) => s.user);
+  const { check: hasAccess } = useEffectiveAccess();
+  const canCheckUpdates = hasAccess(['settings.read', 'admin.read', 'admin.write'], { includeTargets: false });
+  const { data: updateData } = useUpdateCheck(canCheckUpdates);
+  const canReadLocations = hasAccess(['location.read', 'admin.read', 'admin.write'], { includeTargets: false });
+  const canCreateLocation = hasAccess(['location.create', 'admin.write'], { includeTargets: false });
+  const canUpdateLocation = hasAccess(['location.update', 'admin.write'], { includeTargets: false });
+  const canDeleteLocation = hasAccess(['location.delete', 'admin.write'], { includeTargets: false });
+  const canManageLocations =
+    canReadLocations || canCreateLocation || canUpdateLocation || canDeleteLocation;
+  const canCreate = hasAccess(['node.create', 'admin.write'], { includeTargets: false });
+  const canDelete = hasAccess(['node.delete', 'admin.write']);
+  const mayDeleteNode = useCallback(
+    (id: string) => hasAccess(['node.delete', 'admin.write'], { target: { nodeId: id } }),
+    [hasAccess],
+  );
 
   const { data: locations = [] } = useQuery({
     queryKey: qk.locations(),
     queryFn: locationsApi.list,
+    enabled: canReadLocations,
     staleTime: 5 * 60 * 1000,
   });
-
-  const canWrite = useMemo(
-    () => user?.permissions?.includes('admin.write') || user?.permissions?.includes('*'),
-    [user?.permissions],
-  );
-
-  // hasAnyPermission mirrors the backend hasGrant gates: exact grant,
-  // scoped variant (node.create:node_x), admin.write, '*'. admin.read
-  // stays denied — node writes are not read-everything.
-  const canCreate = useMemo(
-    () => hasAnyPermission(user?.permissions, ['node.create']),
-    [user?.permissions],
-  );
-
-  const canDelete = useMemo(
-    () => hasAnyPermission(user?.permissions, ['node.delete']),
-    [user?.permissions],
-  );
-  const canDeleteAnyNode = canDelete && Boolean(canWrite);
-  const {
-    data: assignedNodeIds,
-    isError: accessError,
-    refetch: refetchAccess,
-  } = useQuery({
-    queryKey: ['admin', 'node-delete-access', user?.id],
-    enabled: canDelete && !canDeleteAnyNode && Boolean(user?.id),
-    queryFn: async () => {
-      const response = await fetch(`/api/roles/users/${encodeURIComponent(user!.id)}/nodes`);
-      if (!response.ok) throw new Error('Failed to load node access');
-      const payload = (await response.json()) as { data?: { id: string }[] };
-      return new Set((payload.data ?? []).map((node) => node.id));
-    },
-  });
-  const mayDeleteNode = (id: string) => canDeleteAnyNode || Boolean(assignedNodeIds?.has(id));
 
   useEffect(() => {
     const handler = () => setLocationsModalOpen(true);
@@ -441,22 +420,16 @@ function AdminNodesPage() {
   }, [filteredNodes, locationMap]);
 
   const filteredIds = useMemo(
-    () =>
-      filteredNodes
-        .filter((node) => canDeleteAnyNode || Boolean(assignedNodeIds?.has(node.id)))
-        .map((node) => node.id),
-    [filteredNodes, assignedNodeIds, canDeleteAnyNode],
+    () => filteredNodes.filter((node) => mayDeleteNode(node.id)).map((node) => node.id),
+    [filteredNodes, mayDeleteNode],
   );
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIdSet.has(id));
 
   const currentNodeIds = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes]);
   const validSelectedIds = useMemo(
-    () =>
-      selectedIds.filter(
-        (id) => currentNodeIds.has(id) && (canDeleteAnyNode || assignedNodeIds?.has(id)),
-      ),
-    [selectedIds, currentNodeIds, assignedNodeIds, canDeleteAnyNode],
+    () => selectedIds.filter((id) => currentNodeIds.has(id) && mayDeleteNode(id)),
+    [selectedIds, currentNodeIds, mayDeleteNode],
   );
 
   if (validSelectedIds.length !== selectedIds.length) {
@@ -551,7 +524,7 @@ function AdminNodesPage() {
         <div className="flex flex-wrap items-center gap-2">
           <LastUpdated queryKey={qk.adminNodes()} />
           {canCreate && <NodeCreateModal />}
-          {canWrite && (
+          {canManageLocations && (
             <button
               type="button"
               onClick={() => setLocationsModalOpen(true)}
@@ -566,14 +539,6 @@ function AdminNodesPage() {
 
       {/* ── The deck: tabs, controls, columns, rows and totals in one frame ── */}
       <div className="deck-panel flex min-h-0 flex-col overflow-hidden">
-        {accessError && (
-          <div className="p-3">
-            <TabErrorState
-              message={t('nodes.deleteAccessLoadFailed')}
-              onRetry={() => refetchAccess()}
-            />
-          </div>
-        )}
         {/* Control strip */}
         <div className="flex flex-wrap items-center gap-2 border-b border-border/50 bg-surface-1/40 px-3 py-1.5">
           {locations.length > 0 && (
@@ -932,7 +897,14 @@ function AdminNodesPage() {
       </div>
 
       {/* ── Delete Confirmation Dialog ── */}
-      <LocationsManagerModal open={locationsModalOpen} onOpenChange={setLocationsModalOpen} />
+      <LocationsManagerModal
+        open={canManageLocations && locationsModalOpen}
+        onOpenChange={setLocationsModalOpen}
+        canRead={canReadLocations}
+        canCreate={canCreateLocation}
+        canUpdate={canUpdateLocation}
+        canDelete={canDeleteLocation}
+      />
       <ConfirmDialog
         open={!!deleteTargets}
         title={t('nodes.deleteDialog.title')}

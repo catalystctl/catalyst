@@ -271,6 +271,50 @@ describe('request-based isAdminUser + key ceiling', () => {
   });
 });
 
+describe('server alert resolution keeps panel and server grants separate', () => {
+  it('does not let panel settings.write alone resolve a server alert', async () => {
+    const alert = await prisma.alert.create({
+      data: {
+        userId: otherUserId,
+        serverId,
+        type: 'server_crashed',
+        severity: 'warning',
+        title: 'Panel-write must not resolve server alert',
+        message: 'Target alert.update is required',
+      },
+    });
+    try {
+      const res = await injectAs(otherUserId, ['settings.write'], 'POST', `/api/alerts/${alert.id}/resolve`);
+      expect(res.statusCode).toBe(403);
+      expect((await prisma.alert.findUnique({ where: { id: alert.id } }))?.resolved).toBe(false);
+    } finally {
+      await prisma.alert.delete({ where: { id: alert.id } }).catch(() => {});
+    }
+  });
+
+  it('does not let panel settings.write alone bulk-resolve a server alert', async () => {
+    const alert = await prisma.alert.create({
+      data: {
+        userId: otherUserId,
+        serverId,
+        type: 'server_crashed',
+        severity: 'critical',
+        title: 'Panel-write must not bulk-resolve server alert',
+        message: 'Target alert.update is required',
+      },
+    });
+    try {
+      const res = await injectAs(otherUserId, ['settings.write'], 'POST', '/api/alerts/bulk-resolve', {
+        alertIds: [alert.id],
+      });
+      expect(res.statusCode).toBe(403);
+      expect((await prisma.alert.findUnique({ where: { id: alert.id } }))?.resolved).toBe(false);
+    } finally {
+      await prisma.alert.delete({ where: { id: alert.id } }).catch(() => {});
+    }
+  });
+});
+
 describe('alert.read visibility widening', () => {
   it('a ServerAccess alert.read holder sees server alerts in the list', async () => {
     const res = await injectAs(accessUserId, ['alert.read'], 'GET', `/api/alerts?serverId=${serverId}`);

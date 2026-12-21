@@ -12,8 +12,14 @@
  */
 
 import { prisma } from "../db.js";
+import type { Prisma } from "../generated/prisma/client.js";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { invalidateAgentApiKeyCache } from "../lib/agent-auth.js";
+import {
+  cacheTtlBoundedByExpiry,
+  clampApiKeyCacheTtl,
+  type KeyGrantJson,
+} from "../lib/api-key-rbac.js";
 import { SimpleCache, registerCacheStats } from "../lib/cache.js";
 import { broadcastCacheInvalidate, onCacheInvalidate } from "../lib/cache-bus.js";
 import { checkRateLimit } from "../lib/rate-limiter.js";
@@ -198,6 +204,12 @@ export interface CreateApiKeyParams {
   expiresIn?: number; // seconds
   allPermissions?: boolean;
   permissions?: string[];
+  /**
+   * Exact target-aware ceiling stored in apikey.grants (rulings C11/C12).
+   * Null or empty keeps the legacy flat-permissions ceiling. Grant-level
+   * expiry is rejected on writes; the key row's expiresAt is the only expiry.
+   */
+  grants?: KeyGrantJson[] | null;
   metadata?: Record<string, unknown>;
   rateLimitEnabled?: boolean;
   rateLimitMax?: number;
@@ -256,6 +268,7 @@ export async function createApiKey(params: CreateApiKeyParams): Promise<ApiKeyRe
     expiresIn,
     allPermissions = false,
     permissions = [],
+    grants = null,
     metadata,
     rateLimitEnabled = true,
     rateLimitMax = 100,
@@ -295,6 +308,11 @@ export async function createApiKey(params: CreateApiKeyParams): Promise<ApiKeyRe
       expiresAt,
       allPermissions,
       permissions,
+      // A non-empty grants array is the exact target-aware ceiling; the
+      // resolver prefers it over the legacy flat permissions column.
+      ...(grants && grants.length > 0
+        ? { grants: grants as unknown as Prisma.InputJsonValue }
+        : {}),
       metadata: mergedMetadata as any,
       rateLimitEnabled,
       rateLimitTimeWindow,
@@ -337,18 +355,18 @@ export async function createApiKey(params: CreateApiKeyParams): Promise<ApiKeyRe
  *
  * The identity resolution (prefix scan + user/role includes + HMAC compares)
  * is cached for a short TTL keyed by the hashed full key, flushed via the
- * 'apikey' cache-bus channel on revoke/update. Rate-limit accounting still
- * runs against the DB with CAS guards, so cross-worker budgets stay exact;
- * the cached `remaining` is advisory only. Set AUTH_APIKEY_CACHE_TTL_MS=0 to
- * disable.
+ * 'apikey' cache-bus channel on revoke/update. The TTL clamps to 1s..30s and
+ * never outlives the key-row expiry; only live (enabled, unexpired) records
+ * are cached, so expired input is never cached as valid (C12). Rate-limit
+ * accounting still runs against the DB with CAS guards, so cross-worker
+ * budgets stay exact; the cached `remaining` is advisory only. Set
+ * AUTH_APIKEY_CACHE_TTL_MS=0 to disable.
  */
 const DEFAULT_APIKEY_CACHE_TTL_MS = 15_000;
 
 function resolvedApikeyCacheTtl(): number {
-  const raw = config.auth.apiKeyCacheTtlMs;
-  if (!raw || !Number.isFinite(raw)) return DEFAULT_APIKEY_CACHE_TTL_MS;
-  if (raw <= 0) return 0;
-  return Math.min(300_000, Math.floor(raw));
+  // C12: clamp to 1s..30s; a non-positive configured value disables the cache.
+  return clampApiKeyCacheTtl(config.auth.apiKeyCacheTtlMs, DEFAULT_APIKEY_CACHE_TTL_MS);
 }
 
 type ApiKeyCandidate = {
@@ -512,17 +530,27 @@ export async function verifyApiKey(fullKey: string): Promise<VerifiedApiKey | nu
       }
     }
 
-    if (cacheKey && apiKeyRecord) {
-      verifiedKeyCache.set(cacheKey, apiKeyRecord, cacheTtl);
-    }
   }
 
   if (!apiKeyRecord || !apiKeyRecord.enabled) {
     return null;
   }
 
-  if (apiKeyRecord.expiresAt && new Date(apiKeyRecord.expiresAt) < new Date()) {
+  const verifiedAt = new Date();
+  if (apiKeyRecord.expiresAt && new Date(apiKeyRecord.expiresAt) < verifiedAt) {
     return null;
+  }
+
+  if (cacheKey) {
+    // C12: the cached identity never outlives the key-row expiry.
+    const ttl = cacheTtlBoundedByExpiry(
+      cacheTtl,
+      apiKeyRecord.expiresAt ? new Date(apiKeyRecord.expiresAt) : null,
+      verifiedAt,
+    );
+    if (ttl > 0) {
+      verifiedKeyCache.set(cacheKey, apiKeyRecord, ttl);
+    }
   }
 
   // Rate limit check — fixed window in Redis (or process-local fallback),

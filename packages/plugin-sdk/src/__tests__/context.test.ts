@@ -77,6 +77,8 @@ describe('createTypedContext', () => {
     expect(ctx.getUserId).toBeTypeOf('function');
     expect(ctx.hasPermission).toBeTypeOf('function');
     expect(ctx.requirePermission).toBeTypeOf('function');
+    expect(ctx.canServer).toBeTypeOf('function');
+    expect(ctx.canNode).toBeTypeOf('function');
     expect(ctx.getDeclaredEvents).toBeTypeOf('function');
     expect(ctx.emitTyped).toBeTypeOf('function');
     expect(ctx.exposeApi).toBeTypeOf('function');

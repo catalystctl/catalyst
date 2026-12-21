@@ -5,8 +5,7 @@ import { Puzzle } from 'lucide-react';
 import { usePluginTabs } from '../plugins/hooks';
 import { usePluginContext } from '../plugins/usePluginContext';
 import PluginErrorBoundary from '../plugins/PluginErrorBoundary';
-import { useAuthStore } from '../stores/authStore';
-import { hasAnyPermission } from '../components/auth/ProtectedRoute';
+import { useEffectiveAccess } from '../hooks/useEffectiveAccess';
 import LoadingSpinner from '../components/shared/LoadingSpinner';
 import { BracketLabel } from '../components/deck/primitives';
 
@@ -19,7 +18,7 @@ export default function PluginTabPage({ location, serverId }: PluginTabPageProps
   const { pluginTabId } = useParams<{ pluginTabId: string }>();
   const { reloadPlugins, initialized, loading } = usePluginContext();
   const pluginTabs = usePluginTabs(location);
-  const userPermissions = useAuthStore((s) => s.user?.permissions);
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
 
   useEffect(() => {
     if (!initialized && !loading) {
@@ -57,7 +56,11 @@ export default function PluginTabPage({ location, serverId }: PluginTabPageProps
   if (
     tab.requiredPermissions &&
     tab.requiredPermissions.length > 0 &&
-    !hasAnyPermission(userPermissions, tab.requiredPermissions)
+    !checkEffectiveAccess(tab.requiredPermissions, {
+      includeTargets: location !== 'admin',
+      target: serverId ? { serverId } : undefined,
+      scope: location === 'admin' ? 'panel' : 'any',
+    })
   ) {
     return <Navigate to={location === 'admin' ? '/admin' : '/dashboard'} replace />;
   }

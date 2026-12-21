@@ -17,6 +17,7 @@ import { authRoutes } from '../routes/auth.js';
 import { createAuthenticate } from '../middleware/authenticate.js';
 import { invalidateConfig } from '../lib/config-cache.js';
 import { invalidateAuthSessionCache } from '../lib/auth-session-cache.js';
+import { createApiKey } from '../services/api-key-service.js';
 
 const mocks = vi.hoisted(() => ({
   sentEmails: [] as Array<{ to: string; subject: string; html: string; text?: string }>,
@@ -38,6 +39,7 @@ let app: FastifyInstance;
 let originalSecurityRow: Record<string, unknown> | null = null;
 let previousDisableRateLimit: string | undefined;
 const createdUserIds: string[] = [];
+const createdRoleIds: string[] = [];
 
 function buildApp(): FastifyInstance {
   const instance = Fastify({ logger: false });
@@ -176,6 +178,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close().catch(() => {});
   await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+  await prisma.role.deleteMany({ where: { id: { in: createdRoleIds } } });
   await prisma.verification.deleteMany({ where: { value: { in: createdUserIds } } });
   await prisma.authLockout.deleteMany({ where: { email: { contains: 'auth-flow-' } } }).catch(() => {});
   if (originalSecurityRow) {
@@ -323,5 +326,71 @@ describe('auth route flows', () => {
     const blocked = await login(locked.email, PASSWORD);
     expect(blocked.statusCode).toBe(429);
     expect(blocked.json()).toMatchObject({ code: 'RATE_LIMITED' });
+  });
+
+  it('projects RBAC and Direct access through login and me with API-key cache isolation', async () => {
+    const { email, username } = uniqueUser('rbac');
+    const registered = await register(email, username);
+    expect(registered.status).toBe(200);
+    expect(registered.body.data.permissions).toEqual([]);
+    await verifyUserViaEmail(email);
+
+    const user = await prisma.user.findFirst({ where: { email } });
+    expect(user).toBeTruthy();
+    const role = await prisma.role.create({
+      data: {
+        name: `auth-flow-rbac-${nanoid(8)}`,
+        permissions: [],
+        users: { connect: { id: user!.id } },
+        grants: {
+          create: [
+            { scope: 'panel', permissions: ['settings.read'] },
+            { scope: 'node_servers', permissions: ['file.read'] },
+          ],
+        },
+      },
+    });
+    createdRoleIds.push(role.id);
+    await prisma.role.create({
+      data: {
+        name: `auth-flow-direct-${nanoid(8)}`,
+        permissions: [],
+        personalForUserId: user!.id,
+        grants: { create: [{ scope: 'panel', permissions: ['user.read'] }] },
+      },
+    });
+
+    const loggedIn = await login(email, PASSWORD);
+    expect(loggedIn.statusCode, loggedIn.body).toBe(200);
+    const loginPermissions = loggedIn.json().data.permissions as string[];
+    expect(loginPermissions).toEqual(expect.arrayContaining(['settings.read', 'user.read', 'file.read']));
+    expect(loginPermissions).not.toContain('admin.write');
+    expect(loginPermissions).not.toContain('*');
+    const cookie = cookieHeader(loggedIn);
+
+    const sessionMe = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
+    expect(sessionMe.statusCode, sessionMe.body).toBe(200);
+    expect(sessionMe.json().data.permissions).toEqual(expect.arrayContaining(['settings.read', 'user.read', 'file.read']));
+
+    const key = await createApiKey({
+      userId: user!.id,
+      name: 'auth-flow-scoped-key',
+      allPermissions: false,
+      permissions: ['settings.read'],
+      rateLimitEnabled: false,
+    });
+    const keyMe = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { authorization: `Bearer ${key.key}` },
+    });
+    expect(keyMe.statusCode, keyMe.body).toBe(200);
+    expect(keyMe.json().data.permissions).toEqual(['settings.read']);
+
+    const sessionMeAfterKey = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
+    expect(sessionMeAfterKey.statusCode, sessionMeAfterKey.body).toBe(200);
+    expect(sessionMeAfterKey.json().data.permissions).toEqual(
+      expect.arrayContaining(['settings.read', 'user.read', 'file.read']),
+    );
   });
 });

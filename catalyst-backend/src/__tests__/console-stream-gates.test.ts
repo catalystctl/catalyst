@@ -42,7 +42,20 @@ vi.mock('../db.js', () => ({
         };
       },
     },
-    serverAccess: { findUnique: async () => null },
+    serverAccess: {
+      findUnique: async () => null,
+      findMany: async ({ where }: any) => state.accessRows
+        .filter((row) => row.userId === where?.userId)
+        .map((row, index) => ({
+          id: `access-${index}`,
+          userId: row.userId,
+          serverId: 'srv1',
+          permissions: row.permissions,
+          grantedById: null,
+          systemOwnerGrant: false,
+          server: { ownerId: 'owner1' },
+        })),
+    },
     nodeAssignment: {
       findFirst: async ({ where }: any) => {
         if (
@@ -54,8 +67,35 @@ vi.mock('../db.js', () => ({
         }
         return null;
       },
-      findMany: async () => [],
+      findMany: async ({ where }: any) => {
+        const userId = where?.OR?.[0]?.userId as string | undefined;
+        return userId && state.nodeAssignmentUsers.has(userId)
+          ? [{ id: `na-${userId}`, nodeId: 'node1', userId, roleId: null, expiresAt: null }]
+          : [];
+      },
     },
+    user: {
+      findUnique: async ({ where }: any) => {
+        const userId = where?.id as string;
+        const roles = state.rolesByUser.get(userId) ?? [];
+        return {
+          id: userId,
+          banned: false,
+          lockedUntil: null,
+          roles: roles.map((permissions, index) => ({
+            id: `role-${index}`,
+            name: `Role ${index}`,
+            permissions,
+            personalForUserId: null,
+            migratedFrom: [],
+            administratorLevel: false,
+          })),
+          personalRole: null,
+        };
+      },
+    },
+    roleGrant: { findMany: async () => [] },
+    systemSetting: { findFirst: async () => null },
     role: {
       findMany: async ({ where }: any) => {
         const uid = where?.users?.some?.id as string | undefined;

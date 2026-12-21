@@ -404,18 +404,16 @@ export function initAuth() {
         // ── Before better-auth admin endpoints: RBAC gate ───────────
         // The legacy User.role column must never be the HTTP authority
         // for /api/auth/admin/* (impersonation, ban, set-password, …).
-        // Catalyst RBAC decides: hasGrant(perms, 'admin.write'). The
-        // User.role column is synced derived state (syncUserAdminRoleColumn)
-        // so auth.api internals keep working for panel-appointed admins.
+        // Catalyst RBAC decides: only a live superuser may use this surface.
+        // The User.role column is synced derived state (syncUserAdminRoleColumn)
+        // so auth.api internals keep working for panel-appointed superusers.
         if (path.startsWith('/admin/') && path.length > '/admin/'.length) {
           const sessionUserId = ctx.context?.session?.user?.id;
           if (sessionUserId) {
-            let perms: string[] = [];
+            let allowed = false;
             try {
-              const { resolveUserPermissionsLive } = await import(
-                './lib/permissions-catalog.js'
-              );
-              perms = await resolveUserPermissionsLive(sessionUserId);
+              const access = await getAuthAdminAccess(sessionUserId);
+              allowed = access.allowed;
             } catch {
               // Fail closed: settings/DB errors must not open the admin surface.
               return {
@@ -424,8 +422,7 @@ export function initAuth() {
                 headers: null,
               } as any;
             }
-            const { hasGrant } = await import('./lib/permissions.js');
-            if (!hasGrant(perms, 'admin.write')) {
+            if (!allowed) {
               return {
                 response: { error: 'Insufficient permissions', code: 'INSUFFICIENT_PERMISSIONS' },
                 status: 403,
@@ -970,19 +967,19 @@ export function initAuth() {
  * The column feeds the admin plugin's internal auth checks (auth.api
  * banUser / setUserPassword / admin endpoints) — it is DERIVED state,
  * never the HTTP authority (the /admin/ before-hook gates on
- * hasGrant(admin.write)). Called after every role mutation so
- * panel-appointed admins keep working and demoted ones lose access.
+ * superuser). Called after every role mutation so panel-appointed
+ * superusers keep working and demoted ones lose access.
  */
+async function getAuthAdminAccess(userId: string): Promise<{ allowed: boolean; superuser: boolean }> {
+  const { resolveUserCompiled } = await import('./lib/rbac/resolver.js');
+  const compiled = await resolveUserCompiled({ userId, bypassCache: true });
+  return { allowed: compiled.superuser, superuser: compiled.superuser };
+}
+
 export async function syncUserAdminRoleColumn(userId: string): Promise<void> {
   try {
-    const { resolveUserPermissionsLive } = await import(
-      './lib/permissions-catalog.js'
-    );
-    const perms = await resolveUserPermissionsLive(userId);
-    const nextRole =
-      perms.includes('*') || perms.includes('admin.write')
-        ? 'administrator'
-        : 'user';
+    const access = await getAuthAdminAccess(userId);
+    const nextRole = access.allowed ? 'administrator' : 'user';
     const current = await prisma.user.findUnique({
       where: { id: userId },
       select: { role: true },
@@ -1009,6 +1006,11 @@ export async function syncUserAdminRoleColumn(userId: string): Promise<void> {
       /* error logger unavailable */
     }
   }
+}
+
+export async function syncAllUserAdminRoleColumns(): Promise<void> {
+  const users = await prisma.user.findMany({ select: { id: true } });
+  for (const user of users) await syncUserAdminRoleColumn(user.id);
 }
 
 /** Backward-compatible proxy that delegates to the initialized auth instance. */

@@ -138,6 +138,53 @@ describe("F5 batched allow-list resolution", () => {
     await gw.routeToClients("s1", { type: "server_state_update", serverId: "s1" });
     expect(serverLookups).toBe(1);
   });
+
+  it("filters the gateway candidate seed query by the active grantsMode", async () => {
+    const capturedWhere: unknown[] = [];
+    let marker: { id: string } | null = null;
+    const prismaStub = {
+      systemSetting: { findFirst: async () => marker },
+      server: {
+        findUnique: async ({
+          include,
+        }: {
+          include: { node: { select: { nodeAssignments: { where: unknown } } } };
+        }) => {
+          capturedWhere.push(include.node.select.nodeAssignments.where);
+          return null;
+        },
+      },
+    };
+    const gw = makeGateway(prismaStub);
+    await gw.getAllowedUsersForServer("s1", true);
+    expect(capturedWhere[0]).toEqual({ grantsMode: false });
+
+    marker = { id: "security" };
+    await gw.getAllowedUsersForServer("s1", true, "console.read");
+    expect(capturedWhere[1]).toEqual({ grantsMode: true });
+  });
+
+  it("legacy server-access batch filters node assignments to grantsMode:false", async () => {
+    let capturedWhere: unknown = null;
+    const prismaStub = {
+      role: { findMany: async () => [] },
+      roleServerGrant: { findMany: async () => [] },
+      roleNodeGrant: { findMany: async () => [] },
+      nodeAssignment: {
+        findMany: async ({ where }: { where: unknown }) => {
+          capturedWhere = where;
+          return [];
+        },
+      },
+    };
+    await resolveAllowedUsersForServerBatch(
+      prismaStub as unknown as Parameters<typeof resolveAllowedUsersForServerBatch>[0],
+      { id: "s1", ownerId: "owner", nodeId: "n1", access: [] },
+      "server.read",
+      ["u1"],
+    );
+    expect((capturedWhere as { grantsMode?: boolean } | null)?.grantsMode).toBe(false);
+  });
 });
 
 describe("F7 reverse client index", () => {

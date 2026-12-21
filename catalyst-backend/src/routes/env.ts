@@ -19,28 +19,39 @@ import {
 	updateEnvSettings,
 } from "../services/env-settings.js";
 import { panelRestartStrategy, schedulePanelRestart } from "../lib/panel-restart.js";
+import { flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
 
-const RESTART_PERMISSION = "admin.write";
+// Environment overrides and the panel restart are panel-infrastructure
+// surfaces: the redesign gates them on settings.read / settings.write
+// (design spec §3.1, §13.12). settings.write is a protected-class grant.
+const READ_PERMISSION = "settings.read";
+const WRITE_PERMISSION = "settings.write";
 
 export async function envRoutes(app: FastifyInstance): Promise<void> {
 	const authenticate = (app as any).authenticate;
 
+	// The attached request Principal is authoritative when present (exact
+	// canonical match, intersected with the API-key ceiling); the flat-array
+	// hasGrant path is the legacy/test fallback for callers with no principal.
 	const checkPerm = (request: FastifyRequest, permission: string): boolean => {
+		const principal = requestRbacPrincipal(request);
+		if (principal !== null) return flatPrincipalPermission(principal, permission);
 		const perms: string[] = (request as any).user?.permissions ?? [];
 		return hasGrant(perms, permission);
 	};
 
 	const requireRead = (request: FastifyRequest, reply: FastifyReply): boolean => {
-		if (!checkPerm(request, "admin.read")) {
-			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin read permission required");
+		if (!checkPerm(request, READ_PERMISSION)) {
+			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Settings read permission required");
 			return false;
 		}
 		return true;
 	};
 
 	const requireWrite = (request: FastifyRequest, reply: FastifyReply): boolean => {
-		if (!checkPerm(request, RESTART_PERMISSION)) {
-			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin write permission required");
+		if (!checkPerm(request, WRITE_PERMISSION)) {
+			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Settings write permission required");
 			return false;
 		}
 		return true;

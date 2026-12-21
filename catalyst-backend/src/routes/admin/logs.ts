@@ -19,7 +19,7 @@ import type { AdminDeps } from './shared.js';
 export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminDeps) {
   const { authenticate, checkPerm } = deps;
 
-  // Get audit logs (requires admin.read)
+  // Get audit logs (requires settings.read)
   app.get(
     '/audit-logs',
     {
@@ -47,8 +47,8 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const {
@@ -203,15 +203,15 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     }
   );
 
-  // Export audit logs (read-only download — admin.read per TARGET §2.1,
+  // Export audit logs (read-only download — settings.read,
   // consistent with /system-errors/export)
   app.get(
     '/audit-logs/export',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const {
@@ -296,14 +296,14 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     }
   );
 
-  // Get system errors (requires admin.read)
+  // Get system errors (requires settings.read)
   app.get(
     '/system-errors',
     { preHandler: authenticate, schema: { summary: 'List system errors', description: 'List captured system errors with page/limit pagination.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 }, level: { type: 'string' }, component: { type: 'string' }, nodeId: { type: 'string' }, resolved: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const {
@@ -373,13 +373,13 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     }
   );
 
-  // Export system errors (requires admin.read)
+  // Export system errors (requires settings.read)
   app.get(
     '/system-errors/export',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const {
@@ -482,7 +482,8 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     }
   );
 
-  // Download a full troubleshooting bundle as a redacted ZIP (requires admin.read).
+  // Download a full troubleshooting bundle as a redacted ZIP (requires
+  // diagnostics.download — the delegated support toggle, design spec §3.1).
   // Contains panel container logs, system errors, node agent logs and per-server
   // console output for a time window. Admin-only: it crosses tenant boundaries by
   // design. Every section is best-effort — an unreachable node or a missing
@@ -491,8 +492,8 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     '/diagnostics/export',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'diagnostics.download'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Diagnostics download permission required');
       }
 
       const query = request.query as Record<string, string | undefined>;
@@ -644,14 +645,14 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     }
   );
 
-  // Resolve a system error (requires admin.write)
+  // Resolve a system error (requires settings.write)
   app.post(
     '/system-errors/:id/resolve',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { id } = request.params as { id: string };
@@ -679,13 +680,13 @@ export async function registerAdminLogsRoutes(app: FastifyInstance, deps: AdminD
     }
   );
 
-  // Resolve all matching system errors (requires admin.write)
+  // Resolve all matching system errors (requires settings.write)
   app.post(
     '/system-errors/resolve-all',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { level, component, nodeId, resolved, from, to } = (request.body ?? {}) as {

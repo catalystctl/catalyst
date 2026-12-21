@@ -34,6 +34,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: h.invalidate }),
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     const key = String(queryKey?.[0] ?? '');
     if (key === 'admin-roles') return { data: h.list(), isLoading: false };
@@ -103,24 +104,45 @@ vi.mock('../../../services/api/roles', () => ({
   },
 }));
 
-// The editor itself is covered elsewhere; this stub submits a create payload
-// with one picked node so the page's post-create flush can be observed.
-vi.mock('../role-creator/RoleCreatorDialog', () => ({
-  RoleCreatorDialog: ({ open, onSubmit }: any) =>
+// The dialog is covered elsewhere; this stub submits the current grant payload.
+vi.mock('../role-creator/RbacRoleDialog', () => ({
+  RbacRoleDialog: ({ open, onSubmit }: any) =>
     open ? (
       <button
         type="button"
         data-testid="submit-role"
         onClick={() =>
-          onSubmit(
-            { name: 'copy', permissions: ['server.read'] },
-            [{ nodeId: 'node-a', nodeName: 'Alpha', source: 'user' }],
-          )
+          onSubmit({
+            name: 'copy',
+            description: null,
+            administratorLevel: false,
+            grants: [
+              {
+                scope: 'node',
+                nodeId: 'node-a',
+                serverId: null,
+                permissions: ['node.read'],
+                expiresAt: null,
+              },
+            ],
+          })
         }
       >
         submit
       </button>
     ) : null,
+}));
+
+vi.mock('../../../services/api/rbac', () => ({
+  rbacApi: {
+    listRoles: (...args: unknown[]) => h.list(...args),
+    getRole: (...args: unknown[]) => h.getWithMembers(...args),
+    createRole: (...args: unknown[]) => h.create(...args),
+    updateRole: (...args: unknown[]) => h.update(...args),
+    assignRole: (...args: unknown[]) => h.assignToUser(...args),
+    unassignRole: (...args: unknown[]) => h.removeFromUser(...args),
+    getCatalog: vi.fn(),
+  },
 }));
 
 vi.mock('../../../utils/notify', () => ({
@@ -218,8 +240,8 @@ describe('RolesPage members', () => {
     await waitFor(() => expect(h.removeFromUser).toHaveBeenCalledWith('role-1', 'user-1'));
   });
 });
-describe('RolesPage create flush', () => {
-  it('assigns the create-mode node picks once the role exists', async () => {
+describe('RolesPage create payload', () => {
+  it('submits node access as grants in the new role payload', async () => {
     render(<RolesPage />);
 
     fireEvent.click(screen.getByRole('button', { name: /roles.createTitle/ }));
@@ -227,14 +249,18 @@ describe('RolesPage create flush', () => {
 
     await waitFor(() => expect(h.create).toHaveBeenCalledWith({
       name: 'copy',
-      permissions: ['server.read'],
+      description: null,
+      administratorLevel: false,
+      grants: [
+        {
+          scope: 'node',
+          nodeId: 'node-a',
+          serverId: null,
+          permissions: ['node.read'],
+          expiresAt: null,
+        },
+      ],
     }));
-    await waitFor(() =>
-      expect(h.assignNode).toHaveBeenCalledWith('node-a', {
-        targetType: 'role',
-        targetId: 'role-new',
-        expiresAt: undefined,
-      }),
-    );
+    expect(h.assignNode).not.toHaveBeenCalled();
   });
 });

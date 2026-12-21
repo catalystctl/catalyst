@@ -128,9 +128,12 @@ function NestForm({
 type Props = {
  open: boolean;
  onOpenChange: (open: boolean) => void;
+ canCreate: boolean;
+ canUpdate: boolean;
+ canDelete: boolean;
 };
 
-export default function NestsManagerModal({ open, onOpenChange }: Props) {
+export default function NestsManagerModal({ open, onOpenChange, canCreate, canUpdate, canDelete }: Props) {
   const { t } = useTranslation('templates');
  const [editingNest, setEditingNest] = useState<Nest | null>(null);
  const [isCreating, setIsCreating] = useState(false);
@@ -140,6 +143,7 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  const { data: nests = [], isLoading } = useQuery({
  queryKey: qk.nests(),
  queryFn: nestsApi.list,
+ enabled: open,
  staleTime: 60_000,
  });
 
@@ -221,7 +225,7 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  };
 
 
- const isFormActive = isCreating || !!editingNest;
+ const isFormActive = (isCreating && canCreate) || (!!editingNest && canUpdate);
 
  return (
  <>
@@ -335,7 +339,9 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  </div>
 
  {/* Actions */}
+ {(canUpdate || canDelete) && (
  <div className="flex items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+ {canUpdate && (
  <button
  className="flex h-8 w-8 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
  onClick={() => {
@@ -347,6 +353,8 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  >
  <Pencil className="h-3.5 w-3.5" />
  </button>
+ )}
+ {canDelete && (
  <button
  className="flex h-8 w-8 items-center justify-center rounded-sm text-danger transition-colors hover:bg-danger/5 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
  onClick={() => setDeleteTarget(nest)}
@@ -355,7 +363,9 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  >
  <Trash2 className="h-3.5 w-3.5" />
  </button>
+ )}
  </div>
+ )}
  </div>
  ))}
  </div>
@@ -366,6 +376,7 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  <span className="text-micro text-muted-foreground">
  {t('nests.count', { count: nests.length })}
  </span>
+ {canCreate && (
  <Button
  size="sm"
  className="h-8 px-3 text-mini"
@@ -377,6 +388,7 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
  <Plus className="h-3.5 w-3.5" />
  {t('nests.add')}
  </Button>
+ )}
  </DialogFooter>
  )}
  </DialogContent>
@@ -384,7 +396,7 @@ export default function NestsManagerModal({ open, onOpenChange }: Props) {
 
  {/* Delete confirmation */}
  <ConfirmDialog
- open={!!deleteTarget}
+ open={canDelete && !!deleteTarget}
  title={t('nests.deleteTitle')}
  message={
  <div className="space-y-2">

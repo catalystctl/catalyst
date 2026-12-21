@@ -17,7 +17,7 @@ import {
 } from '../../lib/response-validation.js';
 
 export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) {
-  const { authenticate, checkPerm, checkAnyPerm } = deps;
+  const { authenticate, checkPerm } = deps;
 
   // Security settings (admin only)
   app.get(
@@ -25,8 +25,8 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'SecuritySettingsResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const settings = await getSecuritySettings();
@@ -40,8 +40,8 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const {
@@ -190,8 +190,8 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/mcp-settings',
     { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'McpSettingsResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       return reply.send(serialize({ success: true, data: await getMcpSettings() }));
@@ -204,8 +204,8 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { enabled, toolRateLimitMax } = request.body as {
@@ -245,8 +245,8 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/localization-settings',
     { preHandler: authenticate, preSerialization: validatedResponse(successDataObjectSchema, 'LocalizationSettingsResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       return reply.send(serialize({ success: true, data: await getLocalizationSettings() }));
@@ -259,8 +259,8 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       // null clears the choice and puts the instance back on the built-in
@@ -302,9 +302,11 @@ export async function settingsCoreRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate, preSerialization: validatedResponse(adminHealthResponseSchema, 'AdminHealthResponse') },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      // Check admin permissions
-      if (!(checkAnyPerm(request, ['*', 'admin.read']))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin access required');
+      // System health read — gates on settings.read like the rest of the
+      // settings/logs panel section (superuser and settings.write holders pass
+      // via the canonical expansion).
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       // Check database connectivity

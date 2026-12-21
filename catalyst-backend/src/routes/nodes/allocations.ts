@@ -5,22 +5,110 @@ import { serialize } from "../../utils/serialize.js";
 import { parsePaginationParams, buildPaginationMeta } from "../../lib/pagination.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
-import { ensurePermission, hasNodeScope, parsePortRanges, parseAllocationIps, pushNodeUpdated, pushAllocationEvent } from './shared.js';
+import { canCreateServerOn, canNode } from "../../lib/rbac/check.js";
+import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
+import { parsePortRanges, parseAllocationIps, pushNodeUpdated, pushAllocationEvent } from './shared.js';
+
+async function authorizeNode(
+	request: FastifyRequest,
+	reply: FastifyReply,
+	permission: 'node.read' | 'node.manage_allocation',
+	nodeId: string,
+): Promise<boolean> {
+	const principal = await resolveRequestPrincipal(request);
+	if (canNode(principal, permission, nodeId)) return true;
+	apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
+	return false;
+}
+
+async function authorizeCreationInventory(
+	request: FastifyRequest,
+	reply: FastifyReply,
+	nodeId: string,
+): Promise<boolean> {
+	const node = await prisma.node.findUnique({ where: { id: nodeId }, select: { id: true } });
+	if (!node) {
+		apiError(reply, 404, ErrorCodes.NODE_NOT_FOUND, 'Node not found');
+		return false;
+	}
+	const principal = await resolveRequestPrincipal(request);
+	if (canCreateServerOn(principal, nodeId)) return true;
+	apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Server creation access required on this node');
+	return false;
+}
 
 export async function registerNodeAllocationRoutes(app: FastifyInstance) {
+
+	// Creation-scoped inventory: only free allocations and the pool metadata
+	// needed to place a new server. Administrative notes and assigned-server
+	// details are deliberately excluded.
+	app.get(
+		"/:nodeId/creation-inventory",
+		{ schema: { summary: "List creation network inventory", description: "List free allocations and IP pools for server creation.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } }, onRequest: [app.authenticate], config: { requiredPermission: null, keyScopeExemptReason: "target-aware canCreateServerOn inventory filtering" } },
+		async (request: FastifyRequest, reply: FastifyReply) => {
+			const { nodeId } = request.params as { nodeId: string };
+			if (!(await authorizeCreationInventory(request, reply, nodeId))) return reply;
+			const [allocations, pools] = await Promise.all([
+				prisma.nodeAllocation.findMany({
+					where: { nodeId, serverId: null },
+					select: { id: true, ip: true, port: true, alias: true },
+					orderBy: [{ ip: "asc" }, { port: "asc" }],
+				}),
+				prisma.ipPool.findMany({
+					where: { nodeId },
+					include: { allocations: { select: { id: true } } },
+					orderBy: { networkName: "asc" },
+				}),
+			]);
+			return reply.send(serialize({
+				success: true,
+				data: {
+					allocations,
+					ipPools: pools.map((pool) => {
+						const summary = summarizePool(pool);
+						return {
+							id: pool.id,
+							networkName: pool.networkName,
+							cidr: pool.cidr,
+							availableCount: Math.max(0, summary.total - summary.reservedCount - pool.allocations.length),
+						};
+					}),
+				},
+			}));
+		},
+	);
+
+	app.get(
+		"/:nodeId/creation-inventory/ips",
+		{ schema: { summary: "List creation IP availability", description: "List available IPs for server creation.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } }, onRequest: [app.authenticate], config: { requiredPermission: null, keyScopeExemptReason: "target-aware canCreateServerOn inventory filtering" } },
+		async (request: FastifyRequest, reply: FastifyReply) => {
+			const { nodeId } = request.params as { nodeId: string };
+			if (!(await authorizeCreationInventory(request, reply, nodeId))) return reply;
+			const { networkName, limit = "200" } = request.query as { networkName?: string; limit?: string };
+			const resolvedNetwork = (networkName || "").trim();
+			if (!resolvedNetwork) {
+				return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "networkName is required");
+			}
+			const parsedLimit = Math.max(1, Math.min(1000, Number(limit) || 200));
+			const available = await listAvailableIps(prisma, {
+				nodeId,
+				networkName: resolvedNetwork,
+				limit: parsedLimit,
+			});
+			if (!available) {
+				return apiError(reply, 404, ErrorCodes.NODE_IP_POOL_NOT_FOUND, "No IP pool configured for this network");
+			}
+			return reply.send(serialize({ success: true, data: available }));
+		},
+	);
 
 	// List IP pools (macvlan interfaces) for a node
 	app.get(
 		"/:nodeId/ip-pools",
 		{ schema: { summary: "List IP pools", description: "List IP pools.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
-
-			// Admin bits see every node; everyone else needs node access.
-			if (!(await hasNodeScope(request, nodeId, "read"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.read', nodeId))) return reply;
 
 			const node = await prisma.node.findUnique({ where: { id: nodeId } });
 			if (!node) {
@@ -58,13 +146,8 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 		"/:nodeId/ip-availability",
 		{ schema: { summary: "Check IP availability", description: "Check IP availability.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.read")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
-
-			// Admin bits see every node; everyone else needs node access.
-			if (!(await hasNodeScope(request, nodeId, "read"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.read', nodeId))) return reply;
 
 			const { networkName, limit = "200" } = request.query as {
 				networkName?: string;
@@ -100,14 +183,8 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, querystring: { type: "object", properties: { serverId: { type: "string" }, search: { type: "string" }, page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, maximum: 100, default: 50 } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, ["node.read", "node.manage_allocation"])) return reply;
 			const { nodeId } = request.params as { nodeId: string };
-
-			// Read route: node.read holders (and admin bits) may list
-			// allocations for a node they can access.
-			if (!(await hasNodeScope(request, nodeId, "read"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.read', nodeId))) return reply;
 
 			const { serverId, search, page, limit } = request.query as {
 				serverId?: string;
@@ -186,13 +263,9 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations",
 		{ schema: { summary: "Create an allocation", description: "Create a node allocation.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const userId = request.user.userId;
-
-			if (!(await hasNodeScope(request, nodeId, "write"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.manage_allocation', nodeId))) return reply;
 
 			const { ip, ports, alias, notes } = request.body as {
 				ip: string;
@@ -252,16 +325,12 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations/:allocationId",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId', 'allocationId'], properties: { nodeId: { type: "string" }, allocationId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId, allocationId } = request.params as {
 				nodeId: string;
 				allocationId: string;
 			};
 			const userId = request.user.userId;
-
-			if (!(await hasNodeScope(request, nodeId, "write"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.manage_allocation', nodeId))) return reply;
 
 			const { alias, notes } = request.body as {
 				alias?: string;
@@ -322,16 +391,12 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations/:allocationId",
 		{ schema: { summary: "Manage allocations", description: "Manage allocations.", tags: ["Nodes"], params: { type: "object", required: ['nodeId', 'allocationId'], properties: { nodeId: { type: "string" }, allocationId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId, allocationId } = request.params as {
 				nodeId: string;
 				allocationId: string;
 			};
 			const userId = request.user.userId;
-
-			if (!(await hasNodeScope(request, nodeId, "write"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.manage_allocation', nodeId))) return reply;
 
 			const allocation = await prisma.nodeAllocation.findUnique({
 				where: { id: allocationId },
@@ -354,13 +419,9 @@ export async function registerNodeAllocationRoutes(app: FastifyInstance) {
 		"/:nodeId/allocations/bulk-delete",
 		{ schema: { summary: "Delete allocations in bulk", description: "Delete allocations in bulk.", tags: ["Nodes"], params: { type: "object", required: ['nodeId'], properties: { nodeId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
 		async (request: FastifyRequest, reply: FastifyReply) => {
-			if (!ensurePermission(request, reply, "node.manage_allocation")) return reply;
 			const { nodeId } = request.params as { nodeId: string };
 			const userId = request.user.userId;
-
-			if (!(await hasNodeScope(request, nodeId, "write"))) {
-				return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "You don't have access to this node");
-			}
+			if (!(await authorizeNode(request, reply, 'node.manage_allocation', nodeId))) return reply;
 
 			const node = await prisma.node.findUnique({ where: { id: nodeId } });
 			if (!node) {

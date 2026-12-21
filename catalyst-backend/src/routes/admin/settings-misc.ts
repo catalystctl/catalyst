@@ -31,8 +31,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/smtp',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
       const settings = await getSmtpSettings();
       // Never return the plaintext SMTP password — send a constant mask when
@@ -56,8 +56,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
       const {
         host,
@@ -152,8 +152,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/mod-manager',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
       const settings = await getModManagerSettings();
       const mask = (v: string | null | undefined) =>
@@ -167,8 +167,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
       const { curseforgeApiKey, modrinthApiKey } = request.body as {
         curseforgeApiKey?: string | null;
@@ -208,8 +208,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/backup-secondary',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
       const settings = await getBackupSecondarySettings();
       return reply.send(serialize({ success: true, data: settings }));
@@ -222,8 +222,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { enabled, path: rawPath } = request.body as {
@@ -295,10 +295,10 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/theme-settings',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      // metadata stores OIDC client secrets. admin.read may read settings but
+      // metadata stores OIDC client secrets. settings.read may read settings but
       // gets masked secrets (same contract as GET /oidc-config).
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       let settings = await prisma.themeSettings.findUnique({
@@ -329,8 +329,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const {
@@ -477,8 +477,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/auth-lockouts',
     { preHandler: authenticate, schema: { summary: 'List auth lockouts', description: 'List failed-login lockouts with page/limit pagination.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, search: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const {
@@ -530,8 +530,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { lockoutId } = request.params as { lockoutId: string };
@@ -570,8 +570,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/oidc-config',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPerm(request, 'admin.read')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!checkPerm(request, 'settings.read')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const settings = await prisma.themeSettings.findUnique({ where: { id: 'default' } });
@@ -605,8 +605,8 @@ export async function settingsMiscRoutes(app: FastifyInstance, deps: AdminDeps) 
     '/oidc-config',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!checkPerm(request, 'admin.write')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!checkPerm(request, 'settings.write')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { whmcs, paymenter } = request.body as {

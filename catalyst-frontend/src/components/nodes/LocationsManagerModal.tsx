@@ -102,9 +102,13 @@ function LocationForm({
 type Props = {
  open: boolean;
  onOpenChange: (open: boolean) => void;
+ canRead: boolean;
+ canCreate: boolean;
+ canUpdate: boolean;
+ canDelete: boolean;
 };
 
-export default function LocationsManagerModal({ open, onOpenChange }: Props) {
+export default function LocationsManagerModal({ open, onOpenChange, canRead, canCreate, canUpdate, canDelete }: Props) {
   const { t } = useTranslation('nodes');
  const [editingLocation, setEditingLocation] = useState<Location | null>(null);
  const [isCreating, setIsCreating] = useState(false);
@@ -114,6 +118,7 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  const { data: locations = [], isLoading } = useQuery({
  queryKey: qk.locations(),
  queryFn: locationsApi.list,
+ enabled: open && canRead,
  staleTime: 60_000,
  });
 
@@ -195,16 +200,17 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  });
 
  const handleCreate = (payload: Parameters<typeof locationsApi.create>[0]) => {
+ if (!canCreate) return;
  createMutation.mutate(payload);
  };
 
  const handleUpdate = (payload: Parameters<typeof locationsApi.update>[1]) => {
- if (!editingLocation) return;
+ if (!canUpdate || !editingLocation) return;
  updateMutation.mutate({ id: editingLocation.id, ...payload });
  };
 
 
- const isFormActive = isCreating || !!editingLocation;
+ const isFormActive = (isCreating && canCreate) || (canRead && !!editingLocation && canUpdate);
 
  return (
  <>
@@ -244,7 +250,12 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  )}
 
  {/* Location list */}
- {isLoading ? (
+ {!canRead ? (
+ <div className="flex flex-col items-center justify-center py-12 text-center">
+ <MapPin className="mb-2 h-4 w-4 text-muted-foreground" />
+ <p className="type-meta">{t('locations.readDenied')}</p>
+ </div>
+ ) : isLoading ? (
  <div className="divide-y divide-border/50">
  {Array.from({ length: 3 }).map((_, i) => (
  <div
@@ -289,7 +300,9 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  </div>
 
  {/* Actions */}
+ {(canUpdate || canDelete) && (
  <div className="flex items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
+ {canUpdate && (
  <button
  className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
  onClick={() => {
@@ -297,17 +310,23 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  setIsCreating(false);
  }}
  title={t('common:actions.edit')}
+ aria-label={t('common:actions.edit')}
  >
  <Pencil className="h-3.5 w-3.5" />
  </button>
+ )}
+ {canDelete && (
  <button
  className="flex h-7 w-7 items-center justify-center rounded-sm text-danger transition-colors hover:bg-danger/5 hover:text-danger"
  onClick={() => setDeleteTarget(location)}
  title={t('common:actions.delete')}
+ aria-label={t('common:actions.delete')}
  >
  <Trash2 className="h-3.5 w-3.5" />
  </button>
+ )}
  </div>
+ )}
  </div>
  ))}
  </div>
@@ -315,9 +334,12 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  </DialogBody>
  {!isFormActive && (
  <DialogFooter className="sm:justify-between">
+ {canRead && (
  <span className="text-micro text-muted-foreground">
  {t('locations.count', { count: locations.length })}
  </span>
+ )}
+ {canCreate && (
  <Button
  size="sm"
  className="h-8 px-3 text-mini"
@@ -329,6 +351,7 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  <Plus className="h-3.5 w-3.5" />
  {t('locations.add')}
  </Button>
+ )}
  </DialogFooter>
  )}
  </DialogContent>
@@ -336,7 +359,7 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
 
  {/* Delete confirmation */}
  <ConfirmDialog
- open={!!deleteTarget}
+ open={canRead && canDelete && !!deleteTarget}
  title={t('locations.deleteTitle')}
  message={
  <div className="space-y-3">
@@ -348,7 +371,9 @@ export default function LocationsManagerModal({ open, onOpenChange }: Props) {
  }
  confirmText={t('common:actions.delete')}
  cancelText={t('common:actions.cancel')}
- onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+ onConfirm={() => {
+ if (canRead && canDelete && deleteTarget) deleteMutation.mutate(deleteTarget.id);
+ }}
  onCancel={() => setDeleteTarget(null)}
  variant="danger"
  loading={deleteMutation.isPending}

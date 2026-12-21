@@ -19,7 +19,13 @@ export interface PluginManifest {
    * namespace from `permissions`, which an admin grants to the plugin. See
    * `defineUserPermissions()`.
    */
-  userPermissions?: { id: string; label: string; description?: string }[];
+  userPermissions?: {
+    id: string;
+    label: string;
+    description?: string;
+    /** Grant family used by the panel role editor. Defaults to `panel`. */
+    scope?: 'panel' | 'server';
+  }[];
   backend?: { entry: string };
   frontend?: { entry: string; hasTabs?: boolean; hasComponents?: boolean };
   dependencies?: Record<string, string>;
@@ -247,6 +253,10 @@ export interface PluginBackendContext {
   getUserId?(request: any): string | null;
   hasPermission?(request: any, ...required: string[]): boolean;
   requirePermission?(...required: string[]): (request: any, reply: any) => Promise<any> | any;
+  /** Target-aware server authorization, including owner grants and API-key ceilings. */
+  canServer?(request: PluginHttpRequest, permission: string, serverId: string): Promise<boolean>;
+  /** Target-aware node authorization, including API-key ceilings. */
+  canNode?(request: PluginHttpRequest, permission: string, nodeId: string): Promise<boolean>;
   /** Awaited file operations against node server directories (file tunnel). Present when the host provides it. */
   fileTunnel?: PluginFileTunnel;
   /**

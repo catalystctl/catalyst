@@ -15,6 +15,7 @@ import { useServers } from '../../hooks/useServers';
 import { useAlertRules } from '../../hooks/useAlertRules';
 import { useStreamAwareInterval } from '../../hooks/useStreamAwareInterval';
 import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import type { AlertRule, AlertType } from '../../types/alert';
 import {
   defaultAlertTarget,
@@ -49,6 +50,12 @@ type Props = {
 function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Props) {
   const { t } = useTranslation('alerts');
   const user = useAuthStore((s) => s.user);
+  const { check: hasAccess } = useEffectiveAccess();
+  const isAdminView = showAdminTargets;
+  const canReadAdmin = hasAccess(['settings.read', 'admin.read'], { includeTargets: false });
+  const canWriteAdmin = hasAccess(['settings.write', 'admin.write'], { includeTargets: false });
+  const showAll = isAdminView && canReadAdmin;
+  const allowAdminRuleTargets = isAdminView && canWriteAdmin;
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null);
   const [filterResolved, setFilterResolved] = useState<'false' | 'true' | 'all'>('false');
@@ -67,7 +74,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
   // (issue #383): this used to default to resource_threshold + global, which
   // the create endpoint always rejected.
   const [ruleTarget, setRuleTarget] = useState<AlertRuleTarget>(() =>
-    defaultAlertTarget('resource_threshold', { allowGlobal: showAdminTargets }),
+    defaultAlertTarget('resource_threshold', { allowGlobal: allowAdminRuleTargets }),
   );
   const [ruleTargetId, setRuleTargetId] = useState(serverId ?? '');
   const [cpuThreshold, setCpuThreshold] = useState('85');
@@ -83,8 +90,8 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
     setRuleName('');
     setRuleDescription('');
     setRuleType('resource_threshold');
-    setRuleTarget(defaultAlertTarget('resource_threshold', { allowGlobal: showAdminTargets }));
-    setRuleTargetId(showAdminTargets ? '' : (serverId ?? ''));
+    setRuleTarget(defaultAlertTarget('resource_threshold', { allowGlobal: allowAdminRuleTargets }));
+    setRuleTargetId(isAdminView ? '' : (serverId ?? ''));
     setCpuThreshold('85');
     setMemoryThreshold('90');
     setDiskThreshold('90');
@@ -144,19 +151,26 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
   ];
 
   const targetOptions = useMemo(() => {
-    if (!showAdminTargets) {
+    if (!isAdminView) {
       return serversData.filter((s) => s.id === serverId).map((s) => ({ id: s.id, label: s.name }));
     }
-    if (ruleTarget === 'server') return serversData.map((s) => ({ id: s.id, label: s.name }));
-    if (ruleTarget === 'node') return nodes.map((n) => ({ id: n.id, label: n.name }));
+    if (ruleTarget === 'server') {
+      const permission = editingRule ? 'alert.update' : 'alert.create';
+      return serversData
+        .filter((s) => hasAccess([permission], { target: { serverId: s.id } }))
+        .map((s) => ({ id: s.id, label: s.name }));
+    }
+    if (ruleTarget === 'node' && allowAdminRuleTargets) {
+      return nodes.map((n) => ({ id: n.id, label: n.name }));
+    }
     return [];
-  }, [nodes, ruleTarget, serversData, serverId, showAdminTargets]);
+  }, [nodes, ruleTarget, serversData, serverId, isAdminView, allowAdminRuleTargets, editingRule, hasAccess]);
 
-  // Scopes this rule type supports (issue #383). A server page can only create
-  // rules for its own server, so only `server` is offered there.
+  // Global/node rules are panel-settings capabilities. Server rules always
+  // need the target's alert.create grant, including for settings writers.
   const allowedTargets = useMemo(
-    () => supportedAlertTargets(ruleType).filter((target) => showAdminTargets || target === 'server'),
-    [ruleType, showAdminTargets],
+    () => supportedAlertTargets(ruleType).filter((target) => allowAdminRuleTargets || target === 'server'),
+    [ruleType, allowAdminRuleTargets],
   );
   const targetChoices = allowedTargets.includes(ruleTarget)
     ? allowedTargets
@@ -164,8 +178,8 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
 
   const selectedTargetLabel = targetOptions.find((o) => o.id === ruleTargetId)?.label;
   // What the request will actually contain — the server page forces `server`.
-  const effectiveTarget: AlertRuleTarget = showAdminTargets ? ruleTarget : 'server';
-  const effectiveTargetId = showAdminTargets
+  const effectiveTarget: AlertRuleTarget = isAdminView ? ruleTarget : 'server';
+  const effectiveTargetId = isAdminView
     ? ruleTarget === 'global'
       ? null
       : ruleTargetId || null
@@ -191,11 +205,11 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
     setRuleType(nextType);
     const nextTarget = isSupportedAlertScope(nextType, effectiveTarget, effectiveTargetId)
       ? effectiveTarget
-      : defaultAlertTarget(nextType, { allowGlobal: showAdminTargets });
+      : defaultAlertTarget(nextType, { allowGlobal: allowAdminRuleTargets });
     if (!isSupportedAlertScope(nextType, effectiveTarget, effectiveTargetId)) {
       setRuleTarget(nextTarget);
       // A new scope needs a new target: clear the picker (a global scope has none).
-      setRuleTargetId(nextTarget === 'global' || showAdminTargets ? '' : (serverId ?? ''));
+      setRuleTargetId(nextTarget === 'global' || isAdminView ? '' : (serverId ?? ''));
     }
     // Owner delivery may not exist for the new pair; never carry it over (#424).
     if (!supportsOwnerNotify(nextType, nextTarget)) setNotifyOwner(false);
@@ -222,6 +236,30 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
         cooldownMinutes: Number(cooldownMinutes),
       },
     };
+  };
+
+  const canCreateServerRule = serverId
+    ? hasAccess(['alert.create'], { target: { serverId } })
+    : serversData.some((server) => hasAccess(['alert.create'], { target: { serverId: server.id } }));
+  const canCreateRule = allowAdminRuleTargets || canCreateServerRule;
+
+  const canChangeRule = (rule: AlertRule, permission: 'alert.update' | 'alert.delete') => {
+    if (rule.target === 'global' || rule.target === 'node') return canWriteAdmin;
+    const ownerOrAdmin = Boolean(user?.id && rule.userId === user.id) || canWriteAdmin;
+    if (!ownerOrAdmin) return false;
+    if (rule.target === 'server' && rule.targetId) {
+      return hasAccess([permission], { target: { serverId: rule.targetId } });
+    }
+    return true;
+  };
+
+  const canResolveAlert = (alert: { userId?: string | null; serverId?: string | null }) => {
+    const ownerOrAdmin = Boolean(user?.id && alert.userId === user.id) || canWriteAdmin;
+    if (!ownerOrAdmin) return false;
+    if (alert.serverId) {
+      return hasAccess(['alert.update'], { target: { serverId: alert.serverId } });
+    }
+    return true;
   };
 
   // Mutations
@@ -303,10 +341,11 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
     onError: (error: unknown) => notifyError(error, 'alerts:errors.bulkResolve'),
   });
 
-  const unresolvedAlertIds = alerts.filter((a) => !a.resolved).map((a) => a.id);
-  const canBulkResolve = unresolvedAlertIds.length > 0 && !bulkResolveMutation.isPending;
+  const resolvableAlertIds = alerts.filter((a) => !a.resolved && canResolveAlert(a)).map((a) => a.id);
+  const canBulkResolve = resolvableAlertIds.length > 0 && !bulkResolveMutation.isPending;
 
   const openEditRule = (rule: AlertRule) => {
+    if (!canChangeRule(rule, 'alert.update')) return;
     setEditingRule(rule);
     setShowRuleModal(true);
     setRuleName(rule.name);
@@ -333,6 +372,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
   const unresolvedCount = alerts.filter((a) => !a.resolved).length;
   const hasRules = alertRules.length > 0;
   const openCreateRule = () => {
+    if (!canCreateRule) return;
     setEditingRule(null);
     resetRuleForm();
     setShowRuleModal(true);
@@ -345,22 +385,24 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
         <div className="flex min-w-0 flex-col gap-1">
           <BracketLabel>{t('layout:sections.monitoring')}</BracketLabel>
           <h1 className="font-display text-lg font-semibold leading-none tracking-tight text-foreground">
-            {showAdminTargets ? t('page.titleAll') : t('page.titleMine')}
+            {showAll ? t('page.titleAll') : t('page.titleMine')}
           </h1>
           <p className="type-meta">
-            {showAdminTargets ? t('page.descriptionAll') : t('page.descriptionMine')}
+            {showAll ? t('page.descriptionAll') : t('page.descriptionMine')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <LastUpdated queryKey={qk.alerts()} />
-          <Button
-            size="sm"
-            onClick={openCreateRule}
-            className="h-8 rounded-sm px-3 text-mini shadow-none"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t('page.createRule')}
-          </Button>
+          {canCreateRule && (
+            <Button
+              size="sm"
+              onClick={openCreateRule}
+              className="h-8 rounded-sm px-3 text-mini shadow-none"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t('page.createRule')}
+            </Button>
+          )}
         </div>
       </header>
 
@@ -425,8 +467,10 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
               <div key={rule.id} className={cn(index > 0 && 'border-t border-border/40')}>
                 <RuleRow
                   rule={rule}
-                  showAdminTargets={showAdminTargets}
-                  user={user}
+                  showAdminTargets={showAll}
+                  canToggle={canChangeRule(rule, 'alert.update')}
+                  canEdit={canChangeRule(rule, 'alert.update')}
+                  canDelete={canChangeRule(rule, 'alert.delete')}
                   onToggle={() =>
                     updateRuleMutation.mutate({ rule, updates: { enabled: !rule.enabled } })
                   }
@@ -495,7 +539,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                 <CheckCircle className="h-3.5 w-3.5" />
               )}
               {bulkResolveMutation.isPending ? t('page.resolvingAll') : t('page.resolveAll')}
-              {unresolvedCount > 0 ? ` (${unresolvedCount})` : ''}
+              {resolvableAlertIds.length > 0 ? ` (${resolvableAlertIds.length})` : ''}
             </Button>
           </div>
         </div>
@@ -524,7 +568,8 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                   >
                     <AlertRow
                       alert={alert}
-                      showAdminTargets={showAdminTargets}
+                      showAdminTargets={showAll}
+                      canResolve={canResolveAlert(alert)}
                       onResolve={() => resolveAlertMutation.mutate(alert.id)}
                       isPending={resolveAlertMutation.isPending}
                     />
@@ -555,7 +600,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
 
       {/* ── Rule Create/Edit Modal ── */}
       <Dialog
-        open={showRuleModal}
+        open={showRuleModal && (editingRule ? canChangeRule(editingRule, 'alert.update') : canCreateRule)}
         onOpenChange={(open) => {
           if (!open) {
             setShowRuleModal(false);
@@ -622,7 +667,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                             // An owner mail needs a server-naming pair (#424).
                             if (!supportsOwnerNotify(ruleType, nextTarget)) setNotifyOwner(false);
                           }}
-                          disabled={!showAdminTargets}
+                          disabled={!isAdminView || allowedTargets.length <= 1}
                           className="w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-1.5 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 disabled:opacity-60"
                         >
                           {/* Only the scopes this rule type supports: an
@@ -639,7 +684,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
                         <select
                           value={ruleTargetId}
                           onChange={(e) => setRuleTargetId(e.target.value)}
-                          disabled={!showAdminTargets || ruleTarget === 'global'}
+                          disabled={!isAdminView || ruleTarget === 'global' || (ruleTarget === 'node' && !allowAdminRuleTargets)}
                           className="w-full rounded-sm border border-border/60 bg-background/40 px-2.5 py-1.5 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 disabled:opacity-60"
                         >
                           <option value="">
@@ -979,11 +1024,11 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
 
       {/* ── Resolve-all Confirmation ── */}
       <ConfirmDialog
-        open={showResolveAll}
+        open={showResolveAll && resolvableAlertIds.length > 0}
         title={t('page.resolveAllTitle')}
         message={
           <div className="space-y-2">
-            <p>{t('page.resolveAllConfirm', { count: unresolvedAlertIds.length })}</p>
+            <p>{t('page.resolveAllConfirm', { count: resolvableAlertIds.length })}</p>
             <div className="flex flex-wrap items-center gap-1.5">
               {filterResolved !== 'false' && (
                 <span className="rounded-sm border border-border/50 px-1.5 py-0.5 type-overline">
@@ -1007,17 +1052,18 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
         confirmText={t('page.resolveAll')}
         cancelText={t('common:actions.cancel')}
         loading={bulkResolveMutation.isPending}
-        onConfirm={() =>
-          bulkResolveMutation.mutate(unresolvedAlertIds, {
+        onConfirm={() => {
+          if (resolvableAlertIds.length === 0) return;
+          bulkResolveMutation.mutate(resolvableAlertIds, {
             onSuccess: () => setShowResolveAll(false),
-          })
-        }
+          });
+        }}
         onCancel={() => setShowResolveAll(false)}
       />
 
       {/* ── Delete Rule Confirmation ── */}
       <ConfirmDialog
-        open={!!deletingRule}
+        open={!!deletingRule && canChangeRule(deletingRule, 'alert.delete')}
         title={t('ruleModal.deleteTitle')}
         message={t('ruleModal.deleteConfirm', { name: deletingRule?.name })}
         confirmText={t('common:actions.delete')}
@@ -1025,7 +1071,7 @@ function AlertsPage({ scope = 'mine', serverId, showAdminTargets = false }: Prop
         variant="danger"
         loading={deleteRuleMutation.isPending}
         onConfirm={() => {
-          if (deletingRule) {
+          if (deletingRule && canChangeRule(deletingRule, 'alert.delete')) {
             deleteRuleMutation.mutate(deletingRule.id, { onSuccess: () => setDeletingRule(null) });
           }
         }}

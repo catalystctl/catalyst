@@ -13,7 +13,6 @@ import {
   Eye,
   KeyRound,
   Zap,
-  Check,
   Server,
   Info,
   Lock,
@@ -32,8 +31,6 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { rolesApi } from '../../services/api/roles';
 import { adminApi } from '../../services/api/admin';
-import { flushNodeAssignments } from './nodeAssignmentFlush';
-import type { NodeAssignmentWithExpiration } from '../../components/admin/NodeAssignmentsSelector';
 import { useStreamAwareInterval } from '../../hooks/useStreamAwareInterval';
 import LastUpdated from '../../components/shared/LastUpdated';
 import type { Role } from '../../types/admin';
@@ -54,11 +51,21 @@ import {
 import TabEmptyState from '../../components/servers/tabs/TabEmptyState';
 import { BracketLabel, Segmented } from '../../components/deck/primitives';
 import { cn } from '@/lib/utils';
-import { formatPermission } from './role-creator/permissionLabels';
+import { RbacRoleDialog, type RbacRolePayload } from './role-creator/RbacRoleDialog';
+import { rbacApi } from '../../services/api/rbac';
+import { getApiErrorCode } from '../../i18n/api-errors';
+import { EffectiveAccessCard } from '../../components/admin/rbac/EffectiveAccessCard';
+import { MigrationReviewPanel } from '../../components/admin/rbac/MigrationReviewPanel';
+import type { AccessLevelCatalog, EffectiveAccessRow } from '../../components/admin/rbac/types';
 import {
-  RoleCreatorDialog,
-  type RoleCreatorPayload,
-} from './role-creator/RoleCreatorDialog';
+  NODE_LEVELS,
+  SERVER_LEVELS,
+  hasProtectedPanelAccess,
+} from '../../components/admin/rbac/levels';
+import {
+  rbacPermissionLabel,
+  rbacPermissionSetLabel,
+} from '../../components/admin/rbac/permissionLabels';
 
 // ── Permission categories ──────────────────────────────────────────────
 const PERMISSION_CATEGORIES = [
@@ -246,6 +253,80 @@ function getPermissionCategories(t: TFunction<'admin-access'>, permissions: stri
  .sort((a, b) => b.count - a.count);
 }
 
+function rolePermissionValues(role: Role): string[] {
+ if (role.grants !== undefined) {
+  return [...new Set(role.grants.flatMap((grant) => grant.permissions))];
+ }
+ return role.permissions ?? [];
+}
+
+function roleGrantCount(role: Role, scopes: Array<'node' | 'node_servers' | 'server'>): number {
+ if (role.grants !== undefined) return role.grants.filter((grant) => scopes.some((scope) => scope === grant.scope)).length;
+ return scopes.includes('server') ? role.serverGrantCount ?? 0 : role.nodeGrantCount ?? 0;
+}
+
+function roleEffectiveRows(
+ role: Role,
+ t: TFunction<'admin-access'>,
+ levelCatalog?: AccessLevelCatalog,
+): { panel: EffectiveAccessRow[]; nodes: EffectiveAccessRow[]; servers: EffectiveAccessRow[] } {
+ const rows = { panel: [] as EffectiveAccessRow[], nodes: [] as EffectiveAccessRow[], servers: [] as EffectiveAccessRow[] };
+ const nodeLevels = levelCatalog?.nodeLevels?.length ? levelCatalog.nodeLevels : NODE_LEVELS;
+ const serverLevels = levelCatalog?.serverLevels?.length ? levelCatalog.serverLevels : SERVER_LEVELS;
+ for (const [grantIndex, grant] of (role.grants ?? []).entries()) {
+  const target = grant.nodeId ?? grant.serverId;
+  const source = [{ kind: 'role', roleName: role.name }];
+  if (grant.scope === 'panel') {
+   for (const permission of grant.permissions) {
+    rows.panel.push({
+     id: `panel:${grantIndex}:${permission}`,
+     permission,
+     label: rbacPermissionLabel(t, permission),
+     allowed: true,
+     sources: source,
+     description: t('rbac.effective.panelScopeDescription'),
+    });
+   }
+   continue;
+  }
+  if (grant.scope === 'node') {
+   rows.nodes.push({
+    id: `node:${grantIndex}:${target ?? 'all'}`,
+    label: target === null ? t('rbac.targets.allNodes') : t('rbac.targets.nodeTarget', { id: target }),
+    target,
+    level: rbacPermissionSetLabel(t, 'node', grant.permissions, nodeLevels),
+    allowed: true,
+    sources: source,
+    description: t('rbac.effective.nodeScopeDescription'),
+   });
+   continue;
+  }
+  // node_servers is server access, including when its target is every node.
+  // It never belongs in the node-management column and never implies it.
+  const isAllServers = grant.scope === 'node_servers' && grant.nodeId === null;
+  rows.servers.push({
+   id: `${grant.scope}:${grantIndex}:${target ?? 'all'}`,
+   label: isAllServers
+    ? t('rbac.targets.allServers')
+    : grant.scope === 'node_servers'
+      ? t('rbac.targets.serversOnNode', { node: target ?? '' })
+      : t('rbac.targets.serverTarget', { id: target ?? '' }),
+   target,
+   level: rbacPermissionSetLabel(t, 'server', grant.permissions, serverLevels),
+   allowed: true,
+   sources: source,
+   description: grant.scope === 'node_servers'
+    ? t('rbac.effective.nodeServersScopeDescription')
+    : t('rbac.effective.directServerScopeDescription'),
+  });
+ }
+ return rows;
+}
+
+function protectedRole(role: Role): boolean {
+ return role.administratorLevel === true || hasProtectedPanelAccess(role.grants ?? []);
+}
+
 // ── Role Card ──
 /**
  * One grid template shared by the column header and every row so columns line
@@ -267,8 +348,9 @@ function RoleRow({
  onDuplicate,
  canDelete,
  isDeleting,
+ editDisabledReason,
 }: {
- role: any;
+ role: Role;
  isActive: boolean;
  onView: () => void;
  onEdit: () => void;
@@ -277,10 +359,16 @@ function RoleRow({
  onDuplicate: () => void;
  canDelete: boolean;
  isDeleting: boolean;
+ editDisabledReason?: string;
 }) {
  const { t } = useTranslation('admin-access');
- const isWildcard = role.permissions?.includes('*');
- const permCats = getPermissionCategories(t, role.permissions || []);
+ const rolePermissions = rolePermissionValues(role);
+ const userCount = role.userCount ?? 0;
+ const nodeGrants = roleGrantCount(role, ['node']);
+ const serverGrants = roleGrantCount(role, ['node_servers', 'server']);
+ const isWildcard = rolePermissions.includes('*');
+ const roleProtected = protectedRole(role);
+ const permCats = getPermissionCategories(t, rolePermissions);
 
  return (
  <div
@@ -306,6 +394,16 @@ function RoleRow({
  >
  {roleLabel(t, role.name)}
  </span>
+ {roleProtected && (
+ <Badge
+ variant="outline"
+ className="w-fit border-warning/30 bg-warning/5 text-micro text-warning"
+ title={t('rbac.roles.protectedConsequence')}
+ data-testid={`protected-role-${role.id}`}
+ >
+ {t('rbac.roles.protectedBadge')}
+ </Badge>
+ )}
  {role.description && (
  <span
  className="truncate text-micro text-muted-foreground"
@@ -316,11 +414,11 @@ function RoleRow({
  )}
  <span className="flex min-w-0 items-center gap-2 text-micro text-muted-foreground md:hidden">
  <span className="truncate">
- {t('roles.permissionCount', { count: role.permissions?.length || 0 })}
+ {t('roles.permissionCount', { count: rolePermissions.length })}
  </span>
- {role.userCount > 0 && (
+ {userCount > 0 && (
  <span className="shrink-0">
- {t('roles.usersLabel')} {role.userCount}
+ {t('roles.usersLabel')} {userCount}
  </span>
  )}
  </span>
@@ -352,22 +450,22 @@ function RoleRow({
  )}
  </div>
  <Badge variant="outline" className="shrink-0 whitespace-nowrap text-micro">
- {t('roles.permissionCount', { count: role.permissions?.length || 0 })}
+ {t('roles.permissionCount', { count: rolePermissions.length })}
  </Badge>
  </div>
 
  {/* scoped access */}
  <span className="hidden min-w-0 justify-self-end md:flex">
- {role.nodeGrantCount > 0 || role.serverGrantCount > 0 ? (
+ {nodeGrants > 0 || serverGrants > 0 ? (
  <span className="flex flex-col items-end gap-0.5 text-micro text-muted-foreground">
- {role.nodeGrantCount > 0 && (
+ {nodeGrants > 0 && (
  <span className="flex items-center gap-1">
- <Globe className="h-3 w-3" /> {t('roles.nodeGrantCount', { count: role.nodeGrantCount })}
+ <Globe className="h-3 w-3" /> {t('roles.nodeGrantCount', { count: nodeGrants })}
  </span>
  )}
- {role.serverGrantCount > 0 && (
+ {serverGrants > 0 && (
  <span className="flex items-center gap-1">
- <Server className="h-3 w-3" /> {t('roles.serverGrantCount', { count: role.serverGrantCount })}
+ <Server className="h-3 w-3" /> {t('roles.serverGrantCount', { count: serverGrants })}
  </span>
  )}
  </span>
@@ -378,10 +476,10 @@ function RoleRow({
 
  {/* users */}
  <span className="hidden items-center justify-self-end md:flex">
- {role.userCount > 0 ? (
+ {userCount > 0 ? (
  <span className="flex items-center gap-1">
  <Users className="h-3 w-3 text-muted-foreground" />
- <Segmented muted>{role.userCount}</Segmented>
+ <Segmented muted>{userCount}</Segmented>
  </span>
  ) : (
  <span className="text-micro text-muted-foreground/40">—</span>
@@ -400,7 +498,9 @@ function RoleRow({
  <button
  className="flex h-7 w-7 items-center justify-center rounded-sm border border-border/60 text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
  onClick={(e) => { e.stopPropagation(); onEdit(); }}
- title={t('common:actions.edit')}
+ title={editDisabledReason ?? t('common:actions.edit')}
+ disabled={Boolean(editDisabledReason)}
+ aria-label={editDisabledReason ?? t('common:actions.edit')}
  >
  <Pencil className="h-3.5 w-3.5" />
  </button>
@@ -437,37 +537,6 @@ function RoleRow({
  );
 }
 
-// ── Permission Category Card (read-only, for view modal) ──
-function PermissionCategoryReadCard({
- category,
- permissions,
-}: {
- category: { category: string; count: number; icon: typeof Shield; color: string; accent: string; border: string };
-  permissions: string[];
-}) {
- const { t } = useTranslation('admin-access');
- return (
- <div className={`rounded-sm border ${category.border}`}>
- <div className="flex items-center justify-between px-4 py-3 border-b border-border/30">
- <div className="flex items-center gap-2.5">
- <span className="text-sm font-semibold text-foreground">{category.category}</span>
- </div>
- <Badge variant="secondary" className="text-micro tabular-nums">{category.count}</Badge>
- </div>
- <div className="px-4 py-3">
- <div className="flex flex-wrap gap-1.5">
- {permissions.map((perm) => (
- <span key={perm} className="inline-flex items-center gap-1 rounded-sm border border-border bg-surface-2 px-2 py-1 text-micro text-foreground">
- <Check className="h-2.5 w-2.5 text-primary" />
- {formatPermission(t, perm)}
- </span>
- ))}
- </div>
- </div>
- </div>
- );
-}
-
 // ── Main Page ──
 function RolesPage() {
   const { t } = useTranslation('admin-access');
@@ -484,7 +553,7 @@ function RolesPage() {
   // Role detail (members live on GET /api/roles/:id, not on the list payload).
   const { data: membersDetail } = useQuery({
     queryKey: qk.roleMembers(membersRole?.id ?? ''),
-    queryFn: () => rolesApi.getWithMembers(membersRole!.id),
+    queryFn: () => rbacApi.getRole(membersRole!.id),
     enabled: !!membersRole?.id,
     staleTime: 30_000,
   });
@@ -500,13 +569,20 @@ function RolesPage() {
   // P1-24: role CRUD arrives via the admin stream only — poll during outages
   // (same pattern as useAdmin.ts useAdminRoles).
   const rolesOutagePoll = useStreamAwareInterval(60_000);
-  const { data: roles = [], isLoading } = useQuery({
+  const {
+    data: roles = [],
+    isLoading,
+    isError: rolesFailed,
+    error: rolesError,
+  } = useQuery({
     queryKey: qk.adminRoles(),
-    queryFn: rolesApi.list,
+    queryFn: rbacApi.listRoles,
     staleTime: 5 * 60 * 1000,
     refetchInterval: rolesOutagePoll,
     refetchIntervalInBackground: false,
   });
+  // Legacy authorization still active: grant-backed role editing is refused.
+  const migrationRequired = getApiErrorCode(rolesError) === 'RBAC_MIGRATION_REQUIRED';
 
   // Permission presets offered by the role editor toolbar.
   const { data: presets = [] } = useQuery({
@@ -520,40 +596,15 @@ function RolesPage() {
   // invite/access pickers cache for 10 minutes. Invalidating only `adminRoles`
   // left those stale (audit A5).
   const invalidateRoleDerived = () => {
-    queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
-    queryClient.invalidateQueries({ queryKey: qk.myPermissions() });
-    queryClient.invalidateQueries({ queryKey: ['server-permissions'] });
+    void queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
+    void queryClient.invalidateQueries({ queryKey: qk.myPermissions() });
+    void queryClient.invalidateQueries({ queryKey: ['server-permissions'] });
   };
 
   const createMutation = useMutation({
-    mutationFn: async ({ data, nodes }: { data: RoleCreatorPayload; nodes: NodeAssignmentWithExpiration[] }) => {
-      const created = await rolesApi.create(data);
-      // Create-mode node picks are local until the role exists — flush them now
-      // and keep going if one fails so the role itself is never lost (audit A2).
-      const nodeFlush = created && nodes.length > 0
-        ? await flushNodeAssignments({ targetType: 'role', targetId: created.id }, nodes)
-        : null;
-      return { created, nodeFlush };
-    },
-    onSuccess: ({ created, nodeFlush }) => {
-      const failedNodes = [
-        ...(nodeFlush?.failed ?? []),
-        ...(nodeFlush?.wildcardFailed ? [t('admin:nodeAssignments.allNodes')] : []),
-      ];
-      if (failedNodes.length > 0) {
-        notifyError(
-          t('roles.toasts.nodeAccessPartial', {
-            count: failedNodes.length,
-            names: failedNodes.join(', '),
-          }),
-        );
-      } else {
-        notifySuccess(t('roles.toasts.created'));
-      }
-      if (nodeFlush && created) {
-        queryClient.invalidateQueries({ queryKey: qk.roleNodes(created.id) });
-        queryClient.invalidateQueries({ queryKey: qk.nodes() });
-      }
+    mutationFn: (data: RbacRolePayload) => rbacApi.createRole(data),
+    onSuccess: () => {
+      notifySuccess(t('roles.toasts.created'));
       setIsCreateOpen(false);
       setDuplicatingRole(null);
     },
@@ -564,8 +615,8 @@ function RolesPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ roleId, data }: { roleId: string; data: RoleCreatorPayload }) =>
-      rolesApi.update(roleId, data),
+    mutationFn: ({ roleId, data }: { roleId: string; data: RbacRolePayload }) =>
+      rbacApi.updateRole(roleId, data),
     onSuccess: () => {
       notifySuccess(t('roles.toasts.updated'));
       setEditingRole(null);
@@ -591,30 +642,30 @@ function RolesPage() {
   // ── Members ──────────────────────────────────────────────────────────
   const addMemberMutation = useMutation({
     mutationFn: ({ roleId, userId }: { roleId: string; userId: string }) =>
-      rolesApi.assignToUser(roleId, userId),
+      rbacApi.assignRole(roleId, userId),
     onSuccess: (_data, variables) => {
       notifySuccess(t('roles.members.toasts.added'));
-      queryClient.invalidateQueries({ queryKey: qk.roleMembers(variables.roleId) });
-      queryClient.invalidateQueries({ queryKey: qk.userRoles(variables.userId) });
+      void queryClient.invalidateQueries({ queryKey: qk.roleMembers(variables.roleId) });
+      void queryClient.invalidateQueries({ queryKey: qk.userRoles(variables.userId) });
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
-      queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
+      void queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
+      void queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
     },
     onError: (error: unknown) => notifyError(error),
   });
 
   const removeMemberMutation = useMutation({
     mutationFn: ({ roleId, userId }: { roleId: string; userId: string }) =>
-      rolesApi.removeFromUser(roleId, userId),
+      rbacApi.unassignRole(roleId, userId),
     onSuccess: (_data, variables) => {
       notifySuccess(t('roles.members.toasts.removed'));
-      queryClient.invalidateQueries({ queryKey: qk.roleMembers(variables.roleId) });
-      queryClient.invalidateQueries({ queryKey: qk.userRoles(variables.userId) });
+      void queryClient.invalidateQueries({ queryKey: qk.roleMembers(variables.roleId) });
+      void queryClient.invalidateQueries({ queryKey: qk.userRoles(variables.userId) });
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
-      queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
+      void queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
+      void queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
     },
     onError: (error: unknown) => notifyError(error),
   });
@@ -629,7 +680,7 @@ function RolesPage() {
     setIsCreateOpen(false);
     setEditingRole(role);
     try {
-      const detail = await rolesApi.get(role.id);
+      const detail = await rbacApi.getRole(role.id);
       if (detail) setEditingRole(detail);
     } catch {
       // Keep the list row's data; the editor falls back to "panel only".
@@ -653,7 +704,7 @@ function RolesPage() {
     setIsCreateOpen(false);
     setDuplicatingRole(role);
     try {
-      const detail = await rolesApi.get(role.id);
+      const detail = await rbacApi.getRole(role.id);
       if (detail) setDuplicatingRole(detail);
     } catch {
       // The list row carries permissions; only the scope may be missing.
@@ -691,15 +742,11 @@ function RolesPage() {
   const isModalOpen = isCreateOpen || !!editingRole || !!duplicatingRole;
   const isPending = createMutation.isPending || updateMutation.isPending;
 
-  const handleSubmit = (
-    payload: RoleCreatorPayload,
-    nodes: NodeAssignmentWithExpiration[],
-  ) => {
+  const handleSubmit = (payload: RbacRolePayload) => {
     if (editingRole) {
-      // The selector persists each pick itself while editing.
       updateMutation.mutate({ roleId: editingRole.id, data: payload });
     } else {
-      createMutation.mutate({ data: payload, nodes });
+      createMutation.mutate(payload);
     }
   };
 
@@ -732,6 +779,11 @@ function RolesPage() {
       .slice(0, 8);
   }, [memberCandidates, memberIds, memberSearch]);
 
+  const viewingPermissions = viewingRole ? rolePermissionValues(viewingRole) : [];
+  const viewingRows = viewingRole
+    ? roleEffectiveRows(viewingRole, t)
+    : { panel: [], nodes: [], servers: [] };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {/* ── Deck header ── */}
@@ -747,6 +799,7 @@ function RolesPage() {
           <LastUpdated queryKey={qk.adminRoles()} />
           <Button
             size="sm"
+            disabled={migrationRequired}
             onClick={() => {
               setIsCreateOpen(true);
               setEditingRole(null);
@@ -760,6 +813,8 @@ function RolesPage() {
           </Button>
         </div>
       </header>
+
+      <MigrationReviewPanel />
 
       {/* ── The deck: controls, columns and rows in one frame ── */}
       <div className="deck-panel flex min-h-0 flex-col overflow-hidden">
@@ -814,6 +869,17 @@ function RolesPage() {
                 </div>
               ))}
             </div>
+          ) : rolesFailed ? (
+            <div className="p-3" data-testid="roles-load-error">
+              <TabEmptyState
+                title={migrationRequired ? t('roles.migrationRequiredTitle') : t('roles.loadErrorTitle')}
+                description={
+                  migrationRequired
+                    ? t('roles.migrationRequiredDescription')
+                    : t('roles.loadErrorDescription')
+                }
+              />
+            </div>
           ) : filteredRoles.length === 0 ? (
             <div className="p-3">
               <TabEmptyState
@@ -854,10 +920,10 @@ function RolesPage() {
                       role={role}
                       isActive={viewingRole?.id === role.id}
                       onView={() => startView(role)}
-                      onEdit={() => startEdit(role)}
+                      onEdit={() => { void startEdit(role); }}
                       onDelete={() => setDeletingRole(role)}
                       onManageMembers={() => startManageMembers(role)}
-                      onDuplicate={() => startDuplicate(role)}
+                      onDuplicate={() => { void startDuplicate(role); }}
                       canDelete={role.userCount === 0}
                       isDeleting={deleteMutation.isPending}
                     />
@@ -870,11 +936,11 @@ function RolesPage() {
       </div>
 
       {/* ── Create/Edit role ── */}
-      <RoleCreatorDialog
+      <RbacRoleDialog
+        key={editingRole?.id ?? duplicatingRole?.id ?? (isCreateOpen ? 'new' : 'closed')}
         open={isModalOpen}
         role={editingRole}
         prefillFrom={duplicatingRole}
-        presets={presets}
         isPending={isPending}
         onOpenChange={(open) => {
           if (!open) {
@@ -911,7 +977,7 @@ function RolesPage() {
                   <div className="flex items-center gap-1.5 rounded-sm border border-border bg-card px-3 py-1.5 text-mini">
                     <Shield className="h-3 w-3 text-primary" />
                     <span className="text-muted-foreground">{t('roles.permissionsHeading')}</span>
-                    <span className="font-semibold tabular-nums text-foreground">{viewingRole.permissions?.length || 0}</span>
+                    <span className="font-semibold tabular-nums text-foreground">{viewingPermissions.length}</span>
                   </div>
                   {(viewingRole.userCount ?? 0) > 0 && (
                     <div className="flex items-center gap-1.5 rounded-sm border border-border bg-card px-3 py-1.5 text-mini">
@@ -927,29 +993,12 @@ function RolesPage() {
                   </div>
                 </div>
 
-                {viewingRole.permissions?.includes('*') ? (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-sm border border-border/60 bg-surface-1/40 px-3 py-2 text-mini text-muted-foreground">
-                    <Zap className="h-3 w-3 shrink-0" />
-                    <span className="font-medium text-foreground">{t('roles.fullAccessTitle')}</span>
-                    <span>{t('roles.fullAccessDescription')}</span>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-3">
-                    {getPermissionCategories(t, viewingRole.permissions || []).map((cat) => {
-                      const catPerms = (viewingRole.permissions || []).filter((p: string) => {
-                        const catData = PERMISSION_CATEGORIES.find((c) => permissionCategoryLabel(t, c.key) === cat.category);
-                        return catData ? catData.permissions.includes(p) : p.split('.')[0] === cat.category.toLowerCase().split(' ')[0];
-                      });
-                      return (
-                        <PermissionCategoryReadCard
-                          key={cat.category}
-                          category={cat}
-                          permissions={catPerms}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
+                <EffectiveAccessCard
+                  key={viewingRole.id}
+                  panel={viewingRows.panel}
+                  nodes={viewingRows.nodes}
+                  servers={viewingRows.servers}
+                />
 
                 <div className="space-y-1 border-t border-border/50 pt-3 text-micro text-muted-foreground">
                   <div>{t('roles.roleId')} <span className="font-mono">{viewingRole.id}</span></div>
@@ -964,7 +1013,7 @@ function RolesPage() {
           <DialogFooter className="sm:justify-between">
             <div className="flex items-center gap-2">
               {viewingRole && (
-                <Button variant="outline" size="sm" onClick={() => startEdit(viewingRole)} className="gap-1.5">
+                <Button variant="outline" size="sm" onClick={() => { void startEdit(viewingRole); }} className="gap-1.5">
                   <Pencil className="h-3.5 w-3.5" />
                   {t('roles.editRole')}
                 </Button>

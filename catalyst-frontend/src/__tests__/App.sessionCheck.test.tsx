@@ -10,6 +10,7 @@ import { MemoryRouter } from 'react-router';
 import { useAuthStore } from '../stores/authStore';
 
 vi.mock('../hooks/useAuthInit', () => ({ useAuthInit: () => {} }));
+vi.mock('../hooks/useEffectiveAccess', () => ({ useEffectiveAccess: () => ({ check: () => false }) }));
 vi.mock('../hooks/useStreamRecovery', () => ({ useStreamRecovery: () => {} }));
 vi.mock('../hooks/useSetupStatus', () => ({
   useSetupStatus: () => ({

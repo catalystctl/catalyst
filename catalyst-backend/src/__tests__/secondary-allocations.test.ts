@@ -675,7 +675,7 @@ describe('Secondary Allocations — node-manager (role node.update + node assign
     expect(body.success).toBe(true);
   });
 
-  it('unprivileged user without node access is still forbidden', async () => {
+  it('masks an unprivileged user without node access as not found', async () => {
     const app = buildTestApp({ userId: plainUserId, permissions: [] });
     await app.register(serverNetworkRoutes);
 
@@ -685,7 +685,7 @@ describe('Secondary Allocations — node-manager (role node.update + node assign
       containerPort,
       hostPort,
     });
-    expect(status).toBe(403);
-    expect(body.error).toBe('Forbidden');
+    expect(status).toBe(404);
+    expect(body.code).toBe('SERVER_NOT_FOUND');
   });
 });

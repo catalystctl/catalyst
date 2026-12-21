@@ -6,9 +6,14 @@ import {
 	extractSessionToken,
 	getCachedSessionUser,
 } from "../lib/auth-session-cache.js";
-import { resolveUserPermissions } from "../lib/permissions-catalog.js";
 import { resolveSessionUserFromHeaders, type SessionResolutionFailureReason } from "../lib/session-user.js";
 import { hasGrant } from "../lib/permissions.js";
+import { resolvePrincipal } from "../lib/rbac/resolver.js";
+import { flattenPrincipalForLegacy, flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
+import { canNodeOnTarget, canServer } from "../lib/rbac/check.js";
+import { permissionFamily } from "../lib/rbac/vocabulary.js";
+import type { Principal } from "../lib/rbac/types.js";
 import { auth } from "../auth.js";
 import { fromNodeHeaders } from "better-auth/node";
 import { captureSystemError } from "../services/error-logger.js";
@@ -44,10 +49,28 @@ export const KEY_SCOPE_ENFORCED = process.env.KEY_SCOPE_ENFORCE !== "false";
  * declaration, and explicit null exemptions. Sends the 403 itself and
  * returns false when the key's scope is insufficient.
  */
-export function enforceRouteKeyScope(
+const deferredKeyScope = new WeakSet<object>();
+
+function canonicalKeyPermission(permission: string): string {
+	if (permission === 'node.assign') return 'node.grant_access';
+	if (permission === 'apikey.manage') return 'apikey.write';
+	return permission;
+}
+
+function stringValue(value: unknown): string | null {
+	return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function stringArray(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+		: [];
+}
+
+export async function enforceRouteKeyScope(
 	request: FastifyRequest,
 	reply: FastifyReply,
-): boolean {
+): Promise<boolean> {
 	if (!KEY_SCOPE_ENFORCED) return true;
 	const user = (request as { user?: { apiKeyId?: string; permissions?: unknown } }).user;
 	// Sessions and routes without authenticate have no key scope to enforce.
@@ -62,14 +85,77 @@ export function enforceRouteKeyScope(
 	// no declaration at all (undefined AND no all-of list) means exempt.
 	if ((required === null || required === undefined) && !requiredAll) return true;
 	const perms: string[] = Array.isArray(user.permissions) ? user.permissions : [];
-	const denied = (permission: string) => !hasGrant(perms, permission);
-	if (
-		(typeof required === "string" && denied(required)) ||
-		(Array.isArray(required) && required.length > 0 && required.every(denied)) ||
-		(requiredAll?.some(denied) ?? false)
-	) {
+	const principal = requestRbacPrincipal(request);
+	if (principal === null) {
+		const denied = (permission: string) => !hasGrant(perms, permission);
+		if (
+			(typeof required === "string" && denied(required)) ||
+			(Array.isArray(required) && required.length > 0 && required.every(denied)) ||
+			(requiredAll?.some(denied) ?? false)
+		) {
+			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
+			return false;
+		}
+		return true;
+	}
+
+	const params = (request.params ?? {}) as Record<string, unknown>;
+	const query = (request.query ?? {}) as Record<string, unknown>;
+	const body = (request.body ?? {}) as Record<string, unknown>;
+	const serverIds = [...new Set([
+		...stringArray(params.serverIds),
+		...stringArray(query.serverIds),
+		...stringArray(body.serverIds),
+		...[stringValue(params.serverId), stringValue(query.serverId), stringValue(body.serverId)].filter((id): id is string => id !== null),
+	])];
+	const nodeIds = [...new Set([
+		...stringArray(params.nodeIds),
+		...stringArray(query.nodeIds),
+		...stringArray(body.nodeIds),
+		...[stringValue(params.nodeId), stringValue(query.nodeId), stringValue(body.nodeId)].filter((id): id is string => id !== null),
+	])];
+
+	const denied = async (rawPermission: string): Promise<boolean> => {
+		const permission = canonicalKeyPermission(rawPermission);
+		const family = permissionFamily(permission);
+		if (family === 'server' && serverIds.length > 0) {
+			const servers = await prisma.server.findMany({
+				where: { id: { in: serverIds } },
+				select: { id: true, nodeId: true, ownerId: true },
+			});
+			if (servers.length !== serverIds.length) return true;
+			return servers.some((server) => !canServer(principal, permission, server));
+		}
+		if (family === 'node' && nodeIds.length > 0) {
+			return nodeIds.some((nodeId) => !canNodeOnTarget(principal, permission, nodeId));
+		}
+		if ((family === 'server' || family === 'node') && request.body === undefined && !deferredKeyScope.has(request)) {
+			// onRequest runs before body parsing. Defer target-less checks to the
+			// app preHandler (or to route-level authentication, which runs later).
+			deferredKeyScope.add(request);
+			return false;
+		}
+		return !flatPrincipalPermission(principal, permission);
+	};
+
+	if (typeof required === "string" && await denied(required)) {
 		apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
 		return false;
+	}
+	if (Array.isArray(required) && required.length > 0) {
+		const answers = await Promise.all(required.map((permission) => denied(permission)));
+		if (answers.every(Boolean)) {
+			apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
+			return false;
+		}
+	}
+	if (requiredAll) {
+		for (const permission of requiredAll) {
+			if (await denied(permission)) {
+				apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
+				return false;
+			}
+		}
 	}
 	return true;
 }
@@ -79,6 +165,7 @@ export interface SessionUser {
 	email: string;
 	username?: string;
 	permissions: string[];
+	rbacPrincipal?: Principal;
 }
 
 export type SessionUserResolution =
@@ -120,6 +207,7 @@ export async function requireSessionUser(request: {
 			email: resolution.user.email,
 			username: resolution.user.username,
 			permissions: resolution.user.permissions,
+			rbacPrincipal: resolution.user.rbacPrincipal,
 		};
 		if (sessionToken) cacheSessionUser(sessionToken, user);
 		return { ok: true, ...user };
@@ -177,53 +265,21 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 					}
 
 					// Attach user info and resolved permissions from the API key
-					const currentUserPermissions = await resolveUserPermissions(
-						verification.key.userId,
-					);
-					const hasWildcard = currentUserPermissions.includes("*");
-
-					// Validate API key permissions don't exceed user's current permissions.
-					// Applies to both scoped keys and allPermissions keys so revoked roles
-					// shrink (or zero out) the effective permission set immediately.
-					let permissions: string[];
-					if (verification.key.allPermissions) {
-						// allPermissions keys inherit live user perms only.
-						if (!hasWildcard && currentUserPermissions.length === 0) {
-							return reply.status(403).send({
-								error:
-									"API key permissions revoked - user no longer has required permissions",
-							});
-
-						}
-						permissions = currentUserPermissions;
-					} else {
-						permissions = verification.key.permissions;
-						if (!hasWildcard) {
-							const stalePermissions = permissions.filter(
-								(p) =>
-									!currentUserPermissions.includes(p) &&
-									!currentUserPermissions.includes("*"),
-							);
-							if (stalePermissions.length > 0) {
-								return reply.status(403).send({
-									error:
-										"API key permissions revoked - user no longer has required permissions",
-								});
-
-							}
-						}
-					}
-
+					const principal = await resolvePrincipal({
+						userId: verification.user.id,
+						apiKeyId: verification.key.id,
+					});
 					request.user = {
 						userId: verification.user.id,
 						email: verification.user.email,
 						username: verification.user.username,
 						apiKeyId: verification.key.id,
-						permissions,
+						permissions: flattenPrincipalForLegacy(principal),
+						rbacPrincipal: principal,
 					};
 					// Key-scope ceiling for statically-declared routes. Also runs in the
 					// global preHandler hook; both checks are idempotent.
-					if (!enforceRouteKeyScope(request, reply)) return reply;
+					if (!await enforceRouteKeyScope(request, reply)) return reply;
 					return; // API key auth successful
 				} catch (error: any) {
 					captureSystemError({
@@ -278,19 +334,13 @@ export function createAuthenticate(deps: { logger: AuthenticateLogger }) {
 
 			}
 
-			// Resolve permissions from roles for session auth too
-			let permissions: string[] = [];
-			try {
-				permissions = await resolveUserPermissions(session.user.id);
-			} catch (permError) {
-				logger.error(permError, "Failed to resolve user permissions");
-				// Continue with empty permissions - better than failing auth entirely
-			}
+			const principal = await resolvePrincipal({ userId: session.user.id });
 			request.user = {
 				userId: session.user.id,
 				email: session.user.email,
 				username: (session.user as any).username,
-				permissions,
+				permissions: flattenPrincipalForLegacy(principal),
+				rbacPrincipal: principal,
 			};
 			if (sessionToken) {
 				cacheSessionUser(sessionToken, { ...request.user });

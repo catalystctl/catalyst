@@ -5,6 +5,8 @@ import { nanoid } from 'nanoid';
 
 import { prisma } from '../db.js';
 import { serverDatabasesRoutes } from '../routes/servers/databases.js';
+import { compileFlatLegacyPermissions } from '../lib/api-key-rbac.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
 
 // Regression guard for GET /api/servers/database-hosts (server-files audit
 // C-NO-CHECK + TARGET-VOCABULARY §2.3): the full panel-wide host inventory
@@ -15,6 +17,7 @@ import { serverDatabasesRoutes } from '../routes/servers/databases.js';
 // — no panel-wide infra disclosure. Tests hit the real dev database.
 
 let adminUserId: string;
+let adminRoleId: string;
 let subuserId: string;
 let strangerUserId: string;
 let locationId: string;
@@ -32,12 +35,30 @@ let currentApiKey: string | undefined;
 function buildApp() {
   const app = Fastify({ logger: false });
   app.decorate('authenticate', async (request: any) => {
+    const live = await resolvePrincipal({
+      userId: currentUserId,
+      bypassCache: true,
+      legacyMode: 'legacy',
+    });
     request.user = {
       userId: currentUserId,
       email: 'dh@t.com',
       username: 'dh',
       permissions: currentPerms,
       ...(currentApiKey ? { apiKeyId: currentApiKey } : {}),
+      rbacPrincipal: currentApiKey
+        ? {
+            user: live.user,
+            key: {
+              allPermissions: false,
+              compiled: compileFlatLegacyPermissions(
+                `apikey:${currentApiKey}`,
+                currentPerms,
+                new Date(),
+              ),
+            },
+          }
+        : live,
     };
   });
   app.register(serverDatabasesRoutes, { prefix: '/api/servers' });
@@ -52,6 +73,12 @@ async function requestAs(
   currentUserId = userId;
   currentPerms = perms;
   currentApiKey = apiKeyId;
+  if (userId === adminUserId) {
+    await prisma.role.update({
+      where: { id: adminRoleId },
+      data: { permissions: perms },
+    });
+  }
   const app = buildApp();
   const res = await app.inject({ method: 'GET', url: '/api/servers/database-hosts' });
   await app.close();
@@ -68,6 +95,14 @@ beforeAll(async () => {
     },
   });
   adminUserId = admin.id;
+  const adminRole = await prisma.role.create({
+    data: { name: `dh-admin-role-${nanoid(6)}`, permissions: ['admin.read'] },
+  });
+  adminRoleId = adminRole.id;
+  await prisma.user.update({
+    where: { id: adminUserId },
+    data: { roles: { connect: { id: adminRoleId } } },
+  });
   const subuser = await prisma.user.create({
     data: {
       email: `dh-sub-${nanoid(6)}@t.com`,
@@ -189,6 +224,7 @@ afterAll(async () => {
   for (const id of [adminUserId, subuserId, strangerUserId]) {
     if (id) await prisma.user.delete({ where: { id } }).catch(() => {});
   }
+  if (adminRoleId) await prisma.role.delete({ where: { id: adminRoleId } }).catch(() => {});
   if (locationId) await prisma.location.delete({ where: { id: locationId } }).catch(() => {});
 });
 

@@ -53,8 +53,10 @@ type ConfigFileState = {
 interface Props {
  serverId: string | undefined;
  isSuspended: boolean;
- /** True when the user may edit startup/env/config (admin, owner, or server.update). */
+ /** True only for server.startup on this server. */
  canEdit: boolean;
+ canReadFiles: boolean;
+ canWriteFiles: boolean;
  server: {
  name?: string;
  template?: {
@@ -128,6 +130,8 @@ export default function ServerConfigurationTab({
  serverId,
  isSuspended,
  canEdit,
+ canReadFiles,
+ canWriteFiles,
  server,
  startupCommand,
  onStartupCommandChange,
@@ -274,7 +278,7 @@ export default function ServerConfigurationTab({
  }
 
  useEffect(() => {
- if (!serverId || !configTemplate || combinedConfigPaths.length === 0) return;
+ if (!canReadFiles || !serverId || !configTemplate || combinedConfigPaths.length === 0) return;
  let active = true;
  const uniquePaths = Array.from(new Set(combinedConfigPaths));
  Promise.all(uniquePaths.map((path) => loadConfigFile(path))).then(
@@ -286,7 +290,7 @@ export default function ServerConfigurationTab({
  return () => {
  active = false;
  };
- }, [serverId, combinedConfigPaths, configTemplate, loadConfigFile]);
+ }, [serverId, combinedConfigPaths, configTemplate, loadConfigFile, canReadFiles]);
 
  const configMutation = useMutation({
  mutationFn: async (index: number) => {
@@ -561,6 +565,7 @@ export default function ServerConfigurationTab({
       )}
 
 
+      {canReadFiles && (
       <ServerTabCard>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionHeader icon={Wrench} title={t('tabs.configuration.configFiles')} />
@@ -693,6 +698,7 @@ export default function ServerConfigurationTab({
  <textarea
  className="min-h-[240px] w-full rounded-sm border border-border/60 bg-background/40 px-3 py-2 font-mono text-mini text-foreground transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40 focus:outline-none"
  value={configFile.rawContent}
+ readOnly={!canWriteFiles}
  onChange={(event) =>
  setConfigFiles((current) =>
  current.map((file) =>
@@ -775,6 +781,7 @@ export default function ServerConfigurationTab({
  <button
  type="button"
  className="h-6 rounded-sm px-1.5 text-micro font-semibold text-primary transition-colors hover:text-primary/80"
+ disabled={!canWriteFiles}
  onClick={() =>
  addConfigEntry(
  fileIndexByPath.get(
@@ -808,6 +815,7 @@ export default function ServerConfigurationTab({
  <div className="w-44 shrink-0 sm:w-56">
  <ConfigValueInput
  entry={child}
+ disabled={!canWriteFiles}
  onValueChange={(value) =>
  updateConfigEntry(
  fileIndexByPath.get(
@@ -824,6 +832,7 @@ export default function ServerConfigurationTab({
  <button
  type="button"
  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-danger focus-visible:text-danger md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+ disabled={!canWriteFiles}
  onClick={() =>
  removeConfigEntry(
  fileIndexByPath.get(
@@ -856,6 +865,7 @@ export default function ServerConfigurationTab({
  <div className="w-44 shrink-0 sm:w-56">
  <ConfigValueInput
  entry={entry}
+ disabled={!canWriteFiles}
  onValueChange={(value) =>
  updateConfigEntry(
  fileIndexByPath.get(
@@ -871,6 +881,7 @@ export default function ServerConfigurationTab({
  <button
  type="button"
  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-danger focus-visible:text-danger md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+ disabled={!canWriteFiles}
  onClick={() =>
  removeConfigEntry(
  fileIndexByPath.get(
@@ -893,6 +904,7 @@ export default function ServerConfigurationTab({
  <button
  type="button"
  className="h-7 rounded-sm border border-border/60 px-3 text-mini text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+ disabled={!canWriteFiles}
  onClick={() =>
  addConfigEntry(
  fileIndexByPath.get(
@@ -922,7 +934,7 @@ export default function ServerConfigurationTab({
  0,
  )
  }
- disabled={configMutation.isPending}
+ disabled={!canWriteFiles || configMutation.isPending}
  >
  {t('tabs.configuration.saveConfig')}
  </button>
@@ -938,6 +950,7 @@ export default function ServerConfigurationTab({
  )}
  </div>
  </ServerTabCard>
+ )}
  </div>
  );
 }

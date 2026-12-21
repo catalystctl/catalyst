@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { useThemeStore } from '../../stores/themeStore';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { prefetchRoute } from '../../lib/routePrefetch';
 import { useExpandedHubs } from './useExpandedHubs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
@@ -52,9 +52,9 @@ const PRIMARY = [
 ] as const;
 
 const ADMIN_PRIMARY = [
-  { to: '/admin/nodes', labelKey: 'layout:nav.nodes', icon: Network, perms: ['node.read', 'admin.read', 'admin.write'] },
-  { to: '/admin/users', labelKey: 'layout:nav.users', icon: Users, perms: ['user.read', 'admin.read', 'admin.write'] },
-  { to: '/admin/alerts', labelKey: 'layout:nav.alerts', icon: Bell, perms: ['alert.read', 'admin.read', 'admin.write'] },
+  { to: '/admin/nodes', labelKey: 'layout:nav.nodes', icon: Network, perms: ['node.read', 'node.create', 'node.update', 'node.delete'] },
+  { to: '/admin/users', labelKey: 'layout:nav.users', icon: Users, perms: ['user.read', 'user.create', 'user.update', 'user.delete', 'user.ban', 'user.unban', 'user.set_roles'] },
+  { to: '/admin/alerts', labelKey: 'layout:nav.alerts', icon: Bell, perms: ['alert.read', 'alert.create', 'alert.update', 'alert.delete'] },
 ] as const;
 
 /**
@@ -245,11 +245,11 @@ function IconSlot({ children }: { children: React.ReactNode }) {
 }
 
 /** Permission-filtered groups, shared by both densities. */
-function visibleGroups(t: TFunction, permissions: string[]) {
+function visibleGroups(t: TFunction, hasAccess: (required: readonly string[] | undefined) => boolean) {
   return buildGroups(t)
     .map((group) => ({
       ...group,
-      links: group.links.filter((link) => hasAnyPermission(permissions, link.permissions ?? [])),
+      links: group.links.filter((link) => hasAccess(link.permissions ?? [])),
     }))
     .filter((group) => group.links.length > 0);
 }
@@ -259,10 +259,9 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
   const theme = useThemeStore((s) => s.theme);
   const setTheme = useThemeStore((s) => s.setTheme);
   const user = useAuthStore((s) => s.user);
-  // Query only when the backend admin.read gate would admit it.
-  const { data: updateData } = useUpdateCheck(
-    hasAnyPermission(user?.permissions, ['admin.read']),
-  );
+  const { check: hasAccess } = useEffectiveAccess();
+  // Query only when the backend settings.read gate would admit it.
+  const { data: updateData } = useUpdateCheck(hasAccess(['settings.read'], { scope: 'panel', includeTargets: false }));
   const logout = useAuthStore((s) => s.logout);
   const themeSettings = useThemeStore((s) => s.themeSettings);
   const navExpanded = useThemeStore((s) => s.navExpanded);
@@ -287,7 +286,6 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
     return undefined;
   };
 
-  const permissions = user?.permissions ?? [];
   const displayName =
     user?.firstName || user?.lastName
       ? [user.firstName, user.lastName].filter(Boolean).join(' ')
@@ -295,14 +293,14 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
   const initials = displayName.slice(0, 2).toUpperCase() || 'U';
   const panelName = themeSettings?.panelName || 'Catalyst';
   const logoUrl = themeSettings?.logoUrl || '/logo.png';
-  const canViewVersion = hasAnyPermission(permissions, ['admin.read', 'admin.write']);
-  const canWriteAdmin = hasAnyPermission(permissions, ['admin.write']);
+  const canViewVersion = hasAccess(['settings.read', 'settings.write'], { scope: 'panel', includeTargets: false });
+  const canWriteAdmin = hasAccess(['settings.write'], { scope: 'panel', includeTargets: false });
 
-  const adminLinks = ADMIN_PRIMARY.filter((link) => hasAnyPermission(permissions, [...link.perms]));
-  const groups = visibleGroups(t, permissions);
+  const adminLinks = ADMIN_PRIMARY.filter((link) => hasAccess([...link.perms]));
+  const groups = visibleGroups(t, hasAccess);
   const { pathname } = useLocation();
   const hubs = buildHubs(t)
-    .map((hub) => ({ ...hub, members: hub.members.filter((m) => hasAnyPermission(permissions, m.permissions ?? [])) }))
+    .map((hub) => ({ ...hub, members: hub.members.filter((m) => hasAccess(m.permissions ?? [])) }))
     .filter((hub) => hub.members.length > 0);
   const activeHub = hubForPath(hubs, pathname);
   const expandedHubs = useExpandedHubs();
@@ -326,8 +324,9 @@ export default function Sidebar({ hideCollapseOnMobile = false }: { hideCollapse
   }, [expanded, groups.length]);
 
   const pluginRows: NavLinkItem[] = pluginTabs
-    .filter((tab) => hasAnyPermission(permissions, ['admin.read', 'admin.write']) &&
-      (!tab.requiredPermissions?.length || hasAnyPermission(permissions, tab.requiredPermissions)))
+    .filter((tab) => tab.requiredPermissions?.length
+      ? hasAccess(tab.requiredPermissions, { includeTargets: false })
+      : hasAccess(['settings.read', 'settings.write', 'admin.read', 'admin.write'], { includeTargets: false }))
     .map((tab) => ({
     to: `/admin/plugin/${tab.id}`,
     label: tab.label,

@@ -264,6 +264,7 @@
     "new": "New location",
     "nodeCount_one": "{{count}} node",
     "nodeCount_other": "{{count}} nodes",
+    "readDenied": "You need location.read to view the location list.",
     "saving": "Saving...",
     "title": "Manage locations",
     "update": "Update",

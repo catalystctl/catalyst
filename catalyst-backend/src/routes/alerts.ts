@@ -1,7 +1,11 @@
 import { prisma } from '../db.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { serialize } from '../utils/serialize.js';
-import { hasNodeAccess, hasGrant } from '../lib/permissions.js';
+import { hasGrant } from '../lib/permissions.js';
+import type { Actor } from './servers/_helpers.js';
+import { canServer } from '../lib/rbac/check.js';
+import { flatPrincipalPermission } from '../lib/rbac/principal.js';
+import { requestRbacPrincipal, resolveActorPrincipal } from '../lib/rbac/request.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
 import { pushOwnerVisibleAlertEvent } from '../services/alert-service.js';
@@ -11,11 +15,9 @@ import { alertScopeIssue, isSupportedAlertScope, ownerNotifyIssue } from '../lib
 export async function alertRoutes(app: FastifyInstance) {
   // Using shared prisma instance from db.ts
   const authenticate = (app as any).authenticate;
-  const isAdminUser = (request: FastifyRequest, required: 'admin.read' | 'admin.write' = 'admin.read') => {
-    // Request grant set — hasGrant: '*' everything, admin.write any concrete
-    // permission, admin.read read-class only (must not authorize rule
-    // mutations or alert resolution). Reading request.user.permissions makes
-    // this the API-key scope ceiling.
+  const isAdminUser = (request: FastifyRequest, required: 'settings.read' | 'settings.write' = 'settings.read') => {
+    const principal = requestRbacPrincipal(request);
+    if (principal !== null) return flatPrincipalPermission(principal, required);
     const perms: string[] = (request as any).user?.permissions ?? [];
     return hasGrant(perms, required);
   };
@@ -32,7 +34,7 @@ export async function alertRoutes(app: FastifyInstance) {
     reply: FastifyReply;
     isAdmin: boolean;
     requiredPermissions: string[];
-    actor?: { apiKeyId?: string; permissions?: string[] } | null;
+    actor?: Actor | null;
   }) => {
     const server = await prisma.server.findUnique({
       where: { id: serverId },
@@ -42,41 +44,11 @@ export async function alertRoutes(app: FastifyInstance) {
       apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
       return null;
     }
-    // API-key scope ceiling: the decision below may rest on DB state the key
-    // cannot see (ownership, role grants); the key itself must still carry
-    // one of the required permissions.
-    if (actor?.apiKeyId && !requiredPermissions.some((permission) => hasGrant(actor.permissions ?? [], permission))) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
-      return null;
-    }
-    if (isAdmin || server.ownerId === userId) {
-      return server;
-    }
-    const access = await prisma.serverAccess.findFirst({
-      where: {
-        serverId,
-        userId,
-        permissions: { hasSome: requiredPermissions },
-      },
-    });
-    if (access) {
-      return server;
-    }
-    // SECURITY: a role that grants the required alert permission counts the
-    // same as a per-server grant on every server (decideServerAccess
-    // role_permission contract; mirrored by getEffectiveServerPermissions).
-    const { resolveServerPermissions } = await import('../lib/permissions-catalog.js');
-    const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-    if (requiredPermissions.some((permission) => hasGrant(rolePerms, permission))) {
-      return server;
-    }
-    // Bare node assignment must not grant alert management for every server
-    // on the node — require the node_manage pairing (hasGrant honors the
-    // legacy node.update grant).
-    const hasNodeAccessToServer =
-      (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-      hasGrant(rolePerms, 'node.server_manage');
-    if (hasNodeAccessToServer) {
+    // The legacy isAdmin hint remains in the signature for callers, but the
+    // compiled principal is authoritative for both the user and API key.
+    void isAdmin;
+    const principal = await resolveActorPrincipal(actor ?? {}, userId);
+    if (requiredPermissions.some((permission) => canServer(principal, permission, server))) {
       return server;
     }
     apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
@@ -142,7 +114,7 @@ export async function alertRoutes(app: FastifyInstance) {
     { schema: { summary: "Create an alert rule", description: "Create an alert rule for a server, node, or global scope.", tags: ["Alerts"], response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      const isAdmin = isAdminUser(request, 'admin.write');
+      const isAdmin = isAdminUser(request, 'settings.write');
       const { name, description, type, target, targetId, conditions, actions, enabled } = request.body as {
         name: string;
         description?: string;
@@ -280,7 +252,7 @@ export async function alertRoutes(app: FastifyInstance) {
       });
 
       // Rule actions embed webhook secrets — owner/write-admin only.
-      const canReveal = isAdminUser(request, 'admin.write');
+      const canReveal = isAdminUser(request, 'settings.write');
       const visible = rules.map((rule: any) =>
         withScopeStatus(
           canReveal || rule.userId === user.userId ? rule : { ...rule, actions: redactRuleActions(rule.actions) },
@@ -311,7 +283,7 @@ export async function alertRoutes(app: FastifyInstance) {
       }
 
       // Rule actions embed webhook secrets — owner/write-admin only.
-      const canReveal = isAdminUser(request, 'admin.write') || rule.userId === user.userId;
+      const canReveal = isAdminUser(request, 'settings.write') || rule.userId === user.userId;
       return reply.send(serialize({ rule: withScopeStatus(canReveal ? rule : { ...rule, actions: redactRuleActions(rule.actions) }) }));
     }
   );
@@ -322,7 +294,7 @@ export async function alertRoutes(app: FastifyInstance) {
     { schema: { summary: "Update an alert rule", description: "Update an alert rule by ID.", tags: ["Alerts"], params: { type: "object", required: ['ruleId'], properties: { ruleId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      const isAdmin = isAdminUser(request, 'admin.write');
+      const isAdmin = isAdminUser(request, 'settings.write');
       const { ruleId } = request.params as { ruleId: string };
       const { name, description, conditions, actions, enabled } = request.body as {
         name?: string;
@@ -421,7 +393,7 @@ export async function alertRoutes(app: FastifyInstance) {
     { schema: { summary: "Delete an alert rule", description: "Delete an alert rule by ID.", tags: ["Alerts"], params: { type: "object", required: ['ruleId'], properties: { ruleId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      const isAdmin = isAdminUser(request, 'admin.write');
+      const isAdmin = isAdminUser(request, 'settings.write');
       const { ruleId } = request.params as { ruleId: string };
 
       const existing = await prisma.alertRule.findUnique({ where: { id: ruleId } });
@@ -503,7 +475,7 @@ export async function alertRoutes(app: FastifyInstance) {
         prisma.alertDelivery.count({ where: { alertId } }),
       ]);
       // Delivery targets carry webhook secrets — owner/write-admin only.
-      const revealSecrets = isAdminUser(request, 'admin.write') || alert.userId === user.userId;
+      const revealSecrets = isAdminUser(request, 'settings.write') || alert.userId === user.userId;
       const visible = revealSecrets
         ? deliveries
         : deliveries.map((d: any) => ({ ...d, target: redactTarget(d?.target) }));
@@ -608,7 +580,7 @@ export async function alertRoutes(app: FastifyInstance) {
         // Delivery targets carry webhook secrets — alert owner and
         // write-admin only (audit alerts.md fix #3).
         alerts: alerts.map((alert: any) =>
-          redactAlertDeliveries(alert, isAdminUser(request, 'admin.write') || alert.userId === user.userId),
+          redactAlertDeliveries(alert, isAdminUser(request, 'settings.write') || alert.userId === user.userId),
         ),
         pagination: {
           page: pageNum,
@@ -669,7 +641,7 @@ export async function alertRoutes(app: FastifyInstance) {
 
       // Delivery targets carry webhook secrets — alert owner and
       // write-admin only (audit alerts.md fix #3).
-      const visible = redactAlertDeliveries(alert, isAdminUser(request, 'admin.write') || alert.userId === user.userId);
+      const visible = redactAlertDeliveries(alert, isAdminUser(request, 'settings.write') || alert.userId === user.userId);
       return reply.send(serialize({ alert: visible }));
     }
   );
@@ -680,7 +652,7 @@ export async function alertRoutes(app: FastifyInstance) {
     { schema: { summary: "Resolve an alert", description: "Resolve an alert.", tags: ["Alerts"], params: { type: "object", required: ['alertId'], properties: { alertId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      const isAdmin = isAdminUser(request, 'admin.write');
+      const isAdmin = isAdminUser(request, 'settings.write');
       const { alertId } = request.params as { alertId: string };
       const alert = await prisma.alert.findUnique({
         where: { id: alertId },
@@ -692,7 +664,7 @@ export async function alertRoutes(app: FastifyInstance) {
       if (!isAdmin && alert.userId !== user.userId) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
       }
-      if (alert.serverId && !isAdmin) {
+      if (alert.serverId) {
         const server = await ensureServerAccess({
           userId: user.userId,
           serverId: alert.serverId,
@@ -742,38 +714,35 @@ export async function alertRoutes(app: FastifyInstance) {
     { schema: { summary: "Resolve alerts in bulk", description: "Resolve alerts in bulk.", tags: ["Alerts"], response: { 200: { type: "object", additionalProperties: true } } },  preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
-      const isAdmin = isAdminUser(request, 'admin.write');
+      const isAdmin = isAdminUser(request, 'settings.write');
       const { alertIds } = request.body as { alertIds: string[] };
 
       if (!alertIds || !Array.isArray(alertIds)) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'alertIds must be an array');
       }
 
-      if (!isAdmin) {
-        const alerts = await prisma.alert.findMany({
-          where: { id: { in: alertIds } },
-          select: { id: true, userId: true, serverId: true },
-        });
-        const invalid = alerts.some((alert) => alert.userId !== user.userId);
-        if (invalid) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
-        }
-        const serverIds = Array.from(
-          new Set(alerts.map((alert) => alert.serverId).filter((serverId): serverId is string => Boolean(serverId))),
-        ) as string[];
-        const accessChecks = await Promise.all(
-          serverIds.map((serverId) => ensureServerAccess({
-            userId: user.userId,
-            serverId,
-            reply,
-            isAdmin,
-            requiredPermissions: ['alert.update'],
-            actor: request.user,
-          })),
-        );
-        if (accessChecks.some((server) => !server)) {
-          return reply;
-        }
+      const alerts = await prisma.alert.findMany({
+        where: { id: { in: alertIds } },
+        select: { id: true, userId: true, serverId: true },
+      });
+      if (!isAdmin && alerts.some((alert) => alert.userId !== user.userId)) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Forbidden');
+      }
+      const serverIds = Array.from(
+        new Set(alerts.map((alert) => alert.serverId).filter((serverId): serverId is string => Boolean(serverId))),
+      ) as string[];
+      const accessChecks = await Promise.all(
+        serverIds.map((serverId) => ensureServerAccess({
+          userId: user.userId,
+          serverId,
+          reply,
+          isAdmin,
+          requiredPermissions: ['alert.update'],
+          actor: request.user,
+        })),
+      );
+      if (accessChecks.some((server) => !server)) {
+        return reply;
       }
 
       await prisma.alert.updateMany({

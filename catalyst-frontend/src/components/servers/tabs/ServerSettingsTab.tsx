@@ -47,9 +47,9 @@ export default function ServerSettingsTab({
  const [cancelInstallPending, setCancelInstallPending] = useState(false);
 
  const permSet = new Set(permissions ?? []);
- const canReinstall =
-   permSet.has('*') ||
-   permSet.has('server.reinstall');
+ const canRename = permSet.has('server.update');
+ const canReinstall = permSet.has('server.reinstall');
+ const canCancelInstall = permSet.has('server.install') || canReinstall;
  const isInstalling = serverStatus === 'installing';
 
  const handleReinstall = async () => {
@@ -104,6 +104,7 @@ export default function ServerSettingsTab({
  description={t('tabs.settings.description')}
  />
     <ServerTabCard>
+      {canRename && (
       <SettingsRow label={t('shared.name')} description={t('tabs.settings.nameDescription')}>
         <input
           className="h-7 w-full min-w-[160px] rounded-sm border border-border/60 bg-background/40 px-2 text-mini text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-1 focus:ring-primary/40 disabled:opacity-50"
@@ -121,6 +122,7 @@ export default function ServerSettingsTab({
           {t('common:actions.save')}
         </button>
       </SettingsRow>
+      )}
       <SettingsRow label={t('tabs.settings.maintenance')}>
         {canReinstall && (
           <button
@@ -132,7 +134,7 @@ export default function ServerSettingsTab({
             {t('tabs.settings.reinstall')}
           </button>
         )}
-        {canReinstall && isInstalling && (
+        {canCancelInstall && isInstalling && (
           <button
             type="button"
             className="h-7 shrink-0 rounded-sm bg-danger px-3 text-mini font-semibold text-danger-foreground transition-colors hover:bg-danger/90 disabled:opacity-50"

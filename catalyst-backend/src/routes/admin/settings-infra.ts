@@ -18,8 +18,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const pools = await prisma.ipPool.findMany({
@@ -89,8 +89,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const {
@@ -202,8 +202,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { poolId } = request.params as { poolId: string };
@@ -311,8 +311,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { poolId } = request.params as { poolId: string };
@@ -386,8 +386,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const hosts = await prisma.databaseHost.findMany({
@@ -407,8 +407,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { name, host, port, username, password, engine, database } = request.body as {
@@ -499,8 +499,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { hostId } = request.params as { hostId: string };
@@ -607,8 +607,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
-      if (!(checkPerm(request, 'admin.write'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin write permission required');
+      if (!(checkPerm(request, 'settings.write'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings write permission required');
       }
 
       const { hostId } = request.params as { hostId: string };
@@ -655,9 +655,9 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
       // The probe opens an authenticated connection with the stored password
-      // and reports server version and schema layout — read-only, so admin.read.
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      // and reports server version and schema layout — read-only, so settings.read.
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const { hostId } = request.params as { hostId: string };
@@ -766,8 +766,8 @@ export async function settingsInfraRoutes(app: FastifyInstance, deps: AdminDeps)
     '/db-status',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(checkPerm(request, 'admin.read'))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      if (!(checkPerm(request, 'settings.read'))) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       const start = Date.now();

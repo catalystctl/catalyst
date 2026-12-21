@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog, buildServerAuditDetails } from "../../middleware/audit.js";
-import { ServerState, ServerStateMachine, ensureNotSuspended, ensureServerAccess, isCpuAffinityUnavailableAgentError, isHostNetworkDisabledAgentError, isInvalidCpuAffinityAgentError, parseStoredPortBindings, patchTemplateForRuntime } from './_helpers.js';
+import { ServerState, ServerStateMachine, ensureServerAccess, isCpuAffinityUnavailableAgentError, isHostNetworkDisabledAgentError, isInvalidCpuAffinityAgentError, parseStoredPortBindings, patchTemplateForRuntime } from './_helpers.js';
 import { buildServerStartMessage } from "../../services/start-message.js";
 import { emitServerStatusEvent } from "../../plugins/host-events.js";
 import { apiError } from "../../lib/http-error.js";
@@ -28,10 +28,6 @@ export async function powerControlRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       // Check permissions
@@ -199,10 +195,6 @@ export async function powerControlRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
-      }
-
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.stop"]))) {
         return reply;
@@ -335,10 +327,6 @@ export async function powerControlRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
-      }
-
       // Force-kill is its own capability (server.kill); legacy server.stop
       // grants stay valid via the hasGrant alias window.
       if (!(await ensurePowerAccess(request, reply, server, ["server.kill"]))) {
@@ -466,10 +454,6 @@ export async function powerControlRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       // Check permissions - restart requires BOTH server.start AND server.stop

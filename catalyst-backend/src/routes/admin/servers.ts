@@ -7,7 +7,9 @@ import { buildServerStartMessage } from '../../services/start-message.js';
 import { releaseIpForServer } from '../../utils/ipam.js';
 import { describeError } from '../../utils/describe-error.js';
 import { createAuditLog, buildServerAuditDetails } from '../../middleware/audit.js';
-import { hasNodeAccess } from '../../lib/permissions.js';
+import { canNode, canServer, filterVisibleServers, mayHaveServerPermission, visibleNodeIds } from '../../lib/rbac/check.js';
+import { flatPrincipalPermission } from '../../lib/rbac/principal.js';
+import { requestRbacPrincipal, resolveRequestPrincipal } from '../../lib/rbac/request.js';
 import { captureSystemError } from '../../services/error-logger.js';
 import { parsePagination, mapWithConcurrency } from './shared.js';
 import type { AdminDeps } from './shared.js';
@@ -21,7 +23,7 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'node.read'))) {
+      if (requestRbacPrincipal(request) === null && !(checkPerm(request, 'node.read'))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Node read permission required');
       }
 
@@ -38,6 +40,44 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
             ],
           }
         : undefined;
+
+      const attachedPrincipal = requestRbacPrincipal(request);
+      if (attachedPrincipal !== null) {
+        const isGlobalAdmin = flatPrincipalPermission(attachedPrincipal, 'admin.read');
+        const candidateNodes = await prisma.node.findMany({
+          where,
+          omit: { secret: true },
+          include: {
+            location: true,
+            servers: {
+              select: { id: true, name: true, status: true, nodeId: true, ownerId: true },
+            },
+          },
+        });
+        const candidateServers = candidateNodes.flatMap((node) => node.servers);
+        const visibleServers = isGlobalAdmin
+          ? candidateServers
+          : filterVisibleServers(attachedPrincipal, candidateServers);
+        const visibleNodeIdSet = isGlobalAdmin
+          ? new Set(candidateNodes.map((node) => node.id))
+          : visibleNodeIds(attachedPrincipal, candidateNodes, candidateServers);
+        const readableNodes = candidateNodes.filter((node) =>
+          visibleNodeIdSet.has(node.id) &&
+          (isGlobalAdmin || canNode(attachedPrincipal, 'node.read', node.id)),
+        );
+        if (readableNodes.length === 0) {
+          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Node read permission required');
+        }
+        const nodes = readableNodes.map((node) => {
+          const nodeServers = visibleServers.filter((server) => server.nodeId === node.id);
+          return {
+            ...node,
+            servers: nodeServers.slice(0, 50).map(({ nodeId: _nodeId, ownerId: _ownerId, ...server }) => server),
+            _count: { servers: nodeServers.length },
+          };
+        });
+        return reply.send({ nodes });
+      }
 
       const nodes = await prisma.node.findMany({
         where,
@@ -70,7 +110,7 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
     { preHandler: authenticate, schema: { summary: 'List admin servers', description: 'List servers across nodes with page/limit pagination.', tags: ['Admin'], querystring: { type: 'object', properties: { page: { type: 'integer', minimum: 1, maximum: 100000, default: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 }, status: { type: 'string' }, search: { type: 'string' }, owner: { type: 'string' } } }, response: { 200: { type: 'object', additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
 
-      if (!(checkPerm(request, 'server.read'))) {
+      if (requestRbacPrincipal(request) === null && !(checkPerm(request, 'server.read'))) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Server read permission required');
       }
 
@@ -125,6 +165,45 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
         ...(ownerFilterIds.length ? { ownerId: { in: ownerFilterIds } } : {}),
       };
 
+      const attachedPrincipal = requestRbacPrincipal(request);
+      if (attachedPrincipal !== null) {
+        const isGlobalAdmin = flatPrincipalPermission(attachedPrincipal, 'admin.read');
+        const candidates = await prisma.server.findMany({
+          where,
+          include: {
+            node: { select: { id: true, name: true, hostname: true } },
+            template: { select: { id: true, name: true } },
+          },
+        });
+        const readable = isGlobalAdmin
+          ? candidates
+          : candidates.filter((server) => canServer(attachedPrincipal, 'server.read', server));
+        if (readable.length === 0) {
+          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Server read permission required');
+        }
+        const pageServers = readable.slice(skip, skip + pagination.limit);
+        const ownerIds = Array.from(new Set(pageServers.map((server) => server.ownerId).filter(Boolean)));
+        const owners = ownerIds.length
+          ? await prisma.user.findMany({
+              where: { id: { in: ownerIds } },
+              select: { id: true, username: true, email: true },
+            })
+          : [];
+        const ownerMap = new Map(owners.map((owner) => [owner.id, owner]));
+        return reply.send({
+          servers: pageServers.map((server) => ({
+            ...server,
+            owner: ownerMap.get(server.ownerId) ?? null,
+          })),
+          pagination: {
+            page: pagination.page,
+            limit: pagination.limit,
+            total: readable.length,
+            totalPages: Math.ceil(readable.length / pagination.limit),
+          },
+        });
+      }
+
         const [servers, total] = await Promise.all([
           prisma.server.findMany({
             where,
@@ -177,7 +256,7 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
   // Bulk server actions (requires appropriate server permissions)
   app.post(
     '/servers/actions',
-    { preHandler: authenticate },
+    { preHandler: authenticate, config: { requiredPermission: null, keyScopeExemptReason: 'target-aware bulk action permissions via canServer on every requested server' } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const user = request.user;
 
@@ -191,34 +270,16 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'serverIds is required');
       }
 
-      // Map actions to required permissions
+      // Map actions to required permissions. Restart needs both power
+      // capabilities and kill is independent in the canonical vocabulary.
       const actionPermissions: Record<string, string> = {
         start: 'server.start',
         stop: 'server.stop',
-        kill: 'server.stop',
-        restart: 'server.start',
+        kill: 'server.kill',
         suspend: 'server.suspend',
         unsuspend: 'server.suspend',
         delete: 'server.delete',
       };
-      // Keep the action's requiredPermission explicit for the scoped access
-      // decision below; this also documents the permission ceiling contract.
-
-      const requiredPerm = action ? actionPermissions[action] || 'server.read' : 'server.read';
-      if (!(checkPerm(request, requiredPerm))) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Server ${action} permission required`, {
-          params: { action },
-        });
-      }
-
-      // API-key scope: a key minted with a narrower set must not exercise
-      // broader power actions (same contract as enforceKeyScope in servers/_helpers).
-      const actorPerms: string[] = request.user?.permissions ?? [];
-      if (request.user?.apiKeyId && !actorPerms.includes('*') && !actorPerms.includes('admin.write') && !actorPerms.includes(requiredPerm)) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'API key does not include the required permission', {
-          params: { action, permission: requiredPerm },
-        });
-      }
 
       if (!Array.isArray(serverIds) || serverIds.length === 0) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'serverIds are required');
@@ -234,6 +295,11 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'Invalid action');
       }
 
+      const requiredPerms = action === 'restart'
+        ? ['server.start', 'server.stop']
+        : [actionPermissions[action]];
+      const principal = await resolveRequestPrincipal(request);
+
       const servers = await prisma.server.findMany({
         where: { id: { in: uniqueServerIds } },
         select: {
@@ -247,48 +313,29 @@ export async function registerAdminServersRoutes(app: FastifyInstance, deps: Adm
         },
       });
 
-      // Validate per-server access for non-admin users via decideServerAccess:
-      // owner | explicit grant | admin | role permission | node.manage
-      // (node assignment + node.update). Bare node access alone denies.
-      const isAdmin = checkPerm(request, 'admin.write');
-      if (!isAdmin) {
-        const { resolveServerPermissions } = await import('../../lib/permissions-catalog.js');
-        const { decideServerAccess } = await import('../../lib/server-access.js');
-        const nodeAccess = new Map<string, Promise<boolean>>();
-        const accessResults = await mapWithConcurrency(servers, async (server) => {
-          let nodeAccessResult = nodeAccess.get(server.nodeId);
-          if (!nodeAccessResult) {
-            nodeAccessResult = hasNodeAccess(prisma, user.userId, server.nodeId);
-            nodeAccess.set(server.nodeId, nodeAccessResult);
-          }
-          const [access, rolePerms, hasNode] = await Promise.all([
-            prisma.serverAccess.findUnique({
-              where: { userId_serverId: { userId: user.userId, serverId: server.id } },
-              select: { permissions: true },
-            }),
-            resolveServerPermissions(user.userId, server.id, server.nodeId),
-            nodeAccessResult,
-          ]);
-          const decision = decideServerAccess({
-            isOwner: server.ownerId === user.userId,
-            hasExplicitServerAccess: Boolean(access?.permissions.includes(requiredPerm)),
-            rolePermissions: rolePerms,
-            hasNodeAccess: hasNode,
-            requiredPermission: requiredPerm,
-          });
-          return { server, allowed: decision.allowed };
+      const accessResults = await mapWithConcurrency(servers, async (server) => ({
+        server,
+        allowed: requiredPerms.every((permission) => canServer(principal, permission, server)),
+      }));
+      const denied = accessResults.find((entry) => !entry.allowed);
+      if (denied) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot perform ${action} on server ${denied.server.id}: access denied`, {
+          params: { action, serverId: denied.server.id, permission: requiredPerms.join(',') },
         });
-        const denied = accessResults.find((entry) => !entry.allowed);
-        if (denied) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot perform ${action} on server ${denied.server.id}: access denied`, {
-            params: { action, serverId: denied.server.id },
-          });
-        }
       }
 
       const serverMap = new Map(servers.map((server) => [server.id, server]));
       const missing = uniqueServerIds.filter((id) => !serverMap.has(id));
       if (missing.length) {
+        // With no loaded target, only an explicit grant can prove the action
+        // class. Ownership is evaluated above once a concrete target exists.
+        if (servers.length === 0 && !requiredPerms.every((permission) =>
+          mayHaveServerPermission(principal, permission, false)
+        )) {
+          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Server ${action} permission required`, {
+            params: { action, permission: requiredPerms.join(',') },
+          });
+        }
         return apiError(reply, 404, ErrorCodes.NOT_FOUND, 'One or more servers were not found', {
           details: { missing },
         });

@@ -7,8 +7,9 @@
  *        `server.update` kept as the umbrella through LEGACY_ALIASES.
  * #318 — `PATCH /:id/backup-settings` accepted `backupAllocationMb` from a
  *        subuser holding only `backup.create`, letting them raise their own
- *        quota to the 1 TB ceiling. It now needs the same `server.update`
- *        grant as `PUT /:id`.
+ *        quota to the 1 TB ceiling. It now needs the same `server.resources`
+ *        grant as the resource fields in `PUT /:id`. Legacy shares retain
+ *        their intentional server.update expansion; grants-only shares do not.
  */
 import 'dotenv/config';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -16,6 +17,7 @@ import Fastify from 'fastify';
 import { nanoid } from 'nanoid';
 import { prisma } from '../db.js';
 import { serverRoutes } from '../routes/servers.js';
+import { flushRbacResolver } from '../lib/rbac/resolver.js';
 
 let locationId: string;
 let nodeId: string;
@@ -61,6 +63,34 @@ function buildApp() {
 
   app.register(serverRoutes, { prefix: '/api/servers' });
   return app;
+}
+
+const GRANTS_MARKER_ID = 'security';
+
+async function withGrantsMode<T>(run: () => Promise<T>): Promise<T> {
+  const existing = await prisma.systemSetting.findUnique({
+    where: { id: GRANTS_MARKER_ID },
+    select: { rbacGrantsVersion: true },
+  });
+  await prisma.systemSetting.upsert({
+    where: { id: GRANTS_MARKER_ID },
+    create: { id: GRANTS_MARKER_ID, rbacGrantsVersion: 1 },
+    update: { rbacGrantsVersion: 1 },
+  });
+  flushRbacResolver();
+  try {
+    return await run();
+  } finally {
+    if (existing === null) {
+      await prisma.systemSetting.delete({ where: { id: GRANTS_MARKER_ID } }).catch(() => {});
+    } else {
+      await prisma.systemSetting.update({
+        where: { id: GRANTS_MARKER_ID },
+        data: { rbacGrantsVersion: existing.rbacGrantsVersion },
+      });
+    }
+    flushRbacResolver();
+  }
 }
 
 /** Create a subuser holding exactly `permissions` on the shared server. */
@@ -392,7 +422,7 @@ describe('backup settings allocation gate (#318)', () => {
     await app.close();
   });
 
-  it('allows a server.update holder to change the allocation', async () => {
+  it('preserves the legacy server.update alias for allocation changes', async () => {
     currentUserId = await grantSubuser(['server.read', 'backup.create', 'server.update']);
     const app = buildApp();
 
@@ -407,5 +437,47 @@ describe('backup settings allocation gate (#318)', () => {
     expect(stored?.backupAllocationMb).toBe(20480);
 
     await app.close();
+  });
+
+  it('denies a server.update-only share in exact grants mode', async () => {
+    await withGrantsMode(async () => {
+      currentUserId = await grantSubuser(['server.read', 'backup.create', 'server.update']);
+      const app = buildApp();
+      const before = await prisma.server.findUnique({ where: { id: serverId } });
+      const nextAllocation = (before?.backupAllocationMb ?? 5120) + 1024;
+      try {
+        const res = await app.inject({
+          method: 'PATCH',
+          url: `/api/servers/${serverId}/backup-settings`,
+          payload: { backupAllocationMb: nextAllocation },
+        });
+        expect(res.statusCode).toBe(403);
+        const stored = await prisma.server.findUnique({ where: { id: serverId } });
+        expect(stored?.backupAllocationMb).toBe(before?.backupAllocationMb);
+      } finally {
+        await app.close();
+      }
+    });
+  });
+
+  it('allows a server.resources share in exact grants mode', async () => {
+    await withGrantsMode(async () => {
+      currentUserId = await grantSubuser(['server.read', 'backup.create', 'server.resources']);
+      const app = buildApp();
+      const before = await prisma.server.findUnique({ where: { id: serverId } });
+      const nextAllocation = (before?.backupAllocationMb ?? 5120) + 1024;
+      try {
+        const res = await app.inject({
+          method: 'PATCH',
+          url: `/api/servers/${serverId}/backup-settings`,
+          payload: { backupAllocationMb: nextAllocation },
+        });
+        expect(res.statusCode).toBe(200);
+        const stored = await prisma.server.findUnique({ where: { id: serverId } });
+        expect(stored?.backupAllocationMb).toBe(nextAllocation);
+      } finally {
+        await app.close();
+      }
+    });
   });
 });

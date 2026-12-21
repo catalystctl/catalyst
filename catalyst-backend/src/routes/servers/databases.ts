@@ -2,6 +2,9 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog } from '../../middleware/audit.js';
 import { DatabaseProvisioningError, dropDatabase, ensureDatabasePermission, generateSafeIdentifier, isValidDatabaseIdentifier, provisionDatabase, rotateDatabasePassword, toDatabaseIdentifier } from './_helpers.js';
+import { filterVisibleServers } from '../../lib/rbac/check.js';
+import { flatPrincipalPermission } from '../../lib/rbac/principal.js';
+import { resolveRequestPrincipal } from '../../lib/rbac/request.js';
 import { apiError } from "../../lib/http-error.js";
 import { lockAdvisoryTx } from "../../lib/db-lock.js";
 import { ErrorCodes } from "../../shared-types.js";
@@ -10,32 +13,24 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
   // Static path — must not be captured by GET /:serverId
   app.get(
     "/database-hosts",
-    { schema: { summary: "List database hosts", description: "List database hosts.", tags: ["Databases"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate] },
+    { schema: { summary: "List database hosts", description: "List database hosts.", tags: ["Databases"], response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: null, keyScopeExemptReason: "target-aware database host visibility via filterVisibleServers" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const userId = (request as any).user?.userId;
-      const { hasGrant } = await import("../../lib/permissions.js");
-      // request.user.permissions is the API-key scope for key requests, so
-      // checking it (not DB-resolved roles) also enforces the key ceiling.
-      const perms: string[] = (request as any).user?.permissions ?? [];
-      // Full panel-wide host inventory is an admin read (TARGET-VOCABULARY
-      // §2.3): admin.read via hasGrant keeps admin.write/* passing.
-      if (hasGrant(perms, "admin.read")) {
+      const principal = await resolveRequestPrincipal(request);
+      // Full panel-wide host inventory is an admin read; the request
+      // principal also applies the API-key ceiling.
+      if (flatPrincipalPermission(principal, "admin.read")) {
         const hosts = await prisma.databaseHost.findMany({
           orderBy: { name: "asc" },
           select: { id: true, name: true, host: true, port: true },
         });
         return reply.send({ success: true, data: hosts });
       }
-      // Non-admins keep a minimal create-database dropdown: only hosts
-      // already referenced by databases on servers they own or hold
-      // ServerAccess on. No panel-wide infra disclosure to bare subusers.
-      const [ownedServers, accessRows] = await Promise.all([
-        prisma.server.findMany({ where: { ownerId: userId }, select: { id: true } }),
-        prisma.serverAccess.findMany({ where: { userId }, select: { serverId: true } }),
-      ]);
-      const serverIds = [
-        ...new Set([...ownedServers.map((s) => s.id), ...accessRows.map((a) => a.serverId)]),
-      ];
+      // Non-admins see only hosts already referenced by databases on servers
+      // visible through ownership, a grant, a share, or the host node.
+      const servers = await prisma.server.findMany({
+        select: { id: true, nodeId: true, ownerId: true },
+      });
+      const serverIds = filterVisibleServers(principal, servers).map((server) => server.id);
       if (serverIds.length === 0) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
@@ -134,33 +129,15 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "hostId is required");
       }
 
-      // Authorize the host: admins, node managers, or explicit database.create
-      // grantees may use it. The legacy permissive path let any server member
-      // provision onto any host.
-      const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-      const { decideServerAccess } = await import("../../lib/server-access.js");
+      // ensureDatabasePermission above authorizes database.create on this
+      // exact server for both the user and API key. Load the node for the
+      // separate selected-host restriction below.
       const scopeServer = await prisma.server.findUnique({
         where: { id: serverId },
         select: { ownerId: true, nodeId: true },
       });
       if (!scopeServer) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-      const scopeAccess = await prisma.serverAccess.findFirst({
-        where: { serverId, userId, permissions: { has: "database.create" } },
-        select: { userId: true },
-      });
-      const scopePerms = await resolveServerPermissions(userId, serverId, scopeServer.nodeId);
-      const { hasNodeAccess } = await import("../../lib/permissions.js");
-      const hostDecision = decideServerAccess({
-        isOwner: scopeServer.ownerId === userId,
-        hasExplicitServerAccess: Boolean(scopeAccess),
-        rolePermissions: scopePerms,
-        hasNodeAccess: await hasNodeAccess(prisma, userId, scopeServer.nodeId),
-        requiredPermission: "database.create",
-      });
-      if (!hostDecision.allowed) {
-        return apiError(reply, 403, ErrorCodes.DATABASE_HOST_NOT_AUTHORIZED, "Database host not authorized for this server");
       }
 
       const host = await prisma.databaseHost.findUnique({
@@ -178,8 +155,8 @@ export async function serverDatabasesRoutes(app: FastifyInstance) {
       // the same node). This closes the hostId IDOR where a server owner
       // could provision onto any panel-wide DatabaseHost by id.
       {
-        const requestPerms: string[] = request.user?.permissions ?? [];
-        const isHostAdmin = requestPerms.includes("*") || requestPerms.includes("admin.write");
+        const hostPrincipal = await resolveRequestPrincipal(request);
+        const isHostAdmin = flatPrincipalPermission(hostPrincipal, "admin.write");
         if (!isHostAdmin) {
           const hostInNode = await prisma.serverDatabase.findFirst({
             where: { hostId, server: { nodeId: scopeServer.nodeId } },

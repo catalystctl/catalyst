@@ -22,7 +22,7 @@ import { adminRoutes } from '../routes/admin.js';
 import { roleRoutes } from '../routes/roles.js';
 import { nanoid } from 'nanoid';
 
-let currentUser: { userId: string; permissions: string[] } = {
+let currentUser: { userId: string; permissions: string[]; apiKeyId?: string } = {
   userId: '',
   permissions: [],
 };
@@ -36,6 +36,7 @@ function buildApp() {
       email: 'regression-test@example.com',
       username: 'regression-test',
       permissions: currentUser.permissions,
+      ...(currentUser.apiKeyId ? { apiKeyId: currentUser.apiKeyId } : {}),
     };
   });
   app.decorate('wsGateway', {
@@ -49,8 +50,8 @@ function buildApp() {
   return app;
 }
 
-function asUser(userId: string, permissions: string[]) {
-  currentUser = { userId, permissions };
+function asUser(userId: string, permissions: string[], apiKeyId?: string) {
+  currentUser = { userId, permissions, ...(apiKeyId ? { apiKeyId } : {}) };
 }
 
 async function createRole(name: string, permissions: string[]) {
@@ -83,6 +84,8 @@ let adminEquivRole: { id: string };
 let adminEquivRole2: { id: string };
 let concreteRole: { id: string };
 let wildcardRole: { id: string };
+let settingsRole: { id: string };
+let readOnlyStatsRole: { id: string };
 
 // users
 let readAdminId: string;
@@ -93,6 +96,10 @@ let targetUserId: string;
 let adminTargetId: string;
 let spareAdminId: string;
 let noRoleUserId: string;
+let settingsUserId: string;
+let readOnlyStatsUserId: string;
+let settingsKeyId: string;
+let narrowSettingsKeyId: string;
 
 beforeAll(async () => {
   readAdminRole = await createRole('reg-read-admin', ['admin.read']);
@@ -104,6 +111,11 @@ beforeAll(async () => {
   adminEquivRole2 = await createRole('reg-admin-equiv-2', ['admin.write']);
   concreteRole = await createRole('reg-concrete', ['server.read', 'server.start']);
   wildcardRole = await createRole('reg-wildcard', ['*']);
+  settingsRole = await createRole('reg-settings-stats', ['settings.read']);
+  readOnlyStatsRole = await createRole('reg-readonly-stats', [
+    'user.read', 'role.read', 'node.read', 'location.read',
+    'template.read', 'server.read', 'apikey.manage',
+  ]);
 
   readAdminId = (await createUser('reg-read-admin', readAdminRole.id)).id;
   writeAdminId = (await createUser('reg-write-admin', writeAdminRole.id)).id;
@@ -115,10 +127,29 @@ beforeAll(async () => {
   // first admin is never the "last admin" case on a shared dev database.
   spareAdminId = (await createUser('reg-spare-admin', adminEquivRole2.id)).id;
   noRoleUserId = (await createUser('reg-norole')).id;
+  settingsUserId = (await createUser('reg-settings-stats', settingsRole.id)).id;
+  readOnlyStatsUserId = (await createUser('reg-readonly-stats', readOnlyStatsRole.id)).id;
+  settingsKeyId = (await prisma.apikey.create({
+    data: {
+      key: `reg-settings-key-${nanoid(16)}`,
+      userId: settingsUserId,
+      permissions: ['settings.read'],
+    },
+  })).id;
+  narrowSettingsKeyId = (await prisma.apikey.create({
+    data: {
+      key: `reg-narrow-settings-key-${nanoid(16)}`,
+      userId: settingsUserId,
+      permissions: ['server.read'],
+    },
+  })).id;
 });
 
 afterAll(async () => {
   // Reverse-deletion cleanup; every row this file creates is removed.
+  await prisma.apikey.deleteMany({
+    where: { id: { in: [settingsKeyId, narrowSettingsKeyId].filter(Boolean) } },
+  }).catch(() => {});
   await prisma.user.deleteMany({
     where: {
       id: {
@@ -131,6 +162,8 @@ afterAll(async () => {
           adminTargetId,
           spareAdminId,
           noRoleUserId,
+          settingsUserId,
+          readOnlyStatsUserId,
         ].filter(Boolean),
       },
     },
@@ -148,6 +181,8 @@ afterAll(async () => {
           adminEquivRole2?.id,
           concreteRole?.id,
           wildcardRole?.id,
+          settingsRole?.id,
+          readOnlyStatsRole?.id,
         ].filter(Boolean) as string[],
       },
     },
@@ -412,6 +447,51 @@ describe('GET /api/roles/permissions-catalog', () => {
     const app = buildApp();
     asUser(noRoleUserId, []);
     const res = await app.inject({ method: 'GET', url: '/api/roles/permissions-catalog' });
+    expect(res.statusCode).toBe(403);
+    await app.close();
+  });
+});
+
+describe('GET /api/admin/stats', () => {
+  it('keeps legacy admin.read compatibility', async () => {
+    const app = buildApp();
+    asUser(readAdminId, ['admin.read']);
+    const res = await app.inject({ method: 'GET', url: '/api/admin/stats' });
+    expect(res.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('allows panel settings.read', async () => {
+    const app = buildApp();
+    asUser(settingsUserId, ['settings.read']);
+    const res = await app.inject({ method: 'GET', url: '/api/admin/stats' });
+    expect(res.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('denies unrelated read-only panel and inventory permissions', async () => {
+    const app = buildApp();
+    asUser(readOnlyStatsUserId, [
+      'user.read', 'role.read', 'node.read', 'location.read',
+      'template.read', 'server.read', 'apikey.manage',
+    ]);
+    const res = await app.inject({ method: 'GET', url: '/api/admin/stats' });
+    expect(res.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('allows a scoped key that retains settings.read', async () => {
+    const app = buildApp();
+    asUser(settingsUserId, ['settings.read'], settingsKeyId);
+    const res = await app.inject({ method: 'GET', url: '/api/admin/stats' });
+    expect(res.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('denies a scoped key whose ceiling omits settings.read', async () => {
+    const app = buildApp();
+    asUser(settingsUserId, ['server.read'], narrowSettingsKeyId);
+    const res = await app.inject({ method: 'GET', url: '/api/admin/stats' });
     expect(res.statusCode).toBe(403);
     await app.close();
   });

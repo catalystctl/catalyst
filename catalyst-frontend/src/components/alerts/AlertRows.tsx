@@ -19,7 +19,9 @@ function severityTone(severity: string): LedTone {
 export function RuleRow({
   rule,
   showAdminTargets,
-  user,
+  canToggle,
+  canEdit,
+  canDelete,
   onToggle,
   onEdit,
   onDelete,
@@ -27,14 +29,15 @@ export function RuleRow({
 }: {
   rule: AlertRule;
   showAdminTargets: boolean;
-  user: any;
+  canToggle: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
   isPending: boolean;
 }) {
   const { t } = useTranslation('alerts');
-  const isOwner = !rule.userId || !user?.id || rule.userId === user.id;
   return (
     <div className="group flex flex-wrap items-center justify-between gap-2 px-3 py-2 transition-colors hover:bg-surface-1/40">
       <div className="min-w-0 flex-1">
@@ -70,38 +73,42 @@ export function RuleRow({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-        {isOwner && (
-          <>
-            <button
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-primary disabled:pointer-events-none disabled:opacity-30"
-              onClick={onToggle}
-              disabled={isPending}
-              title={rule.enabled ? t('common:actions.disable') : t('common:actions.enable')}
-            >
-              {rule.enabled ? (
-                <X className="h-3.5 w-3.5" />
-              ) : (
-                <CheckCircle className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-primary"
-              onClick={onEdit}
-              title={t('common:actions.edit')}
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
-            <button
-              className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger disabled:pointer-events-none disabled:opacity-30"
-              onClick={onDelete}
-              disabled={isPending}
-              title={t('common:actions.delete')}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </>
+        {canToggle && (
+          <button
+            className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-primary disabled:pointer-events-none disabled:opacity-30"
+            onClick={onToggle}
+            disabled={isPending}
+            title={rule.enabled ? t('common:actions.disable') : t('common:actions.enable')}
+          >
+            {rule.enabled ? (
+              <X className="h-3.5 w-3.5" />
+            ) : (
+              <CheckCircle className="h-3.5 w-3.5" />
+            )}
+          </button>
         )}
-        {!isOwner && <span className="type-overline">{t('ruleRow.readOnly')}</span>}
+        {canEdit && (
+          <button
+            className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-2 hover:text-primary"
+            onClick={onEdit}
+            title={t('common:actions.edit')}
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {canDelete && (
+          <button
+            className="flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-danger/10 hover:text-danger disabled:pointer-events-none disabled:opacity-30"
+            onClick={onDelete}
+            disabled={isPending}
+            title={t('common:actions.delete')}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+        {!canToggle && !canEdit && !canDelete && (
+          <span className="type-overline">{t('ruleRow.readOnly')}</span>
+        )}
       </div>
     </div>
   );
@@ -111,11 +118,13 @@ export function RuleRow({
 export function AlertRow({
   alert,
   showAdminTargets,
+  canResolve,
   onResolve,
   isPending,
 }: {
   alert: any;
   showAdminTargets: boolean;
+  canResolve: boolean;
   onResolve: () => void;
   isPending: boolean;
 }) {
@@ -156,7 +165,7 @@ export function AlertRow({
             {alert.rule?.name && <span>{t('alertRow.rule', { name: alert.rule.name })}</span>}
           </div>
         </div>
-        {!alert.resolved && (
+        {!alert.resolved && canResolve && (
           <Button
             variant="outline"
             size="sm"

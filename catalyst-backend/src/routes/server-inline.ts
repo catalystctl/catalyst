@@ -24,6 +24,10 @@ import {
 import { sendRemoteBody } from "../lib/remote-stream.js";
 import { isSuspensionEnforced } from "../config.js";
 import { generateDeploymentScript } from "../lib/deploy-script.js";
+import { resolvePrincipal } from "../lib/rbac/resolver.js";
+import { requestRbacPrincipal } from "../lib/rbac/request.js";
+import { flatPrincipalPermission } from "../lib/rbac/principal.js";
+import { canUseSftp, effectiveServerPermissions } from "../lib/rbac/check.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { PluginLoader } from '../plugins/loader.js';
 import type { createLogger } from '../lib/logging.js';
@@ -373,12 +377,6 @@ export async function registerServerInlineRoutes(app: FastifyInstance, deps: Ser
 			// minted for server S on node A must not validate when presented
 			// by node B (cross-node replay). Look up the server's nodeId and
 			// reject mismatches explicitly (401) vs unknown servers (404).
-			// Look up the user's permissions for this server
-			const serverAccess = await prisma.serverAccess.findFirst({
-				where: { serverId: result.serverId, userId: result.userId },
-				select: { permissions: true },
-			});
-
 			// SECURITY: a suspended server must not accept SFTP sessions —
 			// the HTTP file routes already 423 on suspension, and SFTP would
 			// otherwise bypass that enforcement for the lifetime of a minted
@@ -404,43 +402,27 @@ export async function registerServerInlineRoutes(app: FastifyInstance, deps: Ser
 				return reply.send({ success: true, data: { valid: false } });
 			}
 
-			// Derive the session's permissions from the caller's EFFECTIVE
-			// server permissions (owner/admin full set, admin.read read
-			// subset, subuser row subset) — never raw user roles: the old
-			// isAdmin?["*"]:row derivation handed owners and read-admins an
-			// empty set, which the agent froze into the SFTP session.
-			const { getEffectiveServerPermissions } = await import(
-				"../routes/servers/_helpers.js"
-			);
-			const permissions = await getEffectiveServerPermissions(
-				result.userId,
-				{
-					id: result.serverId,
-					ownerId: sftpvServer.ownerId,
-					nodeId: sftpvServer.nodeId,
-				},
-				serverAccess
-					? [
-							{
-								userId: result.userId,
-								permissions: serverAccess.permissions,
-							},
-						]
-					: [],
-			);
+			// Derive the session's permissions from the caller's compiled
+			// principal on this target (owner implicit set, explicit shares,
+			// role/node-server grants, superuser) — never raw user roles or a
+			// raw ServerAccess row: the old isAdmin?["*"]:row derivation
+			// handed owners and read-admins an empty set, which the agent
+			// froze into the SFTP session.
+			const principal = await resolvePrincipal({ userId: result.userId });
+			const target = {
+				id: result.serverId,
+				nodeId: sftpvServer.nodeId,
+				ownerId: sftpvServer.ownerId,
+			};
 
 			// A permanent token outlives the grant that created it, and a
 			// stale short-lived token can outlive a revoked grant by seconds.
 			// No file capability means no SFTP session, regardless of how the
-			// token was minted.
-			const hasFileAccess =
-				permissions.includes("*") ||
-				permissions.includes("admin.write") ||
-				permissions.includes("file.read") ||
-				permissions.includes("file.write");
-			if (!hasFileAccess) {
+			// token was minted: file.read OR file.write on this server.
+			if (!canUseSftp(principal, target)) {
 				return reply.send({ success: true, data: { valid: false } });
 			}
+			const permissions = [...effectiveServerPermissions(principal, target)];
 
 			// The server UUID names the agent's FileManager data directory
 			// (e.g. /var/lib/catalyst/<uuid>).
@@ -480,10 +462,15 @@ export async function registerServerInlineRoutes(app: FastifyInstance, deps: Ser
 
 	// Update status (authenticated; restart probe uses /health for liveness).
 	app.get("/api/update/check", { schema: { summary: "Check for a panel update", tags: ["Updates"], response: { 200: { type: "object", required: ["currentVersion", "latestVersion", "updateAvailable", "isDocker"], properties: { currentVersion: { type: "string" }, latestVersion: { type: ["string", "null"] }, updateAvailable: { type: "boolean" }, isDocker: { type: "boolean" }, canTriggerUpdate: { type: "boolean" }, updateMode: { type: "string" }, availableUpdates: { type: "object", properties: { patch: { type: ["string", "null"] }, minor: { type: ["string", "null"] }, major: { type: ["string", "null"] } } } } } } }, preHandler: [(app as any).authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (request, reply) => {
-		// Panel update state is admin-only information (admin.read tier).
+		// Panel update state is settings.read in the split vocabulary. The
+		// flat admin.read fallback is only for legacy/test authentication.
+		const principal = requestRbacPrincipal(request);
 		const perms: string[] = request.user?.permissions ?? [];
-		if (!hasGrant(perms, "admin.read")) {
-			return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin read permission required");
+		const canReadUpdate = principal !== null
+			? flatPrincipalPermission(principal, "settings.read")
+			: hasGrant(perms, "admin.read");
+		if (!canReadUpdate) {
+			return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Settings read permission required");
 		}
 		const { getUpdateStatus, checkForUpdate } = await import("../services/auto-updater.js");
 		const status = getUpdateStatus();

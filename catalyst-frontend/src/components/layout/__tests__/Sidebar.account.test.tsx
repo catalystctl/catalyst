@@ -33,6 +33,7 @@ vi.mock('../../../stores/themeStore', () => ({
     selector({ navExpanded: state.expanded, themeSettings: { panelName: 'Catalyst' }, toggleNav: vi.fn(), theme: 'dark', setTheme: vi.fn() }),
 }));
 vi.mock('../../auth/ProtectedRoute', () => ({ hasAnyPermission: () => false }));
+vi.mock('../../../hooks/useEffectiveAccess', () => ({ useEffectiveAccess: () => ({ check: () => false }) }));
 vi.mock('../../../plugins/hooks', () => ({ usePluginTabs: () => [] }));
 vi.mock('../../../hooks/useUpdateCheck', () => ({ useUpdateCheck: () => ({ data: undefined }) }));
 vi.mock('../../../hooks/useDashboard', () => ({ useDashboardStats: () => ({ data: undefined }) }));

@@ -20,8 +20,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { WebSocketGateway } from '../websocket/gateway.js';
 import { prisma } from '../db.js';
-import { hasNodeAccess, getUserAccessibleNodes } from '../lib/permissions.js';
-import { decideServerAccess, isFullAdminRole } from '../lib/server-access.js';
+import { canServer, evaluateServerAction } from '../lib/rbac/check.js';
+import { hasLegacyReadAdminSet } from '../lib/rbac/principal.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
 import { openSseStream } from '../utils/sse.js';
 import { apiError } from '../lib/http-error.js';
 import { ErrorCodes } from '../shared-types.js';
@@ -161,7 +162,7 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
         return apiError(reply, 401, ErrorCodes.UNAUTHORIZED, 'Unauthorized');
       }
       const userId = resolution.userId;
-      const sessionRolePerms = resolution.permissions;
+      const principal = resolution.rbacPrincipal ?? await resolvePrincipal({ userId });
       let serverNodeId: string | undefined;
       let allowedServerIds: Set<string> | undefined;
 
@@ -178,77 +179,33 @@ export function sseEventsRoutes(app: FastifyInstance, wsGateway: WebSocketGatewa
 
         if (!server) {
           return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
-
         }
 
-        const rolePerms = sessionRolePerms;
-        const hasExplicitServerAccess = server.access.some((a) => a.userId === userId);
-        const hasNodeAccessToServer = await hasNodeAccess(prisma, userId, server.nodeId);
-        const decision = decideServerAccess({
-          isOwner: server.ownerId === userId,
-          hasExplicitServerAccess,
-          rolePermissions: rolePerms,
-          hasNodeAccess: hasNodeAccessToServer,
-          // Server events are a read stream.
-          requiredPermission: "server.read",
-        });
-
-        if (!decision.allowed) {
+        // Event streams are read-only and explicitly remain available for a
+        // suspended server; visibility and server.read still apply first.
+        const failure = evaluateServerAction(principal, server, ['server.read'], { allowSuspended: true });
+        if (failure === 'not_found') {
+          return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
+        }
+        if (failure === 'forbidden') {
           return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Access denied');
-
+        }
+        if (failure === 'suspended') {
+          return apiError(reply, 423, ErrorCodes.SERVER_SUSPENDED, 'Server is suspended');
         }
         serverNodeId = server.nodeId;
       } else {
-        // Global subscription: build the set of servers this user may observe.
-        // Scoped snapshot contract matches decideServerAccess:
-        //   owner | ServerAccess | (hasNodeAccess AND node.server_manage)
-        // Do NOT fan out all servers on accessible nodes without
-        // node.server_manage (legacy node.update split value still
-        // satisfies raw-includes checks).
-        // Read tiers (admin.read/admin.write/*) read the whole panel — this
-        // stream has no write channel, so the unfiltered feed IS the read
-        // feed (contract item 1). Revocation is handled by the gateway's
-        // 60s unfiltered-feed re-auth sweeper.
-        const rolePerms = sessionRolePerms;
-
-        if (isFullAdminRole(rolePerms) || rolePerms.includes('admin.read')) {
-          // Read tiers may receive all server lifecycle events.
+        // Read-tier admins receive the unfiltered feed. Everyone else gets an
+        // explicit set containing only servers on which they hold server.read.
+        if (hasLegacyReadAdminSet(principal.user)) {
           allowedServerIds = undefined;
         } else {
-          const [owned, shared, accessibleNodes] = await Promise.all([
-            prisma.server.findMany({
-              where: { ownerId: userId },
-              select: { id: true },
-            }),
-            prisma.serverAccess.findMany({
-              where: { userId },
-              select: { serverId: true },
-            }),
-            getUserAccessibleNodes(prisma, userId),
-          ]);
-
-          const ids = new Set<string>([
-            ...owned.map((s) => s.id),
-            ...shared.map((a) => a.serverId),
-          ]);
-
-          // Node-assigned servers only when the role also holds
-          // node.server_manage (legacy node.update split value still
-          // satisfies raw-includes checks). Bare node assignment alone must
-          // NOT fan out every server on the node.
-          if (
-            (rolePerms.includes('node.server_manage') || rolePerms.includes('node.update')) &&
-            accessibleNodes.nodeIds.length > 0
-          ) {
-            const nodeServers = await prisma.server.findMany({
-              where: { nodeId: { in: accessibleNodes.nodeIds } },
-              select: { id: true },
-            });
-            for (const s of nodeServers) ids.add(s.id);
-          }
-
-          // Explicit set — empty means no server events (not unfiltered).
-          allowedServerIds = ids;
+          const servers = await prisma.server.findMany({
+            select: { id: true, nodeId: true, ownerId: true },
+          });
+          allowedServerIds = new Set(
+            servers.filter((server) => canServer(principal, 'server.read', server)).map((server) => server.id),
+          );
         }
       }
 

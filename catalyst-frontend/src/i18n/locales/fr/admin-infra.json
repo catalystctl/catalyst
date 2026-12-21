@@ -391,7 +391,6 @@
     "clearAll": "Tout effacer",
     "clearFilters": "Effacer les filtres",
     "clearSelection": "Effacer",
-    "deleteAccessLoadFailed": "Impossible de vérifier les nœuds que vous pouvez supprimer.",
     "deleteDialog": {
       "message": "Vous êtes sur le point de supprimer <1>{{label}}</1>.",
       "title": "Supprimer des nœuds",

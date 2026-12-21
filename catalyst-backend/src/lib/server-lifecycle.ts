@@ -86,7 +86,7 @@ export const DEFAULT_PERMISSION_PRESETS = {
   ],
 };
 
-/** Permissions granted to the server owner on create/clone/ownership transfer. */
+/** Legacy owner preset retained for migration and compatibility checks. */
 export const OWNER_SERVER_PERMISSIONS = [
   ...DEFAULT_PERMISSION_PRESETS.full,
 ] as const;

@@ -2,8 +2,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { useDashboardStats } from '../../hooks/useDashboard';
-import { useAuthStore } from '../../stores/authStore';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 
 /**
  * Live fleet heartbeat for the shell status row — a colored pulse plus an
@@ -19,10 +18,9 @@ import { hasAnyPermission } from '../auth/ProtectedRoute';
  */
 export default function FleetHeartbeat() {
   const { t } = useTranslation('layout');
-  const user = useAuthStore((s) => s.user);
-  // hasAnyPermission admits admin.read (read-everything) and scoped node
-  // readers, mirroring the backend gate for node counters.
-  const canSeeNodes = hasAnyPermission(user?.permissions, ['node.read']);
+  const { check: hasAccess } = useEffectiveAccess();
+  // Effective node rows include both all-node and specifically assigned nodes.
+  const canSeeNodes = hasAccess(['node.read']);
   const { data: stats } = useDashboardStats();
 
   const online = canSeeNodes ? (stats?.nodesOnline ?? 0) : (stats?.serversOnline ?? 0);

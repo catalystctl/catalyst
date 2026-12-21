@@ -23,7 +23,7 @@ afterAll(async () => {
 });
 
 describe('derived User.role column', () => {
-  it('tracks admin-equivalent grants through the Role relation', async () => {
+  it('tracks superuser grants through the Role relation without promoting legacy admin.write', async () => {
     const role = await prisma.role.create({
       data: { name: `test-role-sync-${nanoid(8)}`, permissions: ['admin.write'] },
     });
@@ -40,6 +40,10 @@ describe('derived User.role column', () => {
     });
     userId = user.id;
 
+    await syncUserAdminRoleColumn(userId);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).role).toBe('user');
+
+    await prisma.role.update({ where: { id: roleId }, data: { permissions: ['*'] } });
     await syncUserAdminRoleColumn(userId);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).role).toBe(
       'administrator',

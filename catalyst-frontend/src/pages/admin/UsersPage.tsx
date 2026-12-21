@@ -70,6 +70,7 @@ import { FormSection } from '@/components/ui/form-section';
 import { generatePassword, copyToClipboard, GRID } from '../../components/admin/users/userHelpers.js';
 import { RoleChip, ServerChip, SummaryList } from '../../components/admin/users/UserChips.js';
 import UserRow from '../../components/admin/users/UserRow';
+import { UserAccessPanel } from '../../components/admin/rbac/UserAccessPanel';
 
 
 
@@ -188,7 +189,7 @@ function UsersPage() {
  const [showFilters, setShowFilters] = useState(false);
 
  // View user state
- const [viewingUser, setViewingUser] = useState<AdminUser | null>(null);
+ const [viewingUserSnapshot, setViewingUser] = useState<AdminUser | null>(null);
 
  // Create user state
  const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -251,6 +252,14 @@ function UsersPage() {
  const { data: serversResponse } = useAdminServers({ page: 1, limit: 200 });
 
  const users = useMemo(() => data?.users ?? [], [data?.users]);
+ // Follow the live list so the detail dialog reflects saved roles/edits.
+ const viewingUser = useMemo(
+  () =>
+   viewingUserSnapshot
+    ? (users.find((user) => user.id === viewingUserSnapshot.id) ?? viewingUserSnapshot)
+    : null,
+  [users, viewingUserSnapshot],
+ );
  const pagination = data?.pagination;
  const servers = useMemo(() => serversResponse?.servers ?? [], [serversResponse?.servers]);
 
@@ -460,9 +469,12 @@ function UsersPage() {
  setQuickRolesUser(null);
  queryClient.invalidateQueries({ queryKey: qk.userRoles(variables.userId) });
  },
- onSettled: () => {
+ onSettled: (_data, _error, variables) => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
+ if (variables?.userId) {
+  queryClient.invalidateQueries({ queryKey: ['rbac-effective-access', variables.userId] });
+ }
  },
  onError: (error: unknown, _payload, context) => {
  restoreAdminUsersLists(context?.snapshot);
@@ -499,9 +511,10 @@ function UsersPage() {
  setEditRoleSearch('');
  setEditServerSearch('');
  },
- onSettled: () => {
+ onSettled: (_data, _error, userId) => {
  queryClient.invalidateQueries({ queryKey: qk.adminUsers() });
  queryClient.invalidateQueries({ queryKey: qk.adminRoles() });
+ queryClient.invalidateQueries({ queryKey: ['rbac-effective-access', userId] });
  },
  onError: (error: unknown, _userId, context) => {
  restoreAdminUsersLists(context?.snapshot);
@@ -1705,7 +1718,7 @@ function UsersPage() {
  if (!open) setViewingUser(null);
  }}
 >
- <DialogContent size="xl">
+ <DialogContent size="full">
  <DialogHeader
 
 
@@ -1786,6 +1799,8 @@ function UsersPage() {
  </div>
  </div>
  )}
+
+ <UserAccessPanel key={viewingUser.id} userId={viewingUser.id} open={!!viewingUser} />
 
  {(() => {
  const accounts = viewingUser.accounts ?? [];

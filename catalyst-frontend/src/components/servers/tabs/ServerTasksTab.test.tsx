@@ -76,6 +76,7 @@ const renderTab = () =>
     <ServerTasksTab
       serverId="server-1"
       isSuspended={false}
+      canManage
       tasks={[task]}
       tasksLoading={false}
       onPause={vi.fn()}
@@ -115,6 +116,7 @@ describe('ServerTasksTab run now', () => {
       <ServerTasksTab
         serverId="server-1"
         isSuspended
+        canManage
         tasks={[task]}
         tasksLoading={false}
         onPause={vi.fn()}

@@ -1,6 +1,6 @@
 import { prisma } from '../db.js';
 import { describeError } from '../utils/describe-error.js';
-import { generateSafeIdentifier, isValidDatabaseIdentifier, OWNER_SERVER_PERMISSIONS } from '../lib/server-lifecycle.js';
+import { generateSafeIdentifier, isValidDatabaseIdentifier } from '../lib/server-lifecycle.js';
 import { allocateIpForServer, shouldUseIpam } from '../utils/ipam.js';
 import {
   DatabaseProvisioningError,
@@ -13,6 +13,7 @@ import { type ServerEnvironmentExecutionTrust } from '../lib/server-environment.
 import { buildInstallCommand } from './server-install.js';
 import { streamServerData } from './server-file-stream.js';
 import { type CloneAuth, type ClonePlan, ClonePlanError } from './server-clone-types.js';
+import { findCloneCoverageIssues } from './server-clone-authz.js';
 
 export interface PersistedClone {
   server: any;
@@ -20,7 +21,40 @@ export interface PersistedClone {
   provisionedDatabases: Array<{ hostId: string; name: string; username: string }>;
 }
 
+function permissionDenied(message: string): ClonePlanError {
+  return new ClonePlanError(ErrorCodes.PERMISSION_DENIED, message, 403);
+}
+
+/** Revalidate every authorization decision immediately before writing. */
+function assertCloneAuthorized(plan: ClonePlan, auth: CloneAuth): void {
+  if (!auth.canCreate || (plan.crossNode && !auth.canAccessTargetNode)) {
+    throw permissionDenied('You do not have permission to create a server on the selected node.');
+  }
+  if (plan.crossNode && !auth.canTransfer) {
+    throw permissionDenied('The server.migrate permission is required to clone onto a different node.');
+  }
+  if (plan.mode === 'full' && !auth.canReadFiles) {
+    throw permissionDenied('The file.read permission is required to copy server files.');
+  }
+  if (plan.resolved.ownerId !== auth.userId && !auth.canSetOwner) {
+    throw permissionDenied('You do not have permission to assign a different server owner.');
+  }
+  if ((plan.includeSurfaces.access || plan.includeSurfaces.roleGrants) && !auth.canShare) {
+    throw permissionDenied('The server.share permission is required to copy server access.');
+  }
+  if (plan.includeSurfaces.scheduledTasks && !auth.canSchedule) {
+    throw permissionDenied('The server.schedule permission is required to copy scheduled tasks.');
+  }
+  if (plan.includeSurfaces.databases && !auth.canCopyDatabases) {
+    throw permissionDenied('The database.read and database.create permissions are required to copy databases.');
+  }
+  if (plan.resolved.includeInstalledMods && !auth.canManageMods) {
+    throw permissionDenied('The mods.manage permission is required to copy installed mods.');
+  }
+}
+
 export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<PersistedClone> {
+  assertCloneAuthorized(plan, auth);
   const source = await prisma.server.findUnique({
     where: { id: plan.source.id },
     include: { template: true, node: true },
@@ -30,6 +64,22 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
   }
   if (!source.template) {
     throw new ClonePlanError(ErrorCodes.CLONE_TEMPLATE_MISSING, 'Source server template not found');
+  }
+
+  if (auth.canShare && (plan.includeSurfaces.access || plan.includeSurfaces.roleGrants)) {
+    const coverageIssues = await findCloneCoverageIssues({
+      source,
+      targetOwnerId: plan.resolved.ownerId,
+      includeAccess: plan.includeSurfaces.access,
+      includeRoleGrants: plan.includeSurfaces.roleGrants,
+      auth,
+    });
+    if (coverageIssues.length > 0) {
+      const issue = coverageIssues[0];
+      throw permissionDenied(issue.reason === 'invalid'
+        ? 'A copied access row contains invalid permissions.'
+        : `You cannot copy access granting permissions you do not hold: ${issue.permissions.join(', ')}`);
+    }
   }
 
   const targetNode = await prisma.node.findUnique({ where: { id: plan.resolved.nodeId } });
@@ -155,15 +205,7 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
     throw new ClonePlanError(ErrorCodes.SERVER_CLONE_FAILED, message || 'Clone failed', 400);
   }
 
-  // Owner permissions + optional configuration surfaces.
-  await prisma.serverAccess.create({
-    data: {
-      userId: plan.resolved.ownerId,
-      serverId: server.id,
-      permissions: [...OWNER_SERVER_PERMISSIONS],
-    },
-  });
-
+  // Optional configuration surfaces. Ownership itself grants the owner access.
   if (plan.mode === 'full' || plan.resolved.includeInstalledMods) {
     const includeInstalledMods = plan.resolved.includeInstalledMods;
     if (includeInstalledMods) {
@@ -191,7 +233,11 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
 
   if (plan.includeSurfaces.access) {
     const access = await prisma.serverAccess.findMany({
-      where: { serverId: source.id, userId: { not: plan.resolved.ownerId } },
+      where: {
+        serverId: source.id,
+        systemOwnerGrant: false,
+        userId: { notIn: [source.ownerId, plan.resolved.ownerId] },
+      },
     });
     if (access.length > 0) {
       await prisma.serverAccess.createMany({
@@ -199,6 +245,8 @@ export async function persistClone(plan: ClonePlan, auth: CloneAuth): Promise<Pe
           userId: row.userId,
           serverId: server.id,
           permissions: row.permissions,
+          grantedById: auth.userId,
+          systemOwnerGrant: false,
         })),
         skipDuplicates: true,
       });

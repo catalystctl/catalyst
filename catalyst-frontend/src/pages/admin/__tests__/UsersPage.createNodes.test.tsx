@@ -31,6 +31,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: h.invalidate }),
   useQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),
   useMutation: ({ mutationFn, onSuccess, onSettled, onError }: any) => ({
     isPending: false,

@@ -17,10 +17,20 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, args
 vi.mock('react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('../../stores/authStore', () => ({ useAuthStore: (select: (state: any) => unknown) => select({ user: { permissions: setPermissions.current } }) }));
 vi.mock('../../hooks/useTemplates', () => ({ useTemplates: () => ({ data: templates }), useTemplate: () => ({ data: templateDetail }) }));
-vi.mock('../../hooks/useNodes', () => ({ useNodes: () => ({ data: nodes }), useAccessibleNodes: () => ({ data: { nodes, hasWildcard: false } }) }));
+vi.mock('../../hooks/useNodes', () => ({ useNodes: () => ({ data: nodes }), useAccessibleNodes: () => ({ data: { nodes, hasWildcard: false } }), useCreationNodes: () => ({ data: nodes }) }));
+vi.mock('../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({
+    check: (required: readonly string[]) =>
+      setPermissions.current.includes('*') ||
+      setPermissions.current.includes('admin.write') ||
+      required.some((permission) => setPermissions.current.includes(permission)),
+  }),
+}));
+vi.mock('@/lib/queryClient', () => ({ queryClient: { invalidateQueries } }));
 vi.mock('../../services/api/nodes', () => ({
   nodesApi: {
     allocations: (...args: unknown[]) => allocationList(...args),
+    creationInventory: (...args: unknown[]) => allocationList(...args).then((allocations: Array<{ id: string; ip: string; port: number; serverId: string | null }>) => ({ allocations, ipPools: [] })),
     ipPools: () => Promise.resolve([]),
     createAllocations: (...args: unknown[]) => createAllocations(...args),
   },

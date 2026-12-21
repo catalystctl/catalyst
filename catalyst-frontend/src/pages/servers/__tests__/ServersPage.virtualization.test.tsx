@@ -20,7 +20,7 @@ vi.mock('react-router', () => ({
   useSearchParams: () => [new URLSearchParams(), vi.fn()],
 }));
 vi.mock('../../../hooks/useServers', () => ({ useServers: () => state }));
-vi.mock('../../../hooks/useNodes', () => ({ useAccessibleNodes: () => ({ data: { nodes: [], hasWildcard: true } }) }));
+vi.mock('../../../hooks/useNodes', () => ({ useCreationNodes: () => ({ data: [{ id: 'node-1' }] }) }));
 vi.mock('../../../stores/authStore', () => ({
   useAuthStore: (select: (value: any) => unknown) => select({ user: { id: 'owner', permissions: ['*'] } }),
 }));

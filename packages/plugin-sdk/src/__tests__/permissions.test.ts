@@ -7,11 +7,13 @@ describe('defineUserPermissions', () => {
       defineUserPermissions(
         { id: 'tickets.view', label: 'View the ticket queue' },
         { id: 'tickets.reply', label: 'Reply to tickets', description: 'Also sends the reply email.' },
+        { id: 'tickets.manage', label: 'Manage tickets', scope: 'server' },
       ),
     ).toEqual({
       userPermissions: [
         { id: 'tickets.view', label: 'View the ticket queue' },
         { id: 'tickets.reply', label: 'Reply to tickets', description: 'Also sends the reply email.' },
+        { id: 'tickets.manage', label: 'Manage tickets', scope: 'server' },
       ],
     });
   });
@@ -43,6 +45,12 @@ describe('defineUserPermissions', () => {
         { id: 'tickets.view', label: 'Two' },
       ),
     ).toThrow(/duplicate permission id/);
+  });
+
+  it('rejects grant families the panel manifest validator refuses', () => {
+    expect(() =>
+      defineUserPermissions({ id: 'tickets.view', label: 'View', scope: 'node' as 'panel' }),
+    ).toThrow(/scope must be "panel" or "server"/);
   });
 });
 

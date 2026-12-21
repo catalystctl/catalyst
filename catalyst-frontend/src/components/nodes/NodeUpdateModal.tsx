@@ -7,6 +7,7 @@ import { nodesApi } from '../../services/api/nodes';
 import { locationsApi } from '../../services/api/locations';
 import { qk } from '../../lib/queryKeys';
 import { queryClient } from '../../lib/queryClient';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { cn } from '../../lib/utils';
 import {
@@ -44,6 +45,9 @@ const INPUT_MONO_CLASS =
 
 function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLocationId }: Props) {
   const { t } = useTranslation('nodes');
+ const { check: hasAccess } = useEffectiveAccess();
+ const canReadLocation = hasAccess(['location.read', 'admin.read', 'admin.write'], { includeTargets: false });
+ const canCreateLocation = hasAccess(['location.create', 'admin.write'], { includeTargets: false });
  const [internalOpen, setInternalOpen] = useState(false);
  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
  const setOpen = (value: boolean) => {
@@ -92,6 +96,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  const { data: locations = [] } = useQuery({
  queryKey: qk.locations(),
  queryFn: locationsApi.list,
+ enabled: open && canReadLocation,
  staleTime: 5 * 60 * 1000,
  });
 
@@ -100,7 +105,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  nodesApi.update(node.id, {
  name: name || undefined,
  description: description || undefined,
- locationId: locationId || undefined,
+ locationId: canReadLocation ? locationId || undefined : undefined,
  hostname: hostname || undefined,
  publicAddress: publicAddress || undefined,
  maxMemoryMb: Number(memory) || undefined,
@@ -183,7 +188,11 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  </div>
  <label className="mt-3 block space-y-1">
  <span className="type-overline">{t('form.location')}</span>
- {locations.length > 0 ? (
+ {!canReadLocation ? (
+ <div className="rounded-sm border border-dashed border-border/50 px-3 py-2">
+ <p className="type-meta">{t('locations.readDenied')}</p>
+ </div>
+ ) : locations.length > 0 ? (
  <Select
  value={locationId || '__none__'}
  onValueChange={(v) => setLocationId(v === '__none__' ? '' : v)}
@@ -206,6 +215,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  <div className="rounded-sm border border-dashed border-border/50 px-3 py-2">
  <p className="type-overline">
  {t('form.noLocations')}{' '}
+ {canCreateLocation && (
  <button
  type="button"
  className="inline-flex items-center gap-1 font-medium text-primary hover:text-primary/80"
@@ -216,6 +226,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  >
  {t('form.createLocation')}
  </button>
+ )}
  </p>
  </div>
  )}

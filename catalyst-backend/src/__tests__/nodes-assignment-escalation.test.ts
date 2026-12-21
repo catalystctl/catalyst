@@ -194,7 +194,7 @@ describe('assignment deletion guards', () => {
   it('hierarchy: write-admin cannot delete an admin-tier assignment', async () => {
     const res = await injectAs(adminWriteUserId, ['admin.write'], 'DELETE', `/api/nodes/${testNodeId}/assignments/${adminTargetAssignmentId}`);
     expect(res.statusCode).toBe(403);
-    expect(res.json().error).toContain('admin-tier');
+    expect(res.json().error).toContain('protected-account');
   });
 
   it('hierarchy: "*" may delete an admin-tier assignment', async () => {
@@ -255,7 +255,7 @@ describe('assign-wildcard escalation guards', () => {
       targetId: adminTargetUserId,
     });
     expect(res.statusCode).toBe(403);
-    expect(res.json().error).toContain('admin-tier');
+    expect(res.json().error).toContain('protected-account');
   });
 
   it('hierarchy: "*" may wildcard-assign an admin-tier principal', async () => {

@@ -46,7 +46,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
-import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { templatesApi } from '../../services/api/templates';
 import { nestsApi } from '../../services/api/nests';
 import { notifyError, notifySuccess } from '../../utils/notify';
@@ -67,6 +67,8 @@ const TemplateRow = memo(function TemplateRow({
   template,
   isSelected,
   canWrite,
+  canUpdate,
+  canDelete,
   hideHeader,
   setSelectedIds,
   setEditingTemplateId,
@@ -76,6 +78,8 @@ const TemplateRow = memo(function TemplateRow({
   template: Template;
   isSelected: boolean;
   canWrite: boolean;
+  canUpdate: boolean;
+  canDelete: boolean;
   hideHeader?: boolean;
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setEditingTemplateId: (id: string) => void;
@@ -100,7 +104,7 @@ const TemplateRow = memo(function TemplateRow({
       )}
     >
       {/* checkbox column — the spacer keeps the grid aligned when hidden */}
-      {canWrite && !hideHeader ? (
+      {canDelete && !hideHeader ? (
         <label className="-m-2 flex cursor-pointer items-center justify-center p-2">
           <input
             type="checkbox"
@@ -203,6 +207,7 @@ const TemplateRow = memo(function TemplateRow({
                   {t('actions.view')}
                 </Link>
               </DropdownMenuItem>
+              {canUpdate && (
               <DropdownMenuItem
                 onClick={() => setEditingTemplateId(template.id)}
                 className="gap-2 text-mini"
@@ -210,7 +215,9 @@ const TemplateRow = memo(function TemplateRow({
                 <FileCode className="h-3.5 w-3.5" />
                 {t('common:actions.edit')}
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
+              )}
+              {canUpdate && canDelete && <DropdownMenuSeparator />}
+              {canDelete && (
               <DropdownMenuItem
                 onClick={() => handleBulkDelete([template.id], template.name)}
                 disabled={deletePending}
@@ -219,6 +226,7 @@ const TemplateRow = memo(function TemplateRow({
                 <Trash2 className="h-3.5 w-3.5" />
                 {t('common:actions.delete')}
               </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -246,6 +254,8 @@ const VirtualItem = memo(function VirtualItem({
   start,
   selectedIds,
   canWrite,
+  canUpdate,
+  canDelete,
   hideHeader,
   setSelectedIds,
   setEditingTemplateId,
@@ -257,6 +267,8 @@ const VirtualItem = memo(function VirtualItem({
   start: number;
   selectedIds: string[];
   canWrite?: boolean;
+  canUpdate?: boolean;
+  canDelete?: boolean;
   hideHeader?: boolean;
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   setEditingTemplateId: (id: string | null) => void;
@@ -286,7 +298,7 @@ const VirtualItem = memo(function VirtualItem({
           nest={item.nest}
           count={item.templates.length}
           trailing={
-            canWrite && !hideHeader ? (
+            canDelete && !hideHeader ? (
               <label className="ml-auto -my-2 flex cursor-pointer items-center gap-2 py-2 text-micro text-muted-foreground">
                 <input
                   type="checkbox"
@@ -315,6 +327,8 @@ const VirtualItem = memo(function VirtualItem({
           template={item.template}
           isSelected={selectedIds.includes(item.template.id)}
           canWrite={Boolean(canWrite)}
+          canUpdate={Boolean(canUpdate)}
+          canDelete={Boolean(canDelete)}
           hideHeader={Boolean(hideHeader)}
           setSelectedIds={setSelectedIds}
           setEditingTemplateId={setEditingTemplateId}
@@ -442,12 +456,12 @@ function TemplatesPage({ hideHeader }: Props) {
     return () => window.removeEventListener('catalyst:open-nests-modal', handler);
   }, []);
 
-  const user = useAuthStore((s) => s.user);
-
-  const canWrite = useMemo(
-    () => Boolean(user?.permissions?.includes('admin.write') || user?.permissions?.includes('*')),
-    [user?.permissions],
-  );
+  const { check: checkEffectiveAccess } = useEffectiveAccess();
+  const canCreate = checkEffectiveAccess(['template.create'], { scope: 'panel', includeTargets: false });
+  const canUpdate = checkEffectiveAccess(['template.update'], { scope: 'panel', includeTargets: false });
+  const canDelete = checkEffectiveAccess(['template.delete'], { scope: 'panel', includeTargets: false });
+  const canWrite = canUpdate || canDelete;
+  const canManageNests = canCreate || canWrite;
 
   // ── Derived data ──
   const authors = useMemo(() => {
@@ -612,7 +626,7 @@ function TemplatesPage({ hideHeader }: Props) {
   // popping in and out while scrolling. Rows are one line by construction
   // (name/author/image/description all truncate), so a fixed height is stable.
   // Overscan keeps a screenful mounted ahead of the viewport either way.
-  const showListHeader = !isLoading && canWrite && !hideHeader;
+  const showListHeader = !isLoading && canDelete && !hideHeader;
   const virtualizer = useVirtualizer({
     count: listItems.length,
     getScrollElement: () => rowsRef.current,
@@ -642,7 +656,7 @@ function TemplatesPage({ hideHeader }: Props) {
               <X className="h-3 w-3" />
               {t('page.clearFilters')}
             </Button>
-          ) : canWrite && !search.trim() ? (
+          ) : canCreate && !search.trim() ? (
             <TemplateCreateModal />
           ) : undefined
         }
@@ -661,7 +675,7 @@ function TemplatesPage({ hideHeader }: Props) {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canWrite && (
+            {canManageNests && (
               <Button
                 variant="outline"
                 size="sm"
@@ -672,7 +686,7 @@ function TemplatesPage({ hideHeader }: Props) {
                 {t('page.nests')}
               </Button>
             )}
-            {canWrite ? (
+            {canCreate ? (
               <TemplateCreateModal />
             ) : (
               <span className="type-meta">{t('page.adminRequired')}</span>
@@ -848,7 +862,7 @@ function TemplatesPage({ hideHeader }: Props) {
         )}
 
         {/* Bulk actions strip */}
-        {selectedIds.length > 0 && canWrite && (
+        {selectedIds.length > 0 && canDelete && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 bg-primary/5 px-3 py-1.5">
             <div className="flex items-center gap-3">
               <span className="text-mini font-medium text-foreground">
@@ -920,6 +934,8 @@ function TemplatesPage({ hideHeader }: Props) {
                     start={virtualRow.start}
                     selectedIds={selectedIds}
                     canWrite={canWrite}
+                    canUpdate={canUpdate}
+                    canDelete={canDelete}
                     hideHeader={hideHeader}
                     setSelectedIds={setSelectedIds}
                     setEditingTemplateId={setEditingTemplateId}
@@ -950,10 +966,16 @@ function TemplatesPage({ hideHeader }: Props) {
       </div>
 
       {/* ── Nests Manager Modal ── */}
-      <NestsManagerModal open={nestsModalOpen} onOpenChange={setNestsModalOpen} />
+      <NestsManagerModal
+        open={canManageNests && nestsModalOpen}
+        onOpenChange={setNestsModalOpen}
+        canCreate={canCreate}
+        canUpdate={canUpdate}
+        canDelete={canDelete}
+      />
 
       {/* ── Edit Template Modal ── */}
-      {editingTemplateId &&
+      {canUpdate && editingTemplateId &&
         (() => {
           // The list payload carries only a variables count, so the modal
           // needs the full record before it can build its variable drafts.
@@ -962,6 +984,7 @@ function TemplatesPage({ hideHeader }: Props) {
           return (
             <TemplateEditModal
               template={template}
+              canCreateNest={canCreate}
               open
               onOpenChange={(open) => {
                 if (!open) setEditingTemplateId(null);
@@ -972,7 +995,7 @@ function TemplatesPage({ hideHeader }: Props) {
 
       {/* ── Delete Confirmation Dialog ── */}
       <ConfirmDialog
-        open={!!deleteTargets}
+        open={canDelete && !!deleteTargets}
         title={t('page.deleteTitle')}
         message={
           <div className="space-y-3">

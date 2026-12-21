@@ -17,6 +17,7 @@ import { reportSystemError } from './services/api/systemErrors';
 import { describeError } from './utils/errors';
 import { useAuthStore } from './stores/authStore';
 import { useStreamRecovery } from './hooks/useStreamRecovery';
+import { useEffectiveAccess } from './hooks/useEffectiveAccess';
 
 import LoginPage from './pages/auth/LoginPage';
 const RegisterPage = lazy(() => import('./pages/auth/RegisterPage'));
@@ -115,12 +116,14 @@ function PageTransition({ children }: { children: React.ReactNode }) {
  * permission/admin gate. Collapses the 26 repeated route blocks into one call
  * each and keeps the permission sets named.
  */
-type Guard = { admin: true } | { adminWrite: true } | { permissions: readonly string[] };
+type Guard = { permissions: readonly string[] };
 
 /** Permission sets shared by sibling admin routes (F28). */
 const PERM = {
-  admin: ['admin.read', 'admin.write'],
-  templates: ['template.read', 'template.create', 'template.update', 'template.delete', 'admin.read', 'admin.write'],
+  settings: ['settings.read', 'settings.write'],
+  migration: ['migration.manage'],
+  nodes: ['node.read', 'node.view_stats', 'node.create', 'node.update', 'node.delete', 'node.agent_control', 'node.manage_allocation', 'node.create_servers'],
+  templates: ['template.read', 'template.create', 'template.update', 'template.delete'],
 } as const;
 
 function page(node: React.ReactNode, guard?: Guard) {
@@ -130,8 +133,6 @@ function page(node: React.ReactNode, guard?: Guard) {
     </Suspense>
   );
   if (!guard) return body;
-  if ('admin' in guard) return <ProtectedRoute requireAdmin>{body}</ProtectedRoute>;
-  if ('adminWrite' in guard) return <ProtectedRoute requireAdminWrite>{body}</ProtectedRoute>;
   return <ProtectedRoute requirePermissions={[...guard.permissions]}>{body}</ProtectedRoute>;
 }
 
@@ -146,7 +147,7 @@ function App() {
  const setThemeSettings = useThemeStore((s) => s.setThemeSettings);
  const applyTheme = useThemeStore((s) => s.applyTheme);
  const injectCustomCss = useThemeStore((s) => s.injectCustomCss);
- const user = useAuthStore((s) => s.user);
+ const { check: checkEffectiveAccess } = useEffectiveAccess();
  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
  const isReady = useAuthStore((s) => s.isReady);
  const sessionCheckFailed = useAuthStore((s) => s.sessionCheckFailed);
@@ -227,18 +228,14 @@ function App() {
  // Admin fallback: load custom CSS once when auth becomes ready
  const adminLoadedRef = useRef(false);
  useEffect(() => {
- if (!isAuthenticated || !user) return;
+ if (!isAuthenticated) return;
  if (adminLoadedRef.current) return;
 
- // The theme endpoint requires admin.read exactly — broader admin-area
- // permissions (node/server/...) still get a 403, so check the exact
- // permission here instead of any-admin-access.
- const hasAdminAccess =
- user?.permissions?.includes('*') ||
- user?.permissions?.includes('admin.write') ||
- user?.permissions?.includes('admin.read');
-
- if (!hasAdminAccess) return;
+ const canReadSettings = checkEffectiveAccess(['settings.read'], {
+  scope: 'panel',
+  includeTargets: false,
+ });
+ if (!canReadSettings) return;
 
  adminLoadedRef.current = true;
 
@@ -248,8 +245,8 @@ function App() {
  const loadAdminCss = async () => {
  const outcome = await loadAdminCustomCss(injectCustomCss);
  if (outcome.status === 'forbidden') {
- // Expected for accounts without admin.read — not a system error.
- debugLog('[App] admin theme skipped: account lacks admin.read');
+ // Expected for accounts without settings.read — not a system error.
+ debugLog('[App] admin theme skipped: account lacks settings.read');
  return;
  }
  if (outcome.status === 'failed') {
@@ -268,7 +265,7 @@ function App() {
  // loadAdminCustomCss turns a failure into the 'failed' outcome, so this
  // loader never rejects and needs no trailing catch.
  void loadAdminCss();
- }, [isAuthenticated, user, injectCustomCss]);
+ }, [isAuthenticated, checkEffectiveAccess, injectCustomCss]);
 
  // Apply theme whenever it changes
  useEffect(() => {
@@ -423,127 +420,127 @@ function App() {
  <Route
  path="admin/nodes/:nodeId"
  element={
-   page(<NodeDetailsPage />, { admin: true })
+   page(<NodeDetailsPage />, { permissions: PERM.nodes })
  }
  />
  <Route
  path="admin/nodes/:nodeId/allocations"
  element={
-   page(<NodeAllocationsPage />, { admin: true })
+   page(<NodeAllocationsPage />, { permissions: PERM.nodes })
  }
  />
  <Route
  path="admin/templates/:templateId"
  element={
-   page(<TemplateDetailsPage />, { permissions: [ 'template.read', 'template.create', 'template.update', 'template.delete', 'admin.read', 'admin.write', ] })
+   page(<TemplateDetailsPage />, { permissions: PERM.templates })
  }
  />
  <Route
  path="admin"
  element={
-   page(<AdminDashboardPage />, { permissions: PERM.admin })
+   page(<AdminDashboardPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/users"
  element={
-   page(<UsersPage />, { permissions: [ 'user.read', 'user.create', 'user.update', 'user.delete', 'user.set_roles', 'admin.read', 'admin.write', ] })
+   page(<UsersPage />, { permissions: ['user.read', 'user.create', 'user.update', 'user.delete', 'user.ban', 'user.unban', 'user.set_roles'] })
  }
  />
  <Route
  path="admin/roles"
  element={
-   page(<RolesPage />, { permissions: [ 'role.read', 'role.create', 'role.update', 'role.delete', 'admin.read', 'admin.write', ] })
+   page(<RolesPage />, { permissions: ['role.read', 'role.create', 'role.update', 'role.delete'] })
  }
  />
  <Route
  path="admin/nodes"
  element={
-   page(<AdminNodesPage />, { permissions: [ 'node.read', 'node.create', 'node.update', 'node.delete', 'admin.read', 'admin.write', ] })
+   page(<AdminNodesPage />, { permissions: PERM.nodes })
  }
  />
  <Route
  path="admin/templates"
  element={
-   page(<TemplatesPage />, { permissions: [ 'template.read', 'template.create', 'template.update', 'template.delete', 'admin.read', 'admin.write', ] })
+   page(<TemplatesPage />, { permissions: PERM.templates })
  }
  />
  <Route
  path="admin/database"
  element={
-   page(<DatabasePage />, { permissions: PERM.admin })
+   page(<DatabasePage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/system"
  element={
-   page(<SystemPage />, { adminWrite: true })
+   page(<SystemPage />, { permissions: ['settings.read', 'settings.write', 'update.trigger'] })
  }
  />
  <Route
  path="admin/security"
  element={
-   page(<SecurityPage />, { permissions: PERM.admin })
+   page(<SecurityPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/environment"
  element={
-   page(<EnvironmentPage />, { permissions: PERM.admin })
+   page(<EnvironmentPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/theme-settings"
  element={
-   page(<ThemeSettingsPage />, { adminWrite: true })
+   page(<ThemeSettingsPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/alerts"
  element={
-   page(<AdminAlertsPage />, { permissions: [ 'alert.read', 'alert.create', 'alert.update', 'alert.delete', 'admin.read', 'admin.write', ] })
+   page(<AdminAlertsPage />, { permissions: ['alert.read', 'alert.create', 'alert.update', 'alert.delete', 'settings.read', 'settings.write'] })
  }
  />
  <Route
  path="admin/audit-logs"
  element={
-   page(<AuditLogsPage />, { permissions: PERM.admin })
+   page(<AuditLogsPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/system-errors"
  element={
-   page(<SystemErrorsPage />, { permissions: PERM.admin })
+   page(<SystemErrorsPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/api-keys"
  element={
-   page(<ApiKeysPage />, { permissions: ['apikey.read', 'apikey.write', 'admin.read', 'admin.write'] })
+   page(<ApiKeysPage />, { permissions: ['apikey.read', 'apikey.read_all'] })
  }
  />
  <Route
  path="admin/migration"
  element={
-   page(<MigrationPage />, { permissions: PERM.admin })
+   page(<MigrationPage />, { permissions: PERM.migration })
  }
  />
  <Route
  path="admin/plugins"
  element={
-   page(<PluginsPage />, { permissions: PERM.admin })
+   page(<PluginsPage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/plugins/marketplace"
  element={
-   page(<MarketplacePage />, { permissions: PERM.admin })
+   page(<MarketplacePage />, { permissions: PERM.settings })
  }
  />
  <Route
  path="admin/plugin/:pluginTabId"
  element={
-   page(<PluginTabPage location="admin" />, { permissions: PERM.admin })
+   page(<PluginTabPage location="admin" />)
  }
  />
  {/* Plugin dynamic routes — /${pluginName} for each plugin's UserPage */}

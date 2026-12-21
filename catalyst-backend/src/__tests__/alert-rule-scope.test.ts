@@ -14,6 +14,7 @@ import 'dotenv/config';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import { alertRoutes } from '../routes/alerts.js';
+import { apiKeyEditorPrincipal } from '../lib/api-key-rbac.js';
 import {
   ALERT_OWNER_NOTIFY_MATRIX,
   ALERT_RULE_SCOPE_MATRIX,
@@ -88,7 +89,13 @@ const ALL_PAIRS = ALERT_RULE_TYPES.flatMap((type) =>
 function buildApp(permissions: string[] = ['admin.write']) {
   const app = Fastify({ logger: false });
   app.decorate('authenticate', async (request: any) => {
-    request.user = { userId: 'admin-1', email: 'admin@example.com', username: 'admin', permissions };
+    request.user = {
+      userId: 'admin-1',
+      email: 'admin@example.com',
+      username: 'admin',
+      permissions,
+      rbacPrincipal: apiKeyEditorPrincipal({ userId: 'admin-1', permissions }),
+    };
   });
   app.decorate('wsGateway', { pushToAdminSubscribers: () => {} } as any);
   app.register(alertRoutes, { prefix: '/api' });

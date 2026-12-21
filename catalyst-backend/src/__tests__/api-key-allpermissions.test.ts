@@ -10,6 +10,9 @@ import Fastify from 'fastify';
 import { prisma } from '../db.js';
 import { apiKeyRoutes } from '../routes/api-keys.js';
 import { nanoid } from 'nanoid';
+import { config } from '../config.js';
+
+const previousApiKeySecret = config.auth.apiKeySecret;
 
 type ActingUser = {
   userId: string;
@@ -53,9 +56,7 @@ let coveringRoleId: string;
 const createdKeyIds: string[] = [];
 
 beforeAll(async () => {
-  if (!process.env.API_KEY_SECRET && !process.env.BETTER_AUTH_SECRET) {
-    process.env.API_KEY_SECRET = 'test-api-key-secret';
-  }
+  config.auth.apiKeySecret = 'test-api-key-secret';
   const scopedRole = await prisma.role.create({
     data: {
       name: `test-allperm-scoped-${nanoid(8)}`,
@@ -96,6 +97,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  config.auth.apiKeySecret = previousApiKeySecret;
   if (createdKeyIds.length > 0) {
     await prisma.apikey.deleteMany({ where: { id: { in: createdKeyIds } } }).catch(() => {});
   }
@@ -116,14 +118,20 @@ describe('API key creation hardening', () => {
     expect(body.code).toBe('PERMISSION_DENIED');
   });
 
-  it('allows allPermissions=true from a key whose scope covers the owner permissions', async () => {
+  it('denies allPermissions=true from a non-superuser key even when its scope covers the owner permissions', async () => {
     await asUser(
       coveringUserId,
       ['apikey.write', 'apikey.read', 'server.read'],
       'key-covering-1',
     );
     const res = await postCreate({ name: `cover-${nanoid(4)}`, allPermissions: true });
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('allows a session user to mint an allPermissions key for themselves', async () => {
+    await asUser(coveringUserId, ['apikey.write', 'apikey.read', 'server.read']);
+    const res = await postCreate({ name: `session-${nanoid(4)}`, allPermissions: true });
+    expect(res.statusCode, res.body).toBe(200);
     const body = res.json();
     if (body.data?.id) createdKeyIds.push(body.data.id);
   });

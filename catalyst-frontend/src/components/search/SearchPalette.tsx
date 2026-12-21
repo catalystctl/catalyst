@@ -50,10 +50,9 @@ import {
  SlidersHorizontal,
  type LucideIcon,
 } from 'lucide-react';
-import { useAuthStore } from '../../stores/authStore';
-import { hasAnyPermission } from '../auth/ProtectedRoute';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { useServers } from '../../hooks/useServers';
-import { useNodes, useAccessibleNodes } from '../../hooks/useNodes';
+import { useNodes, useCreationNodes } from '../../hooks/useNodes';
 import { useTemplates } from '../../hooks/useTemplates';
 import { useAvailableDatabaseHosts } from '../../hooks/useServerDatabases';
 import { usePluginTabs } from '../../plugins/hooks';
@@ -62,7 +61,7 @@ import { qk } from '@/lib/queryKeys';
 import type { AdminUser, Role } from '../../types/admin';
 import type { Alert } from '../../types/alert';
 import type { ApiKey } from '../../services/apiKeys';
-import { canShowServerDatabasesTab } from '../../utils/serverTabs';
+import { canShowServerDatabasesTab, canShowServerSftpTab } from '../../utils/serverTabs';
 import { cn } from '../../lib/utils';
 
 // ══════════════════════════════════════════════════════════════
@@ -184,7 +183,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin',
  category: 'Admin',
  keywords: ['admin', 'dashboard', 'overview', 'stats', 'platform'],
- permissions: ['admin.read', 'admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin',
  },
@@ -196,7 +195,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/users',
  category: 'Admin',
  keywords: ['user', 'account', 'people', 'member'],
- permissions: ['user.read', 'admin.read'],
+ permissions: ['user.read', 'user.create', 'user.update', 'user.delete', 'user.ban', 'user.unban', 'user.set_roles'],
  badge: t('layout:nav.admin'),
  path: '/admin/users',
  },
@@ -208,7 +207,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/roles',
  category: 'Admin',
  keywords: ['role', 'permission', 'rbac', 'access', 'group', 'policy'],
- permissions: ['role.read', 'admin.read'],
+ permissions: ['role.read', 'role.create', 'role.update', 'role.delete'],
  badge: t('layout:nav.admin'),
  path: '/admin/roles',
  },
@@ -220,7 +219,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/nodes',
  category: 'Admin',
  keywords: ['node', 'machine', 'host', 'compute', 'infrastructure'],
- permissions: ['node.read', 'admin.read'],
+ permissions: ['node.read', 'node.view_stats', 'node.create', 'node.update', 'node.delete', 'node.agent_control', 'node.manage_allocation', 'node.create_servers'],
  badge: t('layout:nav.admin'),
  path: '/admin/nodes',
  },
@@ -232,7 +231,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/templates',
  category: 'Admin',
  keywords: ['template', 'egg', 'nest', 'server template', 'setup'],
- permissions: ['template.read', 'admin.read'],
+ permissions: ['template.read', 'template.create', 'template.update', 'template.delete'],
  badge: t('layout:nav.admin'),
  path: '/admin/templates',
  },
@@ -244,7 +243,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/alerts',
  category: 'Admin',
  keywords: ['alert', 'notification', 'rule', 'cpu', 'memory', 'disk', 'threshold', 'monitoring'],
- permissions: ['alert.read', 'admin.read'],
+ permissions: ['alert.read', 'alert.create', 'alert.update', 'alert.delete', 'settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/alerts',
  },
@@ -256,7 +255,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/database',
  category: 'Admin',
  keywords: ['database', 'mysql', 'postgres', 'postgresql', 'db host', 'sql'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/database',
  },
@@ -268,7 +267,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/system',
  category: 'Admin',
  keywords: ['system', 'health', 'status', 'uptime', 'configuration'],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/system',
  },
@@ -280,7 +279,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/environment',
  category: 'Admin',
  keywords: ['environment', 'env', 'variables', 'configuration', 'dotenv', 'restart'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/environment',
  },
@@ -292,7 +291,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/security',
  category: 'Admin',
  keywords: ['security', 'rate limit', 'lockout', 'brute force', 'throttle', 'firewall'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/security',
  },
@@ -304,7 +303,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/audit-logs',
  category: 'Admin',
  keywords: ['audit', 'log', 'history', 'trail', 'compliance'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/audit-logs',
  },
@@ -316,7 +315,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/system-errors',
  category: 'Admin',
  keywords: ['system errors', 'error log', 'exceptions', 'stack trace', 'crash', 'failures', 'sentry'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/system-errors',
  },
@@ -328,7 +327,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/api-keys',
  category: 'Admin',
  keywords: ['api key', 'token', 'api', 'authentication', 'key management'],
- permissions: ['apikey.read', 'apikey.write', 'admin.read'],
+ permissions: ['apikey.read', 'apikey.read_all', 'apikey.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/api-keys',
  },
@@ -340,7 +339,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/plugins',
  category: 'Admin',
  keywords: ['plugin', 'extension', 'addon', 'module', 'integration'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/plugins',
  },
@@ -352,7 +351,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/plugins/marketplace',
  category: 'Admin',
  keywords: ['marketplace', 'store', 'plugin', 'index', 'catalog', 'update'],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  badge: t('layout:nav.admin'),
  path: '/admin/plugins/marketplace',
  },
@@ -364,7 +363,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/migration',
  category: 'Admin',
  keywords: ['migration', 'pterodactyl', 'import', 'transfer', 'migrate'],
- permissions: ['admin.read'],
+ permissions: ['migration.manage'],
  badge: t('layout:nav.admin'),
  path: '/admin/migration',
  },
@@ -381,7 +380,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  to: '/admin/theme-settings',
  category: 'Settings',
  keywords: ['theme', 'appearance', 'branding', 'look', 'style'],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -395,7 +394,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'branding', 'logo', 'panel name', 'favicon', 'identity', 'brand',
  'custom logo', 'site name', 'title',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -410,7 +409,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'color scheme', 'generate colors', 'seed color', 'harmony',
  'auto theme', 'color picker',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -424,7 +423,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'primary color', 'secondary color', 'accent color', 'brand color',
  'main color', 'button color', 'link color',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -438,7 +437,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'success color', 'warning color', 'danger color', 'info color',
  'error color', 'status color', 'feedback color',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -452,7 +451,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'dark mode', 'dark theme', 'dark surfaces', 'dark background',
  'dark card', 'dark border', 'night mode', 'dark colors',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -466,7 +465,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'light mode', 'light theme', 'light surfaces', 'light background',
  'light card', 'light border', 'day mode', 'light colors',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -480,7 +479,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'theme mode', 'default theme', 'light', 'dark', 'system theme',
  'toggle theme', 'theme switch',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -494,7 +493,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'layout', 'border radius', 'roundness', 'spacing', 'corners',
  'rounded', 'pill', 'sharp',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -508,7 +507,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'custom css', 'css', 'custom styling', 'stylesheet', 'injection',
  'custom style', 'override', 'advanced styling',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
  {
@@ -523,7 +522,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'external login', 'third-party login', 'identity provider', 'idp',
  'federated login', 'social login',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/theme-settings',
  },
 
@@ -540,7 +539,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'request limit', 'api limit', 'abuse prevention',
  'auth rate', 'file rate', 'console rate', 'agent rate',
  ],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/security',
  },
  {
@@ -554,7 +553,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'lockout', 'failed login', 'brute force', 'account lock',
  'login attempts', 'max attempts', 'lockout duration', 'lockout window',
  ],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/security',
  },
  {
@@ -568,7 +567,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'lockout', 'locked account', 'locked out', 'unlock', 'locked email',
  'failed attempts', 'blocked',
  ],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/security',
  },
  {
@@ -582,7 +581,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'file tunnel', 'file transfer', 'upload limit', 'download limit',
  'file rate limit', 'concurrent files', 'tunnel settings',
  ],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/security',
  },
  {
@@ -596,7 +595,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'audit retention', 'log retention', 'retention period', 'data retention',
  'log cleanup', 'log expiry',
  ],
- permissions: ['admin.read'],
+ permissions: ['settings.read', 'settings.write'],
  path: '/admin/security',
  },
 
@@ -613,7 +612,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'mail server', 'email server', 'from address', 'reply-to',
  'starttls', 'ssl', 'email pool',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write', 'update.trigger'],
  path: '/admin/system',
  },
  {
@@ -627,7 +626,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'curseforge', 'modrinth', 'mod manager', 'mod api key',
  'mod download', 'mod platform', 'mod integration',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write', 'update.trigger'],
  path: '/admin/system',
  },
  {
@@ -641,7 +640,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'health', 'status', 'uptime', 'database status', 'node status',
  'system health', 'platform status', 'monitoring', 'heartbeat',
  ],
- permissions: ['admin.write'],
+ permissions: ['settings.read', 'settings.write', 'update.trigger'],
  path: '/admin/system',
  },
 
@@ -658,7 +657,7 @@ const buildStaticItems = (t: TFunction): StaticItemDef[] => [
  'port range', 'network allocation', 'node allocation',
  'ipam', 'subnet', 'gateway',
  ],
- permissions: ['node.read', 'admin.read'],
+ permissions: ['node.read', 'node.view_stats', 'node.create', 'node.update', 'node.delete', 'node.agent_control', 'node.manage_allocation', 'node.create_servers'],
  path: '/admin/nodes',
  },
 
@@ -762,6 +761,28 @@ const buildServerTabs = (t: TFunction): { key: string; label: string; descriptio
  { key: 'admin', label: t('layout:search.serverTabs.admin.label'), description: t('layout:search.serverTabs.admin.description'), icon: Shield, keywords: ['admin', 'owner', 'transfer', 'suspend', 'unsuspend', 'delete', 'reinstall'] },
 ];
 
+const SERVER_TAB_PERMISSIONS: Record<string, readonly string[]> = {
+ console: ['console.read'],
+ files: ['file.read'],
+ sftp: ['file.read'],
+ backups: ['backup.read'],
+ tasks: ['server.read', 'server.schedule'],
+ databases: ['database.read'],
+ metrics: ['server.read'],
+ alerts: ['alert.read'],
+ modManager: ['mods.manage'],
+ pluginManager: ['plugins.manage'],
+ configuration: ['server.read', 'server.startup', 'file.read', 'file.write'],
+ users: ['server.read'],
+ settings: ['server.update', 'server.install', 'server.reinstall', 'server.clone'],
+ admin: [
+  'server.startup', 'server.update', 'server.resources', 'server.network',
+  'server.storage', 'server.rebuild', 'server.reinstall', 'server.kill',
+  'server.transfer', 'server.migrate', 'server.suspend', 'server.archive',
+  'server.delete', 'backup.create',
+ ],
+};
+
 // ── Quick Actions ─────────────────────────────────────────
 //
 // Every action is gated by the permission its destination requires; the gate
@@ -825,10 +846,10 @@ interface SearchPaletteProps {
 function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) {
  const navigate = useNavigate();
   const { t } = useTranslation('layout');
- const user = useAuthStore((s) => s.user);
+ const { check: hasAccess } = useEffectiveAccess();
  const { data: servers, isLoading: serversLoading } = useServers();
  const { data: nodes, isLoading: nodesLoading } = useNodes();
- const { data: accessibleNodes } = useAccessibleNodes();
+ const { data: creationNodes = [] } = useCreationNodes();
  const { data: templates, isLoading: templatesLoading } = useTemplates();
  const { data: databaseHosts = [] } = useAvailableDatabaseHosts();
  const pluginTabs = usePluginTabs('admin');
@@ -884,12 +905,10 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  // ── Static items (permission-filtered) ──
 
  const staticItems = useMemo((): SearchItem[] => {
- const userPermissions = user?.permissions || [];
- return buildStaticItems(t).filter((item) => {
- if (item.permissions) return hasAnyPermission(userPermissions, item.permissions);
- return true;
- });
- }, [t, user]);
+ return buildStaticItems(t).filter((item) =>
+  item.permissions ? hasAccess(item.permissions) : true,
+ );
+ }, [t, hasAccess]);
 
  // ── Dynamic items (servers, nodes, templates, server tabs, actions) ──
 
@@ -910,21 +929,32 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  path: `/servers/${server.id}`,
  });
 
+ const target = { serverId: server.id };
+ const hasDatabaseRead = hasAccess(['database.read'], { target });
  for (const tab of buildServerTabs(t)) {
+ const required = SERVER_TAB_PERMISSIONS[tab.key];
+ if (required && !hasAccess(required, { target })) continue;
  if (
  tab.key === 'databases' &&
  !canShowServerDatabasesTab({
- hasDatabaseRead:
- server.effectivePermissions?.includes('database.read') ||
- user?.permissions?.includes('*') ||
- user?.permissions?.includes('admin.write') ||
- false,
+ hasDatabaseRead,
  databaseAllocation: server.databaseAllocation,
  hostCount: databaseHosts.length,
  })
  ) {
  continue;
  }
+ if (
+ tab.key === 'sftp' &&
+ !canShowServerSftpTab({
+  hasFileRead: hasAccess(['file.read'], { target }),
+  sftpEnabled: server.node?.sftpEnabled,
+ })
+ ) {
+ continue;
+ }
+ if (tab.key === 'modManager' && !server.template?.features?.modManager) continue;
+ if (tab.key === 'pluginManager' && !server.template?.features?.pluginManager) continue;
  items.push({
  id: `server-${server.id}-tab-${tab.key}`,
  label: t('search.serverTabTitle', { server: server.name, tab: tab.label }),
@@ -946,6 +976,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  // Nodes + allocation pages
  if (Array.isArray(nodes)) {
  for (const node of nodes) {
+ if (!hasAccess(['node.read', 'admin.read'], { target: { nodeId: node.id } })) continue;
  items.push({
  id: `node-${node.id}`,
  label: node.name,
@@ -977,7 +1008,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  }
 
  // Templates
- if (Array.isArray(templates)) {
+ if (Array.isArray(templates) && hasAccess(['template.read'], { includeTargets: false })) {
  for (const tmpl of templates) {
  items.push({
  id: `template-${tmpl.id}`,
@@ -994,8 +1025,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
  }
 
  // Users, roles, API keys and alerts — cached entities only.
- const permissions = user?.permissions ?? [];
- if (hasAnyPermission(permissions, ['user.read', 'user.update', 'admin.read', 'admin.write'])) {
+ if (hasAccess(['user.read', 'user.update'], { includeTargets: false })) {
    for (const account of cachedEntities.users) {
      items.push({
        id: `user-${account.id}`,
@@ -1010,7 +1040,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
      });
    }
  }
- if (hasAnyPermission(permissions, ['role.read', 'role.update', 'admin.read', 'admin.write'])) {
+ if (hasAccess(['role.read', 'role.update'], { includeTargets: false })) {
    for (const role of cachedEntities.roles) {
      items.push({
        id: `role-${role.id}`,
@@ -1025,7 +1055,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
      });
    }
  }
- if (hasAnyPermission(permissions, ['apikey.read', 'apikey.write', 'admin.read', 'admin.write'])) {
+ if (hasAccess(['apikey.read', 'apikey.write'], { includeTargets: false })) {
    for (const apiKey of cachedEntities.apiKeys) {
      const name = apiKey.name || apiKey.start || apiKey.prefix || apiKey.id.slice(0, 8);
      items.push({
@@ -1041,7 +1071,7 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
      });
    }
  }
- if (hasAnyPermission(permissions, ['alert.read', 'alert.update', 'admin.read', 'admin.write']) || cachedEntities.alerts.length > 0) {
+ if (hasAccess(['alert.read', 'alert.update', 'settings.read'])) {
    for (const alert of cachedEntities.alerts) {
      items.push({
        id: `alert-${alert.id}`,
@@ -1057,37 +1087,37 @@ function SearchPalette({ isOpen, onClose, onCreateServer }: SearchPaletteProps) 
    }
  }
 
- // Plugin tabs — the same source NavSectionsMenu lists, so a tab that exists
- // in the rail cannot be missing from the palette.
- if (hasAnyPermission(permissions, ['admin.read', 'admin.write'])) {
-   for (const tab of pluginTabs) {
-     if (tab.requiredPermissions?.length && !hasAnyPermission(permissions, tab.requiredPermissions)) continue;
-     items.push({
-       id: `plugin-tab-${tab.id}`,
-       label: tab.label,
-       description: t('search.pluginTab'),
-       icon: Plug,
-       to: `/admin/plugin/${tab.id}`,
-       category: 'Plugins',
-       keywords: ['plugin', 'extension', 'tab'],
-       badge: t('layout:sections.plugins'),
-       path: `/admin/plugin/${tab.id}`,
-     });
-   }
+ // Plugin tabs — the same source and compatibility-token rules as the rail.
+ for (const tab of pluginTabs) {
+   const allowed = tab.requiredPermissions?.length
+     ? hasAccess(tab.requiredPermissions, { includeTargets: false })
+     : hasAccess(['settings.read', 'settings.write', 'admin.read', 'admin.write'], { includeTargets: false });
+   if (!allowed) continue;
+   items.push({
+     id: `plugin-tab-${tab.id}`,
+     label: tab.label,
+     description: t('search.pluginTab'),
+     icon: Plug,
+     to: `/admin/plugin/${tab.id}`,
+     category: 'Plugins',
+     keywords: ['plugin', 'extension', 'tab'],
+     badge: t('layout:sections.plugins'),
+     path: `/admin/plugin/${tab.id}`,
+   });
  }
 
  // Only advertise an action when the caller can perform it.
  for (const action of buildQuickActions(t)) {
-   const allowed =
-     hasAnyPermission(permissions, action.permissions) ||
-     (action.id === 'action-create-server' && Boolean(accessibleNodes?.hasWildcard || accessibleNodes?.nodes.length));
+   const allowed = action.id === 'action-create-server'
+     ? creationNodes.length > 0
+     : hasAccess(action.permissions);
    if (!allowed) continue;
    const { permissions: _permissions, ...item } = action;
    items.push({ ...item, category: 'Actions' as SearchCategory });
  }
 
  return items;
- }, [servers, nodes, templates, databaseHosts.length, user?.permissions, accessibleNodes, t, cachedEntities, pluginTabs]);
+ }, [servers, nodes, templates, databaseHosts.length, creationNodes, t, cachedEntities, pluginTabs, hasAccess]);
 
  // ── Combined ──
 

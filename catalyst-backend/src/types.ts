@@ -1,4 +1,5 @@
 import type { WebSocketGateway } from "./websocket/gateway.js";
+import type { Principal } from "./lib/rbac/types.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -10,6 +11,7 @@ declare module "fastify" {
       isApiKeyAuth?: boolean;
       apiKeyId?: string;
       permissions?: string[];
+      rbacPrincipal?: Principal;
     };
     userForLockout?: {
       id: string;

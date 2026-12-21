@@ -1,5 +1,10 @@
 import { prisma } from '../db.js';
+import type { PrismaClient } from '../generated/prisma/client.js';
 import { buildPaginationMeta } from "../lib/pagination.js";
+import { assertInvariantHoldersRemain, invariantHolderCounts, RbacGuardError } from '../lib/rbac/guards.js';
+import { flattenPrincipalForLegacy } from '../lib/rbac/principal.js';
+import { resolvePrincipal } from '../lib/rbac/resolver.js';
+import type { Principal } from '../lib/rbac/types.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from 'zod';
 
@@ -32,9 +37,11 @@ import { isSupportedLocale, SUPPORTED_LOCALES } from "../i18n/locales.js";
 
 // Pre-serialized GET /api/auth/me responses, 5s TTL. The /me handler runs
 // one user+roles query per request and is the panel's session bootstrap call.
-// Profile edits, role changes, bans and sign-outs already broadcast on the
-// subscribed channels (the profile PATCHes below also flush the session
-// cache explicitly); the TTL is a staleness backstop only.
+// Entries are separated by API key and permission shape so a scoped key can
+// never receive its owner's session projection. Profile edits, role changes,
+// bans and sign-outs already broadcast on the subscribed channels (the profile
+// PATCHes below also flush the session cache explicitly); the TTL is a
+// staleness backstop only.
 const meCache = new SimpleCache<string, string>(5_000, 500);
 onCacheInvalidate('auth-session', () => meCache.clear());
 onCacheInvalidate('permissions', () => meCache.clear());
@@ -81,12 +88,19 @@ function extractResponseData(response: any) {
 
 export async function authRoutes(app: FastifyInstance) {
 
-  const loadUserPermissions = async (userId: string) => {
-    const roles = await prisma.role.findMany({
-      where: { users: { some: { id: userId } } },
-      select: { permissions: true },
+  const loadUserPermissions = async (
+    userId: string,
+    apiKeyId: string | null = null,
+    attachedPrincipal?: Principal,
+  ) => {
+    const principal = attachedPrincipal ?? await resolvePrincipal({
+      userId,
+      apiKeyId,
+      bypassCache: true,
     });
-    return roles.flatMap((role) => role.permissions);
+    // Only panel and all-target grants belong in this compatibility array.
+    // Targeted grants remain available through the effective-access API.
+    return flattenPrincipalForLegacy(principal);
   };
 
   // Helper to get the request headers in the format better-auth expects
@@ -381,7 +395,9 @@ export async function authRoutes(app: FastifyInstance) {
     "/me",
     { onRequest: [app.authenticate], config: { keyScopeExemptReason: 'self-service: caller own identity', rateLimit: { max: 120, timeWindow: "1 minute" } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const meCacheKey = `user:${request.user.userId}`;
+      const apiKeyId = request.user.apiKeyId ?? null;
+      const permissionShape = JSON.stringify([...(request.user.permissions ?? [])].sort());
+      const meCacheKey = `user:${request.user.userId}:key:${apiKeyId ?? 'session'}:${permissionShape}`;
       const cachedMe = meCache.get(meCacheKey);
       if (cachedMe !== undefined) {
         reply.header('content-type', 'application/json; charset=utf-8');
@@ -394,7 +410,7 @@ export async function authRoutes(app: FastifyInstance) {
           id: true, email: true, username: true, name: true, firstName: true, lastName: true,
           image: true, createdAt: true,
           preferences: true,
-          roles: { select: { name: true, permissions: true } },
+          roles: { select: { name: true } },
         },
       });
 
@@ -402,6 +418,11 @@ export async function authRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.AUTH_USER_NOT_FOUND, "User not found");
       }
 
+      const permissions = await loadUserPermissions(
+        request.user.userId,
+        apiKeyId,
+        request.user.rbacPrincipal,
+      );
       const meStr = JSON.stringify(serialize({
         success: true,
         data: {
@@ -409,7 +430,7 @@ export async function authRoutes(app: FastifyInstance) {
           name: user.name, firstName: user.firstName, lastName: user.lastName,
           image: user.image,
           role: user.roles[0]?.name || 'user',
-          permissions: user.roles.flatMap((role) => role.permissions),
+          permissions,
           preferences: user.preferences,
           createdAt: user.createdAt,
         },
@@ -872,39 +893,25 @@ export async function authRoutes(app: FastifyInstance) {
         });
       }
 
-      // Last-admin guard: an admin-tier user (any role holding '*' or
-      // admin.write) cannot self-delete while no other admin remains —
-      // mirrors the admin.ts delete-user guard.
-      const ownRoles = await prisma.role.findMany({
-        where: { users: { some: { id: userId } } },
-        select: { permissions: true },
-      });
-      const ownPerms = ownRoles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if (ownPerms.includes('*') || ownPerms.includes('admin.write')) {
-        const otherAdmins = await prisma.user.count({
-          where: {
-            id: { not: userId },
-            roles: { some: { permissions: { hasSome: ['*', 'admin.write'] } } },
-          },
-        });
-        if (otherAdmins === 0) {
-          return apiError(reply, 409, ErrorCodes.ADMIN_LAST_ADMIN, 'Cannot delete the last administrator');
-        }
-      }
-
+      const beforeHolders = await invariantHolderCounts(prisma);
       const userRecord = await prisma.user.findUnique({
         where: { id: userId },
         select: { email: true, username: true },
       });
       const userEmail = userRecord?.email || '';
 
-      await prisma.$transaction(async (tx) => {
-        // Delete all sessions
-        await tx.session.deleteMany({ where: { userId } });
-
-        // Delete the user
-        await tx.user.delete({ where: { id: userId } });
-      }, { maxWait: 10_000, timeout: 60_000 });
+      try {
+        await prisma.$transaction(async (tx) => {
+          await tx.session.deleteMany({ where: { userId } });
+          await tx.user.delete({ where: { id: userId } });
+          await assertInvariantHoldersRemain(tx as unknown as PrismaClient, beforeHolders);
+        }, { maxWait: 10_000, timeout: 60_000, isolationLevel: 'Serializable' });
+      } catch (error) {
+        if (error instanceof RbacGuardError && error.code === 'LAST_ADMIN_HOLDER') {
+          return apiError(reply, 409, ErrorCodes.ADMIN_LAST_ADMIN, error.message);
+        }
+        throw error;
+      }
 
       // Revoke all SFTP tokens
       await revokeSftpTokensForUser(userId);

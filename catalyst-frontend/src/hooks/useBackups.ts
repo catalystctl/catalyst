@@ -12,14 +12,14 @@ import { invalidateOnce } from '../lib/invalidateOnce';
 import { backupsApi } from '../services/api/backups';
 import { createServerEventsStream, type ServerEventType } from '../services/api/server-events';
 
-export function useBackups(serverId?: string, options?: { page?: number; limit?: number }) {
+export function useBackups(serverId?: string, options?: { page?: number; limit?: number; enabled?: boolean }) {
   const queryClient = useQueryClient();
-  const { page = 1, limit = 10 } = options ?? {};
+  const { page = 1, limit = 10, enabled = true } = options ?? {};
 
   // SSE listener — started + complete events (global AppLayout stream also covers this;
   // per-server stream keeps BackupSection live even if global filter misses).
   useEffect(() => {
-    if (!serverId) return;
+    if (!serverId || !enabled) return;
 
     const backupEvents = new Set<ServerEventType>([
       'backup_started',
@@ -51,12 +51,12 @@ export function useBackups(serverId?: string, options?: { page?: number; limit?:
     );
 
     return disconnect;
-  }, [serverId, queryClient]);
+  }, [serverId, queryClient, enabled]);
 
   return useQuery({
     queryKey: qk.backups(serverId!, { page, limit }),
     queryFn: () => backupsApi.list(serverId!, { page, limit }),
-    enabled: Boolean(serverId),
+    enabled: Boolean(serverId) && enabled,
     placeholderData: (prev) => prev,
     // Only safety-poll while a backup is actively processing; idle lists are SSE-driven.
     refetchInterval: (query) => {

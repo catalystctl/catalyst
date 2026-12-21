@@ -28,6 +28,9 @@ vi.mock('../../../components/nodes/NodeCreateModal', () => ({ NodeCreateButton: 
 vi.mock('../../../components/shared/ConfirmDialog', () => ({ default: () => null }));
 vi.mock('../../../utils/notify', () => ({ notifySuccess: vi.fn(), notifyError: vi.fn() }));
 vi.mock('../../../stores/authStore', () => ({ useAuthStore: (select: any) => select({ user: { id: 'admin', permissions: ['*'] } }) }));
+vi.mock('../../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({ check: () => true }),
+}));
 
 import AdminNodesPage from '../NodesPage';
 

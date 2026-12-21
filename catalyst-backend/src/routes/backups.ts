@@ -15,8 +15,9 @@ import {
 } from "../services/backup-storage.js";
 import { serialize } from '../utils/serialize.js';
 import { captureSystemError } from '../services/error-logger.js';
-import { hasGrant, hasNodeAccess } from '../lib/permissions.js';
-import { Actor, enforceKeyScope } from './servers/_helpers.js';
+import { Actor } from './servers/_helpers.js';
+import { canServer } from '../lib/rbac/check.js';
+import { resolveActorPrincipal } from '../lib/rbac/request.js';
 import { ServerState } from '../shared-types.js';
 import { createServerBackup } from '../services/create-backup.js';
 import {
@@ -73,6 +74,11 @@ export async function backupRoutes(app: FastifyInstance) {
       apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       return null;
     }
+    const principal = await resolveActorPrincipal(actor, userId);
+    if (!canServer(principal, permission, server)) {
+      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
+      return null;
+    }
     if (config.suspension.enforced && server.suspendedAt) {
       reply.status(423).send({
         error: "Server is suspended",
@@ -80,46 +86,6 @@ export async function backupRoutes(app: FastifyInstance) {
         suspendedAt: server.suspendedAt,
         suspensionReason: server.suspensionReason ?? null,
       });
-      return null;
-    }
-    if (server.ownerId === userId) {
-      if (!enforceKeyScope(actor, permission)) {
-        apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        return null;
-      }
-      return server;
-    }
-    const access = await prisma.serverAccess.findFirst({
-      where: {
-        serverId,
-        userId,
-        permissions: { has: permission },
-      },
-    });
-    // Server-scoped role resolution: global roles + RoleServerGrant +
-    // RoleNodeGrant rows covering this server (mirrors decideServerAccess's
-    // requiredPermission branch). hasGrant applies the admin.read / admin.write
-    // implications so read-everything admins can read backups.
-    const { resolveServerPermissions } = await import("../lib/permissions-catalog.js");
-    const { hasGrant } = await import("../lib/permissions.js");
-    const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-    const roleAllowed = hasGrant(rolePerms, permission);
-    // SECURITY: bare node assignment must NOT grant backup operations
-    // (read/download = full cross-tenant data exfiltration, restore/delete =
-    // destruction). Mirror decideServerAccess: the node path only counts when
-    // paired with the node.update management permission.
-    const hasNodeAccessToServer =
-      rolePerms.includes("node.update") &&
-      (await hasNodeAccess(prisma, userId, server.nodeId));
-    if (!access && !hasNodeAccessToServer && !roleAllowed) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-      return null;
-    }
-    // API-key scope ceiling: whatever user-level path allowed the request
-    // (ServerAccess row, node manage, role grant), the key itself must still
-    // hold the permission — same contract as ensureServerAccess.
-    if (!enforceKeyScope(actor, permission)) {
-      apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       return null;
     }
     return server;
@@ -130,8 +96,8 @@ export async function backupRoutes(app: FastifyInstance) {
    *
    * Ownership does NOT imply it: the whole point of the permission is that a
    * panel admin decides who may exempt a backup from the retention limit.
-   * `admin.write` / `*` still satisfy it through hasGrant, and an API key must
-   * itself carry the permission (enforceKeyScope).
+   * Full administrators satisfy it through their compiled grants, and an API
+   * key must independently carry the permission on the same server.
    */
   const hasBackupPinGrant = async (
     serverId: string,
@@ -139,15 +105,13 @@ export async function backupRoutes(app: FastifyInstance) {
     nodeId: string,
     actor: Actor,
   ): Promise<boolean> => {
-    if (!enforceKeyScope(actor, "backup.pin")) return false;
-    const explicit = await prisma.serverAccess.findFirst({
-      where: { serverId, userId, permissions: { has: "backup.pin" } },
-      select: { id: true },
+    const server = await prisma.server.findUnique({
+      where: { id: serverId },
+      select: { id: true, nodeId: true, ownerId: true },
     });
-    if (explicit) return true;
-    const { resolveServerPermissions } = await import("../lib/permissions-catalog.js");
-    const rolePerms = await resolveServerPermissions(userId, serverId, nodeId);
-    return hasGrant(rolePerms, "backup.pin");
+    if (!server || server.nodeId !== nodeId) return false;
+    const principal = await resolveActorPrincipal(actor, userId);
+    return canServer(principal, "backup.pin", server);
   };
 
   // Whether an admin enabled the secondary ("another drive") destination.

@@ -3,6 +3,7 @@ import { mergeServerPermissions } from "../lib/permissions-catalog.js";
 import {
   ALL_PERMISSIONS,
   ALL_SERVER_PERMISSIONS,
+  PERMISSION_CATEGORIES,
   expandPermissionAliases,
   isValidPermission,
 } from "../lib/permissions-catalog.js";
@@ -71,6 +72,8 @@ describe("ALL_SERVER_PERMISSIONS — catalog integrity", () => {
       "server.storage",
       "server.archive",
       "server.migrate",
+      "server.suspend",
+      "server.share",
       "mods.manage",
       "plugins.manage",
     ]) {
@@ -82,7 +85,6 @@ describe("ALL_SERVER_PERMISSIONS — catalog integrity", () => {
     // Panel-level capabilities are global grants, not subuser grants.
     for (const perm of [
       "server.create",
-      "server.suspend",
       "node.server_manage",
       "node.agent_control",
       "apikey.read",
@@ -91,6 +93,19 @@ describe("ALL_SERVER_PERMISSIONS — catalog integrity", () => {
       "migration.manage",
     ]) {
       expect(ALL_SERVER_PERMISSIONS).not.toContain(perm);
+    }
+  });
+
+  it("exposes every scoped value in the served permissions catalog", () => {
+    // The role editor classifies chips by scope membership, so a scoped value
+    // missing from the served catalog would render nowhere (server.share was
+    // exactly this gap). server.create is panel-tier and correctly absent
+    // from ALL_SERVER_PERMISSIONS.
+    const served = new Set(
+      PERMISSION_CATEGORIES.flatMap((category) => category.permissions.map((p) => p.value)),
+    );
+    for (const perm of ALL_SERVER_PERMISSIONS) {
+      expect(served.has(perm), `${perm} missing from the served catalog`).toBe(true);
     }
   });
 });
@@ -106,6 +121,7 @@ describe("isValidPermission — acceptance and rejection (wave 1)", () => {
       "server.update",
       "node.update",
       "server.suspend",
+      "server.share",
       "server.transfer",
       "server.create",
       "server.stop",
@@ -116,6 +132,7 @@ describe("isValidPermission — acceptance and rejection (wave 1)", () => {
 
   it("accepts scoped forms of valid values", () => {
     expect(isValidPermission("server.read:srv_123")).toBe(true);
+    expect(isValidPermission("server.share:srv_123")).toBe(true);
     expect(isValidPermission("node.delete:node_abc")).toBe(true);
     expect(isValidPermission("node.read:node_1:extra")).toBe(true);
     expect(isValidPermission("apikey.manage:k1")).toBe(true);

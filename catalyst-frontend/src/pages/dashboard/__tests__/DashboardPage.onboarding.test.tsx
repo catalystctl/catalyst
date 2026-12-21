@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
-const permissions = { current: ['server.create'] };
+const permissions = vi.hoisted(() => ({ current: ['server.create'] }));
 const stats = { current: { servers: 0, serversOnline: 0, nodes: 1, nodesOnline: 1, alertsUnacknowledged: 0 } };
 const activity = { current: [] as unknown[] };
 
@@ -16,6 +16,14 @@ vi.mock('../../../stores/authStore', () => ({
   useAuthStore: (select: (state: { user: { id: string; username: string; permissions: string[] } }) => unknown) =>
     select({ user: { id: 'user-1', username: 'admin', permissions: permissions.current } }),
 }));
+vi.mock('../../../hooks/useEffectiveAccess', async () => {
+  const { hasAnyPermission } = await import('../../../utils/permissions');
+  return {
+    useEffectiveAccess: () => ({
+      check: (required: readonly string[]) => hasAnyPermission(permissions.current, required),
+    }),
+  };
+});
 vi.mock('../../../hooks/useDashboard', () => ({
   useDashboardStats: () => ({ data: stats.current, isLoading: false, isError: false }),
   useDashboardActivity: () => ({ data: activity.current, isLoading: false, isError: false }),

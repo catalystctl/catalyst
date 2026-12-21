@@ -21,6 +21,7 @@ import { nanoid } from 'nanoid';
 let nodeManagerUserId: string;
 let roleStarterUserId: string;
 let noPermsUserId: string;
+let listPlainUserId: string;
 let ownerUserId: string;
 let adminReadUserId: string;
 let adminWriteUserId: string;
@@ -200,6 +201,14 @@ beforeAll(async () => {
   nodeManagerUserId = await createUser(managerRoleId, 'power-manager');
   roleStarterUserId = await createUser(starterRoleId, 'power-starter');
   noPermsUserId = await createUser(noPermsRoleId, 'power-none');
+  listPlainUserId = (await prisma.user.create({
+    data: {
+      email: `power-list-plain-${nanoid(8)}@example.com`,
+      username: `powerlistplain${nanoid(4)}`,
+      name: 'Power List Plain',
+      emailVerified: true,
+    },
+  })).id;
   ownerUserId = await createUser(ownerRoleId, 'power-owner');
   adminReadUserId = await createUser(adminReadRoleId, 'power-adminread');
   adminWriteUserId = await createUser(adminWriteRoleId, 'power-adminwrite');
@@ -314,7 +323,7 @@ afterAll(async () => {
     await prisma.nodeAssignment.deleteMany({ where: { nodeId } }).catch(() => {});
     await prisma.node.delete({ where: { id: nodeId } }).catch(() => {});
   }
-  for (const id of [nodeManagerUserId, roleStarterUserId, noPermsUserId, ownerUserId, adminReadUserId, adminWriteUserId, killOnlyUserId, suspendUserId, archiveUserId, transferUserId, migrateUserId, networkUserId, updateUserId, creatorUserId, clonerUserId, bareAssignedUserId, subuserUserId]) {
+  for (const id of [nodeManagerUserId, roleStarterUserId, noPermsUserId, listPlainUserId, ownerUserId, adminReadUserId, adminWriteUserId, killOnlyUserId, suspendUserId, archiveUserId, transferUserId, migrateUserId, networkUserId, updateUserId, creatorUserId, clonerUserId, bareAssignedUserId, subuserUserId]) {
     if (id) await prisma.user.delete({ where: { id } }).catch(() => {});
   }
   for (const id of [managerRoleId, starterRoleId, noPermsRoleId, ownerRoleId, adminReadRoleId, adminWriteRoleId, killOnlyRoleId, suspendRoleId, archiveRoleId, transferRoleId, migrateRoleId, networkRoleId, updateRoleId, creatorRoleId, clonerRoleId, bareAssignedRoleId]) {
@@ -483,7 +492,7 @@ describe('allocation route API-key scope ceiling', () => {
       payload: { allocationId: 'no-such-allocation' },
     });
     expect(session.statusCode).toBe(404);
-    currentUserId = noPermsUserId;
+    currentUserId = adminWriteUserId;
     currentApiKey = { apiKeyId: 'net-key-adminwrite', permissions: ['admin.write'] };
     const key = await app.inject({
       method: 'POST',
@@ -555,6 +564,18 @@ describe('transfer-candidates read access', () => {
   it('masquerades as 404 for plain users', async () => {
     const app = buildApp();
     currentUserId = noPermsUserId;
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/servers/${serverId}/transfer-candidates?search=zzz`,
+    });
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('does not let ownership bypass a scoped key ceiling', async () => {
+    const app = buildApp();
+    currentUserId = ownerUserId;
+    currentApiKey = { apiKeyId: 'transfer-candidates-narrow', permissions: ['file.read'] };
     const res = await app.inject({
       method: 'GET',
       url: `/api/servers/${serverId}/transfer-candidates?search=zzz`,
@@ -705,6 +726,59 @@ describe('wave 1 vocabulary: migrate split (node transfer)', () => {
     expect(res.statusCode).toBe(404);
     await app.close();
   });
+  it('requires target creation rights in addition to source migrate', async () => {
+    const targetNode = await prisma.node.create({
+      data: {
+        name: `test-power-transfer-target-${nanoid(8)}`,
+        locationId,
+        hostname: 'power-target.example.com',
+        publicAddress: '10.0.0.5',
+        secret: `secret-${nanoid(16)}`,
+        maxMemoryMb: 8192,
+        maxCpuCores: 4,
+        isOnline: false,
+      },
+    });
+    const injectTransfer = async (
+      userId: string,
+      key: { apiKeyId: string; permissions: string[] } | null = null,
+    ) => {
+      currentUserId = userId;
+      currentApiKey = key;
+      const app = buildApp();
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/servers/${serverId}/transfer`,
+        payload: { targetNodeId: targetNode.id },
+      });
+      await app.close();
+      return res;
+    };
+    try {
+      const migrateOnly = await injectTransfer(migrateUserId);
+      expect(migrateOnly.statusCode).toBe(403);
+
+      const sessionCreator = await injectTransfer(ownerUserId);
+      expect(sessionCreator.statusCode).toBe(400);
+      expect(sessionCreator.json().code).toBe('NODE_OFFLINE');
+
+      const keyWithoutCreate = await injectTransfer(ownerUserId, {
+        apiKeyId: 'migrate-key-without-create',
+        permissions: ['server.migrate'],
+      });
+      expect(keyWithoutCreate.statusCode).toBe(403);
+
+      const keyWithCreate = await injectTransfer(ownerUserId, {
+        apiKeyId: 'migrate-key-with-create',
+        permissions: ['server.migrate', 'server.create'],
+      });
+      expect(keyWithCreate.statusCode).toBe(400);
+      expect(keyWithCreate.json().code).toBe('NODE_OFFLINE');
+    } finally {
+      currentApiKey = null;
+      await prisma.node.delete({ where: { id: targetNode.id } }).catch(() => {});
+    }
+  });
 });
 
 describe('wave 1 vocabulary: ownership transfer enforces server.transfer', () => {
@@ -826,7 +900,7 @@ describe('server list & bulk status admin.read visibility', () => {
 
   it('keeps the plain user list scoped (own servers only)', async () => {
     const app = buildApp();
-    currentUserId = noPermsUserId;
+    currentUserId = listPlainUserId;
     const res = await app.inject({ method: 'GET', url: '/api/servers?limit=100' });
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
@@ -851,7 +925,7 @@ describe('server list & bulk status admin.read visibility', () => {
 
   it('masks bulk status rows for plain users without grants', async () => {
     const app = buildApp();
-    currentUserId = noPermsUserId;
+    currentUserId = listPlainUserId;
     const res = await app.inject({
       method: 'POST',
       url: '/api/servers/bulk/status',

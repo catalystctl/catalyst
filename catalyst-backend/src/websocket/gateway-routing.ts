@@ -1,8 +1,8 @@
 import {type Prisma} from '../generated/prisma/client.js';
+import { rbacGrantsOnly } from '../lib/rbac/guards.js';
 
 import {ServerState, ErrorCodes} from "../shared-types.js";
-import {hasPermission} from "../lib/permissions.js";
-import {resolveAllowedUsersForServerBatch} from "../lib/server-access-batch.js";
+import {resolveAllowedUsersForServerBatch, batchMinExpiry} from "../lib/server-access-batch.js";
 
 import { buildServerStartMessage } from "../services/start-message.js";
 import {parseStoredPortBindings} from "../lib/template-runtime.js";
@@ -149,6 +149,7 @@ export class GatewayRouting extends GatewayClient {
   deliverToLocalAdminSubscribers(eventType: string, data: unknown): void {
     const eventData = JSON.stringify(data);
     for (const [, sub] of this.adminEventSubscribers) {
+      if (sub.adminOk === false) continue;
       if (sub.eventTypes.includes(eventType)) {
         sub.lastActivity = Date.now();
         try {
@@ -304,6 +305,7 @@ export class GatewayRouting extends GatewayClient {
   pushToAdminSubscribers(eventType: string, data: unknown): void {
     const eventData = JSON.stringify(data);
     for (const [, sub] of this.adminEventSubscribers) {
+      if (sub.adminOk === false) continue;
       if (sub.eventTypes.includes(eventType)) {
         sub.lastActivity = Date.now();
         try {
@@ -376,31 +378,27 @@ export class GatewayRouting extends GatewayClient {
     const now = Date.now();
     const cached = this.serverAccessCache.get(cacheKey);
     if (!bypassCache && cached && cached.expiresAt > now) return cached.allowedUsers;
+    const grantsMode = typeof (this.prisma as unknown as { systemSetting?: { findFirst?: unknown } })
+      .systemSetting?.findFirst === 'function'
+      ? await rbacGrantsOnly(this.prisma)
+      : false;
     const server = await this.prisma.server.findUnique({
       where: { id: serverId },
       include: {
         access: { select: { userId: true, permissions: true } },
-        node: { select: { id: true, nodeAssignments: { select: { userId: true, roleId: true } } } },
+        node: { select: { id: true, nodeAssignments: { where: { grantsMode }, select: { userId: true, roleId: true } } } },
       },
     });
     if (!server) return null;
-    // Same decision as subscribe: owner + explicit access + admins +
-    // node-managers (node.server_manage) + role grants. Cached allowlist
-    // must not be narrower than the subscribe check or valid viewers lose
-    // fan-out.
-    // console.read narrows the baseline to rows that actually carry it: the
-    // console subscribe checks require console.read in the row (or a role
-    // grant), so seeding every row here would keep revoked console readers
-    // streaming (REALTIME_AUDIT P1.4).
-    const baselineAccess =
-      requiredPermission === "console.read"
-        ? server.access.filter((a) => (a.permissions ?? []).includes("console.read"))
-        : server.access;
+    // Every possible recipient is resolved by the target-aware batch
+    // resolver. Do not pre-filter shares with flat legacy permission logic:
+    // exact grants, ownership exclusions, expiry, and key ceilings belong to
+    // that resolver, and a stale flat check must not hide a valid recipient.
     let allowedUsers: Set<string>;
     try {
       const candidateIds = new Set<string>([
         server.ownerId,
-        ...baselineAccess.map((a) => a.userId),
+        ...server.access.map((access) => access.userId),
       ]);
       for (const assignment of (server.node as unknown as { nodeAssignments?: Array<{ userId?: string | null }> })?.nodeAssignments ?? []) {
         if (assignment.userId) candidateIds.add(assignment.userId);
@@ -431,12 +429,16 @@ export class GatewayRouting extends GatewayClient {
         server,
         requiredPermission,
         candidateIds,
+        bypassCache,
       );
     } catch {
-      // owner+access baseline still enforced
-      allowedUsers = new Set([server.ownerId, ...baselineAccess.map((a) => a.userId)]);
+      allowedUsers = new Set();
     }
-    this.serverAccessCache.set(cacheKey, { allowedUsers, expiresAt: now + GatewayBase.SERVER_ACCESS_TTL_MS, grantVersion: this.grantVersion });
+    const minExpiry = batchMinExpiry(allowedUsers);
+    const ttl = minExpiry === null
+      ? GatewayBase.SERVER_ACCESS_TTL_MS
+      : Math.max(1000, Math.min(GatewayBase.SERVER_ACCESS_TTL_MS, minExpiry.getTime() - now));
+    this.serverAccessCache.set(cacheKey, { allowedUsers, expiresAt: now + ttl, grantVersion: this.grantVersion });
     return allowedUsers;
   }
 
@@ -1374,11 +1376,11 @@ export class GatewayRouting extends GatewayClient {
   }
 
   /**
-   * False when the account is banned or temporarily locked (session auth
-   * parity: a valid session must not outlive a ban/lock). DB errors keep the
-   * caller's previous verdict so a transient blip does not kick live streams.
+   * False when the account is banned, locked, missing, or cannot be checked.
+   * Authorization lookups fail closed so a database error cannot extend a
+   * live stream's access.
    */
-  async isAccountActive(userId: string, fallback: boolean): Promise<boolean> {
+  async isAccountActive(userId: string): Promise<boolean> {
     try {
       const account = await this.prisma.user.findUnique({
         where: { id: userId },
@@ -1389,7 +1391,7 @@ export class GatewayRouting extends GatewayClient {
       if (account.lockedUntil && account.lockedUntil > new Date()) return false;
       return true;
     } catch {
-      return fallback;
+      return false;
     }
   }
 
@@ -1421,12 +1423,12 @@ export class GatewayRouting extends GatewayClient {
         const userId = sub.userId as string;
         let check = checks.get(userId);
         if (!check) {
-          // A DB failure must not kick admins off their streams — treat an
-          // errored check as "unknown, keep previous result" (defaults true).
-          check = hasPermission(this.prisma, userId, "admin.read").catch(() => sub.adminOk !== false);
+          // Authorization is fail-closed: an errored check closes the stream
+          // rather than preserving access that can no longer be verified.
+          check = this.userHasAdminRead(userId).catch(() => false);
           checks.set(userId, check);
         }
-        const ok = (await check) && (await this.isAccountActive(userId, sub.adminOk !== false));
+        const ok = (await check) && (await this.isAccountActive(userId));
         sub.adminOk = ok;
         if (ok) return;
         this.logger.info({ userId, subId }, "Admin SSE subscriber lost admin.read or was banned/locked — closing stream");
@@ -1468,12 +1470,12 @@ export class GatewayRouting extends GatewayClient {
         const userId = sub.userId as string;
         let check = checks.get(userId);
         if (!check) {
-          // A DB failure must not kick admins off their streams — treat an
-          // errored check as "unknown, keep previous result" (defaults true).
-          check = hasPermission(this.prisma, userId, "admin.read").catch(() => sub.adminOk !== false);
+          // Authorization is fail-closed: an errored check closes the stream
+          // rather than preserving access that can no longer be verified.
+          check = this.userHasAdminRead(userId).catch(() => false);
           checks.set(userId, check);
         }
-        const ok = (await check) && (await this.isAccountActive(userId, sub.adminOk !== false));
+        const ok = (await check) && (await this.isAccountActive(userId));
         sub.adminOk = ok;
         if (ok) return;
         this.logger.info({ userId, subId }, "Global SSE subscriber lost admin.read or was banned/locked — closing stream");

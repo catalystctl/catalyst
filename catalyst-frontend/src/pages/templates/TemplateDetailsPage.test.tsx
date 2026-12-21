@@ -1,12 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import i18n from '../../i18n';
 
-const { templateUpdate, permissions, templateState, setQueryData, invalidateQueries } = vi.hoisted(() => ({
+const {
+  templateUpdate,
+  templateEditModal,
+  nestsManagerModal,
+  permissions,
+  templateState,
+  setQueryData,
+  invalidateQueries,
+} = vi.hoisted(() => ({
   setQueryData: vi.fn(),
   invalidateQueries: vi.fn(),
   templateUpdate: vi.fn(),
+  templateEditModal: vi.fn<(props: TemplateEditModalProps) => void>(),
+  nestsManagerModal: vi.fn<(props: NestsManagerModalProps) => void>(),
   permissions: { current: ['template.update'] as string[] },
   templateState: {
     current: {
@@ -31,6 +41,20 @@ const { templateUpdate, permissions, templateState, setQueryData, invalidateQuer
   },
 }));
 
+type TemplateEditModalProps = {
+  open: boolean;
+  canCreateNest: boolean;
+  createdNestId?: string | null;
+};
+
+type NestsManagerModalProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  canCreate: boolean;
+  canUpdate: boolean;
+  canDelete: boolean;
+};
+
 vi.mock('react-router', () => ({
   useParams: () => ({ templateId: 'template-1' }),
   useNavigate: () => vi.fn(),
@@ -48,9 +72,21 @@ vi.mock('../../services/api/templates', () => ({
 }));
 vi.mock('../../utils/notify', () => ({ notifyError: vi.fn(), notifySuccess: vi.fn() }));
 vi.mock('../../lib/queryClient', () => ({ queryClient: { setQueryData, invalidateQueries } }));
-vi.mock('../../components/templates/TemplateEditModal', () => ({ default: () => null }));
+vi.mock('../../components/templates/TemplateEditModal', () => ({
+  default: (props: TemplateEditModalProps) => {
+    templateEditModal(props);
+    return props.open ? <div data-testid="template-edit-modal" /> : null;
+  },
+}));
+vi.mock('../../components/templates/NestsManagerModal', () => ({
+  default: (props: NestsManagerModalProps) => {
+    nestsManagerModal(props);
+    return props.open ? <div data-testid="nests-manager-modal" /> : null;
+  },
+}));
 vi.mock('../../components/templates/TemplateDeleteDialog', () => ({ default: () => null }));
 vi.mock('@tanstack/react-query', () => ({
+  useQuery: () => ({ data: undefined, isPending: true }),
   useMutation: (options: {
     mutationFn: (vars: unknown) => Promise<unknown>;
     onSuccess?: (result: unknown) => void;
@@ -80,8 +116,10 @@ import TemplateDetailsPage from './TemplateDetailsPage';
 
 const tt = (key: string) => i18n.t(key, { ns: 'templates' });
 
-describe('TemplateDetailsPage inline variable edit (D18)', () => {
+describe('TemplateDetailsPage', () => {
   beforeEach(() => {
+    templateEditModal.mockClear();
+    nestsManagerModal.mockClear();
     templateUpdate.mockReset().mockResolvedValue({
       ...templateState.current,
       variables: [
@@ -117,5 +155,53 @@ describe('TemplateDetailsPage inline variable edit (D18)', () => {
     permissions.current = ['template.read'];
     render(<TemplateDetailsPage />);
     expect(screen.queryByRole('button', { name: tt('variables.edit') })).not.toBeInTheDocument();
+  });
+
+  it('does not grant nest creation to a template.update-only user', () => {
+    render(<TemplateDetailsPage />);
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('actions.edit', { ns: 'common' }) }));
+
+    expect(templateEditModal.mock.lastCall?.[0]).toMatchObject({ canCreateNest: false });
+    expect(nestsManagerModal.mock.lastCall?.[0]).toMatchObject({
+      open: false,
+      canCreate: false,
+      canUpdate: true,
+      canDelete: false,
+    });
+  });
+
+  it('opens nests from the editor and returns the created nest without unmounting the editor', () => {
+    permissions.current = ['template.create', 'template.update', 'template.delete'];
+    render(<TemplateDetailsPage />);
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('actions.edit', { ns: 'common' }) }));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('catalyst:open-nests-modal', {
+        detail: { returnTo: 'template-edit' },
+      }));
+    });
+
+    expect(screen.getByTestId('nests-manager-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('template-edit-modal')).toBeInTheDocument();
+    expect(nestsManagerModal.mock.lastCall?.[0]).toMatchObject({
+      open: true,
+      canCreate: true,
+      canUpdate: true,
+      canDelete: true,
+    });
+    expect(templateEditModal.mock.lastCall?.[0]).toMatchObject({ canCreateNest: true });
+
+    const onNestsOpenChange = nestsManagerModal.mock.lastCall?.[0].onOpenChange;
+    expect(onNestsOpenChange).toBeDefined();
+    act(() => {
+      onNestsOpenChange?.(false);
+      window.dispatchEvent(new CustomEvent('catalyst:return-to-template-edit', {
+        detail: { createdId: 'nest-new' },
+      }));
+    });
+
+    expect(screen.queryByTestId('nests-manager-modal')).not.toBeInTheDocument();
+    expect(screen.getByTestId('template-edit-modal')).toBeInTheDocument();
+    expect(templateEditModal.mock.lastCall?.[0]).toMatchObject({ createdNestId: 'nest-new' });
   });
 });

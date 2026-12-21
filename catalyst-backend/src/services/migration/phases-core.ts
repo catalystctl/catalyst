@@ -635,43 +635,6 @@ export class MigrationCorePhases extends EventEmitter<MigrationEvents> {
             }
           }
 
-          // Grant owner full permissions (same as normal server creation)
-          await this.prisma.serverAccess.create({
-            data: {
-              userId: ownerId,
-              serverId: targetId,
-              permissions: [
-                "server.read",
-                "server.start",
-                "server.stop",
-                "server.install",
-                "server.reinstall",
-                "server.rebuild",
-                "server.transfer",
-                "server.schedule",
-                "alert.read",
-                "alert.create",
-                "alert.update",
-                "alert.delete",
-                "console.read",
-                "console.write",
-                "file.read",
-                "file.write",
-                "database.read",
-                "database.create",
-                "database.rotate",
-                "database.delete",
-                "backup.read",
-                "backup.create",
-                "backup.restore",
-                "backup.delete",
-                "server.delete",
-              ],
-            },
-          }).catch(() => {
-            // Ignore duplicate access entries
-          });
-
           // Create the server directory on the target node via file tunnel
           try {
             const node = await this.prisma.node.findUnique({ where: { id: catalystNodeId } });

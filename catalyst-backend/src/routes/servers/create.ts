@@ -1,11 +1,13 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { randomUUID } from "crypto";
-import { allocateIpForServer, checkIsAdmin, checkPerm, collectUsedHostPortsByIp, findPortConflict, hasNodeAccess, normalizeHostIp, normalizePortBindings, OWNER_SERVER_PERMISSIONS, parsePortValue, resolveTemplateImage, serverCreateSchema, shouldUseIpam, validateRequestBody, validateVariableRule, withConnectionInfo } from './_helpers.js';
+import { allocateIpForServer, collectUsedHostPortsByIp, findPortConflict, normalizeHostIp, normalizePortBindings, parsePortValue, resolveTemplateImage, serverCreateSchema, shouldUseIpam, validateRequestBody, validateVariableRule, withConnectionInfo } from './_helpers.js';
 import { minimumDiskMbFromHints } from "../../utils/egg-import.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
 import { lockNodeAllocation } from "../../lib/db-lock.js";
-import { decideServerAccess } from "../../lib/server-access.js";
+import { canCreateServerOn, canPanel } from "../../lib/rbac/check.js";
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
+import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
 import { apiError } from "../../lib/http-error.js";
 import { validateCpuAffinityWrite } from "../../lib/cpu-affinity.js";
 import { cpuAffinityWriteError } from "../../lib/cpu-affinity-http.js";
@@ -16,7 +18,7 @@ import { clearServerListCache, routeLifecycleToClients } from './core-shared.js'
 export async function createRoutes(app: FastifyInstance) {
   app.post(
     "/",
-    { schema: { summary: "Create a server", description: "Create a server.", tags: ["Core"], response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], preHandler: [validateRequestBody(serverCreateSchema)] },
+    { schema: { summary: "Create a server", description: "Create a server.", tags: ["Core"], response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], preHandler: [validateRequestBody(serverCreateSchema)], config: { requiredPermission: null, keyScopeExemptReason: "target-aware server creation via canCreateServerOn on the target node" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const {
         name,
@@ -61,29 +63,22 @@ export async function createRoutes(app: FastifyInstance) {
       const userId = request.user.userId;
       // For admin/API-key callers, allow specifying a different owner.
       // Regular users can only create servers for themselves.
-      // Creation gate: server.create (or admin.write), or the node_manage
-      // path — node assignment + node.server_manage (legacy node.update).
-      // Bare node assignment alone grants nothing (decideServerAccess contract).
-      const isAdmin = checkIsAdmin(request, "admin.write");
-      const canCreate = isAdmin || checkPerm(request, "server.create");
-      const assignedToNode = await hasNodeAccess(prisma, userId, nodeId);
-      const nodeManage =
-        assignedToNode &&
-        decideServerAccess({
-          isOwner: false,
-          hasExplicitServerAccess: false,
-          rolePermissions: request.user.permissions ?? [],
-          hasNodeAccess: assignedToNode,
-        }).reason === "node_manage";
+      // Creation is panel server.create OR node.create_servers on this node,
+      // evaluated on the compiled principal (user access intersected with the
+      // API-key ceiling). Legacy node managers receive create_servers through
+      // assignment pairing; legacy admin.write expands into the full panel set.
+      const principal = await resolveRequestPrincipal(request);
+      const isAdmin = flatPrincipalPermission(principal, 'admin.write');
+      const canCreate = canCreateServerOn(principal, nodeId);
 
-      if (!canCreate && !nodeManage) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Admin access, server.create permission, or node management access required");
+      if (!canCreate) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Server creation access required");
       }
 
       // An omitted owner means the caller; assigning another user requires user.create.
       const effectiveOwnerId = bodyOwnerId ?? userId;
       if (effectiveOwnerId !== userId) {
-        if (!checkPerm(request, 'user.create')) {
+        if (!canPanel(principal, 'user.create')) {
           return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to create server for other user');
         }
 
@@ -733,15 +728,6 @@ export async function createRoutes(app: FastifyInstance) {
         }
         return apiError(reply, 400, ErrorCodes.SERVER_CREATE_FAILED, error.message);
       }
-
-      // Grant owner full permissions (consistent with DEFAULT_PERMISSION_PRESETS.full)
-      await prisma.serverAccess.create({
-        data: {
-          userId: effectiveOwnerId,
-          serverId: server.id,
-          permissions: [...OWNER_SERVER_PERMISSIONS],
-        },
-      });
 
       // A new server changes list results for everyone — evict everywhere.
       clearServerListCache();

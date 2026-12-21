@@ -3,12 +3,24 @@ import { qk } from '../lib/queryKeys';
 import { nodesApi } from '../services/api/nodes';
 import { reportSystemError } from '../services/api/systemErrors';
 
-export function useNodes() {
+export function useNodes(enabled = true) {
   return useQuery({
     queryKey: qk.nodes(),
     queryFn: nodesApi.list,
+    enabled,
     staleTime: 5 * 60 * 1000,
     // node_* SSE reaches admins only; 5-minute safety poll for everyone else (U9).
+    refetchInterval: 300_000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useCreationNodes(enabled = true) {
+  return useQuery({
+    queryKey: qk.creationTargets(),
+    queryFn: nodesApi.creationTargets,
+    enabled,
+    staleTime: 5 * 60 * 1000,
     refetchInterval: 300_000,
     refetchIntervalInBackground: false,
   });

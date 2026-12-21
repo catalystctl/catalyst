@@ -1,5 +1,6 @@
 {
   "actions": {
+    "add": "添加",
     "apply": "应用",
     "back": "返回",
     "cancel": "取消",
@@ -144,10 +145,12 @@
     "reinstall": "重新安装服务器",
     "resources": "修改资源与分配",
     "schedule": "管理计划任务",
+    "share": "管理服务器访问与共享",
     "start": "启动服务器",
     "startup": "编辑启动命令与变量",
     "stop": "停止 / 强制停止服务器",
     "storage": "调整服务器存储空间",
+    "suspend": "暂停服务器",
     "transfer": "转移服务器",
     "update": "更新服务器设置"
   },

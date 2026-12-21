@@ -54,8 +54,28 @@ function makePrisma() {
       findUnique: vi.fn(async () => ({ roles: [{ id: 'r_1', name: 'Member', description: null }] })),
     },
     role: {
-      findMany: vi.fn(async () => [{ id: 'r_1', name: 'Member', description: null }]),
+      // Full protection-relevant shape: the role bridge evaluates the shared
+      // RBAC guards (isProtectedRole) against these rows.
+      findMany: vi.fn(async () => [{
+        id: 'r_1',
+        name: 'Member',
+        description: null,
+        personalForUserId: null,
+        administratorLevel: false,
+        migratedFrom: [],
+        permissions: [],
+        grants: [],
+      }]),
     },
+    // Grant stores the resolver reads for protected-account checks (empty:
+    // the user holds no grants beyond its roles' column permissions).
+    roleGrant: { findMany: vi.fn(async () => []) },
+    roleServerGrant: { findMany: vi.fn(async () => []) },
+    roleNodeGrant: { findMany: vi.fn(async () => []) },
+    nodeAssignment: { findMany: vi.fn(async () => []) },
+    serverAccess: { findMany: vi.fn(async () => []) },
+    // Legacy resolver mode (no rbacGrantsVersion marker) for the guards.
+    systemSetting: { findFirst: vi.fn(async () => null) },
     plugin: { findUnique: vi.fn(), update: vi.fn(), upsert: vi.fn() },
     pluginStorage: { findUnique: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
     pluginActionAudit: { create: vi.fn() },

@@ -580,6 +580,9 @@ expect "$COMPOSE" 'LOG_LEVEL: ${LOG_LEVEL:-info}' "O6: compose interpolates LOG_
 # ── P2/C9: entrypoint migration fail-fast + conditional chown ───────────────
 expect "$ENTRYPOINT" "stat -c '%u:%g'" "C9: entrypoint chowns only when ownership differs"
 expect "$ENTRYPOINT" 'ALLOW_MIGRATE_CONTINUE' "C9: entrypoint exposes the migration-continue override"
+expect "$ENTRYPOINT" 'CATALYST_RBAC_AUTO_MIGRATE' "RBAC: entrypoint exposes the data-migration override"
+expect "$ENTRYPOINT" 'dist/scripts/migrate-role-grants.js' "RBAC: entrypoint invokes the compiled migration CLI"
+expect "$BE_DOCKERFILE" 'dist/scripts/migrate-role-grants.js' "RBAC: production image verifies the compiled migration CLI"
 entry_tmp="$(mktemp -d)"
 trap 'rm -rf "$entry_tmp"' EXIT
 mkdir -p "$entry_tmp/bin" "$entry_tmp/data"
@@ -597,6 +600,7 @@ run_entrypoint() { # run_entrypoint <prisma-exit> <extra env...>
         CATALYST_BACKUP_STREAM_DIR="$entry_tmp/stream" \
         CATALYST_BACKUP_TRANSFER_DIR="$entry_tmp/transfer" \
         DATABASE_URL="postgresql://catalyst:test@127.0.0.1:1/catalyst" \
+        CATALYST_RBAC_AUTO_MIGRATE=0 \
         PRISMA_LOG="$entry_tmp/prisma.log" PRISMA_EXIT="$pexit" \
         "$@" \
         sh "$ENTRYPOINT" true )
@@ -615,6 +619,30 @@ if run_entrypoint 1 ALLOW_MIGRATE_CONTINUE=1 >/dev/null 2>&1; then
     pass "P2/C9: ALLOW_MIGRATE_CONTINUE=1 keeps the old continue-on-failure escape hatch"
 else
     fail "P2/C9: ALLOW_MIGRATE_CONTINUE=1 did not allow startup"
+fi
+
+mkdir -p "$entry_tmp/dist/scripts"
+touch "$entry_tmp/dist/scripts/migrate-role-grants.js"
+cat > "$entry_tmp/bin/node" <<'EOF'
+#!/bin/sh
+echo "fake node $*" >> "$PRISMA_LOG"
+exit "${NODE_EXIT:-0}"
+EOF
+chmod +x "$entry_tmp/bin/node"
+if run_entrypoint 0 CATALYST_RBAC_AUTO_MIGRATE=1 NODE_EXIT=2 >/dev/null 2>&1; then
+    pass "RBAC: an unexplained-diff report defers data migration without blocking legacy startup"
+else
+    fail "RBAC: deferred data migration blocked startup"
+fi
+if run_entrypoint 0 CATALYST_RBAC_AUTO_MIGRATE=1 NODE_EXIT=1 >/dev/null 2>&1; then
+    fail "RBAC: a failed data migration did not block startup"
+else
+    pass "RBAC: a failed data migration blocks startup"
+fi
+if run_entrypoint 0 CATALYST_RBAC_AUTO_MIGRATE=1 NODE_EXIT=1 ALLOW_MIGRATE_CONTINUE=1 >/dev/null 2>&1; then
+    pass "RBAC: ALLOW_MIGRATE_CONTINUE also covers data-migration failures"
+else
+    fail "RBAC: ALLOW_MIGRATE_CONTINUE did not cover data-migration failure"
 fi
 
 # ── P4: diagnose.sh redacts BACKUP_ENCRYPTION_KEY and friends ───────────────

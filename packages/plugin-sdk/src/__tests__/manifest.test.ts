@@ -40,6 +40,15 @@ describe('validatePluginManifest', () => {
     expect(errors.length).toBeGreaterThanOrEqual(3);
   });
 
+  it('validates user permission grant families like the panel', () => {
+    expect(collectManifestErrors(valid({
+      userPermissions: [{ id: 'tickets.manage', label: 'Manage', scope: 'server' }],
+    }))).toEqual([]);
+    expect(collectManifestErrors(valid({
+      userPermissions: [{ id: 'tickets.manage', label: 'Manage', scope: 'node' }],
+    }))).toEqual(expect.arrayContaining([expect.stringContaining('userPermissions[0].scope')]));
+  });
+
   it('validates backend/frontend entry blocks and licensing URLs', () => {
     expect(collectManifestErrors(valid({ backend: {} }))).toEqual(
       expect.arrayContaining([expect.stringContaining('backend.entry')]),

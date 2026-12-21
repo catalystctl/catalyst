@@ -60,7 +60,7 @@ const STORES = [
   ['RoleServerGrant', prisma.roleServerGrant],
   ['RoleNodeGrant', prisma.roleNodeGrant],
 ];
-console.log('\nLegacy split values still stored (run db:migrate-permissions to append the new values; these stay until the alias window closes):');
+console.log('\nLegacy split values still stored (run rbac:dry-run to review the RBAC migration; legacy columns remain for rollback):');
 let totalLegacy = 0;
 for (const [name, model] of STORES) {
   const rows = await model.findMany({ select: { permissions: true } });

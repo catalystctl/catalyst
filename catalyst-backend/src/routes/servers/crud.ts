@@ -2,11 +2,9 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { createAuditLog } from '../../middleware/audit.js';
-import { allocateIpForServer, ALL_SERVER_PERMISSIONS, captureSystemError, checkIsAdmin, collectUsedHostPortsByIp, DatabaseProvisioningError, dropDatabase, enforceKeyScope, ensureNotSuspended, ensureServerAccessAll, findPortConflict, getEffectiveServerPermissions, getUserAccessibleNodes, hasNodeAccess, isSuspensionDeleteBlocked, isSuspensionEnforced, normalizeHostIp, normalizePortBindings, parsePortValue, parseStoredPortBindings, releaseIpForServer, resolveTemplateImage, serialize, serverUpdateSchema, shouldUseIpam, validateRequestBody, withConnectionInfo } from './_helpers.js';
+import { allocateIpForServer, captureSystemError, collectUsedHostPortsByIp, DatabaseProvisioningError, dropDatabase, ensureServerAccessAll, ensureServerAction, findPortConflict, isSuspensionDeleteBlocked, normalizeHostIp, normalizePortBindings, parsePortValue, parseStoredPortBindings, releaseIpForServer, resolveTemplateImage, serialize, serverUpdateSchema, shouldUseIpam, validateRequestBody, withConnectionInfo } from './_helpers.js';
 import { describeError } from "../../utils/describe-error.js";
 import { requestedCgroupMemoryMb, SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java-memory.js";
-import { resolveUserPermissions } from "../../lib/permissions-catalog.js";
-import { hasGrant } from "../../lib/permissions.js";
 import { buildPaginationMeta } from "../../lib/pagination.js";
 import { lockNodeAllocation } from "../../lib/db-lock.js";
 import { apiError } from "../../lib/http-error.js";
@@ -15,7 +13,11 @@ import { cpuAffinityWriteError } from "../../lib/cpu-affinity-http.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { storageResizeSchema } from "../../lib/validation.js";
 import { findDisallowedServerEnvironmentKeys } from "../../lib/server-environment.js";
-import { serverListCache, serverListInflight, ADMIN_READ_SERVER_PERMISSIONS, clearServerListCache, routeLifecycleToClients, serverListSelect } from './core-shared.js';
+import { resolvePrincipal } from "../../lib/rbac/resolver.js";
+import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
+import { effectiveServerPermissions, filterVisibleServers } from "../../lib/rbac/check.js";
+import { clearServerListCache, routeLifecycleToClients, serverListSelect } from './core-shared.js';
 
 type LatestServerMetric = {
   serverId: string;
@@ -44,7 +46,7 @@ export async function crudRoutes(app: FastifyInstance) {
   // Supports ?page &limit &withMetrics=1 (default page 1 / limit 50, max 100)
   app.get(
     "/",
-    { schema: { summary: "List accessible servers", description: "List accessible servers with page/limit pagination.", tags: ["Core"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, default: 50, description: "Page size; values above 100 are clamped to 100 (pre-1.96.1 clients send 500)." }, withMetrics: { type: "string" }, metrics: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
+    { schema: { summary: "List accessible servers", description: "List accessible servers with page/limit pagination.", tags: ["Core"], querystring: { type: "object", properties: { page: { type: "integer", minimum: 1, maximum: 100000, default: 1 }, limit: { type: "integer", minimum: 1, default: 50, description: "Page size; values above 100 are clamped to 100 (pre-1.96.1 clients send 500)." }, withMetrics: { type: "string" }, metrics: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } }, onRequest: [app.authenticate], config: { requiredPermission: null, keyScopeExemptReason: "target-aware server visibility" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const userId = request.user.userId;
       const query = request.query as { page?: number; limit?: number; withMetrics?: string; metrics?: string };
@@ -52,311 +54,41 @@ export async function crudRoutes(app: FastifyInstance) {
       const limit = Math.min(100, Math.max(1, Math.floor(Number(query.limit ?? 50)) || 50));
       const offset = (page - 1) * limit;
       const withMetrics = query.withMetrics === "1" || query.metrics === "1" || query.withMetrics === "true";
-
-      // Cache key: per-user + pagination + metrics flag + wildcard flag
-      // For non-wildcard users the accessibleNodeIds set matters; we include its hash
-      // lazily after loading it, but we first try fast-path cache for admin/wildcard.
-      // Fast path for admins (most benchmark traffic is admin): admin.write/*
-      // see everything with the full effective permission set; admin.read sees
-      // everything with the server READ subset (read-everything contract).
-      const isAdminFast = checkIsAdmin(request, "admin.read");
-      const isAdminReadOnly = isAdminFast && !checkIsAdmin(request, "admin.write");
-      if (isAdminFast) {
-        // Key kind matters: read-admins must not be served write-grade
-        // effectivePermissions from a write-admin's cached response.
-        const fastKey = `${userId}:${limit}:${offset}:${withMetrics?1:0}:${isAdminReadOnly ? "adminread" : "admin"}`;
-        const hit = serverListCache.get(fastKey);
-        if (hit) {
-          reply.header("X-Cache", "HIT");
-          reply.header("content-type", "application/json; charset=utf-8");
-          return reply.send(hit);
-        }
-        const inflight = serverListInflight.get(fastKey);
-        if (inflight) {
-          const data = await inflight;
-          reply.header("X-Cache", "HIT-inflight");
-          reply.header("content-type", "application/json; charset=utf-8");
-          return reply.send(data);
-        }
-        const p = (async () => {
-          // Single cheap query for admin: no OR, no access join
-          const [servers, total] = await Promise.all([
-            prisma.server.findMany({
-              orderBy: { updatedAt: "desc" },
-              take: limit,
-              skip: offset,
-              select: serverListSelect,
-            }),
-            prisma.server.count(),
-          ]);
-          let metricsByServer = new Map<string, any>();
-          if (withMetrics && servers.length) {
-            metricsByServer = await findLatestServerMetrics(servers.map((s) => s.id));
-          }
-          // Cache the fully serialized response string: warm hits skip both
-          // the BigInt-safe serialize() round trip and Fastify's stringify.
-          const responseStr = JSON.stringify(serialize({
-            success: true,
-            data: servers.map((s: any) => {
-              const m = metricsByServer.get(s.id) as any;
-              return {
-                ...withConnectionInfo(s as any),
-                cpuPercent: m?.cpuPercent ?? null,
-                memoryUsageMb: m?.memoryUsageMb ?? null,
-                diskUsageMb: m?.diskUsageMb ?? null,
-                diskTotalMb: s.allocatedDiskMb > 0 ? s.allocatedDiskMb : null,
-                effectivePermissions: isAdminReadOnly
-                  ? [...ADMIN_READ_SERVER_PERMISSIONS]
-                  : [...ALL_SERVER_PERMISSIONS],
-              };
-            }),
-            pagination: buildPaginationMeta(page, limit, total),
-          }));
-          serverListCache.set(fastKey, responseStr, withMetrics ? 1500 : 5000);
-          return responseStr;
-        })();
-        serverListInflight.set(fastKey, p);
-        try {
-          const data = await p;
-          reply.header("X-Cache", "MISS");
-          reply.header("content-type", "application/json; charset=utf-8");
-          return reply.send(data);
-        } finally {
-          serverListInflight.delete(fastKey);
-        }
-      }
-
-      // Non-admin / scoped path — need accessible nodes
-      const accessibleResult = await getUserAccessibleNodes(prisma, userId);
-      const accessibleNodeIds = accessibleResult.nodeIds;
-      const accessibleNodeIdSet = new Set(accessibleNodeIds);
-      const hasWildcard = accessibleResult.hasWildcard;
-
-      // Role-scoped grants (role wizard): servers/nodes granted to the
-      // user's roles, with their permission sets. Grants make servers VISIBLE
-      // in this list and contribute to effectivePermissions.
-      const userRoleIds = (
-        await prisma.role.findMany({
-          where: { users: { some: { id: userId } } },
-          select: { id: true },
-        })
-      ).map((r) => r.id);
-      const [roleServerGrantRows, roleNodeGrantRows] = userRoleIds.length
-        ? await Promise.all([
-            prisma.roleServerGrant.findMany({
-              where: { roleId: { in: userRoleIds } },
-              select: { serverId: true, permissions: true },
-            }),
-            prisma.roleNodeGrant.findMany({
-              where: { roleId: { in: userRoleIds } },
-              select: { nodeId: true, permissions: true },
-            }),
-          ])
-        : [[], []];
-      const grantedServerIds = [...new Set(roleServerGrantRows.map((g) => g.serverId))];
-      const grantedNodeIds = [
-        ...new Set(roleNodeGrantRows.map((g) => g.nodeId).filter((n): n is string => Boolean(n))),
-      ];
-      const hasAllNodesGrant = roleNodeGrantRows.some((g) => g.nodeId === null);
-
-      // Index grants once. The previous implementation searched every grant
-      // row for every server while building the response (O(servers*grants)).
-      // A server can inherit permissions from multiple roles, so merge rather
-      // than letting a later row replace an earlier one.
-      const serverGrantPermissions = new Map<string, Set<string>>();
-      for (const grant of roleServerGrantRows) {
-        let permissions = serverGrantPermissions.get(grant.serverId);
-        if (!permissions) {
-          permissions = new Set<string>();
-          serverGrantPermissions.set(grant.serverId, permissions);
-        }
-        for (const permission of grant.permissions) permissions.add(permission);
-      }
-      const nodeGrantPermissions = new Map<string | null, Set<string>>();
-      for (const grant of roleNodeGrantRows) {
-        let permissions = nodeGrantPermissions.get(grant.nodeId);
-        if (!permissions) {
-          permissions = new Set<string>();
-          nodeGrantPermissions.set(grant.nodeId, permissions);
-        }
-        for (const permission of grant.permissions) permissions.add(permission);
-      }
-
-      const cacheKey = `${userId}:${limit}:${offset}:${withMetrics?1:0}:${hasWildcard?"w":"s"}:${accessibleNodeIds.length}:${accessibleNodeIds.slice(0,3).join(",")}:g${grantedServerIds.length}.${grantedNodeIds.length}.${hasAllNodesGrant?1:0}`;
-      const hit = serverListCache.get(cacheKey);
-      if (hit) {
-        reply.header("X-Cache", "HIT");
-        reply.header("content-type", "application/json; charset=utf-8");
-        return reply.send(hit);
-      }
-      const inflight = serverListInflight.get(cacheKey);
-      if (inflight) {
-        const data = await inflight;
-        reply.header("X-Cache", "HIT-inflight");
-        reply.header("content-type", "application/json; charset=utf-8");
-        return reply.send(data);
-      }
-
-      const p = (async () => {
-        // UNION-style fetch: 3 lean queries in parallel, dedup in JS.
-        // Avoids Prisma OR with jsonb has + large OR which forces Seq Scan.
-        // Each sub-query uses indexed equality (ownerId, nodeId) or indexed join (ServerAccess).
-        const promises: Promise<any[]>[] = [];
-        // Page windows must resolve over the MERGED set, not per sub-query:
-        // every sub-query fetches the first offset+limit rows of its own set,
-        // so dedup+sort below can slice an exact [offset, offset+limit) window
-        // of the union. (skip per sub-query would dedup into gaps and overlaps.)
-        const windowTake = offset + limit;
-        promises.push(
-          prisma.server.findMany({
-            where: { ownerId: userId },
-            orderBy: { updatedAt: "desc" },
-            take: windowTake,
-            select: serverListSelect,
-          })
-        );
-        promises.push(
-          prisma.server.findMany({
-            where: { access: { some: { userId } } },
-            orderBy: { updatedAt: "desc" },
-            take: windowTake,
-            select: serverListSelect,
-          })
-        );
-        if (accessibleNodeIds.length > 0) {
-          promises.push(
-            prisma.server.findMany({
-              where: { nodeId: { in: accessibleNodeIds } },
-              orderBy: { updatedAt: "desc" },
-              take: windowTake,
-              select: serverListSelect,
-            })
-          );
-        }
-        if (grantedServerIds.length > 0) {
-          promises.push(
-            prisma.server.findMany({
-              where: { id: { in: grantedServerIds } },
-              orderBy: { updatedAt: "desc" },
-              take: windowTake,
-              select: serverListSelect,
-            })
-          );
-        }
-        if (grantedNodeIds.length > 0) {
-          promises.push(
-            prisma.server.findMany({
-              where: { nodeId: { in: grantedNodeIds } },
-              orderBy: { updatedAt: "desc" },
-              take: windowTake,
-              select: serverListSelect,
-            })
-          );
-        }
-        const idQueries: Promise<Array<{ id: string }>>[] = [
-          prisma.server.findMany({ where: { ownerId: userId }, select: { id: true } }),
-          prisma.server.findMany({ where: { access: { some: { userId } } }, select: { id: true } }),
-          ...(accessibleNodeIds.length > 0
-            ? [prisma.server.findMany({ where: { nodeId: { in: accessibleNodeIds } }, select: { id: true } })]
-            : []),
-          ...(grantedServerIds.length > 0
-            ? [prisma.server.findMany({ where: { id: { in: grantedServerIds } }, select: { id: true } })]
-            : []),
-          ...(grantedNodeIds.length > 0
-            ? [prisma.server.findMany({ where: { nodeId: { in: grantedNodeIds } }, select: { id: true } })]
-            : []),
-        ];
-        const totalPromise = Promise.all(idQueries).then(
-          (sets) => new Set(sets.flatMap((rows) => rows.map((row) => row.id))).size,
-        );
-        const chunks = await Promise.all(promises);
-        const total = await totalPromise;
-        // Merge, dedup, sort, then window [offset, offset+limit) — exact
-        // pagination over the union (over-fetch ≤ 5×window, cheap vs full
-        // scan; offset=0, the benchmark shape, is unchanged by this).
-        const map = new Map<string, any>();
-        for (const arr of chunks) for (const s of arr) if (!map.has(s.id)) map.set(s.id, s);
-        const servers = Array.from(map.values()).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(offset, offset + limit);
-
-        let metricsByServer = new Map<string, any>();
-        let accessByServer = new Map<string, any>();
-        if (servers.length) {
-          const ids = servers.map((s) => s.id);
-          // Fetch access rows for this page only (not all servers) for effectivePermissions
-          const accesses = await prisma.serverAccess.findMany({
-            where: { userId, serverId: { in: ids } },
-            select: { serverId: true, permissions: true },
-          });
-          accessByServer = new Map(accesses.map((a) => [a.serverId, a]));
-          if (withMetrics) {
-            metricsByServer = await findLatestServerMetrics(ids);
-          }
-        }
-
-        const isUserAdmin = hasWildcard || checkIsAdmin(request, "admin.write");
-        const rolePermsForList: string[] = isUserAdmin ? ['*'] : [];
-        let listRolePermissions = rolePermsForList;
-        if (listRolePermissions.length === 0 && servers.length) {
-          // 30s-cached global role permissions — this used to be a second
-          // uncached role.findMany duplicating resolveUserPermissions.
-          listRolePermissions = await resolveUserPermissions(userId);
-        }
-
-        const responseStr = JSON.stringify(serialize({
-          success: true,
-          data: servers.map((server: any) => {
-            const m = metricsByServer.get(server.id) as any;
-            const a = accessByServer.get(server.id) as any;
-            const isOwner = server.ownerId === userId;
-            const hasExplicit = Boolean(a);
-            const hasNode = accessibleNodeIdSet.has(server.nodeId);
-            // Scoped role grants covering this server: direct server grants +
-            // node grants matching this server's node (wildcard = all nodes).
-            const grantPerms = new Set(serverGrantPermissions.get(server.id));
-            for (const permission of nodeGrantPermissions.get(null) ?? []) grantPerms.add(permission);
-            for (const permission of nodeGrantPermissions.get(server.nodeId) ?? []) grantPerms.add(permission);
-            let effectivePermissions: string[];
-            if (isOwner || listRolePermissions.includes('*') || listRolePermissions.includes('admin.write')) {
-              effectivePermissions = [...ALL_SERVER_PERMISSIONS];
-            } else if (hasNode && listRolePermissions.includes('node.update')) {
-              effectivePermissions = [...ALL_SERVER_PERMISSIONS];
-            } else if (hasExplicit) {
-              effectivePermissions = [...new Set([...(a.permissions as string[]), ...grantPerms])];
-            } else if (grantPerms.size > 0) {
-              effectivePermissions = [...grantPerms];
-            } else {
-              effectivePermissions = [];
-            }
-            return {
-              ...withConnectionInfo(server as any),
-              cpuPercent: m?.cpuPercent ?? null,
-              memoryUsageMb: m?.memoryUsageMb ?? null,
-              diskUsageMb: m?.diskUsageMb ?? null,
-              diskTotalMb: server.allocatedDiskMb > 0 ? server.allocatedDiskMb : null,
-              effectivePermissions,
-            };
-          }),
-          pagination: buildPaginationMeta(page, limit, total),
-        }));
-        serverListCache.set(cacheKey, responseStr, withMetrics ? 1500 : 5000);
-        return responseStr;
-      })();
-      serverListInflight.set(cacheKey, p);
-      try {
-        const data = await p;
-        reply.header("X-Cache", "MISS");
-        reply.header("content-type", "application/json; charset=utf-8");
-        return reply.send(data);
-      } finally {
-        serverListInflight.delete(cacheKey);
-      }
+      const principal = request.user.rbacPrincipal ?? await resolvePrincipal({
+        userId,
+        apiKeyId: request.user.apiKeyId ?? null,
+      });
+      const servers = await prisma.server.findMany({
+        orderBy: { updatedAt: "desc" },
+        select: serverListSelect,
+      });
+      const visible = filterVisibleServers(principal, servers);
+      const pageServers = visible.slice(offset, offset + limit);
+      const metricsByServer = withMetrics
+        ? await findLatestServerMetrics(pageServers.map((server) => server.id))
+        : new Map<string, LatestServerMetric>();
+      return reply.send(serialize({
+        success: true,
+        data: pageServers.map((server) => {
+          const metric = metricsByServer.get(server.id);
+          return {
+            ...withConnectionInfo(server),
+            cpuPercent: metric?.cpuPercent ?? null,
+            memoryUsageMb: metric?.memoryUsageMb ?? null,
+            diskUsageMb: metric?.diskUsageMb ?? null,
+            diskTotalMb: server.allocatedDiskMb > 0 ? server.allocatedDiskMb : null,
+            effectivePermissions: [...effectiveServerPermissions(principal, server)],
+          };
+        }),
+        pagination: buildPaginationMeta(page, limit, visible.length),
+      }));
     }
   );
 
   // Get server details
   app.get(
     "/:serverId",
-    { schema: { summary: "Get server details", description: "Get server details.", tags: ["Core"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.read" } },
+    { schema: { summary: "Get server details", description: "Get server details.", tags: ["Core"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: null, keyScopeExemptReason: "target-aware server detail" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
@@ -376,53 +108,14 @@ export async function crudRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      // Determine access level with decideServerAccess contract:
-      //   owner | explicit ServerAccess | role-scoped grants |
-      //   (node access + node.update) | admin.write/*
-      // Bare node assignment alone is NOT enough.
-      let nodeAccessGranted = false;
-      const isOwner = server.ownerId === userId;
-      const hasExplicitAccess = server.access.some((a) => a.userId === userId);
-      // Server-scoped role resolution: global roles + RoleServerGrant +
-      // RoleNodeGrant rows covering this server. Grant rows make the server
-      // visible here even without a ServerAccess row. Only the
-      // !owner && !explicit branch needs it, so it is resolved lazily there.
-      let scopedRolePerms: string[] = [];
-
-      if (!isOwner && !hasExplicitAccess) {
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const { decideServerAccess } = await import("../../lib/server-access.js");
-        scopedRolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-        nodeAccessGranted = await hasNodeAccess(prisma, userId, server.nodeId);
-        const decision = decideServerAccess({
-          isOwner: false,
-          hasExplicitServerAccess: false,
-          rolePermissions: scopedRolePerms,
-          hasNodeAccess: nodeAccessGranted,
-          // Detail view is a read: lets admin.read through (admin_read)
-          // without opening write paths.
-          requiredPermission: "server.read",
-        });
-        const hasServerGrant =
-          server.id &&
-          scopedRolePerms.some((p) =>
-            (ALL_SERVER_PERMISSIONS as readonly string[]).includes(p),
-          );
-        if (!decision.allowed && !hasServerGrant) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        }
-      }
-
-      // Compute effective permissions — reuse the nodeAccessGranted result
-      // (assignment flag only; getEffectiveServerPermissions still requires node.update)
-      const effectivePermissions = await getEffectiveServerPermissions(
+      const principal = request.user.rbacPrincipal ?? await resolvePrincipal({
         userId,
-        { id: server.id, ownerId: server.ownerId, nodeId: server.nodeId },
-        server.access.map((a) => ({ userId: a.userId, permissions: a.permissions as string[] })),
-        isOwner,
-        hasExplicitAccess,
-        nodeAccessGranted,
-      );
+        apiKeyId: request.user.apiKeyId ?? null,
+      });
+      if (!(await ensureServerAction(server, userId, ['server.read'], reply, request.user, { allowSuspended: true }))) {
+        return reply;
+      }
+      const effectivePermissions = [...effectiveServerPermissions(principal, server)];
 
       // Resolve owner display fields (Server.ownerId has no Prisma relation)
       const ownerUser = server.ownerId
@@ -457,11 +150,12 @@ export async function crudRoutes(app: FastifyInstance) {
     // Validate the body: without this, allocatedCpuCores bypassed the
     // 1..128 integer bounds (floats reached Prisma's Int column as 500s,
     // out-of-range values reached the agent's CFS quota math).
-    { onRequest: [app.authenticate], preHandler: [validateRequestBody(serverUpdateSchema)], schema: { summary: "Update a server", description: "Update server configuration.", tags: ["Core"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
+    { onRequest: [app.authenticate], preHandler: [validateRequestBody(serverUpdateSchema)], config: { requiredPermission: null, keyScopeExemptReason: "target-aware per-field-family server update via ensureServerAccessAll" }, schema: { summary: "Update a server", description: "Update server configuration.", tags: ["Core"], params: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
-      const isAdmin = checkIsAdmin(request, "admin.write");
+      const principal = await resolveRequestPrincipal(request);
+      const isAdmin = flatPrincipalPermission(principal, "admin.write");
 
       const server = await prisma.server.findUnique({
         where: { id: serverId },
@@ -471,10 +165,6 @@ export async function crudRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       // Name and description are settings too: server.update, not any grant.
@@ -562,26 +252,6 @@ export async function crudRoutes(app: FastifyInstance) {
         request.user,
       );
       if (!canUpdate) return reply;
-
-      // Deliberately REACHABLE where the gate above is not: node managers pass
-      // via the node_manage branch, but every field family still demands an
-      // explicit grant (row or global/scoped role).
-      if (touchedPermissions.length > 0 && server.ownerId !== userId && !isAdmin) {
-        const sensitiveAccess = await prisma.serverAccess.findFirst({
-          where: { serverId, userId },
-          select: { permissions: true },
-        });
-        const rowPerms = (sensitiveAccess?.permissions as string[] | undefined) ?? [];
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-        const missing = touchedPermissions.filter(
-          (permission) =>
-            !hasGrant(rowPerms, permission) && !hasGrant(rolePerms, permission),
-        );
-        if (missing.length > 0) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        }
-      }
 
       if (!isAdmin && environment !== undefined) {
         const disallowed = findDisallowedServerEnvironmentKeys(
@@ -1132,50 +802,8 @@ export async function crudRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
+      if (!(await ensureServerAction(server, userId, ['server.storage'], reply, request.user))) {
         return reply;
-      }
-
-      // Key-scope ceiling: the owner path below bypasses the DB checks, so a
-      // scoped API key must itself hold server.storage (legacy server.update
-      // satisfies it via the alias window; enforceKeyScope is session-inert).
-      if (request.user.apiKeyId && !enforceKeyScope(request.user, "server.storage")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "API key scope does not permit this operation");
-      }
-
-      if (server.ownerId !== userId) {
-        // Standard decideServerAccess contract:
-        //   owner | explicit ServerAccess | admin.write/* | (node access + node.manage)
-        // This route previously only recognized owners + ServerAccess rows, which
-        // locked panel admins (and node managers) out of disk resizes.
-        const access = await prisma.serverAccess.findUnique({
-          where: { userId_serverId: { userId, serverId } },
-        });
-        const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-        const { decideServerAccess } = await import("../../lib/server-access.js");
-        const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-        const hasNodeAccessToServer = await hasNodeAccess(prisma, userId, server.nodeId);
-        const decision = decideServerAccess({
-          isOwner: false,
-          hasExplicitServerAccess: Boolean(access),
-          rolePermissions: rolePerms,
-          hasNodeAccess: hasNodeAccessToServer,
-          // A global role granting server.update may resize too; explicit
-          // subuser grants are checked against server.storage below.
-          requiredPermission: "server.update",
-        });
-        if (!decision.allowed) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-        }
-        // Explicit subuser grants must hold server.storage for a disk resize
-        // (rows with the legacy server.update keep working through hasGrant's
-        // alias window; file-manager writes are NOT resize authority).
-        if (decision.reason === "server_access") {
-          const accessPermissions = (access?.permissions as string[] | undefined) ?? [];
-          if (!accessPermissions.some((p) => hasGrant([p], "server.storage"))) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Insufficient permissions for storage resize");
-          }
-        }
       }
 
       const isShrink = allocatedDiskMb < server.allocatedDiskMb;
@@ -1284,36 +912,10 @@ export async function crudRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (isSuspensionEnforced() && server.suspendedAt && isSuspensionDeleteBlocked()) {
-        return reply.status(423).send({
-          error: "Server is suspended",
-          code: ErrorCodes.SERVER_SUSPENDED,
-          suspendedAt: server.suspendedAt,
-          suspensionReason: server.suspensionReason ?? null,
-        });
-      }
-
-      // Check permission - owner, admin.write/*, ServerAccess(server.delete), or (node + node.manage)
-      // Bare node assignment / admin.read alone is NOT enough.
-      // Key-scope ceiling: the owner path below bypasses the DB checks, so a
-      // scoped API key must itself hold server.delete.
-      if (request.user.apiKeyId && !enforceKeyScope(request.user, "server.delete")) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "API key scope does not permit this operation");
-      }
-      if (server.ownerId !== userId) {
-        const access = await prisma.serverAccess.findFirst({
-          where: { serverId, userId, permissions: { has: "server.delete" } },
-        });
-        if (!access && !checkIsAdmin(request, "admin.write")) {
-          const { resolveServerPermissions } = await import("../../lib/permissions-catalog.js");
-          const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-          const nodeManage =
-            (await hasNodeAccess(prisma, userId, server.nodeId)) &&
-            rolePerms.includes("node.update");
-          if (!rolePerms.includes("server.delete") && !nodeManage && !rolePerms.includes("*")) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
-          }
-        }
+      if (!(await ensureServerAction(server, userId, ['server.delete'], reply, request.user, {
+        allowSuspended: !isSuspensionDeleteBlocked(),
+      }))) {
+        return reply;
       }
 
       const deletableStates = ["stopped", "error", "crashed", "installing"];

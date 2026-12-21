@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog } from '../../middleware/audit.js';
 import { nanoid } from 'nanoid';
-import { DEFAULT_PERMISSION_PRESETS, INVITE_EXPIRY_DAYS, auth, canAccessServer, canManageSubusers, captureSystemError, getEffectiveServerPermissions, renderInviteEmail, revokeSftpTokensForUser, sendEmail } from './_helpers.js';
+import { ALL_SERVER_PERMISSIONS, DEFAULT_PERMISSION_PRESETS, INVITE_EXPIRY_DAYS, auth, canAccessServer, canManageSubusers, captureSystemError, getEffectiveServerPermissions, renderInviteEmail, revokeSftpTokensForUser, sendEmail } from './_helpers.js';
 import { isMailConfigured } from '../../services/mailer.js';
 import { forwardAuthHeaders } from '../auth.js';
 import { localeForEmail } from '../../i18n/user-locale.js';
@@ -11,6 +11,12 @@ import { withRegistrationBypass } from '../../lib/registration-gate.js';
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { formatZodIssues, passwordSchema } from "../../lib/validation.js";
+
+function invalidServerPermissions(permissions: string[]): string[] {
+  return permissions.filter(
+    (permission) => !(ALL_SERVER_PERMISSIONS as readonly string[]).includes(permission),
+  );
+}
 
 export async function serverInvitesRoutes(app: FastifyInstance) {
   /**
@@ -97,15 +103,16 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, "Forbidden");
       }
 
+      // Raw invite tokens are visible only to callers holding server.share on
+      // this server. Read-only viewers get metadata, and their query does not
+      // retrieve the bearer token from the database at all.
+      const canManage = await canManageSubusers(userId, server, request.user);
       const invites = await prisma.serverAccessInvite.findMany({
         where: { serverId, cancelledAt: null, acceptedAt: null, expiresAt: { gt: new Date() } },
         orderBy: { createdAt: "desc" },
+        omit: { token: !canManage },
       });
 
-      // Raw invite tokens are visible only to manage-capable callers
-      // (owner / admin / node-manage): read-tier viewers get metadata,
-      // not the bearer token that accepts the invite.
-      const canManage = await canManageSubusers(userId, server, request.user);
       const data = invites.map(({ token, ...meta }) => (canManage ? { ...meta, token } : meta));
 
       return reply.send({ success: true, data });
@@ -115,7 +122,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
   // Create invite
   app.post(
     "/:serverId/invites",
-    { schema: { summary: "Manage server invites", description: "Manage server invites.", tags: ["Invites"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
+    { schema: { summary: "Manage server invites", description: "Manage server invites.", tags: ["Invites"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 201: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.share" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
@@ -162,6 +169,12 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       if (sanitizedPermissions.length === 0) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Permissions cannot be empty");
       }
+      const invalidPermissions = invalidServerPermissions(sanitizedPermissions);
+      if (invalidPermissions.length > 0) {
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, `Invalid server permissions: ${invalidPermissions.join(', ')}`, {
+          params: { permissions: invalidPermissions.join(', ') },
+        });
+      }
 
       // Validate inviter has all permissions they're granting — measured
       // against their effective permissions on THIS server (owner/admin/
@@ -171,7 +184,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
         id: server.id,
         ownerId: server.ownerId,
         nodeId: server.nodeId,
-      });
+      }, request.user);
       const hasWildcard = inviterPerms.includes('*');
       if (!hasWildcard) {
         const cantGrant = sanitizedPermissions.filter(
@@ -251,7 +264,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
   // the original link was lost or SMTP was not configured at creation time.
   app.post(
     "/:serverId/invites/:inviteId/regenerate",
-    { schema: { summary: "Regenerate an invite", description: "Regenerate an invite.", tags: ["Invites"], params: { type: "object", required: ['serverId', 'inviteId'], properties: { serverId: { type: "string" }, inviteId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
+    { schema: { summary: "Regenerate an invite", description: "Regenerate an invite.", tags: ["Invites"], params: { type: "object", required: ['serverId', 'inviteId'], properties: { serverId: { type: "string" }, inviteId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.share" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, inviteId } = request.params as {
         serverId: string;
@@ -336,7 +349,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
   // Cancel invite
   app.delete(
     "/:serverId/invites/:inviteId",
-    { schema: { summary: "Manage server invites", description: "Manage server invites.", tags: ["Invites"], params: { type: "object", required: ['serverId', 'inviteId'], properties: { serverId: { type: "string" }, inviteId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
+    { schema: { summary: "Manage server invites", description: "Manage server invites.", tags: ["Invites"], params: { type: "object", required: ['serverId', 'inviteId'], properties: { serverId: { type: "string" }, inviteId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.share" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, inviteId } = request.params as { serverId: string; inviteId: string };
       const userId = request.user.userId;
@@ -385,7 +398,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
     userId: string;
     token: string;
     reply: FastifyReply;
-    invite?: { id: string; serverId: string; email: string; permissions: string[]; cancelledAt?: Date | null; acceptedAt?: Date | null; expiresAt: Date };
+    invite?: { id: string; serverId: string; email: string; permissions: string[]; invitedByUserId: string; cancelledAt?: Date | null; acceptedAt?: Date | null; expiresAt: Date };
   }) => {
     const invite =
       args.invite ??
@@ -420,9 +433,13 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
           userId: args.userId,
           serverId: invite.serverId,
           permissions: invite.permissions,
+          grantedById: invite.invitedByUserId,
+          systemOwnerGrant: false,
         },
         update: {
           permissions: invite.permissions,
+          grantedById: invite.invitedByUserId,
+          systemOwnerGrant: false,
         },
       });
       await tx.serverAccessInvite.update({
@@ -680,7 +697,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
   // Add or update server access
   app.post(
     "/:serverId/access",
-    { schema: { summary: "Manage server access", description: "Manage server access.", tags: ["Invites"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
+    { schema: { summary: "Manage server access", description: "Manage server access.", tags: ["Invites"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.share" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
@@ -719,17 +736,30 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
       if (sanitizedPermissions.length === 0) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Permissions cannot be empty");
       }
+      const invalidPermissions = invalidServerPermissions(sanitizedPermissions);
+      if (invalidPermissions.length > 0) {
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, `Invalid server permissions: ${invalidPermissions.join(', ')}`, {
+          params: { permissions: invalidPermissions.join(', ') },
+        });
+      }
 
-      // Validate requester has all permissions they're granting — same
-      // effective-permissions basis as the invite route.
+      // Additions, removals and narrowing all require coverage on this server.
+      // The actor-aware effective set includes the API-key ceiling.
+      const existingAccess = await prisma.serverAccess.findUnique({
+        where: { userId_serverId: { userId: targetUserId, serverId } },
+      });
+      const permissionsToCover = [...new Set([
+        ...sanitizedPermissions,
+        ...(existingAccess?.permissions ?? []),
+      ])];
       const requesterPerms = await getEffectiveServerPermissions(userId, {
         id: server.id,
         ownerId: server.ownerId,
         nodeId: server.nodeId,
-      });
+      }, request.user);
       const hasWildcard = requesterPerms.includes('*');
       if (!hasWildcard) {
-        const cantGrant = sanitizedPermissions.filter(
+        const cantGrant = permissionsToCover.filter(
           (p) => !requesterPerms.includes(p),
         );
         if (cantGrant.length > 0) {
@@ -739,8 +769,18 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
 
       const access = await prisma.serverAccess.upsert({
         where: { userId_serverId: { userId: targetUserId, serverId } },
-        create: { userId: targetUserId, serverId, permissions: sanitizedPermissions },
-        update: { permissions: sanitizedPermissions },
+        create: {
+          userId: targetUserId,
+          serverId,
+          permissions: sanitizedPermissions,
+          grantedById: userId,
+          systemOwnerGrant: false,
+        },
+        update: {
+          permissions: sanitizedPermissions,
+          grantedById: userId,
+          systemOwnerGrant: false,
+        },
       });
       // Permission changes must end open SFTP sessions, not only row deletion.
       await revokeSftpTokensForUser(targetUserId, serverId);
@@ -769,7 +809,7 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
   // Remove server access
   app.delete(
     "/:serverId/access/:targetUserId",
-    { schema: { summary: "Manage server access", description: "Manage server access.", tags: ["Invites"], params: { type: "object", required: ['serverId', 'targetUserId'], properties: { serverId: { type: "string" }, targetUserId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.update" } },
+    { schema: { summary: "Manage server access", description: "Manage server access.", tags: ["Invites"], params: { type: "object", required: ['serverId', 'targetUserId'], properties: { serverId: { type: "string" }, targetUserId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { requiredPermission: "server.share" } },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId, targetUserId } = request.params as {
         serverId: string;
@@ -792,6 +832,21 @@ export async function serverInvitesRoutes(app: FastifyInstance) {
 
       if (targetUserId === server.ownerId) {
         return apiError(reply, 409, ErrorCodes.SERVER_OWNER_ACCESS_PROTECTED, "Owner access cannot be removed");
+      }
+
+      const existingAccess = await prisma.serverAccess.findUnique({
+        where: { userId_serverId: { userId: targetUserId, serverId } },
+      });
+      const requesterPerms = await getEffectiveServerPermissions(userId, {
+        id: server.id,
+        ownerId: server.ownerId,
+        nodeId: server.nodeId,
+      }, request.user);
+      const cantRemove = (existingAccess?.permissions ?? []).filter(
+        (permission) => !requesterPerms.includes(permission),
+      );
+      if (cantRemove.length > 0) {
+        return apiError(reply, 403, ErrorCodes.SERVER_PERMISSIONS_NOT_GRANTABLE, `Cannot remove permissions you don't have: ${cantRemove.join(', ')}`, { params: { permissions: cantRemove.join(', ') } });
       }
 
       await prisma.serverAccess.delete({

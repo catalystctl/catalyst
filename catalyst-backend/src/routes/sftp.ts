@@ -1,8 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { prisma } from "../db.js";
-import { decideServerAccess } from "../lib/server-access.js";
-import { resolveServerPermissions } from "../lib/permissions-catalog.js";
-import { hasNodeAccess, enforceKeyScope } from "./servers/_helpers.js";
 import {
 	generateSftpToken,
 	generatePermanentSftpToken,
@@ -18,31 +15,72 @@ import {
 import { decryptSftpToken } from "../lib/sftp-token-vault.js";
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
+import { canServer, evaluateServerAction, type ServerActionFailure, type ServerActionTarget } from "../lib/rbac/check.js";
+import { resolveRequestPrincipal } from "../lib/rbac/request.js";
+import type { Principal, ServerTarget } from "../lib/rbac/types.js";
+import { isSuspensionEnforced } from "../config.js";
 
 /**
  * Panel-side SFTP routes, extracted from server.ts (behavior-preserving
  * move, per key-scope-impl-plan §3 / test-plan §5i).
  *
- * Authorization contract (sftp-fix-design.md C2/C3):
- * - mint/rotate gate on the caller's EFFECTIVE file.read (or file.write for
- *   write-only subusers) — file access is the SFTP capability, so the gate
- *   matches the session's minimum useful permission;
- * - API-key scope is enforced on every route via config.requiredPermission
- *   (the global key-scope hook) plus an inline enforceKeyScope on mint/rotate;
- * - token listings show metadata for all callers; raw token values only for
- *   the caller's own entries, and non-managers see only their own entries.
+ * Authorization contract (RBAC cutover — permissions-implementation-contract
+ * §3, ruling C7): every route resolves the request Principal and decides
+ * against the concrete server target ({ id, nodeId, ownerId }); no legacy
+ * decideServerAccess / raw ServerAccess / hasNodeAccess decisions remain.
+ * - mint/rotate/permanent and self-revoke require file.read OR file.write;
+ *   the file.write-only widening is intentional ('sftp-file-write-widening');
+ * - listing accepts file access OR server.share; managers see other users'
+ *   metadata, while non-managers see only their own entries;
+ * - cross-revoke and revoke-all require canServer("server.share");
+ * - every branch uses visibility -> permission -> suspension ordering and
+ *   intersects the session user with the API-key ceiling on the same target.
+ *   Raw token values remain visible only to their owner.
  */
 
-const SFTP_FILE_ACCESS = ["file.read", "file.write"] as const;
+/** Self-service key ceiling: file.read OR file.write (any-of) on the target. */
+const SFTP_SELF_SERVICE_KEY_SCOPE = ["file.read", "file.write"];
 
-const canManageTokensFor = (
-	isOwner: boolean,
-	rolePerms: string[],
-): boolean =>
-	isOwner ||
-	rolePerms.includes("*") ||
-	rolePerms.includes("admin.write") ||
-	rolePerms.includes("server.update");
+/** Manage actions (other users' entries, cross-revoke, revoke-all). */
+const SFTP_MANAGE_PERMISSION = "server.share";
+
+const canManageSftpTokens = (principal: Principal, target: ServerTarget): boolean =>
+	canServer(principal, SFTP_MANAGE_PERMISSION, target);
+
+/** List/single-revoke allow either self-service file access or token management. */
+const SFTP_LIST_KEY_SCOPE = ["file.read", "file.write", SFTP_MANAGE_PERMISSION];
+
+/**
+ * Resolve the request principal and apply the canonical server-action order.
+ * The handler still chooses the exact self-service or manage permission set;
+ * this helper only supplies the shared 404/403/423 behavior.
+ */
+async function authorizeSftpRequest(
+	request: FastifyRequest,
+	reply: FastifyReply,
+	server: ServerActionTarget | null,
+	permissions: readonly string[],
+	options: { mode?: 'all' | 'any'; deniedMessage?: string } = {},
+): Promise<{ principal: Principal; failure: ServerActionFailure | null }> {
+	const principal = await resolveRequestPrincipal(request);
+	const failure = evaluateServerAction(principal, server, permissions, {
+		mode: options.mode ?? 'all',
+		suspensionEnforced: isSuspensionEnforced(),
+	});
+	if (failure === 'not_found') {
+		apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, 'Server not found');
+	} else if (failure === 'forbidden') {
+		apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, options.deniedMessage ?? 'Forbidden');
+	} else if (failure === 'suspended') {
+		reply.status(423).send({
+			error: 'Server is suspended',
+			code: ErrorCodes.SERVER_SUSPENDED,
+			suspendedAt: server?.suspendedAt ?? null,
+			suspensionReason: server?.suspensionReason ?? null,
+		});
+	}
+	return { principal, failure };
+}
 
 export async function sftpRoutes(app: FastifyInstance) {
 	const authenticate = (app as any).authenticate;
@@ -75,7 +113,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 		{
            schema: { summary: "Get SFTP connection information", tags: ["SFTP"], querystring: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" }, ttl: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true } } },
 			preHandler: [authenticate],
-			config: { requiredPermission: "file.read" },
+			config: { requiredPermission: SFTP_SELF_SERVICE_KEY_SCOPE },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const userId = request.user?.userId;
@@ -93,46 +131,21 @@ export async function sftpRoutes(app: FastifyInstance) {
 			// node host/port metadata via the response).
 			const sftpServerRow = await prisma.server.findUnique({
 				where: { id: serverId },
-				select: { ownerId: true, nodeId: true },
+				select: { id: true, ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
 			});
 			if (!sftpServerRow) {
 				return reply.status(404).send({ error: "Server not found" });
 			}
-			const sftpAccessRow = await prisma.serverAccess.findFirst({
-				where: { serverId, userId },
-				select: { permissions: true },
-			});
 			// Write-only subusers legitimately mint write-only sessions (the
-			// agent denies their reads per-op), so file.write rows count too.
-			const sftpHasFileAccess = Boolean(
-				sftpAccessRow?.permissions?.some((p: string) =>
-					(SFTP_FILE_ACCESS as readonly string[]).includes(p),
-				),
+			// agent denies their reads per-op), so file.write counts too.
+			const { failure } = await authorizeSftpRequest(
+				request,
+				reply,
+				sftpServerRow,
+				['file.read', 'file.write'],
+				{ mode: 'any' },
 			);
-			const sftpRolePerms = await resolveServerPermissions(
-				userId,
-				serverId,
-				sftpServerRow.nodeId,
-			);
-			const sftpHasNodeAccess = await hasNodeAccess(
-				prisma,
-				userId,
-				sftpServerRow.nodeId,
-			);
-			const sftpDecision = decideServerAccess({
-				isOwner: sftpServerRow.ownerId === userId,
-				hasExplicitServerAccess: sftpHasFileAccess,
-				rolePermissions: sftpRolePerms,
-				hasNodeAccess: sftpHasNodeAccess,
-				requiredPermission: "file.read",
-			});
-			if (!sftpDecision.allowed) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
-			// Key-scope ceiling: a narrow API key must itself hold file.read.
-			if (!enforceKeyScope(request.user, "file.read")) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
+			if (failure !== null) return reply;
 
 			// Look up the server's node for SFTP host/port
 			const server = await prisma.server.findUnique({
@@ -201,7 +214,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 		{
 			schema: { summary: "Rotate an SFTP token", tags: ["SFTP"], body: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" }, ttlMs: { type: "number" } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true } } },
 			preHandler: [authenticate],
-			config: { requiredPermission: "file.read" },
+			config: { requiredPermission: SFTP_SELF_SERVICE_KEY_SCOPE },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const userId = request.user?.userId;
@@ -217,44 +230,19 @@ export async function sftpRoutes(app: FastifyInstance) {
 			// SECURITY: mirror connection-info access check for rotation.
 			const rotServerRow = await prisma.server.findUnique({
 				where: { id: serverId },
-				select: { ownerId: true, nodeId: true },
+				select: { id: true, ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
 			});
 			if (!rotServerRow) {
 				return reply.status(404).send({ error: "Server not found" });
 			}
-			const rotAccessRow = await prisma.serverAccess.findFirst({
-				where: { serverId, userId },
-				select: { permissions: true },
-			});
-			const rotHasFileAccess = Boolean(
-				rotAccessRow?.permissions?.some((p: string) =>
-					(SFTP_FILE_ACCESS as readonly string[]).includes(p),
-				),
+			const { failure } = await authorizeSftpRequest(
+				request,
+				reply,
+				rotServerRow,
+				['file.read', 'file.write'],
+				{ mode: 'any' },
 			);
-			const rotRolePerms = await resolveServerPermissions(
-				userId,
-				serverId,
-				rotServerRow.nodeId,
-			);
-			const rotHasNodeAccess = await hasNodeAccess(
-				prisma,
-				userId,
-				rotServerRow.nodeId,
-			);
-			const rotDecision = decideServerAccess({
-				isOwner: rotServerRow.ownerId === userId,
-				hasExplicitServerAccess: rotHasFileAccess,
-				rolePermissions: rotRolePerms,
-				hasNodeAccess: rotHasNodeAccess,
-				requiredPermission: "file.read",
-			});
-			if (!rotDecision.allowed) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
-			// Key-scope ceiling: a narrow API key must itself hold file.read.
-			if (!enforceKeyScope(request.user, "file.read")) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
+			if (failure !== null) return reply;
 
 			const result = rotateSftpToken(userId, serverId, ttlMs);
 			pushSftpTokensChanged(serverId);
@@ -283,7 +271,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 				response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true } },
 			},
 			preHandler: [authenticate],
-			config: { requiredPermission: "file.read" },
+			config: { requiredPermission: SFTP_SELF_SERVICE_KEY_SCOPE },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const userId = request.user?.userId;
@@ -305,41 +293,22 @@ export async function sftpRoutes(app: FastifyInstance) {
 
 			const permServerRow = await prisma.server.findUnique({
 				where: { id: serverId },
-				select: { ownerId: true, nodeId: true },
+				select: { id: true, ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
 			});
 			if (!permServerRow) {
 				return reply.status(404).send({ error: "Server not found" });
 			}
-			const permAccessRow = await prisma.serverAccess.findFirst({
-				where: { serverId, userId },
-				select: { permissions: true },
-			});
-			const permHasFileAccess = Boolean(
-				permAccessRow?.permissions?.some((p: string) =>
-					(SFTP_FILE_ACCESS as readonly string[]).includes(p),
-				),
-			);
-			const permRolePerms = await resolveServerPermissions(
-				userId,
-				serverId,
-				permServerRow.nodeId,
-			);
-			const permDecision = decideServerAccess({
-				isOwner: permServerRow.ownerId === userId,
-				hasExplicitServerAccess: permHasFileAccess,
-				rolePermissions: permRolePerms,
-				hasNodeAccess: await hasNodeAccess(prisma, userId, permServerRow.nodeId),
-				requiredPermission: "file.read",
-			});
-			if (!permDecision.allowed) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
 			// Same capability as minting a short-lived token: file access is
 			// the SFTP capability, and the admin opt-in is the extra guard for
 			// a credential that does not expire.
-			if (!enforceKeyScope(request.user, "file.read")) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
+			const { failure } = await authorizeSftpRequest(
+				request,
+				reply,
+				permServerRow,
+				['file.read', 'file.write'],
+				{ mode: 'any' },
+			);
+			if (failure !== null) return reply;
 
 			const minted = await generatePermanentSftpToken(userId, serverId);
 			pushSftpTokensChanged(serverId);
@@ -352,9 +321,9 @@ export async function sftpRoutes(app: FastifyInstance) {
 	app.get(
 		"/api/sftp/tokens",
 		{
-			schema: { summary: "List SFTP tokens", tags: ["SFTP"], querystring: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true } } },
+			schema: { summary: "List SFTP tokens", tags: ["SFTP"], querystring: { type: "object", required: ["serverId"], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true }, 400: { type: "object", additionalProperties: true }, 403: { type: "object", additionalProperties: true }, 404: { type: "object", additionalProperties: true }, 423: { type: "object", additionalProperties: true } } },
 			preHandler: [authenticate],
-			config: { requiredPermission: "file.read" },
+			config: { requiredPermission: SFTP_LIST_KEY_SCOPE },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const userId = request.user?.userId;
@@ -368,35 +337,24 @@ export async function sftpRoutes(app: FastifyInstance) {
 
 			const server = await prisma.server.findUnique({
 				where: { id: serverId },
-				select: { ownerId: true, nodeId: true },
+				select: { id: true, ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
 			});
 			if (!server) {
 				return reply.status(404).send({ error: "Server not found" });
 			}
 
-			const isOwner = server.ownerId === userId;
-			// Server-scoped role resolution: global roles + RoleServerGrant +
-			// RoleNodeGrant rows covering this server. Token *values* stay
-			// visible to their owner only.
-			const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-			const sftpTokenAccessRow = await prisma.serverAccess.findFirst({
-				where: { serverId, userId },
-				select: { userId: true },
-			});
-			const sftpTokenDecision = decideServerAccess({
-				isOwner,
-				hasExplicitServerAccess: Boolean(sftpTokenAccessRow),
-				rolePermissions: rolePerms,
-				hasNodeAccess: await hasNodeAccess(prisma, userId, server.nodeId),
-				// Read-classified: admin.read reaches the listing via the
-				// admin_read branch (previously dead — the branch needs
-				// requiredPermission to fire).
-				requiredPermission: "file.read",
-			});
-			if (!sftpTokenDecision.allowed) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
-			const canManageTokens = canManageTokensFor(isOwner, rolePerms);
+			const { principal, failure } = await authorizeSftpRequest(
+				request,
+				reply,
+				server,
+				['file.read', 'file.write', SFTP_MANAGE_PERMISSION],
+				{ mode: 'any' },
+			);
+			if (failure !== null) return reply;
+			// Managers (server.share on this target, key ceiling included) see
+			// every user's metadata; everyone else sees only their own entries.
+			// Token *values* stay visible to their owner only.
+			const canManageTokens = canManageSftpTokens(principal, server);
 			const ephemeralTokens = listSftpTokensForServer(
 				serverId,
 				userId,
@@ -472,7 +430,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 		"/api/sftp/tokens/:targetUserId",
 		{
 			preHandler: [authenticate],
-			config: { requiredPermission: "file.read" },
+			config: { requiredPermission: SFTP_LIST_KEY_SCOPE },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const userId = request.user?.userId;
@@ -487,25 +445,24 @@ export async function sftpRoutes(app: FastifyInstance) {
 
 			const server = await prisma.server.findUnique({
 				where: { id: serverId },
-				select: { ownerId: true, nodeId: true },
+				select: { id: true, ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
 			});
 			if (!server) {
 				return reply.status(404).send({ error: "Server not found" });
 			}
 
-			const isOwner = server.ownerId === userId;
-			// Server-scoped role resolution (mirrors the list/revoke routes).
-			const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-			const canManageTokens = canManageTokensFor(isOwner, rolePerms);
-			// Revoking another user's token is a manage action: a narrow API
-			// key must hold server.update for it (self-revoke needs only the
-			// route's file.read ceiling).
-			if (
-				targetUserId !== userId &&
-				!enforceKeyScope(request.user, "server.update")
-			) {
-				return reply.status(403).send({ error: "Forbidden" });
-			}
+			// Self-revoke needs file access; cross-revoke needs server.share.
+			// evaluateServerAction intersects both with the API-key ceiling.
+			const isCrossRevoke = targetUserId !== userId;
+			const { principal, failure } = await authorizeSftpRequest(
+				request,
+				reply,
+				server,
+				isCrossRevoke ? [SFTP_MANAGE_PERMISSION] : ['file.read', 'file.write'],
+				{ mode: isCrossRevoke ? 'all' : 'any' },
+			);
+			if (failure !== null) return reply;
+			const canManageTokens = canManageSftpTokens(principal, server);
 			const revoked = revokeSftpToken(
 				targetUserId,
 				serverId,
@@ -535,7 +492,7 @@ export async function sftpRoutes(app: FastifyInstance) {
 		"/api/sftp/tokens",
 		{
 			preHandler: [authenticate],
-			config: { requiredPermission: "server.update" },
+			config: { requiredPermission: SFTP_MANAGE_PERMISSION },
 		},
 		async (request: FastifyRequest, reply: FastifyReply) => {
 			const userId = request.user?.userId;
@@ -549,20 +506,20 @@ export async function sftpRoutes(app: FastifyInstance) {
 
 			const server = await prisma.server.findUnique({
 				where: { id: serverId },
-				select: { ownerId: true, nodeId: true },
+				select: { id: true, ownerId: true, nodeId: true, suspendedAt: true, suspensionReason: true },
 			});
 			if (!server) {
 				return reply.status(404).send({ error: "Server not found" });
 			}
 
-			// Server-scoped role resolution (mirrors the list/revoke routes).
-			const rolePerms = await resolveServerPermissions(userId, serverId, server.nodeId);
-			const canManageTokens = canManageTokensFor(server.ownerId === userId, rolePerms);
-			if (!canManageTokens) {
-				return reply
-					.status(403)
-					.send({ error: "Only the server owner can revoke all tokens" });
-			}
+			const { failure } = await authorizeSftpRequest(
+				request,
+				reply,
+				server,
+				[SFTP_MANAGE_PERMISSION],
+				{ deniedMessage: 'Only the server owner or a server.share manager can revoke all tokens' },
+			);
+			if (failure !== null) return reply;
 
 			const count = await revokeAllSftpTokensForServer(serverId);
 			pushSftpTokensChanged(serverId);

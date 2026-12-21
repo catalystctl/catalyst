@@ -53,8 +53,8 @@ export interface CatalogCategory {
  * Catalog category id → group id.
  *
  * The `servers` category is deliberately absent: it is the one category that
- * spans both layers (`server.create`/`server.delete` are fleet-wide, the rest
- * are resource permissions), so it is split below.
+ * spans both layers (`server.create` is fleet-wide, the rest are resource
+ * permissions), so it is split below.
  */
 const CATEGORY_GROUP: Record<string, string> = {
   admin: 'system',
@@ -77,9 +77,10 @@ const CATEGORY_GROUP: Record<string, string> = {
 };
 
 /**
- * Panel-wide group for `servers`-category values the backend cannot scope
- * (`server.create`, and the `server.suspend` legacy alias). Everything else in
- * that category is a resource permission.
+ * Panel-wide group for `servers`-category values the backend cannot scope —
+ * today only `server.create`. `server.suspend` and `server.share` are canonical
+ * scoped values; suspend's legacy alias expansion to `server.archive` is a
+ * satisfaction mapping for old grants, not a classification.
  */
 const FLEET_GROUP = 'fleet';
 

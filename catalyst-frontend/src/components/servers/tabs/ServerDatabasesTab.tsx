@@ -30,7 +30,9 @@ interface Props {
  databasesError: boolean;
  databaseHosts: DatabaseHost[];
  databaseAllocation: number;
- canManageDatabases: boolean;
+ canCreateDatabases: boolean;
+ canRotateDatabases: boolean;
+ canDeleteDatabases: boolean;
  databaseHostId: string;
  onDatabaseHostIdChange: (id: string) => void;
  databaseName: string;
@@ -53,7 +55,9 @@ export default function ServerDatabasesTab({
  databasesError,
  databaseHosts: hostsProp,
  databaseAllocation,
- canManageDatabases,
+ canCreateDatabases,
+ canRotateDatabases,
+ canDeleteDatabases,
  databaseHostId,
  onDatabaseHostIdChange,
  databaseName,
@@ -95,7 +99,7 @@ export default function ServerDatabasesTab({
  actions={
  <div className="flex flex-wrap items-center justify-end gap-2">
  {serverId ? <LastUpdated queryKey={qk.serverDatabases(serverId)} /> : null}
- {canManageDatabases ? (
+ {canCreateDatabases ? (
  <>
  <select
  className="h-7 rounded-sm border border-border/60 bg-background/40 pl-2 pr-7 text-mini text-foreground outline-none transition-colors focus:border-primary focus:ring-1 focus:ring-primary/40"
@@ -163,8 +167,9 @@ export default function ServerDatabasesTab({
  {db.hostName} · {db.host}:{db.port}
  </div>
  </div>
- {canManageDatabases && (
+ {(canRotateDatabases || canDeleteDatabases) && (
  <div className="flex items-center gap-1.5">
+ {canRotateDatabases && (
  <button
  type="button"
  className="h-7 rounded-sm border border-border/60 px-2.5 text-mini font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground disabled:opacity-50"
@@ -174,6 +179,8 @@ export default function ServerDatabasesTab({
  >
  {t('tabs.databases.rotate')}
  </button>
+ )}
+ {canDeleteDatabases && (
  <button
  type="button"
  className="h-7 rounded-sm border border-danger/30 px-2.5 text-mini font-medium text-danger transition-colors hover:border-danger/50 hover:bg-danger/5 disabled:opacity-50"
@@ -182,6 +189,7 @@ export default function ServerDatabasesTab({
  >
  {t('common:actions.delete')}
  </button>
+ )}
  </div>
  )}
  </div>

@@ -254,8 +254,8 @@ export class MigrationProvisioningPhases extends MigrationCorePhases {
                 serverId: catalystServerId,
               },
             },
-            create: mapped.data,
-            update: { permissions: mapped.data.permissions },
+            create: { ...mapped.data, systemOwnerGrant: false },
+            update: { permissions: mapped.data.permissions, systemOwnerGrant: false },
           });
 
           await state.updateStepStatus(step.id, "completed", {

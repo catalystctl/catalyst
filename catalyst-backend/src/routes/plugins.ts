@@ -21,6 +21,9 @@ import {
 } from '../plugins/safety.js';
 import { summarizeLicensing } from '../plugins/licensing.js';
 import { summarizeExecutionTrust } from '../plugins/trust.js';
+import { hasGrant } from '../lib/permissions.js';
+import { flatPrincipalPermission } from '../lib/rbac/principal.js';
+import { requestRbacPrincipal } from '../lib/rbac/request.js';
 
 const EnablePluginSchema = z.object({
   enabled: z.boolean(),
@@ -39,17 +42,22 @@ const UpdatePluginPermissionsSchema = z.object({
   granted: z.array(z.string()),
 });
 
+// Panel-plugin surfaces gate on settings.read / settings.write (design spec
+// §3.1: "panel plugins"). The attached request Principal is authoritative when
+// present (exact canonical match, intersected with the API-key ceiling, so
+// targeted settings grants work); the flat-array hasGrant path is the
+// legacy/test fallback and still admits '*' and admin.write for any concrete
+// permission and admin.read for reads.
 const ensureAdmin = (
   request: any,
   reply: FastifyReply,
-  requiredPermission: 'admin.read' | 'admin.write' = 'admin.read',
+  requiredPermission: 'settings.read' | 'settings.write' = 'settings.read',
 ) => {
-  const perms: string[] = request.user?.permissions ?? [];
-  const isAdmin =
-    perms.includes('*') ||
-    perms.includes('admin.write') ||
-    (requiredPermission === 'admin.read' && perms.includes('admin.read'));
-  if (!isAdmin) {
+  const principal = requestRbacPrincipal(request);
+  const allowed = principal !== null
+    ? flatPrincipalPermission(principal, requiredPermission)
+    : hasGrant(request.user?.permissions ?? [], requiredPermission);
+  if (!allowed) {
     reply.status(403).send({
       success: false,
       error: 'Admin access required',
@@ -67,14 +75,12 @@ const ensureAdmin = (
  */
 const isAdminCaller = (
   request: any,
-  requiredPermission: 'admin.read' | 'admin.write' = 'admin.read',
+  requiredPermission: 'settings.read' | 'settings.write' = 'settings.read',
 ) => {
-  const perms: string[] = request.user?.permissions ?? [];
-  return (
-    perms.includes('*') ||
-    perms.includes('admin.write') ||
-    (requiredPermission === 'admin.read' && perms.includes('admin.read'))
-  );
+  const principal = requestRbacPrincipal(request);
+  return principal !== null
+    ? flatPrincipalPermission(principal, requiredPermission)
+    : hasGrant(request.user?.permissions ?? [], requiredPermission);
 };
 
 /**
@@ -105,7 +111,7 @@ function hasStoredValue(value: unknown): boolean {
  *
  * Password-typed keys are NOT dropped outright: each is reported as the mask
  * when a value is stored and as `null` when it is not, so an admin with only
- * `admin.read` can still see that a token is set (GHSA-35wg-f6pg-pwwh). The
+ * `settings.read` can still see that a token is set (GHSA-35wg-f6pg-pwwh). The
  * mask never carries any part of the secret.
  */
 function redactPluginConfigForNonAdmin(
@@ -174,7 +180,7 @@ function isPasswordConfigKey(plugin: { context?: { originalConfig?: unknown } },
 
 /**
  * Config schema projection for a caller that may read plugin config but not
- * write it (`admin.read`).
+ * write it (`settings.read`).
  *
  * Deliberate decision (GHSA-35wg-f6pg-pwwh): the schema is plugin.json metadata
  * — field names, types, options, descriptions and defaults — and carries no
@@ -183,7 +189,7 @@ function isPasswordConfigKey(plugin: { context?: { originalConfig?: unknown } },
  * than the disclosure of a field name. Password-typed `default` values are
  * still dropped: the loader persists plugin.json defaults as the initial stored
  * value on first load, so such a default can BE the live secret. Everything
- * else is passed through unchanged. Callers below `admin.read` never reach this
+ * else is passed through unchanged. Callers below `settings.read` never reach this
  * function — they get no schema at all.
  */
 function readOnlyPluginConfigSchema(schema: unknown): Record<string, unknown> | undefined {
@@ -337,7 +343,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.read');
+      const isAdmin = ensureAdmin(request, reply, 'settings.read');
       if (!isAdmin) return reply;
       const { forceRefresh } = request.query as { forceRefresh?: string };
       const result = await browseMarketplaces(app.log, { forceRefresh: forceRefresh === 'true', prisma });
@@ -366,7 +372,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.read');
+      const isAdmin = ensureAdmin(request, reply, 'settings.read');
       if (!isAdmin) return reply;
       const sources = await listMarketplaceSources(prisma);
       return { success: true, data: sources };
@@ -389,7 +395,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const parsed = AddMarketplaceSourceSchema.safeParse(request.body);
@@ -437,7 +443,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { id } = request.params as { id: string };
@@ -479,7 +485,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { id } = request.params as { id: string };
@@ -528,7 +534,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const parsed = InstallPluginSchema.safeParse(request.body);
@@ -602,7 +608,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { name } = request.params as { name: string };
@@ -695,8 +701,8 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
         return reply.status(404).send({ success: false, code: ErrorCodes.NOT_FOUND });
       }
 
-      const admin = isAdminCaller(request, 'admin.read');
-      // Sourcemaps embed the plugin's original source — admin.read-tier.
+      const admin = isAdminCaller(request, 'settings.read');
+      // Sourcemaps embed the plugin's original source — settings.read-tier.
       if (ext === '.map' && !admin) {
         return reply.status(403).send({
           success: false,
@@ -759,7 +765,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       const registry = pluginLoader.getRegistry();
       const plugins = registry.getAll();
 
-      if (!isAdminCaller(request, 'admin.read')) {
+      if (!isAdminCaller(request, 'settings.read')) {
         const renderable = plugins.filter(
           (p) => p.status === 'enabled' && Boolean(p.manifest.frontend),
         );
@@ -825,9 +831,9 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      // Plugin detail (capabilities, consent, licensing) is admin.read-tier
+      // Plugin detail (capabilities, consent, licensing) is settings.read-tier
       // (TARGET-VOCABULARY §2.1).
-      if (!ensureAdmin(request, reply, 'admin.read')) return reply;
+      if (!ensureAdmin(request, reply, 'settings.read')) return reply;
       const { name } = request.params as { name: string };
       const registry = pluginLoader.getRegistry();
       const plugin = registry.get(name);
@@ -842,11 +848,11 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
 
       const row = await prisma.plugin.findUnique({ where: { name }, select: SAFETY_SELECT });
 
-      // GHSA-35wg-f6pg-pwwh: `admin.read` is the read-only delegated tier and
+      // GHSA-35wg-f6pg-pwwh: `settings.read` is the read-only delegated tier and
       // must not receive reusable credentials. Only a caller holding
-      // `admin.write` (or `*`) gets the fully merged runtime config.
-      const canWriteConfig = isAdminCaller(request, 'admin.write');
-      const canReadConfig = isAdminCaller(request, 'admin.read');
+      // `settings.write` (or `*`) gets the fully merged runtime config.
+      const canWriteConfig = isAdminCaller(request, 'settings.write');
+      const canReadConfig = isAdminCaller(request, 'settings.read');
 
       return {
         success: true,
@@ -907,7 +913,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { name } = request.params as { name: string };
@@ -1011,7 +1017,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const { name } = request.params as { name: string };
       if (!isValidPluginName(name)) {
@@ -1057,7 +1063,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const userId: string | undefined = request.user?.userId;
       const { name } = request.params as { name: string };
@@ -1152,7 +1158,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      const isAdmin = ensureAdmin(request, reply, 'admin.write');
+      const isAdmin = ensureAdmin(request, reply, 'settings.write');
       if (!isAdmin) return reply;
       const { name } = request.params as { name: string };
       const parsed = UpdatePluginConfigSchema.safeParse(request.body);
@@ -1225,9 +1231,9 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
       onRequest: [app.authenticate],
     },
     async (request, reply) => {
-      // Frontend manifests are admin.read-tier (TARGET-VOCABULARY §2.1) —
+      // Frontend manifests are settings.read-tier (TARGET-VOCABULARY §2.1) —
       // the redaction below stays as defense-in-depth.
-      if (!ensureAdmin(request, reply, 'admin.read')) return reply;
+      if (!ensureAdmin(request, reply, 'settings.read')) return reply;
       const { name } = request.params as { name: string };
       const registry = pluginLoader.getRegistry();
       const plugin = registry.get(name);
@@ -1257,7 +1263,7 @@ export async function pluginRoutes(app: FastifyInstance, pluginLoader: PluginLoa
           // SECURITY: see redactPluginConfigForNonAdmin — stored secret values
           // (password fields) are masked unless the caller may write plugin
           // config (GHSA-35wg-f6pg-pwwh).
-          config: isAdminCaller(request, 'admin.write')
+          config: isAdminCaller(request, 'settings.write')
             ? plugin.manifest.config
             : redactPluginConfigForNonAdmin(
                 plugin.manifest.config,

@@ -32,7 +32,21 @@ import {
 import { matchFilter, applyUpdateOperators } from './path-utils.js';
 import { normalizePermissionList } from './safety.js';
 import { createPluginCapabilities } from './capabilities.js';
-import { hasGrant } from '../lib/permissions.js';
+import { hasGrant, invalidateAdminUserCache, invalidateNodeAccessCache } from '../lib/permissions.js';
+import { invalidateUserPermissions } from '../lib/permissions-catalog.js';
+import { requestRbacPrincipal, resolveRequestPrincipal } from '../lib/rbac/request.js';
+import { flatPrincipalPermission } from '../lib/rbac/principal.js';
+import {
+  canNodeOnTarget,
+  canNodeServersOnTarget,
+  canServer as canServerOnTarget,
+} from '../lib/rbac/check.js';
+import { isProtectedAccount, isProtectedRole, rbacGrantsOnly } from '../lib/rbac/guards.js';
+import { narrowAssignmentsForHolders } from '../lib/rbac/assignment-narrowing.js';
+import { runSerializableGrantRetry } from '../lib/rbac/role-grants.js';
+import { invalidateRbacResolver } from '../lib/rbac/resolver.js';
+import { permissionFamily } from '../lib/rbac/vocabulary.js';
+import type { Principal } from '../lib/rbac/types.js';
 
 // ── Simple unique ID generator ──────────────────────────────────────────────
 function generateId(): string {
@@ -740,7 +754,55 @@ export function createPluginContext(
     return perms.includes('*') || perms.includes(token);
   };
 
-  /** Connect/disconnect roles on a user, gated on roles.assign and audited. */
+  /**
+   * Caller-permission evaluation for the plugin route helpers (design §5.7).
+   * Principal-first: panel tokens answer via canPanel, node/server-family
+   * strings through the one-release target-less compat check, and every
+   * answer intersects the API-key ceiling inside the shared checks. A
+   * manifest userPermissions entry may declare scope 'server', which makes
+   * an otherwise-unknown token a server-family token. Requests without an
+   * attached principal keep the legacy flat-array hasGrant semantics for
+   * one release (legacy harnesses and stale callers).
+   */
+  const manifestServerTokens = new Set(
+    (manifest.userPermissions ?? [])
+      .filter((entry) => entry?.scope === 'server')
+      .map((entry) => entry.id),
+  );
+
+  const principalPermitsToken = (principal: Principal, token: string): boolean => {
+    if (token === 'admin.write' || token === 'admin.read') {
+      // Retired admin bits keep their expanded-set meaning for one release.
+      return flatPrincipalPermission(principal, token);
+    }
+    if (manifestServerTokens.has(token) && permissionFamily(token) === null) {
+      // Declared server token without a target: target-less compat answer.
+      return canNodeServersOnTarget(principal, token, null);
+    }
+    return flatPrincipalPermission(principal, token);
+  };
+
+  const callerPermitsAny = (request: FastifyRequest, required: readonly string[]): boolean => {
+    const principal = requestRbacPrincipal(request);
+    if (principal !== null) {
+      return required.some((token) => principalPermitsToken(principal, token));
+    }
+    const perms: string[] = request?.user?.permissions ?? [];
+    return required.some((token) => hasGrant(perms, token));
+  };
+
+  /**
+   * Connect/disconnect roles on a user, gated on roles.assign and audited.
+   *
+   * RBAC contract (design §14.2/§15.3/§15.10, ruling C8): the plugin acts
+   * through the same guards as any membership change and never holds
+   * superuser, so it may assign or remove any NON-protected role, but:
+   * - personal Direct-access roles are rejected by every assignment path;
+   * - protected roles are refused for both assign and remove;
+   * - removing a role from a protected account is superuser-only.
+   * After a successful write, cache invalidation and the derived
+   * better-auth User.role sync run exactly as for any membership change.
+   */
   const modifyUserRoles = async (
     userId: string,
     roleIds: string[],
@@ -754,18 +816,115 @@ export function createPluginContext(
     if (ids.length === 0) return;
 
     // Only touch roles that exist — unknown ids would make the write fail and
-    // likely mean stale mappings.
-    const existing = await prisma.role.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, name: true },
-    });
-    if (existing.length === 0) return;
-    const existingIds = existing.map((r) => r.id);
+    // likely mean stale mappings. Protection-relevant fields are loaded so
+    // the shared guards can evaluate the role on live rows.
+    const loadRoles = (client: PrismaClient) =>
+      client.role.findMany({
+        where: { id: { in: ids } },
+        select: {
+          id: true,
+          name: true,
+          personalForUserId: true,
+          administratorLevel: true,
+          migratedFrom: true,
+          permissions: true,
+          grants: {
+            select: {
+              id: true,
+              roleId: true,
+              scope: true,
+              nodeId: true,
+              serverId: true,
+              permissions: true,
+              expiresAt: true,
+            },
+          },
+        },
+      });
 
-    await prisma.user.update({
-      where: { id: userId },
-      data: { roles: { [op]: existingIds.map((id) => ({ id })) } },
-    });
+    type BridgeRoleRow = Awaited<ReturnType<typeof loadRoles>>[number];
+
+    const assertRoleBridgeAllowed = async (client: PrismaClient, roles: BridgeRoleRow[]) => {
+      const personal = roles.filter(
+        (role) => role.personalForUserId !== null && role.personalForUserId !== undefined,
+      );
+      if (personal.length > 0) {
+        pluginLogger.warn(
+          { userId, op, roles: personal.map((r) => r.name) },
+          'Plugin role bridge refused a personal Direct access role',
+        );
+        throw new Error(
+          'Permission denied: personal Direct access roles cannot be assigned through the plugin role bridge',
+        );
+      }
+
+      for (const role of roles) {
+        if (await isProtectedRole(client, role)) {
+          pluginLogger.warn(
+            { userId, op, role: role.name },
+            'Plugin role bridge refused a protected role',
+          );
+          throw new Error(
+            `Permission denied: role "${role.name}" is protected and cannot be changed through the plugin role bridge`,
+          );
+        }
+      }
+
+      if (op === 'disconnect' && (await isProtectedAccount(client, userId))) {
+        pluginLogger.warn({ userId, op }, 'Plugin role bridge refused role removal from a protected account');
+        throw new Error(
+          'Permission denied: removing roles from a protected account requires a superuser',
+        );
+      }
+    };
+
+    let existing: BridgeRoleRow[] = [];
+    if (await rbacGrantsOnly(prisma)) {
+      // Grants mode: re-check protection against the transaction snapshot,
+      // write the membership and narrow the holder's grants-mode
+      // NodeAssignment rows in one Serializable transaction, matching every
+      // panel membership path (assignment narrowing is monotonic).
+      existing = await runSerializableGrantRetry(prisma, async (tx) => {
+        const client = tx as unknown as PrismaClient;
+        const roles = await loadRoles(client);
+        if (roles.length === 0) return roles;
+        await assertRoleBridgeAllowed(client, roles);
+        await client.user.update({
+          where: { id: userId },
+          data: { roles: { [op]: roles.map((role) => ({ id: role.id })) } },
+        });
+        await narrowAssignmentsForHolders(client, {
+          userIds: [userId],
+          roleIds: roles.map((role) => role.id),
+        });
+        return roles;
+      });
+      if (existing.length === 0) return;
+    } else {
+      existing = await loadRoles(prisma);
+      if (existing.length === 0) return;
+      await assertRoleBridgeAllowed(prisma, existing);
+      const existingIds = existing.map((r) => r.id);
+      await prisma.user.update({
+        where: { id: userId },
+        data: { roles: { [op]: existingIds.map((id) => ({ id })) } },
+      });
+    }
+
+    // Sync + invalidation as for any membership change (design §13.9/§14.2).
+    invalidateUserPermissions(userId);
+    invalidateRbacResolver(userId);
+    invalidateAdminUserCache(userId);
+    invalidateNodeAccessCache(userId);
+    try {
+      // Lazy import: auth.ts enforces env secrets at module load, which must
+      // not run for tooling that imports the plugin context directly.
+      const { syncUserAdminRoleColumn } = await import('../auth.js');
+      await syncUserAdminRoleColumn(userId);
+    } catch {
+      // Derived-column sync records its own failures; it must not fail the
+      // membership mutation.
+    }
 
     void recordAudit(prisma, manifest.name, op === 'connect' ? 'auth.roles_assigned' : 'auth.roles_removed', {
       userId,
@@ -841,6 +1000,31 @@ export function createPluginContext(
         }
       }
 
+      // Design §5.7/§13.9: resolve each declared token's grant family so the
+      // dispatcher can evaluate server tokens with canServer against the
+      // route's :serverId target. Canonical vocabulary wins; a manifest
+      // userPermissions entry may declare scope 'server'; anything else
+      // defaults to panel (unknown plugin tokens are panel-scoped).
+      const requiredPermissionFamilies: Record<string, 'panel' | 'node' | 'server'> = {};
+      for (const permission of requiredPermissions) {
+        requiredPermissionFamilies[permission] =
+          permissionFamily(permission) ??
+          (manifestServerTokens.has(permission) ? 'server' : 'panel');
+      }
+      // A server-family token needs a :serverId path segment to evaluate
+      // against. For one release a target-less server token logs a warning
+      // instead of failing plugin load; the dispatcher then applies the
+      // target-less compat check.
+      const hasServerTarget = options.url.split('/').some((segment) => segment === ':serverId');
+      for (const permission of requiredPermissions) {
+        if (requiredPermissionFamilies[permission] === 'server' && !hasServerTarget) {
+          pluginLogger.warn(
+            { route: prefixedPath, permission },
+            'Route declares a server-family requiredPermission without a :serverId path parameter — target-less compat check applies for one release',
+          );
+        }
+      }
+
       const routeOptions: RouteOptions = {
         ...options,
         url: prefixedPath,
@@ -848,6 +1032,7 @@ export function createPluginContext(
           ...(options.config as object | undefined),
           auth: authMode,
           requiredPermissions,
+          requiredPermissionFamilies,
         },
       };
       // SECURITY: Always inject host authentication middleware.
@@ -1229,19 +1414,22 @@ export function createPluginContext(
     },
 
     /**
-     * True when the request user holds any of the given permission strings.
-     * hasGrant semantics: `*` grants everything, admin.write satisfies any
-     * concrete permission, admin.read satisfies read-class permissions, and
-     * legacy split values keep satisfying the values they were split into.
-     * Use for soft checks inside handlers.
+     * True when the request caller holds any of the given permission strings.
+     * Evaluates the request's RBAC principal when host auth attached one;
+     * node/server-family strings use the one-release target-less compat
+     * check and every answer intersects the API-key ceiling. Without an
+     * attached principal, legacy hasGrant semantics apply (`*` grants
+     * everything, admin.write satisfies any concrete permission, admin.read
+     * satisfies read-class permissions, legacy split values keep satisfying
+     * the values they were split into). Use for soft checks inside handlers.
      */
     hasPermission(request: any, ...required: string[]): boolean {
-      const perms: string[] = request?.user?.permissions ?? [];
-      return required.some((p) => hasGrant(perms, p));
+      return callerPermitsAny(request, required);
     },
 
     /**
      * Fastify-style preHandler that requires at least one of the given permissions.
+     * Same principal-first evaluation as hasPermission.
      *
      * @example
      * context.registerRoute({
@@ -1253,8 +1441,7 @@ export function createPluginContext(
      */
     requirePermission(...required: string[]) {
       return async (request: FastifyRequest, reply: FastifyReply) => {
-        const perms: string[] = (request as any)?.user?.permissions ?? [];
-        if (required.some((p) => hasGrant(perms, p))) {
+        if (callerPermitsAny(request, required)) {
           return;
         }
         return reply.status(403).send({
@@ -1262,6 +1449,41 @@ export function createPluginContext(
           error: `Permission denied: requires one of [${required.join(', ')}]`,
         });
       };
+    },
+
+    /**
+     * Target-aware server check (design §5.7). Resolves the request
+     * principal (attached by host auth, or resolved live) and evaluates
+     * canServer against the loaded server target, so owner implicit
+     * permissions and API-key ceilings apply exactly as on panel routes.
+     * Fail-closed: an unknown server id or unresolvable principal answers
+     * false. Suspension (423) remains a route concern, not this check.
+     */
+    async canServer(request: FastifyRequest, permission: string, serverId: string): Promise<boolean> {
+      try {
+        const principal = await resolveRequestPrincipal(request);
+        const target = await prisma.server.findUnique({
+          where: { id: serverId },
+          select: { id: true, nodeId: true, ownerId: true },
+        });
+        if (!target) return false;
+        return canServerOnTarget(principal, permission, target);
+      } catch {
+        return false;
+      }
+    },
+
+    /**
+     * Target-aware node check (design §5.7). Fail-closed when the principal
+     * cannot be resolved.
+     */
+    async canNode(request: FastifyRequest, permission: string, nodeId: string): Promise<boolean> {
+      try {
+        const principal = await resolveRequestPrincipal(request);
+        return canNodeOnTarget(principal, permission, nodeId);
+      } catch {
+        return false;
+      }
     },
 
     // ── Auth bridge (external sign-in plugins) ──────────────────────────
@@ -1369,11 +1591,13 @@ export function createPluginContext(
         if (!hasCapability('roles.assign')) {
           throw new Error('Permission denied: roles.assign permission required to list roles');
         }
+        // Personal Direct-access roles are excluded from every role list.
         const roles = await prisma.role.findMany({
+          where: { personalForUserId: null },
           select: { id: true, name: true, description: true },
           orderBy: { name: 'asc' },
         });
-        return roles;
+        return roles.map((role) => ({ id: role.id, name: role.name, description: role.description }));
       },
 
       async listUserRoles(userId: string) {
@@ -1382,9 +1606,13 @@ export function createPluginContext(
         }
         const user = await prisma.user.findUnique({
           where: { id: userId },
-          select: { roles: { select: { id: true, name: true, description: true } } },
+          select: {
+            roles: { select: { id: true, name: true, description: true, personalForUserId: true } },
+          },
         });
-        return user?.roles ?? [];
+        return (user?.roles ?? [])
+          .filter((role) => role.personalForUserId === null || role.personalForUserId === undefined)
+          .map((role) => ({ id: role.id, name: role.name, description: role.description }));
       },
 
       async assignRoles(userId: string, roleIds: string[], options?: { reason?: string }) {

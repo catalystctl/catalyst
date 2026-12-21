@@ -22,6 +22,7 @@ const SCOPED = [
   'server.startup', 'server.resources',
   'server.network', 'server.storage', 'server.archive', 'server.migrate',
   'server.transfer', 'server.delete', 'server.schedule', 'server.clone',
+  'server.suspend', 'server.share',
   'console.read', 'console.write',
   'file.read', 'file.write',
   'backup.read', 'backup.create', 'backup.restore', 'backup.delete', 'backup.download',
@@ -71,8 +72,12 @@ describe('buildPermissionGroups', () => {
     // Scopable server permissions belong to the resource layer...
     expect(serverOpsValues).toContain('server.start');
     expect(serverOpsValues).toContain('server.delete');
-    // ...and the two the backend cannot scope are fleet-wide only.
-    expect(fleetValues.sort()).toEqual(['server.create', 'server.suspend']);
+    expect(serverOpsValues).toContain('server.suspend');
+    expect(serverOpsValues).toContain('server.share');
+    // ...and only server.create is panel/fleet-wide. suspend and share are
+    // canonical scoped values (suspend keeps its legacy alias expansion to
+    // server.archive, which is a satisfaction mapping, not a classification).
+    expect(fleetValues.sort()).toEqual(['server.create']);
   });
 
   it('orders resource groups before panel-wide groups', () => {

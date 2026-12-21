@@ -8,6 +8,16 @@ type ApiResponse<T> = {
   error?: string;
 };
 
+export type NodeCreationTarget = Pick<
+  NodeInfo,
+  'id' | 'name' | 'locationId' | 'location' | 'hostCpuSet'
+>;
+
+export type NodeCreationInventory = {
+  allocations: Array<Pick<NodeAllocation, 'id' | 'ip' | 'port' | 'alias'>>;
+  ipPools: Array<{ id: string; networkName: string; cidr: string; availableCount: number }>;
+};
+
 export type NodeAssignment = {
   id: string;
   nodeId: string;
@@ -24,6 +34,21 @@ export type NodeAssignment = {
 export const nodesApi = {
   list: async () => {
     const data = await apiClient.get<ApiResponse<NodeInfo[]>>('/api/nodes');
+    return Array.isArray(data.data) ? data.data : [];
+  },
+  creationTargets: async () => {
+    const data = await apiClient.get<ApiResponse<NodeCreationTarget[]>>('/api/nodes/creation-targets');
+    return Array.isArray(data.data) ? data.data : [];
+  },
+  creationInventory: async (nodeId: string) => {
+    const data = await apiClient.get<ApiResponse<NodeCreationInventory>>(`/api/nodes/${nodeId}/creation-inventory`);
+    return data.data ?? { allocations: [], ipPools: [] };
+  },
+  creationAvailableIps: async (nodeId: string, networkName: string, limit = 200) => {
+    const data = await apiClient.get<ApiResponse<string[]>>(
+      `/api/nodes/${nodeId}/creation-inventory/ips`,
+      { params: { networkName, limit } },
+    );
     return Array.isArray(data.data) ? data.data : [];
   },
   get: async (nodeId: string) => {

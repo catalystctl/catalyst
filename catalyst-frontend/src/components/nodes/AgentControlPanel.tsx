@@ -92,9 +92,10 @@ const logKey = (l: AgentLogEntry) => `${l.timestamp}|${l.target}|${l.message}`;
 interface AgentControlPanelProps {
   node: NodeInfo;
   stats: NodeStats | null | undefined;
+  canControl: boolean;
 }
 
-export default function AgentControlPanel({ node, stats }: AgentControlPanelProps) {
+export default function AgentControlPanel({ node, stats, canControl }: AgentControlPanelProps) {
   const { t } = useTranslation('nodes');
   const [activeTab, setActiveTab] = useState<AgentTab>('status');
   const tabLabels: Record<AgentTab, string> = {
@@ -162,14 +163,16 @@ export default function AgentControlPanel({ node, stats }: AgentControlPanelProp
                 agentVersion={agentVersion ?? null}
                 updateAvailable={updateAvailable}
                 latestVersion={latestVersion}
+                canControl={canControl}
               />
             )}
-            {activeTab === 'config' && <AgentConfigTab nodeId={node.id} />}
+            {activeTab === 'config' && <AgentConfigTab nodeId={node.id} canControl={canControl} />}
             {activeTab === 'actions' && (
               <AgentActionsTab
                 nodeId={node.id}
                 isOnline={isOnline}
                 node={node}
+                canControl={canControl}
               />
             )}
           </>
@@ -651,11 +654,13 @@ function AgentUpdateTab({
   agentVersion,
   updateAvailable,
   latestVersion,
+  canControl,
 }: {
   nodeId: string;
   agentVersion: string | null;
   updateAvailable: boolean;
   latestVersion: string | null;
+  canControl: boolean;
 }) {
   const { t } = useTranslation('nodes');
   const queryClient = useQueryClient();
@@ -754,20 +759,22 @@ function AgentUpdateTab({
             </>
           )}
         </div>
-        <Button
-          variant={updateAvailable ? 'default' : 'outline'}
-          size="sm"
-          onClick={() => updateMutation.mutate()}
-          disabled={!updateAvailable || updateMutation.isPending || isUpdating}
-          className="h-8 gap-1.5 px-3 text-mini"
-        >
-          {updateMutation.isPending ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
-          ) : (
-            <Upload className="h-3 w-3" />
-          )}
-          {updateAvailable ? t('agent.updateAgent') : t('agent.noUpdate')}
-        </Button>
+        {canControl && (
+          <Button
+            variant={updateAvailable ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => updateMutation.mutate()}
+            disabled={!updateAvailable || updateMutation.isPending || isUpdating}
+            className="h-8 gap-1.5 px-3 text-mini"
+          >
+            {updateMutation.isPending ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Upload className="h-3 w-3" />
+            )}
+            {updateAvailable ? t('agent.updateAgent') : t('agent.noUpdate')}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -776,7 +783,7 @@ function AgentUpdateTab({
 // ══════════════════════════════════════════════════════════════════════════
 // CONFIG TAB
 // ══════════════════════════════════════════════════════════════════════════
-function AgentConfigTab({ nodeId }: { nodeId: string }) {
+function AgentConfigTab({ nodeId, canControl }: { nodeId: string; canControl: boolean }) {
   const { t } = useTranslation('nodes');
   const queryClient = useQueryClient();
   const [editContent, setEditContent] = useState<string | null>(null);
@@ -836,6 +843,7 @@ function AgentConfigTab({ nodeId }: { nodeId: string }) {
         <textarea
           value={editContent ?? ''}
           onChange={(e) => setEditContent(e.target.value)}
+          readOnly={!canControl}
           spellCheck={false}
           className="w-full min-h-[320px] rounded-sm border border-border/50 bg-surface-0 p-3 font-mono text-micro leading-relaxed text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary/40 resize-y"
         />
@@ -856,7 +864,7 @@ function AgentConfigTab({ nodeId }: { nodeId: string }) {
             variant="outline"
             size="sm"
             onClick={() => setEditContent(config?.content ?? '')}
-            disabled={!hasChanges}
+            disabled={!canControl || !hasChanges}
             className="h-8 gap-1.5 px-3 text-mini"
           >
             <RotateCcw className="h-3 w-3" />
@@ -866,7 +874,7 @@ function AgentConfigTab({ nodeId }: { nodeId: string }) {
             variant="default"
             size="sm"
             onClick={() => setShowSaveConfirm(true)}
-            disabled={!hasChanges || saveMutation.isPending}
+            disabled={!canControl || !hasChanges || saveMutation.isPending}
             className="h-8 gap-1.5 px-3 text-mini"
           >
             {saveMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
@@ -876,7 +884,7 @@ function AgentConfigTab({ nodeId }: { nodeId: string }) {
       </div>
 
       <ConfirmDialog
-        open={showSaveConfirm}
+        open={canControl && showSaveConfirm}
         title={t('agent.applyTitle')}
         message={
           <div className="space-y-3">
@@ -908,7 +916,7 @@ function AgentConfigTab({ nodeId }: { nodeId: string }) {
 // ══════════════════════════════════════════════════════════════════════════
 // ACTIONS TAB
 // ══════════════════════════════════════════════════════════════════════════
-function AgentActionsTab({ nodeId, isOnline, node }: { nodeId: string; isOnline: boolean; node: NodeInfo }) {
+function AgentActionsTab({ nodeId, isOnline, node, canControl }: { nodeId: string; isOnline: boolean; node: NodeInfo; canControl: boolean }) {
   const { t } = useTranslation('nodes');
   const queryClient = useQueryClient();
   const [restartConfirm, setRestartConfirm] = useState(false);
@@ -955,7 +963,7 @@ function AgentActionsTab({ nodeId, isOnline, node }: { nodeId: string; isOnline:
       description: t('agent.action.restartDescription'),
       variant: 'outline' as const,
       danger: true,
-      disabled: !isOnline,
+      disabled: !isOnline || !canControl,
       onClick: () => setRestartConfirm(true),
     },
     {
@@ -1036,7 +1044,7 @@ function AgentActionsTab({ nodeId, isOnline, node }: { nodeId: string; isOnline:
       })}
 
       <ConfirmDialog
-        open={restartConfirm}
+        open={canControl && restartConfirm}
         title={t('agent.restartTitle')}
         message={t('agent.restartMessage', { name: node.name })}
         confirmText={t('agent.restartConfirm')}

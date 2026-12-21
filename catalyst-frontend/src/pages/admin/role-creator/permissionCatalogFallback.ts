@@ -30,6 +30,7 @@ export const FALLBACK_PERMISSION_CATEGORIES: CatalogCategory[] = [
       { value: 'server.stop', label: 'Stop servers' },
       { value: 'server.delete', label: 'Delete servers' },
       { value: 'server.suspend', label: 'Suspend servers' },
+      { value: 'server.share', label: 'Manage server access and sharing' },
       { value: 'server.transfer', label: 'Transfer ownership' },
       { value: 'server.schedule', label: 'Manage schedules/tasks' },
       { value: 'server.update', label: 'Update server settings' },

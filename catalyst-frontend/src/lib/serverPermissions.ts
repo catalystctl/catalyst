@@ -43,6 +43,8 @@ export const FALLBACK_SERVER_PERMISSIONS: string[] = [
   'server.delete',
   'server.schedule',
   'server.clone',
+  'server.suspend',
+  'server.share',
   'console.read',
   'console.write',
   'file.read',
@@ -108,6 +110,10 @@ export function serverPermissionLabel(perm: string): string {
       return i18n.t('serverPermissions.schedule', { ns: 'common' });
     case 'server.clone':
       return i18n.t('serverPermissions.clone', { ns: 'common' });
+    case 'server.suspend':
+      return i18n.t('serverPermissions.suspend', { ns: 'common' });
+    case 'server.share':
+      return i18n.t('serverPermissions.share', { ns: 'common' });
     case 'console.read':
       return i18n.t('serverPermissions.consoleRead', { ns: 'common' });
     case 'console.write':

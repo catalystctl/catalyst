@@ -10,6 +10,15 @@ vi.mock('../../stores/authStore', async (importOriginal) => {
   };
 });
 
+vi.mock('../../hooks/useEffectiveAccess', async () => {
+  const { hasAnyPermission } = await import('../../utils/permissions');
+  return {
+    useEffectiveAccess: () => ({
+      check: (required: readonly string[]) => hasAnyPermission(mockUser.current?.permissions, required),
+    }),
+  };
+});
+
 const mockUpdateCheck = vi.hoisted(() => ({ current: undefined as any }));
 vi.mock('../../hooks/useUpdateCheck', () => ({
   useUpdateCheck: () => ({ data: mockUpdateCheck.current }),

@@ -29,6 +29,7 @@ vi.mock('../../servers/EulaPrompt', () => ({ default: () => null }));
 vi.mock('../../files/UploadProgressIndicator', () => ({ default: () => <div data-testid="upload-progress" /> }));
 vi.mock('../../files/DownloadProgressIndicator', () => ({ default: () => <div data-testid="download-progress" /> }));
 vi.mock('../../../hooks/useServerStateUpdates', () => ({ useServerStateUpdates: () => {} }));
+vi.mock('../../../hooks/useEffectiveAccess', () => ({ useEffectiveAccess: () => ({ check: () => false }) }));
 vi.mock('../../../hooks/useSseAdminEvents', () => ({ useSseAdminEvents: () => {} }));
 vi.mock('../../../hooks/useProfileSync', () => ({ useProfileSync: () => {} }));
 vi.mock('../../../hooks/usePanelBranding', () => ({

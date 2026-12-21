@@ -21,6 +21,7 @@ import { createHash } from 'crypto';
 import { SimpleCache } from './cache.js';
 import { registerCacheStats } from './cache.js';
 import { broadcastCacheInvalidate, onCacheInvalidate } from './cache-bus.js';
+import type { Principal } from './rbac/types.js';
 
 export type CachedRequestUser = {
 	userId: string;
@@ -28,6 +29,7 @@ export type CachedRequestUser = {
 	username?: string;
 	apiKeyId?: string;
 	permissions: string[];
+	rbacPrincipal?: Principal;
 };
 
 const DEFAULT_TTL_MS = 10_000;

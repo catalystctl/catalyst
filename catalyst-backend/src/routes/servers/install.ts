@@ -1,13 +1,16 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { prisma } from "../../db.js";
 import { createAuditLog, buildServerAuditDetails } from "../../middleware/audit.js";
-import { ServerState, ServerStateMachine, checkIsAdmin, ensureNotSuspended, ensureServerAccess } from './_helpers.js';
+import { ServerState, ServerStateMachine, ensureServerAccess } from './_helpers.js';
 import { emitServerOperationProgress } from "../../lib/server-operation-progress.js";
 import { buildInstallCommand, InstallPayloadError } from "../../services/server-install.js";
 import { emitServerStatusEvent } from "../../plugins/host-events.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { pushServerState, ensurePowerAccess } from './power-shared.js';
+import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
+import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
+import type { ServerEnvironmentExecutionTrust } from "../../lib/server-environment.js";
 
 /** Publish INSTALLING with an optimistic-concurrency claim before dispatch.
  * Both the initial claim and rollback include the updatedAt token: a status-only
@@ -98,6 +101,18 @@ export async function dispatchInstallCommand(
 
 
 export async function installRoutes(app: FastifyInstance) {
+  /**
+   * Installer environment trust, resolved from the compiled request principal
+   * (user access intersected with the API-key ceiling). Only the legacy
+   * admin.write-equivalent tier may carry undeclared stored environment keys
+   * into a privileged installer; everyone else is filtered to template-
+   * declared keys.
+   */
+  const installTrust = async (request: FastifyRequest): Promise<ServerEnvironmentExecutionTrust> => {
+    const principal = await resolveRequestPrincipal(request);
+    return flatPrincipalPermission(principal, 'admin.write') ? 'admin' : 'non-admin';
+  };
+
   app.post(
     "/:serverId/install",
     { schema: { summary: "Install a server", description: "Install the selected server image and files.", tags: ["Power"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, response: { 200: { type: "object", additionalProperties: true } } },  onRequest: [app.authenticate], config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
@@ -114,10 +129,6 @@ export async function installRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       // Check permissions
@@ -147,7 +158,7 @@ export async function installRoutes(app: FastifyInstance) {
       let payload: ReturnType<typeof buildInstallCommand>;
       try {
         payload = buildInstallCommand(server, "install_server", {
-          trust: checkIsAdmin(request, "admin.write") ? "admin" : "non-admin",
+          trust: await installTrust(request),
         });
       } catch (error: any) {
         if (error instanceof InstallPayloadError) {
@@ -224,10 +235,6 @@ export async function installRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
-      }
-
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.reinstall"]))) {
         return reply;
@@ -255,7 +262,7 @@ export async function installRoutes(app: FastifyInstance) {
       let payload: ReturnType<typeof buildInstallCommand>;
       try {
         payload = buildInstallCommand(server, "reinstall_server", {
-          trust: checkIsAdmin(request, "admin.write") ? "admin" : "non-admin",
+          trust: await installTrust(request),
           pullLatestImage: (request.body as { pullLatestImage?: boolean } | undefined)?.pullLatestImage === true,
         });
       } catch (error: any) {
@@ -331,10 +338,6 @@ export async function installRoutes(app: FastifyInstance) {
 
       if (!server) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
-      }
-
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
       }
 
       // Install and reinstall both land in `installing`; either permission can cancel.
@@ -501,10 +504,6 @@ export async function installRoutes(app: FastifyInstance) {
         return apiError(reply, 404, ErrorCodes.SERVER_NOT_FOUND, "Server not found");
       }
 
-      if (!ensureNotSuspended(server, reply)) {
-        return reply;
-      }
-
       // Check permissions
       if (!(await ensurePowerAccess(request, reply, server, ["server.rebuild"]))) {
         return reply;
@@ -538,7 +537,7 @@ export async function installRoutes(app: FastifyInstance) {
       let payload: ReturnType<typeof buildInstallCommand>;
       try {
         payload = buildInstallCommand(server, "rebuild_server", {
-          trust: checkIsAdmin(request, "admin.write") ? "admin" : "non-admin",
+          trust: await installTrust(request),
           pullLatestImage: (request.body as { pullLatestImage?: boolean } | undefined)?.pullLatestImage === true,
         });
       } catch (error: any) {

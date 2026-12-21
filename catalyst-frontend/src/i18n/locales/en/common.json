@@ -1,5 +1,6 @@
 {
   "actions": {
+    "add": "Add",
     "apply": "Apply",
     "back": "Back",
     "cancel": "Cancel",
@@ -144,10 +145,12 @@
     "reinstall": "Reinstall server",
     "resources": "Change resources & allocations",
     "schedule": "Manage schedules & tasks",
+    "share": "Manage server access & sharing",
     "start": "Start server",
     "startup": "Edit startup command & variables",
     "stop": "Stop / kill server",
     "storage": "Resize server storage",
+    "suspend": "Suspend server",
     "transfer": "Transfer server",
     "update": "Update server settings"
   },

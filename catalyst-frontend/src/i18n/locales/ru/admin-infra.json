@@ -399,7 +399,6 @@
     "clearAll": "Очистить все",
     "clearFilters": "Очистить фильтры",
     "clearSelection": "Очистить",
-    "deleteAccessLoadFailed": "Невозможно проверить, какие узлы можно удалить.",
     "deleteDialog": {
       "message": "Вы собираетесь удалить <1>{{label}}</1>.",
       "title": "Удалить узлы",

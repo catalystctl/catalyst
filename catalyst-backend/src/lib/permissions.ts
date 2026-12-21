@@ -22,6 +22,22 @@ import {
   READ_PERMISSIONS,
   satisfiesLegacyAlias,
 } from "./permission-vocabulary.js";
+import { isExactPermissionArray, isExactPermissionCollection, exactPermissionSet, flattenCompiledForLegacy, hasLegacyReadAdminSet, hasLegacyWriteAdminSet } from "./rbac/principal.js";
+import {
+  flushRbacResolver,
+  invalidateRbacResolver,
+  resolvePrincipal,
+  resolveUserCompiled,
+} from "./rbac/resolver.js";
+import { canNodeOnTarget, canNodeServersOnTarget, canPanel, canServer } from "./rbac/check.js";
+import { permissionFamily } from "./rbac/vocabulary.js";
+import { rbacGrantsOnly } from "./rbac/guards.js";
+import {
+  assignNodeGrant,
+  getGrantsNodeAssignments,
+  getGrantsUserNodeAssignments,
+  removeGrantAssignment,
+} from "./rbac/node-assignment-adapter.js";
 
 // Canonical preset list (single source: permission-vocabulary.ts, re-exported
 // by permissions-catalog.ts). Re-exported here for the existing roles.ts import.
@@ -81,6 +97,15 @@ export function invalidateAdminUserCache(userId?: string): void {
 export function invalidateNodeAccessCache(userId?: string): void {
   clearNodeAccessCachesLocal(userId);
   broadcastCacheInvalidate("node-access", userId ? { userId } : { flushAll: true });
+}
+
+/** Keep the WebSocket gateway's server-access allowlist coherent on assignment writes. */
+function notifyServerAccessChanged(): void {
+  try {
+    broadcastCacheInvalidate("server-access", { flushAll: true });
+  } catch {
+    /* cache bus is best-effort */
+  }
 }
 
 /** Flush all RBAC process-local caches and broadcast. */
@@ -151,6 +176,9 @@ export function isReadPermission(permission: string): boolean {
  * values never satisfy the old broad checks).
  */
 export function hasGrant(granted: readonly string[], required: string): boolean {
+  if (isExactPermissionArray(granted)) {
+    return granted.includes("*") || granted.includes(required);
+  }
   if (granted.includes("*")) return true;
   if (granted.includes(required)) return true;
   if (granted.some((p) => satisfiesLegacyAlias(p, required))) return true;
@@ -230,6 +258,48 @@ export function permissionMatches(
  * @param resourceId - Optional resource ID for scoped permission check
  * @returns True if user has the permission
  */
+function supportsRbacResolver(client: PrismaClient): boolean {
+  const candidate = client as unknown as {
+    user?: { findUnique?: unknown };
+    roleGrant?: { findMany?: unknown };
+    systemSetting?: { findFirst?: unknown };
+  };
+  return typeof candidate.user?.findUnique === 'function' &&
+    typeof candidate.roleGrant?.findMany === 'function' &&
+    typeof candidate.systemSetting?.findFirst === 'function';
+}
+
+function exactPreResolvedAnswer(granted: Iterable<string>, required: string): boolean {
+  const values = new Set(granted);
+  return values.has('*') || values.has(required);
+}
+
+async function principalPermission(
+  prisma: PrismaClient,
+  userId: string,
+  requiredPermission: string,
+  resourceId?: string,
+): Promise<boolean> {
+  const principal = await resolvePrincipal({ client: prisma, userId });
+  const family = permissionFamily(requiredPermission);
+  if (requiredPermission === 'admin.write') return hasLegacyWriteAdminSet(principal.user);
+  if (requiredPermission === 'admin.read') return hasLegacyReadAdminSet(principal.user);
+  if (family === 'panel' || family === null) {
+    return resourceId === undefined && canPanel(principal, requiredPermission);
+  }
+  if (family === 'node') {
+    return canNodeOnTarget(principal, requiredPermission, resourceId ?? null);
+  }
+  if (resourceId === undefined) {
+    return canNodeServersOnTarget(principal, requiredPermission, null);
+  }
+  const server = await prisma.server.findUnique({
+    where: { id: resourceId },
+    select: { id: true, nodeId: true, ownerId: true },
+  });
+  return server !== null && canServer(principal, requiredPermission, server);
+}
+
 export async function hasPermission(
   prisma: PrismaClient,
   userId: string,
@@ -237,30 +307,29 @@ export async function hasPermission(
   resourceId?: string,
   preResolved?: Iterable<string>,
 ): Promise<boolean> {
-  const allPermissions =
-    preResolved !== undefined
-      ? new Set(preResolved)
-      : await getUserPermissions(prisma, userId);
-
-  // Check if any permission matches the required permission
-  for (const userPerm of allPermissions) {
-    if (permissionMatches(userPerm, requiredPermission, resourceId)) {
-      return true;
+  if (preResolved !== undefined) {
+    if (isExactPermissionCollection(preResolved)) {
+      return exactPreResolvedAnswer(preResolved, requiredPermission);
     }
+    for (const userPerm of preResolved) {
+      if (permissionMatches(userPerm, requiredPermission, resourceId)) return true;
+    }
+    return false;
   }
-
-  return false;
+  if (!supportsRbacResolver(prisma)) {
+    const allPermissions = await getUserPermissions(prisma, userId);
+    for (const userPerm of allPermissions) {
+      if (permissionMatches(userPerm, requiredPermission, resourceId)) return true;
+    }
+    return false;
+  }
+  try {
+    return await principalPermission(prisma, userId, requiredPermission, resourceId);
+  } catch {
+    return false;
+  }
 }
 
-/**
- * Check if a user has any of the specified permissions (OR logic)
- *
- * @param prisma - Prisma client
- * @param userId - User ID to check
- * @param requiredPermissions - Array of required permissions
- * @param resourceId - Optional resource ID for scoped permission check
- * @returns True if user has any of the permissions
- */
 export async function hasAnyPermission(
   prisma: PrismaClient,
   userId: string,
@@ -268,27 +337,12 @@ export async function hasAnyPermission(
   resourceId?: string,
   preResolved?: Iterable<string>,
 ): Promise<boolean> {
-  const allPermissions =
-    preResolved !== undefined
-      ? new Set(preResolved)
-      : await getUserPermissions(prisma, userId);
-  for (const perm of requiredPermissions) {
-    for (const userPerm of allPermissions) {
-      if (permissionMatches(userPerm, perm, resourceId)) return true;
-    }
+  for (const permission of requiredPermissions) {
+    if (await hasPermission(prisma, userId, permission, resourceId, preResolved)) return true;
   }
   return false;
 }
 
-/**
- * Check if a user has all of the specified permissions (AND logic)
- *
- * @param prisma - Prisma client
- * @param userId - User ID to check
- * @param requiredPermissions - Array of required permissions
- * @param resourceId - Optional resource ID for scoped permission check
- * @returns True if user has all of the permissions
- */
 export async function hasAllPermissions(
   prisma: PrismaClient,
   userId: string,
@@ -296,19 +350,8 @@ export async function hasAllPermissions(
   resourceId?: string,
   preResolved?: Iterable<string>,
 ): Promise<boolean> {
-  const allPermissions =
-    preResolved !== undefined
-      ? new Set(preResolved)
-      : await getUserPermissions(prisma, userId);
-  for (const perm of requiredPermissions) {
-    let matched = false;
-    for (const userPerm of allPermissions) {
-      if (permissionMatches(userPerm, perm, resourceId)) {
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) return false;
+  for (const permission of requiredPermissions) {
+    if (!await hasPermission(prisma, userId, permission, resourceId, preResolved)) return false;
   }
   return true;
 }
@@ -324,12 +367,14 @@ export async function getUserPermissions(
   prisma: PrismaClient,
   userId: string
 ): Promise<Set<string>> {
-  // Delegate to the cached catalog resolver (30s TTL with invalidation on
-  // role mutations) instead of running an uncached role query per request.
-  // The caller's prisma is passed through so tests/embedders can inject a
-  // client; the resolver's cache is keyed per user so a foreign client
-  // cannot poison another caller's entries.
-  // Lazy import avoids a cycle with permissions-catalog.ts.
+  if (supportsRbacResolver(prisma)) {
+    try {
+      const compiled = await resolveUserCompiled({ client: prisma, userId });
+      return exactPermissionSet(flattenCompiledForLegacy(compiled));
+    } catch {
+      return exactPermissionSet([]);
+    }
+  }
   const { resolveUserPermissionsWithClient } = await import('./permissions-catalog.js');
   return new Set(await resolveUserPermissionsWithClient(prisma, userId));
 }
@@ -381,6 +426,18 @@ export async function isAdminUser(
   const cacheKey = `${userId}:${requireWrite}`;
   const cached = adminUserCache.get(cacheKey);
   if (cached !== undefined) return cached;
+
+  if (supportsRbacResolver(prisma)) {
+    try {
+      const compiled = await resolveUserCompiled({ client: prisma, userId });
+      const answer = requireWrite ? hasLegacyWriteAdminSet(compiled) : hasLegacyReadAdminSet(compiled);
+      adminUserCache.set(cacheKey, answer);
+      return answer;
+    } catch {
+      adminUserCache.set(cacheKey, false);
+      return false;
+    }
+  }
 
   const userRoles = await prisma.role.findMany({
     where: {
@@ -485,7 +542,7 @@ export interface NodeAssignmentInfo {
  *   admins; "read" also counts admin.read for read/visibility callers
  * @returns True if user has access to the node
  */
-export async function hasNodeAccess(
+async function legacyHasNodeAccess(
   prisma: PrismaClient,
   userId: string,
   nodeId: string,
@@ -508,6 +565,7 @@ export async function hasNodeAccess(
   // Check for wildcard node assignment (all nodes) for user
   const userWildcard = await prisma.nodeAssignment.findFirst({
     where: {
+      grantsMode: false,
       userId,
       nodeId: null,
       OR: [
@@ -528,6 +586,7 @@ export async function hasNodeAccess(
   // Check direct user assignment (highest priority)
   const userAssignment = await prisma.nodeAssignment.findFirst({
     where: {
+      grantsMode: false,
       nodeId,
       userId,
       OR: [
@@ -561,6 +620,7 @@ export async function hasNodeAccess(
     // Check for wildcard node assignment for roles
     const roleWildcard = await prisma.nodeAssignment.findFirst({
       where: {
+        grantsMode: false,
         roleId: { in: roleIds },
         nodeId: null,
         OR: [
@@ -581,6 +641,7 @@ export async function hasNodeAccess(
     // Check specific node assignments for roles
     const roleAssignment = await prisma.nodeAssignment.findFirst({
       where: {
+        grantsMode: false,
         nodeId,
         roleId: { in: roleIds },
         OR: [
@@ -601,6 +662,30 @@ export async function hasNodeAccess(
 
   nodeAccessCache.set(cacheKey, false);
   return false;
+}
+
+export async function hasNodeAccess(
+  prisma: PrismaClient,
+  userId: string,
+  nodeId: string,
+  mode: "read" | "write" = "write"
+): Promise<boolean> {
+  const cacheKey = `hasNodeAccess:${mode}:${userId}:${nodeId}`;
+  const cached = nodeAccessCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  if (!supportsRbacResolver(prisma)) return legacyHasNodeAccess(prisma, userId, nodeId, mode);
+  try {
+    const compiled = await resolveUserCompiled({ client: prisma, userId });
+    const admin = mode === 'write' ? hasLegacyWriteAdminSet(compiled) : hasLegacyReadAdminSet(compiled);
+    const answer = admin || compiled.nodeAll.size > 0 || (compiled.node.get(nodeId)?.size ?? 0) > 0;
+    const ttl = compiled.minExpiry === null
+      ? 30_000
+      : Math.max(1000, Math.min(30_000, compiled.minExpiry.getTime() - Date.now()));
+    nodeAccessCache.set(cacheKey, answer, ttl);
+    return answer;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -625,7 +710,7 @@ function assignmentTtlMs(expiresAt?: Date | string | null): number {
  *   callers
  * @returns Object with array of node IDs and whether user has wildcard access
  */
-export async function getUserAccessibleNodes(
+async function legacyGetUserAccessibleNodes(
   prisma: PrismaClient,
   userId: string,
   mode: "read" | "write" = "write"
@@ -655,6 +740,7 @@ export async function getUserAccessibleNodes(
   // Check for wildcard assignment for user
   const userWildcard = await prisma.nodeAssignment.findFirst({
     where: {
+      grantsMode: false,
       userId,
       nodeId: null,
       OR: [
@@ -679,6 +765,7 @@ export async function getUserAccessibleNodes(
   // Get direct user assignments (specific nodes)
   const userAssignments = await prisma.nodeAssignment.findMany({
     where: {
+      grantsMode: false,
       userId,
       nodeId: { not: null },
       OR: [
@@ -712,6 +799,7 @@ export async function getUserAccessibleNodes(
     // Check for wildcard assignment for roles
     const roleWildcard = await prisma.nodeAssignment.findFirst({
       where: {
+        grantsMode: false,
         roleId: { in: roleIds },
         nodeId: null,
         OR: [
@@ -735,6 +823,7 @@ export async function getUserAccessibleNodes(
 
     const roleAssignments = await prisma.nodeAssignment.findMany({
       where: {
+        grantsMode: false,
         roleId: { in: roleIds },
         nodeId: { not: null },
         OR: [
@@ -758,6 +847,36 @@ export async function getUserAccessibleNodes(
   return result;
 }
 
+export async function getUserAccessibleNodes(
+  prisma: PrismaClient,
+  userId: string,
+  mode: "read" | "write" = "write"
+): Promise<{ nodeIds: string[]; hasWildcard: boolean }> {
+  const cacheKey = `getUserAccessibleNodes:${mode}:${userId}`;
+  const cached = userAccessibleNodesCache.get(cacheKey);
+  if (cached) return cached;
+  if (!supportsRbacResolver(prisma)) return legacyGetUserAccessibleNodes(prisma, userId, mode);
+  try {
+    const compiled = await resolveUserCompiled({ client: prisma, userId });
+    const admin = mode === 'write' ? hasLegacyWriteAdminSet(compiled) : hasLegacyReadAdminSet(compiled);
+    const wildcard = admin || compiled.nodeAll.size > 0;
+    const nodeIds = wildcard
+      ? (await prisma.node.findMany({ select: { id: true } })).map((node) => node.id)
+      : (await prisma.node.findMany({
+          where: { id: { in: [...compiled.node.keys()] } },
+          select: { id: true },
+        })).map((node) => node.id);
+    const result = { nodeIds, hasWildcard: wildcard };
+    const ttl = compiled.minExpiry === null
+      ? 30_000
+      : Math.max(1000, Math.min(30_000, compiled.minExpiry.getTime() - Date.now()));
+    userAccessibleNodesCache.set(cacheKey, result, ttl);
+    return result;
+  } catch {
+    return { nodeIds: [], hasWildcard: false };
+  }
+}
+
 /**
  * Get all node assignments for a user
  * Includes both direct assignments and inherited role assignments
@@ -770,12 +889,28 @@ export async function getUserNodeAssignments(
   prisma: PrismaClient,
   userId: string
 ): Promise<NodeAssignmentInfo[]> {
+  if (supportsRbacResolver(prisma) && await rbacGrantsOnly(prisma)) {
+    const { assignments } = await getGrantsUserNodeAssignments(prisma, userId);
+    return assignments.map((assignment) => ({
+      id: assignment.id,
+      nodeId: assignment.nodeId,
+      nodeName: assignment.nodeName ?? '',
+      userId: assignment.userId,
+      roleId: assignment.roleId,
+      roleName: assignment.roleName,
+      assignedBy: assignment.assignedBy,
+      assignedAt: assignment.assignedAt,
+      expiresAt: assignment.expiresAt,
+      source: assignment.source,
+    }));
+  }
   const now = new Date();
   const assignments: NodeAssignmentInfo[] = [];
 
   // Get direct user assignments
   const userAssignments = await prisma.nodeAssignment.findMany({
     where: {
+      grantsMode: false,
       userId,
       nodeId: { not: null }, // Exclude wildcard assignments
       OR: [
@@ -824,6 +959,7 @@ export async function getUserNodeAssignments(
 
     const roleAssignments = await prisma.nodeAssignment.findMany({
       where: {
+        grantsMode: false,
         roleId: { in: roleIds },
         nodeId: { not: null }, // Exclude wildcard assignments
         OR: [
@@ -879,11 +1015,27 @@ export async function getNodeAssignments(
   prisma: PrismaClient,
   nodeId: string
 ): Promise<NodeAssignmentInfo[]> {
+  if (supportsRbacResolver(prisma) && await rbacGrantsOnly(prisma)) {
+    const records = await getGrantsNodeAssignments(prisma, nodeId);
+    return records.map((assignment) => ({
+      id: assignment.id,
+      nodeId: assignment.nodeId,
+      nodeName: assignment.nodeName ?? '',
+      userId: assignment.userId,
+      roleId: assignment.roleId,
+      roleName: assignment.roleName,
+      assignedBy: assignment.assignedBy,
+      assignedAt: assignment.assignedAt,
+      expiresAt: assignment.expiresAt,
+      source: assignment.source,
+    }));
+  }
   const now = new Date();
   const assignments: NodeAssignmentInfo[] = [];
 
   const allAssignments = await prisma.nodeAssignment.findMany({
     where: {
+      grantsMode: false,
       nodeId,
       OR: [
         { expiresAt: null },
@@ -946,12 +1098,31 @@ export async function assignNode(
   targetType: "user" | "role",
   targetId: string,
   assignedBy: string,
-  expiresAt?: Date
+  expiresAt?: Date,
+  apiKeyId?: string | null
 ) {
+  if (supportsRbacResolver(prisma) && await rbacGrantsOnly(prisma)) {
+    const created = await assignNodeGrant(prisma, {
+      nodeId,
+      targetType,
+      targetId,
+      assignedBy,
+      expiresAt: expiresAt ?? null,
+      apiKeyId: apiKeyId ?? null,
+    });
+    // Node access is cached 30s: invalidate immediately so grant/revoke applies.
+    if (targetType === "user") {
+      invalidateNodeAccessCache(targetId);
+    } else {
+      invalidateNodeAccessCache();
+    }
+    return created;
+  }
   // Check for existing wildcard assignment if trying to assign specific node
   if (nodeId !== null) {
     const existingWildcard = await prisma.nodeAssignment.findFirst({
       where: {
+        grantsMode: false,
         [targetType === "user" ? "userId" : "roleId"]: targetId,
         nodeId: null,
         OR: [
@@ -971,6 +1142,7 @@ export async function assignNode(
     // Creating wildcard - remove all existing specific assignments
     const existingAssignments = await prisma.nodeAssignment.findMany({
       where: {
+        grantsMode: false,
         [targetType === "user" ? "userId" : "roleId"]: targetId,
         nodeId: { not: null },
       },
@@ -999,9 +1171,12 @@ export async function assignNode(
   // Role assignments affect unknown member sets, so flush broadly.
   if (targetType === "user") {
     invalidateNodeAccessCache(targetId);
+    invalidateRbacResolver(targetId);
   } else {
     invalidateNodeAccessCache();
+    flushRbacResolver();
   }
+  notifyServerAccessChanged();
   return created;
 }
 
@@ -1014,15 +1189,35 @@ export async function assignNode(
  */
 export async function removeNodeAssignment(
   prisma: PrismaClient,
-  assignmentId: string
+  assignmentId: string,
+  actorUserId?: string,
+  apiKeyId?: string | null
 ) {
+  if (supportsRbacResolver(prisma) && await rbacGrantsOnly(prisma)) {
+    const deleted = await removeGrantAssignment(prisma, assignmentId, actorUserId, apiKeyId ?? null);
+    if (deleted === null) {
+      throw Object.assign(new Error('Assignment not found'), {
+        code: 'NODE_ASSIGNMENT_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+    if (deleted.userId) {
+      invalidateNodeAccessCache(deleted.userId);
+    } else {
+      invalidateNodeAccessCache();
+    }
+    return deleted;
+  }
   const deleted = await prisma.nodeAssignment.delete({
     where: { id: assignmentId },
   });
   if (deleted.userId) {
     invalidateNodeAccessCache(deleted.userId);
+    invalidateRbacResolver(deleted.userId);
   } else {
     invalidateNodeAccessCache();
+    flushRbacResolver();
   }
+  notifyServerAccessChanged();
   return deleted;
 }

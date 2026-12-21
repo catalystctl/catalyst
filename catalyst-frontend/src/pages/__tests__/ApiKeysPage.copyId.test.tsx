@@ -28,33 +28,51 @@ const apiKeys = [
   },
 ];
 
+const h = vi.hoisted(() => ({
+  permissions: ['*'] as string[],
+  apiKeysEnabled: [] as boolean[],
+  catalogEnabled: [] as boolean[],
+}));
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   Trans: ({ children }: { children?: unknown }) => children,
 }));
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({ data: [], isLoading: false }),
+  useQuery: () => ({ data: undefined, isLoading: false, isPending: true }),
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock('@/lib/queryClient', () => ({ queryClient: { invalidateQueries: vi.fn() } }));
 vi.mock('../../hooks/useApiKeys', () => ({
-  useApiKeys: () => ({ data: apiKeys, isLoading: false, isError: false, refetch: vi.fn() }),
+  useApiKeys: (enabled: boolean) => {
+    h.apiKeysEnabled.push(enabled);
+    return { data: enabled ? apiKeys : undefined, isLoading: false, isError: false, refetch: vi.fn() };
+  },
   useDeleteApiKey: () => ({ mutate: vi.fn(), isPending: false }),
-  usePermissionsCatalog: () => ({
-    data: [
-      {
-        id: 'servers',
-        label: 'Servers',
-        description: '',
-        permissions: [{ value: 'server.read', label: 'View servers' }],
-      },
-    ],
-  }),
+  usePermissionsCatalog: (enabled: boolean) => {
+    h.catalogEnabled.push(enabled);
+    return {
+      data: [
+        {
+          id: 'servers',
+          label: 'Servers',
+          description: '',
+          permissions: [{ value: 'server.read', label: 'View servers' }],
+        },
+      ],
+    };
+  },
 }));
 vi.mock('../../hooks/useNodes', () => ({ useNodes: () => ({ data: [] }) }));
+vi.mock('../../hooks/useEffectiveAccess', () => ({
+  useEffectiveAccess: () => ({
+    check: (required: readonly string[]) =>
+      h.permissions.includes('*') || required.some((permission) => h.permissions.includes(permission)),
+  }),
+}));
 vi.mock('../../stores/authStore', () => ({
   useAuthStore: (selector: (state: { user: { permissions: string[] } }) => unknown) =>
-    selector({ user: { permissions: ['*'] } }),
+    selector({ user: { permissions: h.permissions } }),
 }));
 vi.mock('../../components/apikeys/CreateApiKeyDialog', () => ({
   CreateApiKeyDialog: () => null,
@@ -70,6 +88,9 @@ const writeText = vi.fn(() => Promise.resolve());
 
 beforeEach(() => {
   writeText.mockClear();
+  h.permissions = ['*'];
+  h.apiKeysEnabled = [];
+  h.catalogEnabled = [];
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
@@ -100,6 +121,18 @@ describe('ApiKeysPage — copy key id', () => {
     expect(writeText).toHaveBeenCalledWith('cmf3ax9k10000abcdefghijkl');
     // The mutable prefix must never be handed to the clipboard again.
     expect(writeText).not.toHaveBeenCalledWith('sk_live_abc');
+  });
+
+  it('does not fetch read-gated data or expose create controls to a write-only role', () => {
+    h.permissions = ['apikey.write'];
+    renderPage();
+
+    expect(h.apiKeysEnabled).toContain(false);
+    expect(h.catalogEnabled).toContain(false);
+    expect(h.apiKeysEnabled).not.toContain(true);
+    expect(h.catalogEnabled).not.toContain(true);
+    expect(screen.queryByRole('button', { name: 'apiKeys.create' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'apiKeys.row.copyId' })).not.toBeInTheDocument();
   });
 
   it('uses the sibling action-button hit target (h-8), not the old h-6', () => {

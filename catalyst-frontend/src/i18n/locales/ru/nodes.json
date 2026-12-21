@@ -270,6 +270,7 @@
     "nodeCount_few": "{{count}} узла",
     "nodeCount_many": "{{count}} узлов",
     "nodeCount_other": "{{count}} узла",
+    "readDenied": "Для просмотра списка местоположений необходимо разрешение location.read.",
     "saving": "Сохранение...",
     "title": "Управление местоположениями",
     "update": "Обновить",

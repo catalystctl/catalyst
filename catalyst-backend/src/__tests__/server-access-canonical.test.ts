@@ -1,5 +1,6 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { canAccessServer, SYSTEM_ACTOR } from "../routes/servers/_helpers.js";
+import { resolveServerAccess } from "../lib/server-access-guard.js";
 import { prisma } from "../db.js";
 import { nanoid } from "nanoid";
 
@@ -36,5 +37,34 @@ describe("F28 canAccessServer delegates to decideServerAccess with requiredPermi
     const server = { id: `srv-${nanoid(8)}`, ownerId: "someone-else", nodeId: `node-${nanoid(8)}` };
     expect(await canAccessServer(starter, server, SYSTEM_ACTOR, "server.read")).toBe(false);
     expect(await canAccessServer(reader, server, SYSTEM_ACTOR, "server.read")).toBe(true);
+  });
+
+  it("requires the requested permission on an explicit share", async () => {
+    const userId = await userWithRole([]);
+    const server = {
+      id: `srv-${nanoid(8)}`,
+      ownerId: "someone-else",
+      nodeId: `node-${nanoid(8)}`,
+      access: [{ userId, permissions: ["file.read"] }],
+    };
+
+    const clone = await resolveServerAccess(userId, server, "server.clone", { prismaClient: prisma });
+    const fileRead = await resolveServerAccess(userId, server, "file.read", { prismaClient: prisma });
+
+    expect(clone.allowed).toBe(false);
+    expect(fileRead).toEqual({ allowed: true, reason: "server_access" });
+  });
+
+  it("allows an explicit share holding the exact clone grant", async () => {
+    const userId = await userWithRole([]);
+    const server = {
+      id: `srv-${nanoid(8)}`,
+      ownerId: "someone-else",
+      nodeId: `node-${nanoid(8)}`,
+      access: [{ userId, permissions: ["server.clone"] }],
+    };
+
+    const decision = await resolveServerAccess(userId, server, "server.clone", { prismaClient: prisma });
+    expect(decision).toEqual({ allowed: true, reason: "server_access" });
   });
 });

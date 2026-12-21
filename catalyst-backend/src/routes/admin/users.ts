@@ -1,4 +1,5 @@
 import { prisma } from '../../db.js';
+import type { PrismaClient } from '../../generated/prisma/client.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth, syncUserAdminRoleColumn } from '../../auth.js';
@@ -6,31 +7,109 @@ import { ErrorCodes } from '../../shared-types.js';
 import { apiError } from '../../lib/http-error.js';
 import { createAuditLog } from '../../middleware/audit.js';
 import { revokeSftpTokensForUser } from '../../services/sftp-token-manager.js';
-import { hasGrant, invalidateAdminUserCache, invalidateNodeAccessCache } from '../../lib/permissions.js';
+import { invalidateAdminUserCache, invalidateNodeAccessCache } from '../../lib/permissions.js';
 import { invalidateUserPermissions } from '../../lib/permissions-catalog.js';
+import { canPanel, canServer } from '../../lib/rbac/check.js';
+import {
+  assertCanChangeUserAccess,
+  assertGrantChangesCovered,
+  assertInvariantHoldersRemain,
+  assertSuperuser,
+  invariantHolderCounts,
+  isProtectedRole,
+  RbacGuardError,
+  rbacGrantsOnly,
+} from '../../lib/rbac/guards.js';
+import { narrowAssignmentsForHolders } from '../../lib/rbac/assignment-narrowing.js';
+import type { Principal } from '../../lib/rbac/types.js';
 import { formatZodIssues, passwordSchema } from '../../lib/validation.js';
 import { publishCacheInvalidate } from '../../lib/event-bus.js';
 import { invalidateAgentApiKeyCache } from '../../lib/agent-auth.js';
 import { withRegistrationBypass } from '../../lib/registration-gate.js';
-import { adminUsersCache, parsePagination, freshActingPerms, authorizeServerAccessGrant } from './shared.js';
+import {
+  buildGrantCoverageContext,
+  loadLegacyRoleForGuard,
+  resolveGuardPrincipal,
+  respondRbacGuard,
+  roleCoverageFootprint,
+  type LegacyRoleGuardRow,
+} from '../roles-shared.js';
+import { runSerializableGrantRetry } from '../../lib/rbac/role-grants.js';
+import { adminUsersCache, parsePagination, authorizeServerAccessGrant } from './shared.js';
 import type { AdminDeps } from './shared.js';
 
-export async function registerAdminUsersRoutes(app: FastifyInstance, deps: AdminDeps) {
-  const { authenticate, checkPerm, checkAnyPerm, canManageUsers, pushUserUpdated } = deps;
+async function loadAssignableRoles(
+  roleIds: readonly string[],
+  client: Pick<PrismaClient, 'role'> = prisma,
+): Promise<LegacyRoleGuardRow[] | null> {
+  const roles = await Promise.all(roleIds.map((roleId) => loadLegacyRoleForGuard(roleId, client)));
+  return roles.some((role) => role === null) ? null : roles as LegacyRoleGuardRow[];
+}
 
-  // Get system-wide stats (requires any admin permission)
+async function assertRoleReplacementCovered(
+  editor: Principal,
+  beforeRoles: readonly LegacyRoleGuardRow[],
+  afterRoles: readonly LegacyRoleGuardRow[],
+  client: PrismaClient = prisma,
+): Promise<void> {
+  // Adding or removing a protected role is superuser-only (S2).
+  const beforeIds = new Set(beforeRoles.map((role) => role.id));
+  const afterIds = new Set(afterRoles.map((role) => role.id));
+  const changedRoles = [
+    ...afterRoles.filter((role) => !beforeIds.has(role.id)),
+    ...beforeRoles.filter((role) => !afterIds.has(role.id)),
+  ];
+  for (const role of changedRoles) {
+    if (await isProtectedRole(client, role as unknown as Parameters<typeof isProtectedRole>[1])) {
+      assertSuperuser(editor);
+    }
+  }
+  const grantsMode = await rbacGrantsOnly(client);
+  const before = (
+    await Promise.all(beforeRoles.map((role) => roleCoverageFootprint(role, { grantsMode, client })))
+  ).flat();
+  const after = (
+    await Promise.all(afterRoles.map((role) => roleCoverageFootprint(role, { grantsMode, client })))
+  ).flat();
+  assertGrantChangesCovered(editor, before, after, await buildGrantCoverageContext([...before, ...after], client));
+}
+
+export async function registerAdminUsersRoutes(app: FastifyInstance, deps: AdminDeps) {
+  const { authenticate, checkPerm, canManageUsers, pushUserUpdated } = deps;
+
+  const authorizeUserAction = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    userId: string,
+    action: 'update' | 'delete' | 'ban' | 'unban' | 'set_roles',
+  ): Promise<Principal | null> => {
+    const editor = await resolveGuardPrincipal(request);
+    const permission = action === 'set_roles'
+      ? 'user.set_roles'
+      : action === 'update'
+        ? 'user.update'
+        : action === 'delete'
+          ? 'user.delete'
+          : action === 'ban'
+            ? 'user.ban'
+            : 'user.unban';
+    try {
+      await assertCanChangeUserAccess(prisma, editor, userId, permission);
+      return editor;
+    } catch (error) {
+      if (respondRbacGuard(reply, error)) return null;
+      throw error;
+    }
+  };
+
+  // Global counts are panel telemetry, not an inventory for every read holder.
   app.get(
     '/stats',
     { preHandler: authenticate },
     async (request: FastifyRequest, reply: FastifyReply) => {
-
-      // Check if user has any admin permission
-      const hasAny = checkAnyPerm(request, [
-        'admin.read', 'user.read', 'role.read', 'node.read', 'location.read',
-        'template.read', 'server.read', 'apikey.manage'
-      ]);
-      if (!hasAny) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Admin read permission required');
+      const principal = await resolveGuardPrincipal(request);
+      if (!canPanel(principal, 'settings.read')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Settings read permission required');
       }
 
       // Get system statistics
@@ -218,65 +297,28 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         return apiError(reply, 409, ErrorCodes.ADMIN_USER_EXISTS, 'Email or username already in use');
       }
 
-      const rolesToAssign = roleIds?.length
-        ? await prisma.role.findMany({ where: { id: { in: roleIds } } })
-        : [];
-
-      if (roleIds?.length && rolesToAssign.length !== roleIds.length) {
+      const editor = await resolveGuardPrincipal(request);
+      const rolesToAssign = roleIds?.length ? await loadAssignableRoles(roleIds) : [];
+      if (rolesToAssign === null) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'One or more roles are invalid');
       }
-
-      // Validate that the acting user can grant all permissions in the
-      // assigned roles. hasGrant semantics (roles.ts / api-keys.ts parity):
-      // an admin.write-tier editor can delegate any concrete permission,
-      // '*' still requires a '*' holder. Fresh DB resolution — the request
-      // snapshot can be stale after a demotion.
+      if (roleIds?.length && !canManageUsers(request, 'set_roles')) {
+        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'User set_roles permission required');
+      }
       if (roleIds?.length) {
-        const actingPerms = await freshActingPerms(user.userId, user?.permissions ?? []);
-        for (const role of rolesToAssign) {
-          const cantGrant = (role.permissions as string[]).filter(
-            (p) => !hasGrant(actingPerms, p),
-          );
-          if (cantGrant.length > 0) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot assign role with permissions you don't have: ${cantGrant.join(', ')}`, {
-              params: { permissions: cantGrant.join(', ') },
-            });
-          }
-        }
-        // SECURITY: scoped grants (RoleServerGrant / RoleNodeGrant) carry
-        // permissions the global role.permissions array never shows. Same
-        // authority rule as the roles-assignment route: the creator must
-        // hold every scoped permission too (hasGrant, fresh-resolved).
-        const scopedGrants = await prisma.roleServerGrant.findMany({
-          where: { roleId: { in: roleIds } },
-          select: { permissions: true },
-        });
-        const scopedNodeGrants = await prisma.roleNodeGrant.findMany({
-          where: { roleId: { in: roleIds } },
-          select: { permissions: true },
-        });
-        const scopedPerms = [
-          ...new Set(
-            [...scopedGrants, ...scopedNodeGrants].flatMap((g) => g.permissions),
-          ),
-        ];
-        const cantGrantScoped = scopedPerms.filter(
-          (p) => !hasGrant(actingPerms, p),
-        );
-        if (cantGrantScoped.length > 0) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot assign role with scoped permissions you don't have: ${cantGrantScoped.join(', ')}`, {
-            params: { permissions: cantGrantScoped.join(', ') },
-          });
+        try {
+          await assertRoleReplacementCovered(editor, [], rolesToAssign);
+        } catch (error) {
+          if (respondRbacGuard(reply, error)) return reply;
+          throw error;
         }
       }
 
       let serverAccessIds: string[] = [];
       let defaultPermissions: string[] | undefined;
       if (serverIds?.length) {
-        const actingPerms = await freshActingPerms(user.userId, request.user?.permissions ?? []);
         const grant = await authorizeServerAccessGrant({
-          actorId: user.userId,
-          actingPerms,
+          principal: editor,
           serverIds,
           serverPermissions,
         });
@@ -311,73 +353,124 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
 
       const emailWarning: string | null = null;
 
-      const createdUser = await prisma.user.update({
-        where: { id: created.id },
-        data: {
-          roles: rolesToAssign.length
-            ? { connect: rolesToAssign.map((role) => ({ id: role.id })) }
-            : undefined,
-          servers: serverAccessIds.length
-            ? {
-                create: serverAccessIds.map((serverIdEntry) => ({
-                  serverId: serverIdEntry,
-                  permissions: defaultPermissions ?? [],
-                })),
-              }
-            : undefined,
-        },
-        select: {
-          id: true,
-          email: true,
-          username: true,
-          createdAt: true,
-          updatedAt: true,
-          roles: {
+      try {
+        // Role reads, coverage re-check and the assignment write share one
+        // Serializable snapshot so a concurrent role/grant change between the
+        // fast-path check above and this write cannot slip through.
+        const result = await runSerializableGrantRetry(prisma, async (tx) => {
+          const client = tx as unknown as PrismaClient;
+          let assignRoles: LegacyRoleGuardRow[] = [];
+          if (roleIds?.length) {
+            const freshRoles = await loadAssignableRoles(roleIds, client);
+            if (freshRoles === null) {
+              throw new RbacGuardError('One or more roles are invalid', 400, ErrorCodes.VALIDATION_ERROR);
+            }
+            await assertRoleReplacementCovered(editor, [], freshRoles, client);
+            assignRoles = freshRoles;
+          }
+          if (roleIds?.length) {
+            await assertCanChangeUserAccess(client, editor, created.id, 'user.set_roles');
+          }
+          const beforeHolders = assignRoles.length > 0 ? await invariantHolderCounts(client) : null;
+          const updated = await client.user.update({
+            where: { id: created.id },
+            data: {
+              roles: assignRoles.length
+                ? { connect: assignRoles.map((role) => ({ id: role.id })) }
+                : undefined,
+              servers: serverAccessIds.length
+                ? {
+                    create: serverAccessIds.map((serverIdEntry) => ({
+                      serverId: serverIdEntry,
+                      permissions: defaultPermissions ?? [],
+                    })),
+                  }
+                : undefined,
+            },
             select: {
               id: true,
-              name: true,
+              email: true,
+              username: true,
+              createdAt: true,
+              updatedAt: true,
+              roles: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
             },
-          },
-        },
-      });
+          });
+          await narrowAssignmentsForHolders(client, {
+            userIds: [created.id],
+            roleIds: assignRoles.map((role) => role.id),
+          });
+          if (beforeHolders !== null) {
+            await assertInvariantHoldersRemain(client, beforeHolders);
+          }
+          return { updated, assignedRoleCount: assignRoles.length };
+        });
+        const createdUser = result.updated;
+        const assignedRoleCount = result.assignedRoleCount;
 
-      if (rolesToAssign.length) {
+        if (assignedRoleCount > 0) {
+          invalidateUserPermissions(created.id);
+          invalidateAdminUserCache(created.id);
+          invalidateNodeAccessCache(created.id);
+        }
+
+        await createAuditLog(user.userId, {
+          request,
+          action: 'user_create',
+          resource: 'user',
+          resourceId: created.id,
+          details: {
+            email: createdUser.email,
+            username: createdUser.username,
+            roles: createdUser.roles.map((role) => role.name),
+            roleIds: createdUser.roles.map((role) => role.id),
+            serverIds: serverIds ?? undefined,
+          },
+        });
+
+        // Keep the derived better-auth User.role column in sync (TARGET §2.10b).
+        if (roleIds?.length) {
+          await syncUserAdminRoleColumn(created.id);
+        }
+
+        // Broadcast user_created event to all admin SSE subscribers
+        const wsGateway = (app as any).wsGateway;
+        if (wsGateway?.pushToAdminSubscribers) {
+          wsGateway.pushToAdminSubscribers('user_created', {
+            type: 'user_created',
+            user: createdUser,
+            createdBy: user.userId,
+            timestamp: new Date().toISOString(),
+          });
+        }
+
+        return reply.status(201).send({ ...createdUser, warning: emailWarning });
+      } catch (error) {
+        // B2: never leave an orphan user behind if anything after signUpEmail
+        // fails. Cleanup is best-effort and never replaces the original error.
+        await prisma.session.deleteMany({ where: { userId: created.id } }).catch((cleanupError) => {
+          request.log.error(
+            { err: cleanupError, userId: created.id },
+            'Failed to clean up sessions after user create failure',
+          );
+        });
+        await prisma.user.delete({ where: { id: created.id } }).catch((cleanupError) => {
+          request.log.error(
+            { err: cleanupError, userId: created.id },
+            'Failed to clean up user after user create failure',
+          );
+        });
         invalidateUserPermissions(created.id);
         invalidateAdminUserCache(created.id);
         invalidateNodeAccessCache(created.id);
+        if (respondRbacGuard(reply, error)) return reply;
+        throw error;
       }
-
-      await createAuditLog(user.userId, {
-        request,
-        action: 'user_create',
-        resource: 'user',
-        resourceId: created.id,
-        details: {
-          email: createdUser.email,
-          username: createdUser.username,
-          roles: createdUser.roles.map((role) => role.name),
-          roleIds: createdUser.roles.map((role) => role.id),
-          serverIds: serverIds ?? undefined,
-        },
-      });
-
-      // Keep the derived better-auth User.role column in sync (TARGET §2.10b).
-      if (roleIds?.length) {
-        await syncUserAdminRoleColumn(created.id);
-      }
-
-      // Broadcast user_created event to all admin SSE subscribers
-      const wsGateway = (app as any).wsGateway;
-      if (wsGateway?.pushToAdminSubscribers) {
-        wsGateway.pushToAdminSubscribers('user_created', {
-          type: 'user_created',
-          user: createdUser,
-          createdBy: user.userId,
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      return reply.status(201).send({ ...createdUser, warning: emailWarning });
     }
   );
 
@@ -432,43 +525,45 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
 
       const existingUser = await prisma.user.findUnique({
         where: { id: userId },
-        include: { roles: { select: { id: true, permissions: true } } },
+        include: { roles: { select: { id: true } } },
       });
-
       if (!existingUser) {
         return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
       }
-      // Admin-equivalent targets: holders of '*', admin.write or admin.read.
-      // admin.read included because a read-admin account still exposes the
-      // whole panel — password reset OR email/username change hands over that
-      // access (email change → forgot-password flow, no better-auth involved).
-      const targetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      const targetIsAdminEquivalent =
-        targetPerms.includes('*') || targetPerms.includes('admin.write') || targetPerms.includes('admin.read');
-      if ((password || email || username) && targetIsAdminEquivalent && !(user.permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify this user');
+
+      const editor = await resolveGuardPrincipal(request);
+
+      // Fast-path authorization before any external side effect (password
+      // change). The authoritative re-check runs inside the Serializable
+      // transaction below so a concurrent role/grant change cannot slip
+      // between the check and the write.
+      try {
+        if (password) assertSuperuser(editor);
+        if (roleIds !== undefined || password || email || username) {
+          await assertCanChangeUserAccess(
+            prisma,
+            editor,
+            userId,
+            roleIds !== undefined ? 'user.set_roles' : 'user.update',
+          );
+        }
+      } catch (error) {
+        if (respondRbacGuard(reply, error)) return reply;
+        throw error;
       }
 
-      // Role-change guards for Administrator demotion: removing the
-      // Administrator role from a user who currently holds it requires the
-      // wildcard permission and must never remove the last administrator.
-      if (roleIds) {
-        const adminRole = await prisma.role.findUnique({ where: { name: 'Administrator' } });
-        if (adminRole) {
-          const targetHasAdmin = existingUser.roles.some((role) => role.id === adminRole.id);
-          const newRolesIncludeAdmin = roleIds.includes(adminRole.id);
-          if (targetHasAdmin && !newRolesIncludeAdmin) {
-            if (!(user.permissions ?? []).includes('*')) {
-              return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to demote this administrator');
-            }
-            const adminCount = await prisma.user.count({
-              where: { roles: { some: { name: 'Administrator' } } },
-            });
-            if (adminCount <= 1) {
-              return apiError(reply, 409, ErrorCodes.ADMIN_LAST_ADMIN, 'Cannot remove the last administrator');
-            }
-          }
+      let sharePermissions: string[] | null = null;
+      if (serverIds !== undefined) {
+        const grant = await authorizeServerAccessGrant({
+          principal: editor,
+          targetUserId: userId,
+          serverIds,
+          serverPermissions,
+        });
+        if (!grant.ok) {
+          return apiError(reply, grant.status, grant.code, grant.message, grant.params ? { params: grant.params } : undefined);
         }
+        sharePermissions = grant.permissions;
       }
 
       if (password) {
@@ -481,57 +576,6 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
             passwordCheck.error.issues[0]?.message || 'Password does not meet the security policy',
             { details: formatZodIssues(passwordCheck.error.issues) },
           );
-        }
-      }
-
-      const rolesToAssign = roleIds?.length
-        ? await prisma.role.findMany({ where: { id: { in: roleIds } } })
-        : [];
-
-      if (roleIds?.length && rolesToAssign.length !== roleIds.length) {
-        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, 'One or more roles are invalid');
-      }
-
-      // Validate that the acting user can grant all permissions in the
-      // assigned roles. hasGrant semantics (roles.ts / api-keys.ts parity):
-      // an admin.write-tier editor can delegate any concrete permission,
-      // '*' still requires a '*' holder. Fresh DB resolution — the request
-      // snapshot can be stale after a demotion.
-      if (roleIds?.length) {
-        const actingPerms = await freshActingPerms(user.userId, user?.permissions ?? []);
-        for (const role of rolesToAssign) {
-          const cantGrant = (role.permissions as string[]).filter(
-            (p) => !hasGrant(actingPerms, p),
-          );
-          if (cantGrant.length > 0) {
-            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot assign role with permissions you don't have: ${cantGrant.join(', ')}`, {
-              params: { permissions: cantGrant.join(', ') },
-            });
-          }
-        }
-        // SECURITY: scoped grants (RoleServerGrant / RoleNodeGrant) carry
-        // permissions the global role.permissions array never shows — same
-        // authority rule as POST /users and the roles-assignment route.
-        const scopedGrants = await prisma.roleServerGrant.findMany({
-          where: { roleId: { in: roleIds } },
-          select: { permissions: true },
-        });
-        const scopedNodeGrants = await prisma.roleNodeGrant.findMany({
-          where: { roleId: { in: roleIds } },
-          select: { permissions: true },
-        });
-        const scopedPerms = [
-          ...new Set(
-            [...scopedGrants, ...scopedNodeGrants].flatMap((g) => g.permissions),
-          ),
-        ];
-        const cantGrantScoped = scopedPerms.filter(
-          (p) => !hasGrant(actingPerms, p),
-        );
-        if (cantGrantScoped.length > 0) {
-          return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, `Cannot assign role with scoped permissions you don't have: ${cantGrantScoped.join(', ')}`, {
-            params: { permissions: cantGrantScoped.join(', ') },
-          });
         }
       }
 
@@ -572,96 +616,144 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         try { (app as any).wsGateway?.disconnectUser?.(userId); } catch { /* ignore */ }
       }
 
-      const updatedUser = await prisma.user.update({
-        where: { id: userId },
-        data: {
-          email: email ?? undefined,
-          username: username ?? undefined,
-          roles: roleIds
-            ? {
-                set: rolesToAssign.map((role) => ({ id: role.id })),
-              }
-            : undefined,
-        },
-        select: {
-          id: true,
-          email: true,
-          username: true,
-          createdAt: true,
-          updatedAt: true,
-          roles: {
+      const uniqueServerIds = serverIds === undefined ? [] : [...new Set(serverIds)];
+
+      // Role reads, coverage footprint, holder counts and the write all share
+      // one Serializable snapshot: a retry re-reads roles/grants and recomputes
+      // coverage from its own snapshot instead of reusing stale pre-transaction
+      // reads. A persistent P2034 maps to 409 CONFLICT via runSerializableGrantRetry.
+      let updatedUser: { id: string; email: string; username: string; createdAt: Date; updatedAt: Date; roles: Array<{ id: string; name: string }> };
+      let removedAccess: Array<{ serverId: string }>;
+      try {
+        const result = await runSerializableGrantRetry(prisma, async (tx) => {
+          const client = tx as unknown as PrismaClient;
+
+          const freshUser = await client.user.findUnique({
+            where: { id: userId },
+            include: { roles: { select: { id: true } } },
+          });
+          if (!freshUser) {
+            throw new RbacGuardError('User not found', 404, ErrorCodes.ADMIN_USER_NOT_FOUND);
+          }
+
+          // Re-check access on the transaction snapshot.
+          if (roleIds !== undefined || password || email || username) {
+            await assertCanChangeUserAccess(
+              client,
+              editor,
+              userId,
+              roleIds !== undefined ? 'user.set_roles' : 'user.update',
+            );
+          }
+
+          // Re-load roles and re-check coverage inside the transaction.
+          let rolesToAssign: LegacyRoleGuardRow[] = [];
+          let narrowRoleIds: string[] = [];
+          if (roleIds !== undefined) {
+            const currentRoles = await loadAssignableRoles(freshUser.roles.map((role) => role.id), client);
+            const targetRoles = roleIds.length > 0
+              ? await loadAssignableRoles(roleIds, client)
+              : [];
+            if (currentRoles === null || targetRoles === null) {
+              throw new RbacGuardError('One or more roles are invalid', 400, ErrorCodes.VALIDATION_ERROR);
+            }
+            await assertRoleReplacementCovered(editor, currentRoles, targetRoles, client);
+            rolesToAssign = targetRoles;
+            narrowRoleIds = [...new Set([
+              ...currentRoles.map((role) => role.id),
+              ...targetRoles.map((role) => role.id),
+            ])];
+          }
+
+          const beforeHolders = roleIds !== undefined ? await invariantHolderCounts(client) : null;
+
+          const updated = await client.user.update({
+            where: { id: userId },
+            data: {
+              email: email ?? undefined,
+              username: username ?? undefined,
+              roles: roleIds !== undefined
+                ? { set: rolesToAssign.map((role) => ({ id: role.id })) }
+                : undefined,
+            },
             select: {
               id: true,
-              name: true,
+              email: true,
+              username: true,
+              createdAt: true,
+              updatedAt: true,
+              roles: { select: { id: true, name: true } },
             },
-          },
-        },
-      });
+          });
+          if (roleIds !== undefined) {
+            await narrowAssignmentsForHolders(client, {
+              userIds: [userId],
+              roleIds: narrowRoleIds,
+            });
+          }
+          let removed: Array<{ serverId: string }> = [];
+          if (serverIds !== undefined) {
+            removed = await client.serverAccess.findMany({
+              where: { userId, serverId: { notIn: uniqueServerIds } },
+              select: { serverId: true },
+            });
+            await client.serverAccess.deleteMany({
+              where: { userId, serverId: { notIn: uniqueServerIds } },
+            });
+            for (const serverId of uniqueServerIds) {
+              await client.serverAccess.upsert({
+                where: { userId_serverId: { userId, serverId } },
+                create: {
+                  userId,
+                  serverId,
+                  permissions: sharePermissions ?? [],
+                  grantedById: user.userId,
+                  systemOwnerGrant: false,
+                },
+                update: {
+                  permissions: sharePermissions ?? [],
+                  grantedById: user.userId,
+                  systemOwnerGrant: false,
+                },
+              });
+            }
+          }
+          if (beforeHolders !== null) {
+            await assertInvariantHoldersRemain(client, beforeHolders);
+          }
+          return { updatedUser: updated, removedAccess: removed };
+        });
+        updatedUser = result.updatedUser;
+        removedAccess = result.removedAccess;
+      } catch (error) {
+        if (respondRbacGuard(reply, error)) return reply;
+        throw error;
+      }
 
-      if (roleIds) {
+      if (roleIds !== undefined || serverIds !== undefined || email !== undefined || username !== undefined) {
         invalidateUserPermissions(userId);
         invalidateAdminUserCache(userId);
         invalidateNodeAccessCache(userId);
+      }
+      if (roleIds !== undefined) {
         // Keep the derived better-auth User.role column in sync (TARGET §2.10b).
         await syncUserAdminRoleColumn(userId);
       }
 
-      if (serverIds) {
-        const grant = await authorizeServerAccessGrant({
-          actorId: user.userId,
-          actingPerms: await freshActingPerms(user.userId, request.user?.permissions ?? []),
-          serverIds,
-          serverPermissions,
-        });
-        if (!grant.ok) {
-          return apiError(reply, grant.status, grant.code, grant.message, grant.params ? { params: grant.params } : undefined);
-        }
-        const uniqueServerIds = Array.from(new Set(serverIds));
-        const defaultPermissions = grant.permissions;
-
-        const removedAccess = await prisma.serverAccess.findMany({
-          where: { userId, serverId: { notIn: uniqueServerIds } },
-          select: { serverId: true },
-        });
-        await prisma.serverAccess.deleteMany({
-          where: { userId, serverId: { notIn: uniqueServerIds } },
-        });
-        // Instantly revoke SFTP tokens for all removed server assignments
+      if (serverIds !== undefined) {
+        // Revocation is best-effort after commit; heartbeat revalidation is the
+        // fail-closed backstop if a token service is unavailable.
         for (const removed of removedAccess) {
-          await revokeSftpTokensForUser(userId, removed.serverId);
+          await revokeSftpTokensForUser(userId, removed.serverId).catch(() => {});
         }
         try {
           const gw = (app as any).wsGateway;
           for (const removed of removedAccess) gw?.invalidateServerAccess?.(removed.serverId);
           for (const sid of uniqueServerIds) gw?.invalidateServerAccess?.(sid);
         } catch { /* ignore */ }
-        // P1-33: drop cached server-access allowlists on sibling workers/hosts
-        // for every affected server (removed + granted), not just locally.
         for (const sid of [...removedAccess.map((entry) => entry.serverId), ...uniqueServerIds]) {
           try { publishCacheInvalidate('server-access', { serverId: sid }); } catch { /* degraded */ }
         }
-        const existingAccess = await prisma.serverAccess.findMany({
-          where: { userId, serverId: { in: uniqueServerIds } },
-          select: { serverId: true, permissions: true },
-        });
-        await prisma.serverAccess.createMany({
-          data: uniqueServerIds.map((serverIdEntry) => ({
-            userId,
-            serverId: serverIdEntry,
-            permissions: defaultPermissions,
-          })),
-          skipDuplicates: true,
-        });
-        await Promise.all(
-          existingAccess
-            .filter((entry) => entry.permissions.join(',') !== defaultPermissions.join(','))
-            .map((entry) =>
-              prisma.serverAccess.update({
-                where: { userId_serverId: { userId, serverId: entry.serverId } },
-                data: { permissions: defaultPermissions },
-              }),
-            ),
-        );
       }
 
       // F27: role or server-access changes alter the target user's effective
@@ -778,95 +870,64 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         return apiError(reply, 400, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot delete the current user');
       }
 
-      const existingUser = await prisma.user.findUnique({
-        where: { id: userId },
-        include: { roles: true },
-      });
+      const existingUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!existingUser) {
         return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
       }
+      const editor = await authorizeUserAction(request, reply, userId, 'delete');
+      if (editor === null) return reply;
 
-      // Hierarchy guard: deleting an admin-equivalent user (any role holding
-      // '*', admin.write or admin.read — wildcard counts via any role name)
-      // requires the wildcard permission.
-      const targetEffectivePerms = existingUser.roles.flatMap(
-        (role) => (role.permissions as string[]) ?? [],
-      );
-      const targetIsAdminEquivalent =
-        targetEffectivePerms.includes('*') ||
-        targetEffectivePerms.includes('admin.write') ||
-        targetEffectivePerms.includes('admin.read');
-      if (targetIsAdminEquivalent && !(user.permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to delete this user');
-      }
-
-      // Last-admin guard: never allow deleting the final Administrator.
-      if (existingUser.roles.some((role) => role.name === 'Administrator')) {
-        const adminCount = await prisma.user.count({
-          where: { roles: { some: { name: 'Administrator' } } },
-        });
-        if (adminCount <= 1) {
-          return apiError(reply, 409, ErrorCodes.ADMIN_LAST_ADMIN, 'Cannot delete the last administrator');
-        }
-      }
-
-      // Check if the user owns any servers — block deletion unless force-transferring
       const ownedServers = await prisma.server.findMany({
         where: { ownerId: userId },
-        select: { id: true, name: true },
+        select: { id: true, name: true, nodeId: true, ownerId: true },
       });
-
-      if (ownedServers.length > 0) {
-        const { force, transferToUserId } = request.body as { force?: boolean; transferToUserId?: string };
-
-        if (force && transferToUserId) {
-          // Validate target user exists
-          const targetUser = await prisma.user.findUnique({ where: { id: transferToUserId } });
-          if (!targetUser) {
-            return apiError(reply, 400, ErrorCodes.ADMIN_USER_NOT_FOUND, 'Transfer target user not found');
+      const { force, transferToUserId } = (request.body ?? {}) as { force?: boolean; transferToUserId?: string };
+      if (ownedServers.length > 0 && !(force && transferToUserId)) {
+        return apiError(reply, 409, ErrorCodes.ADMIN_USER_OWNS_SERVERS, `User owns ${ownedServers.length} server(s). Transfer ownership first or use { force: true, transferToUserId: "..." } to auto-transfer.`, {
+          params: { count: ownedServers.length },
+          details: { ownedServers: ownedServers.map((server) => ({ id: server.id, name: server.name })) },
+        });
+      }
+      if (ownedServers.length > 0 && transferToUserId !== undefined) {
+        const targetUser = await prisma.user.findUnique({ where: { id: transferToUserId } });
+        if (!targetUser) {
+          return apiError(reply, 400, ErrorCodes.ADMIN_USER_NOT_FOUND, 'Transfer target user not found');
+        }
+        if (transferToUserId === userId) {
+          return apiError(reply, 400, ErrorCodes.ADMIN_TRANSFER_TARGET_INVALID, 'Cannot transfer servers to the user being deleted');
+        }
+        for (const server of ownedServers) {
+          if (!canServer(editor, 'server.transfer', server)) {
+            return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Cannot transfer a server you do not hold server.transfer on');
           }
-          if (transferToUserId === userId) {
-            return apiError(reply, 400, ErrorCodes.ADMIN_TRANSFER_TARGET_INVALID, 'Cannot transfer servers to the user being deleted');
-          }
-
-          // Transfer ownership of all servers
-          const serverIds = ownedServers.map(s => s.id);
-          await prisma.$transaction([
-            ...serverIds.map(id =>
-              prisma.server.update({
-                where: { id },
-                data: { ownerId: transferToUserId },
-              }),
-            ),
-          ]);
-
-          // Ensure the target user has ServerAccess for each transferred server
-          // (trimmed default set per TARGET §2.9 — ownership itself carries the
-          // full effective permission set, this row covers the subuser view).
-          for (const id of serverIds) {
-            await prisma.serverAccess.upsert({
-              where: { userId_serverId: { userId: transferToUserId, serverId: id } },
-              create: {
-                userId: transferToUserId,
-                serverId: id,
-                permissions: [
-                  'server.read', 'server.start', 'server.stop', 'alert.read',
-                ],
-              },
-              update: {}, // Keep existing permissions
-            });
-          }
-        } else {
-          // Return helpful error with server list
-          return apiError(reply, 409, ErrorCodes.ADMIN_USER_OWNS_SERVERS, `User owns ${ownedServers.length} server(s). Transfer ownership first or use { force: true, transferToUserId: "..." } to auto-transfer.`, {
-            params: { count: ownedServers.length },
-            details: { ownedServers: ownedServers.map(s => ({ id: s.id, name: s.name })) },
-          });
         }
       }
 
-      // Revoke all SFTP tokens for this user across all servers
-      await revokeSftpTokensForUser(userId);
+      const beforeHolders = await invariantHolderCounts(prisma);
+      try {
+        await prisma.$transaction(async (tx) => {
+          for (const server of ownedServers) {
+            const claimed = await tx.server.updateMany({
+              where: { id: server.id, ownerId: userId },
+              data: { ownerId: transferToUserId },
+            });
+            if (claimed.count !== 1) {
+              throw new RbacGuardError('Server ownership changed; retry the deletion', 409, ErrorCodes.CONFLICT);
+            }
+            // The previous owner's row must not survive as a full share.
+            await tx.serverAccess.deleteMany({ where: { serverId: server.id, userId } });
+          }
+          await tx.user.delete({ where: { id: userId } });
+          await assertInvariantHoldersRemain(tx as unknown as PrismaClient, beforeHolders);
+        }, { isolationLevel: 'Serializable' });
+      } catch (error) {
+        if (respondRbacGuard(reply, error)) return reply;
+        throw error;
+      }
+
+      // Revoke all SFTP tokens for this user across all servers. The delete is
+      // already committed, so cleanup failure must not misreport the result.
+      await revokeSftpTokensForUser(userId).catch(() => {});
       // Agent API keys cascade-delete with the user, but success cache lives
       // up to 30s: flush it now so a deleted user's node key stops working.
       invalidateAgentApiKeyCache();
@@ -886,9 +947,6 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
       if (wsGateway?.disconnectUser) {
         wsGateway.disconnectUser(userId);
       }
-
-      // Delete the user (cascades: sessions, apikeys, passkeys, 2fa, serverAccess, nodeAssignments, etc.)
-      await prisma.user.delete({ where: { id: userId } });
 
       await createAuditLog(user.userId, {
         request,
@@ -947,17 +1005,24 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         return apiError(reply, 400, ErrorCodes.ADMIN_SELF_MODIFICATION, 'Cannot ban yourself');
       }
 
-      const existingUser = await prisma.user.findUnique({ where: { id: userId }, include: { roles: { select: { permissions: true } } } });
+      const existingUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!existingUser) {
         return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
       }
-      const banTargetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if ((banTargetPerms.includes('*') || banTargetPerms.includes('admin.write') || banTargetPerms.includes('admin.read')) && !(user.permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to ban this user');
-      }
+      const editor = await authorizeUserAction(request, reply, userId, 'ban');
+      if (editor === null) return reply;
 
       if (existingUser.banned) {
         return apiError(reply, 400, ErrorCodes.ADMIN_USER_BANNED, 'User is already banned');
+      }
+      const beforeHolders = await invariantHolderCounts(prisma);
+      try {
+        // Project the ban before calling better-auth, whose write is outside
+        // our Prisma transaction. This prevents removing the final holder.
+        await assertInvariantHoldersRemain(prisma, beforeHolders, new Date(), userId);
+      } catch (error) {
+        if (respondRbacGuard(reply, error)) return reply;
+        throw error;
       }
 
       // Delegate to Better Auth's admin plugin — sets banned/banReason/banExpires
@@ -1022,20 +1087,15 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
 
       const { userId } = request.params as { userId: string };
 
-      const existingUser = await prisma.user.findUnique({ where: { id: userId }, include: { roles: { select: { permissions: true } } } });
+      const existingUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!existingUser) {
         return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
       }
+      const editor = await authorizeUserAction(request, reply, userId, 'unban');
+      if (editor === null) return reply;
 
       if (!existingUser.banned) {
         return apiError(reply, 400, ErrorCodes.ADMIN_USER_NOT_BANNED, 'User is not banned');
-      }
-
-      // Hierarchy guard mirrors ban: unbanning an admin-equivalent user
-      // (any role holding '*', admin.write or admin.read) requires '*'.
-      const unbanTargetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if ((unbanTargetPerms.includes('*') || unbanTargetPerms.includes('admin.write') || unbanTargetPerms.includes('admin.read')) && !((request.user as any).permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to unban this user');
       }
 
       // Delegate to Better Auth's admin plugin — clears banned/banReason/banExpires.
@@ -1081,12 +1141,10 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'User update permission required');
       }
       const { userId } = request.params as { userId: string };
-      const existingUser = await prisma.user.findUnique({ where: { id: userId }, include: { roles: { select: { permissions: true } } } });
+      const existingUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!existingUser) return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
-      const targetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if ((targetPerms.includes('*') || targetPerms.includes('admin.write') || targetPerms.includes('admin.read')) && !((request.user as any).permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify this user');
-      }
+      const editor = await authorizeUserAction(request, reply, userId, 'update');
+      if (editor === null) return reply;
 
       const result = await prisma.passkey.deleteMany({ where: { userId } });
       await createAuditLog((request.user as any).userId, {
@@ -1122,12 +1180,10 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
         return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'User update permission required');
       }
       const { userId } = request.params as { userId: string };
-      const existingUser = await prisma.user.findUnique({ where: { id: userId }, include: { roles: { select: { permissions: true } } } });
+      const existingUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!existingUser) return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
-      const targetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if ((targetPerms.includes('*') || targetPerms.includes('admin.write') || targetPerms.includes('admin.read')) && !((request.user as any).permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify this user');
-      }
+      const editor = await authorizeUserAction(request, reply, userId, 'update');
+      if (editor === null) return reply;
 
       await prisma.twoFactor.deleteMany({ where: { userId } });
       await prisma.user.update({ where: { id: userId }, data: { twoFactorEnabled: false } });
@@ -1155,17 +1211,11 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
       const { enforce } = request.body as { enforce?: boolean };
       const existingUser = await prisma.user.findUnique({
         where: { id: userId },
-        include: { twoFactor: true, roles: { select: { permissions: true } } },
+        include: { twoFactor: true },
       });
       if (!existingUser) return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
-
-      // Hierarchy guard: toggling 2FA on an admin-equivalent user (any role
-      // holding '*', admin.write or admin.read) requires '*'. Weakening 2FA
-      // on the most powerful accounts must not ride user.update alone.
-      const enforceTargetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if (!enforce && (enforceTargetPerms.includes('*') || enforceTargetPerms.includes('admin.write') || enforceTargetPerms.includes('admin.read')) && !((request.user as any).permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify this user');
-      }
+      const editor = await authorizeUserAction(request, reply, userId, 'update');
+      if (editor === null) return reply;
 
       if (enforce && !existingUser.twoFactor.length) {
         return apiError(reply, 400, ErrorCodes.ADMIN_TWO_FACTOR_NOT_SET_UP, 'Cannot enforce 2FA: user has not set up 2FA yet. Set it up first, then enforce.');
@@ -1198,16 +1248,11 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
       const { userId, accountId } = request.params as { userId: string; accountId: string };
       const existingUser = await prisma.user.findUnique({
         where: { id: userId },
-        include: { accounts: true, roles: { select: { permissions: true } } },
+        include: { accounts: true },
       });
       if (!existingUser) return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
-
-      // Hierarchy guard: stripping SSO from an admin-equivalent user (any
-      // role holding '*', admin.write or admin.read) requires '*'.
-      const unlinkTargetPerms = existingUser.roles.flatMap((role) => (role.permissions as string[]) ?? []);
-      if ((unlinkTargetPerms.includes('*') || unlinkTargetPerms.includes('admin.write') || unlinkTargetPerms.includes('admin.read')) && !((request.user as any).permissions ?? []).includes('*')) {
-        return apiError(reply, 403, ErrorCodes.PERMISSION_DENIED, 'Insufficient permissions to modify this user');
-      }
+      const editor = await authorizeUserAction(request, reply, userId, 'update');
+      if (editor === null) return reply;
 
       const account = existingUser.accounts.find((a: any) => a.id === accountId);
       if (!account) return apiError(reply, 404, ErrorCodes.ADMIN_ACCOUNT_NOT_FOUND, 'Account not found');
@@ -1256,6 +1301,8 @@ export async function registerAdminUsersRoutes(app: FastifyInstance, deps: Admin
       const { userId } = request.params as { userId: string };
       const existingUser = await prisma.user.findUnique({ where: { id: userId } });
       if (!existingUser) return apiError(reply, 404, ErrorCodes.ADMIN_USER_NOT_FOUND, 'User not found');
+      const editor = await authorizeUserAction(request, reply, userId, 'update');
+      if (editor === null) return reply;
 
       if (existingUser.emailVerified) {
         return apiError(reply, 400, ErrorCodes.ADMIN_EMAIL_ALREADY_VERIFIED, 'Email is already verified');

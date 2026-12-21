@@ -10,6 +10,7 @@ import { useServerMetricsHistory, type MetricsTimeRange } from '../../hooks/useS
 import { useTasks, normalizeTasks } from '../../hooks/useTasks';
 import { useServerDatabases, useAvailableDatabaseHosts } from '../../hooks/useServerDatabases';
 import { useAuthStore } from '../../stores/authStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { useServerPermissionOptions } from '../../lib/serverPermissions';
 import { useConsole } from '../../hooks/useConsole';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -111,6 +112,7 @@ function ServerDetailsPage() {
  );
  const metricsStreamConnected = metricsStreamStatus === 'connected';
  const user = useAuthStore((s) => s.user);
+ const { check: checkEffectiveAccess } = useEffectiveAccess();
  const serverPluginTabs = usePluginTabs('server');
  const rawUserPermissions = user?.permissions;
  const userPermissions = useMemo(() => rawUserPermissions ?? [], [rawUserPermissions]);
@@ -145,36 +147,16 @@ function ServerDetailsPage() {
  // render via an effect on refetchConsole (unstable deps caused /logs spam).
 
  // ── Auth / permissions ──
- const isAdmin = useMemo(
- () =>
- Boolean(
- user?.permissions?.includes('*') ||
- user?.permissions?.includes('admin.read') ||
- user?.permissions?.includes('admin.write'),
- ),
- [user?.permissions],
- );
- const canAdminWrite = useMemo(
- () =>
- Boolean(
- user?.permissions?.includes('*') ||
- user?.permissions?.includes('admin.write'),
- ),
- [user?.permissions],
- );
- // server.archive gate; hasAnyPermission keeps admin.write/* and legacy
- // server.suspend grants (alias window) working.
- const canArchive = hasAnyPermission(user?.permissions, ['server.archive']);
+ // The detail response is computed from the same target-aware principal as the
+ // backend action guards. Flat panel/admin permissions must never unlock a
+ // control on this particular server.
  const serverPerms = useMemo(
  () => new Set(server?.effectivePermissions ?? []),
  [server?.effectivePermissions],
  );
  const hasServerPerm = useCallback(
- (perm: string) => {
- if (serverPerms.size === 0) return isAdmin;
- return serverPerms.has(perm);
- },
- [serverPerms, isAdmin],
+ (perm: string) => serverPerms.has(perm),
+ [serverPerms],
  );
 
  // ── Tab labels ──
@@ -229,40 +211,35 @@ function ServerDetailsPage() {
  server?.environment?.VERSION;
 
  // ── Tasks ──
- const { data: tasksData, isLoading: tasksLoading } = useTasks(serverId);
+ const canReadTasks = hasServerPerm('server.read');
+ const canManageTasks = hasServerPerm('server.schedule');
+ const { data: tasksData, isLoading: tasksLoading } = useTasks(serverId, canReadTasks);
  const tasks = normalizeTasks(tasksData);
 
  // ── Databases ──
+ const canReadDatabases = hasServerPerm('database.read');
+ const canCreateDatabases = hasServerPerm('database.create');
+ const canRotateDatabases = hasServerPerm('database.rotate');
+ const canDeleteDatabases = hasServerPerm('database.delete');
  const {
  data: databases = [],
  isLoading: databasesLoading,
  isError: databasesError,
- } = useServerDatabases(serverId);
- const { data: databaseHosts = [], isFetched: databaseHostsFetched } = useAvailableDatabaseHosts();
- // hasAnyPermission keeps admin.write/scoped grants working (mirrors the
- // backend gates); owners always manage their own server's databases.
- const canManageDatabases =
- hasAnyPermission(user?.permissions, [
- 'admin.read',
- 'database.create',
- 'database.read',
- 'database.rotate',
- 'database.delete',
- ]) ||
- Boolean(server && user?.id && server.ownerId === user.id);
+ } = useServerDatabases(serverId, canReadDatabases);
+ const { data: databaseHosts = [], isFetched: databaseHostsFetched } = useAvailableDatabaseHosts(canReadDatabases);
  const databaseAllocation = server?.databaseAllocation ?? 0;
 
  // ── Permissions / Users ──
  const { data: permissionsData } = useQuery<ServerPermissionsResponse>({
  queryKey: qk.serverPermissions(serverId ?? ''),
  queryFn: () => serversApi.permissions(serverId ?? ''),
- enabled: Boolean(serverId),
+ enabled: Boolean(serverId && server) && hasServerPerm('server.read'),
  staleTime: 5 * 60 * 1000,
  });
  const { data: invites = [] } = useQuery<ServerInvite[]>({
  queryKey: qk.serverInvites(serverId ?? ''),
  queryFn: () => serversApi.listInvites(serverId ?? ''),
- enabled: Boolean(serverId),
+ enabled: Boolean(serverId && server) && hasServerPerm('server.read'),
  staleTime: 10 * 60 * 1000,
  });
 
@@ -271,7 +248,7 @@ function ServerDetailsPage() {
  const allocationsQuery = useQuery({
  queryKey: qk.serverAllocations(serverId ?? ''),
  queryFn: () => serversApi.allocations(serverId ?? ''),
- enabled: Boolean(serverId),
+ enabled: Boolean(serverId && server) && hasServerPerm('server.read'),
  staleTime: 30_000,
  select: (data) => (Array.isArray(data) ? data : []),
  });
@@ -282,10 +259,14 @@ function ServerDetailsPage() {
 
  // Free node allocations for the server's node (dropdown options)
  const nodeIdForAllocations = server?.nodeId;
+ const canReadNodeAllocations = Boolean(nodeIdForAllocations) && checkEffectiveAccess(['node.read'], {
+ target: { nodeId: nodeIdForAllocations },
+ scope: 'node',
+ });
  const nodeAllocationsQuery = useQuery({
  queryKey: qk.adminNodeAllocations(nodeIdForAllocations ?? ''),
  queryFn: () => nodesApi.allocations(nodeIdForAllocations ?? ''),
- enabled: Boolean(nodeIdForAllocations),
+ enabled: canReadNodeAllocations && hasServerPerm('server.network'),
  staleTime: 30_000,
  select: (data) => (Array.isArray(data) ? data : []),
  });
@@ -1006,53 +987,63 @@ function ServerDetailsPage() {
  // The template's operator guide only exists when it has content (#450).
  if (key === 'overview') return hasTemplateOverview;
  if (key === 'admin')
- return canAdminWrite || hasServerPerm('server.delete');
+ return [
+ 'server.startup',
+ 'server.update',
+ 'server.resources',
+ 'server.network',
+ 'server.storage',
+ 'server.rebuild',
+ 'server.reinstall',
+ 'server.kill',
+ 'server.transfer',
+ 'server.migrate',
+ 'server.suspend',
+ 'server.archive',
+ 'server.delete',
+ 'backup.create',
+ ].some(hasServerPerm);
  if (key === 'console') return hasServerPerm('console.read');
  if (key === 'files') return hasServerPerm('file.read');
  if (key === 'backups') return hasServerPerm('backup.read');
  if (key === 'databases')
  return canShowServerDatabasesTab({
- hasDatabaseRead: hasServerPerm('database.read'),
+ hasDatabaseRead: canReadDatabases,
  databaseAllocation,
  hostCount: databaseHosts.length,
  });
- // Tab key is `tasks` (not legacy `schedules`)
- if (key === 'tasks') return hasServerPerm('server.schedule');
+ // Task lists are readable with server.read; only schedule holders get the
+ // create/run/pause/delete controls.
+ if (key === 'tasks') return canReadTasks || canManageTasks;
  if (key === 'sftp')
  return canShowServerSftpTab({ hasFileRead: hasServerPerm('file.read'), sftpEnabled });
  if (key === 'metrics') return hasServerPerm('server.read');
- if (key === 'alerts')
- return hasServerPerm('alert.read') || hasServerPerm('server.read');
- if (key === 'users')
- // The Users tab manages invites and direct access; those routes require
- // `server.update` on the backend (routes/servers/invites.ts), so gating the
- // tab on server.delete hid it from exactly the people who may manage it and
- // showed it to people who may not (audit D14).
- return hasServerPerm('server.update') || hasServerPerm('server.delete') || isAdmin || canAdminWrite;
+ if (key === 'alerts') return hasServerPerm('alert.read');
+ if (key === 'users') return hasServerPerm('server.read');
  if (key === 'settings')
  return (
+ hasServerPerm('server.update') ||
  hasServerPerm('server.install') ||
  hasServerPerm('server.reinstall') ||
- hasServerPerm('server.start') ||
- hasServerPerm('server.stop') ||
- hasServerPerm('file.write') ||
- isAdmin
+ hasServerPerm('server.clone')
  );
  if (key === 'configuration')
  return (
- hasServerPerm('server.update') ||
  hasServerPerm('server.read') ||
- canAdminWrite
+ hasServerPerm('server.startup') ||
+ hasServerPerm('file.read') ||
+ hasServerPerm('file.write')
  );
- if (key === 'modManager') return Boolean(modManagerConfig);
- if (key === 'pluginManager') return Boolean(pluginManagerConfig);
+ if (key === 'modManager') return Boolean(modManagerConfig) && hasServerPerm('mods.manage');
+ if (key === 'pluginManager') return Boolean(pluginManagerConfig) && hasServerPerm('plugins.manage');
  if (key === 'activity') return hasServerPerm('server.read');
  return true;
  }).map((key) => [key, tabLabels[key]] as const);
  }, [
- canAdminWrite,
  hasServerPerm,
- isAdmin,
+ canReadDatabases,
+ canReadTasks,
+ canManageTasks,
  modManagerConfig,
  pluginManagerConfig,
  databaseAllocation,
@@ -1417,6 +1408,7 @@ function ServerDetailsPage() {
  <ServerTasksTab
  serverId={server.id}
  isSuspended={isSuspended}
+ canManage={canManageTasks}
  tasks={tasks}
  tasksLoading={tasksLoading}
  onPause={(task) => pauseMutation.mutate(task)}
@@ -1435,7 +1427,9 @@ function ServerDetailsPage() {
  databasesError={databasesError}
  databaseHosts={databaseHosts}
  databaseAllocation={databaseAllocation}
- canManageDatabases={canManageDatabases}
+ canCreateDatabases={canCreateDatabases}
+ canRotateDatabases={canRotateDatabases}
+ canDeleteDatabases={canDeleteDatabases}
  databaseHostId={databaseHostId}
  onDatabaseHostIdChange={setDatabaseHostId}
  databaseName={databaseName}
@@ -1497,6 +1491,9 @@ function ServerDetailsPage() {
  {!isPluginTab && activeTab === 'users' && server && (
  <ServerUsersTab
  ownerId={server.ownerId ?? ''}
+ canManage={hasServerPerm('server.share')}
+ grantablePermissions={server.effectivePermissions ?? []}
+ presets={permissionsData?.presets}
  inviteEmail={inviteEmail}
  onInviteEmailChange={setInviteEmail}
  invitePreset={invitePreset}
@@ -1538,7 +1535,9 @@ function ServerDetailsPage() {
  <ServerConfigurationTab
  serverId={serverId}
  isSuspended={isSuspended}
- canEdit={canAdminWrite || hasServerPerm('server.update') || hasServerPerm('server.startup')}
+ canEdit={hasServerPerm('server.startup')}
+ canReadFiles={hasServerPerm('file.read')}
+ canWriteFiles={hasServerPerm('file.write')}
  server={server}
  startupCommand={startupCommand}
  onStartupCommandChange={setStartupCommand}
@@ -1554,14 +1553,13 @@ function ServerDetailsPage() {
  serverName={server.name}
  server={server}
  isSuspended={isSuspended}
- canAdminWrite={canAdminWrite}
+ permissions={server.effectivePermissions ?? []}
  suspendReason={suspendReason}
  onSuspendReasonChange={setSuspendReason}
  suspendPending={suspendMutation.isPending}
  onSuspend={(reason) => suspendMutation.mutate(reason)}
  unsuspendPending={unsuspendMutation.isPending}
  onUnsuspend={() => unsuspendMutation.mutate()}
- canArchive={canArchive}
  archivePending={archiveMutation.isPending}
  onArchive={() => archiveMutation.mutate()}
  restorePending={restoreMutation.isPending}
@@ -1594,7 +1592,6 @@ function ServerDetailsPage() {
  onSaveRestartPolicy={() => restartPolicyMutation.mutate()}
  resetCrashCountPending={resetCrashCountMutation.isPending}
  onResetCrashCount={() => resetCrashCountMutation.mutate()}
- canDelete={hasServerPerm('server.delete')}
  />
  )}
 
