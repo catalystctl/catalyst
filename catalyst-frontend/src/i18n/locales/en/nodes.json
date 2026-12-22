@@ -191,6 +191,8 @@
     "advancedPathsHint": "Leave blank to use agent defaults. These paths are written into the node's config.toml during deployment.",
     "agentConfigPath": "Agent config path",
     "agentReleaseRepo": "Agent release repo",
+    "backupLocalDir": "Backup directory",
+    "backupLocalDirHint": "Optional absolute path on the node where server backups are stored. Leave empty to use the default: the backups subdirectory of the server data directory.",
     "cniBinDir": "CNI bin dir",
     "cniBridgeName": "CNI bridge name",
     "cniBridgeSubnet": "CNI bridge subnet",

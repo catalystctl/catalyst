@@ -95,9 +95,17 @@
     },
     "settings": {
       "accessKeyId": "Access key ID",
+      "backupDirOverride": "Backup directory override",
+      "backupDirOverrideHint": "Optional absolute path on the node, overriding the node setting. Leave empty to inherit.",
       "basePath": "Base path",
       "bucket": "Bucket",
       "description": "Storage mode and retention rules.",
+      "effectiveLocation": "Backups are stored in",
+      "effectiveLocationSource": {
+        "default": "default",
+        "node": "node setting",
+        "server": "server override"
+      },
       "endpoint": "Endpoint (optional)",
       "errors": {
         "retentionCount": "Retention count must be 0 or more",

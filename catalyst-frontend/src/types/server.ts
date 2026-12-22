@@ -119,6 +119,10 @@ export interface Server {
   backupRetentionCount?: number;
   backupRetentionDays?: number;
   backupAllocationMb?: number;
+  /** Per-server backup directory override; null/absent = inherit the node setting. */
+  backupLocalDir?: string | null;
+  /** Effective backup location resolved by the backend (server override → node setting → default). */
+  effectiveBackupLocation?: { path: string; source: 'server' | 'node' | 'default' } | null;
   databaseAllocation?: number;
   backupS3Config?: {
     bucket?: string | null;

@@ -1,6 +1,10 @@
 import i18n from './index';
 import { getErrorMessage } from '../utils/errors';
 import { activeLocale } from './format';
+import {
+  backupLocalDirReasonText,
+  isBackupLocalDirRejectReason,
+} from '../lib/backupLocalDir';
 
 interface ApiErrorBody {
   code?: unknown;
@@ -93,6 +97,16 @@ export function sanitizeErrorParams(
 }
 
 function translateCode(code: string, params?: Record<string, unknown>): string | undefined {
+  // BACKUP_LOCAL_DIR_INVALID carries the specific rule that rejected the path
+  // in `params.reason`; surface that reason's text instead of the generic
+  // code message. The reason strings live in the `errors` namespace, which is
+  // bundled into the initial payload, so they resolve synchronously here.
+  if (code === 'BACKUP_LOCAL_DIR_INVALID' && params) {
+    const reason = params.reason;
+    if (isBackupLocalDirRejectReason(reason)) {
+      return backupLocalDirReasonText(i18n.t.bind(i18n), reason);
+    }
+  }
   const safeParams = sanitizeErrorParams(params);
   for (const namespace of ['errors', 'validation'] as const) {
     if (i18n.exists(code, { ns: namespace })) {
@@ -140,7 +154,11 @@ function isNetworkFailure(error: unknown): boolean {
 export function getLocalizedErrorMessage(error: unknown, fallback = 'generic'): string {
   const code = getApiErrorCode(error);
   const translated = code ? translateCode(code, getApiErrorParams(error)) : undefined;
-  if (translated !== undefined && activeLocale() !== 'en') return withFieldDetails(error, translated);
+  // BACKUP_LOCAL_DIR_INVALID's only specific detail is params.reason, so its
+  // translated reason wins over the generic server message in every locale.
+  if (translated !== undefined && (activeLocale() !== 'en' || code === 'BACKUP_LOCAL_DIR_INVALID')) {
+    return withFieldDetails(error, translated);
+  }
   if (translated === undefined && isNetworkFailure(error)) {
     return i18n.t('NETWORK_ERROR', { ns: 'errors' });
   }

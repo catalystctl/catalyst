@@ -155,6 +155,36 @@ fn container_relative_target(target: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(rest))
 }
 
+/// Canonicalize the deepest existing ancestor of `path` and re-append the
+/// not-yet-existing tail. Used to resolve a custom backup root before any
+/// mkdir: a symlinked root passes lexical checks but redirects every later
+/// operation to the link target.
+fn canonicalize_with_missing_tail(path: &Path) -> std::io::Result<PathBuf> {
+    let mut ancestor = path;
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(canon) => {
+                let mut result = canon;
+                for comp in tail.iter().rev() {
+                    result.push(comp);
+                }
+                return Ok(result);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match (ancestor.file_name(), ancestor.parent()) {
+                    (Some(name), Some(parent)) => {
+                        tail.push(name);
+                        ancestor = parent;
+                    }
+                    _ => return Err(e),
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// `tar -tv` always prints a link's target, so a listing without one is
 /// malformed: refuse it rather than assume it is safe.
 fn malformed_link_entry(line: &str) -> AgentError {
@@ -519,6 +549,7 @@ impl WebSocketHandler {
             .unwrap_or(true);
 
         shell_utils::validate_safe_path_segment(server_uuid, "serverUuid")?;
+        let backup_root = self.backup_root_from_msg(msg)?;
         let server_dir = self.config.server.data_dir.join(server_uuid);
         if let Some(provided) = msg["serverDir"].as_str() {
             let derived = server_dir.to_string_lossy();
@@ -530,17 +561,20 @@ impl WebSocketHandler {
             }
         }
         let backup_path = match backup_path_override {
-            Some(path) => self.resolve_backup_path(server_uuid, path, true).await?,
+            Some(path) => {
+                self.resolve_backup_path(server_uuid, path, true, backup_root.as_deref())
+                    .await?
+            }
             None => {
                 let filename = format!("{}.{}", backup_name, backup_archive_extension(compressed));
-                self.resolve_backup_path(server_uuid, &filename, true)
+                self.resolve_backup_path(server_uuid, &filename, true, backup_root.as_deref())
                     .await?
             }
         };
         let backup_dir = backup_path
             .parent()
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.backup_base_dir(server_uuid));
+            .unwrap_or_else(|| self.backup_base_dir(server_uuid, backup_root.as_deref()));
 
         if !server_dir.exists() {
             return Err(AgentError::NotFound(format!(
@@ -735,6 +769,7 @@ impl WebSocketHandler {
             .unwrap_or(server_id);
 
         shell_utils::validate_safe_path_segment(server_uuid, "serverUuid")?;
+        let backup_root = self.backup_root_from_msg(msg)?;
         let server_dir = self.config.server.data_dir.join(server_uuid);
         if let Some(provided) = msg["serverDir"].as_str() {
             let derived = server_dir.to_string_lossy();
@@ -746,7 +781,7 @@ impl WebSocketHandler {
             }
         }
         let backup_file = self
-            .resolve_backup_path(server_uuid, backup_path, false)
+            .resolve_backup_path(server_uuid, backup_path, false, backup_root.as_deref())
             .await?;
 
         if !backup_file.exists() {
@@ -1068,8 +1103,9 @@ impl WebSocketHandler {
             .and_then(|value| value.as_str())
             .unwrap_or(server_id);
 
+        let backup_root = self.backup_root_from_msg(msg)?;
         let backup_file = self
-            .resolve_backup_path(server_uuid, backup_path, false)
+            .resolve_backup_path(server_uuid, backup_path, false, backup_root.as_deref())
             .await?;
         if backup_file.exists() {
             tokio::fs::remove_file(&backup_file).await?;
@@ -1106,9 +1142,41 @@ impl WebSocketHandler {
             .and_then(|value| value.as_str())
             .unwrap_or(server_id);
 
-        let backup_file = self
-            .resolve_backup_path(server_uuid, backup_path, false)
-            .await?;
+        let backup_root = match self.backup_root_from_msg(msg) {
+            Ok(r) => r,
+            Err(e) => {
+                let event = json!({
+                    "type": "backup_download_response",
+                    "requestId": request_id,
+                    "serverId": server_id,
+                    "success": false,
+                    "error": format!("{}", e),
+                });
+                send_ws_with_timeout(write, Message::Text(event.to_string().into()))
+                    .await
+                    .map_err(|e| AgentError::NetworkError(e.to_string()))?;
+                return Ok(());
+            }
+        };
+        let backup_file = match self
+            .resolve_backup_path(server_uuid, backup_path, false, backup_root.as_deref())
+            .await
+        {
+            Ok(f) => f,
+            Err(e) => {
+                let event = json!({
+                    "type": "backup_download_response",
+                    "requestId": request_id,
+                    "serverId": server_id,
+                    "success": false,
+                    "error": format!("{}", e),
+                });
+                send_ws_with_timeout(write, Message::Text(event.to_string().into()))
+                    .await
+                    .map_err(|e| AgentError::NetworkError(e.to_string()))?;
+                return Ok(());
+            }
+        };
         if !backup_file.exists() {
             let event = json!({
                 "type": "backup_download_response",
@@ -1154,9 +1222,41 @@ impl WebSocketHandler {
             .and_then(|value| value.as_str())
             .unwrap_or(server_id);
 
-        let backup_file = self
-            .resolve_backup_path(server_uuid, backup_path, false)
-            .await?;
+        let backup_root = match self.backup_root_from_msg(msg) {
+            Ok(r) => r,
+            Err(e) => {
+                let event = json!({
+                    "type": "backup_download_chunk",
+                    "requestId": request_id,
+                    "serverId": server_id,
+                    "error": format!("{}", e),
+                    "done": true,
+                });
+                send_ws_with_timeout(write, Message::Text(event.to_string().into()))
+                    .await
+                    .map_err(|e| AgentError::NetworkError(e.to_string()))?;
+                return Ok(());
+            }
+        };
+        let backup_file = match self
+            .resolve_backup_path(server_uuid, backup_path, false, backup_root.as_deref())
+            .await
+        {
+            Ok(f) => f,
+            Err(e) => {
+                let event = json!({
+                    "type": "backup_download_chunk",
+                    "requestId": request_id,
+                    "serverId": server_id,
+                    "error": format!("{}", e),
+                    "done": true,
+                });
+                send_ws_with_timeout(write, Message::Text(event.to_string().into()))
+                    .await
+                    .map_err(|e| AgentError::NetworkError(e.to_string()))?;
+                return Ok(());
+            }
+        };
         if !backup_file.exists() {
             let event = json!({
                 "type": "backup_download_chunk",
@@ -1261,9 +1361,39 @@ impl WebSocketHandler {
             .get("serverUuid")
             .and_then(|value| value.as_str())
             .unwrap_or_else(|| msg["serverId"].as_str().unwrap_or("unknown"));
-        let backup_file = self
-            .resolve_backup_path(server_uuid, backup_path, true)
-            .await?;
+        let backup_root = match self.backup_root_from_msg(msg) {
+            Ok(r) => r,
+            Err(e) => {
+                let event = json!({
+                    "type": "backup_upload_response",
+                    "requestId": request_id,
+                    "success": false,
+                    "error": format!("{}", e),
+                });
+                send_ws_with_timeout(write, Message::Text(event.to_string().into()))
+                    .await
+                    .map_err(|e| AgentError::NetworkError(e.to_string()))?;
+                return Ok(());
+            }
+        };
+        let backup_file = match self
+            .resolve_backup_path(server_uuid, backup_path, true, backup_root.as_deref())
+            .await
+        {
+            Ok(f) => f,
+            Err(e) => {
+                let event = json!({
+                    "type": "backup_upload_response",
+                    "requestId": request_id,
+                    "success": false,
+                    "error": format!("{}", e),
+                });
+                send_ws_with_timeout(write, Message::Text(event.to_string().into()))
+                    .await
+                    .map_err(|e| AgentError::NetworkError(e.to_string()))?;
+                return Ok(());
+            }
+        };
         // O_EXCL 0600 create: never follow a pre-existing symlink at the
         // destination; ELOOP/AlreadyExists fails closed.
         let file = {
@@ -1568,12 +1698,164 @@ impl WebSocketHandler {
         Ok(())
     }
 
-    pub(crate) fn backup_base_dir(&self, server_uuid: &str) -> PathBuf {
-        self.config
+    /// Read and validate the optional `backupRoot` message field.
+    /// Absent, null, or empty string yields `None` (default behaviour).
+    /// A present non-string value is rejected.
+    fn backup_root_from_msg(&self, msg: &Value) -> AgentResult<Option<PathBuf>> {
+        match msg.get("backupRoot") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.is_empty() => Ok(None),
+            Some(Value::String(s)) => self.validate_backup_root(s).map(Some),
+            Some(_) => Err(AgentError::InvalidRequest(
+                "Invalid backup root: must be a string".to_string(),
+            )),
+        }
+    }
+
+    /// Validate an operator-supplied backup root directory.
+    ///
+    /// The root must be an absolute path outside system directories and
+    /// outside `data_dir` (unless it lives under `data_dir/backups`).
+    pub(crate) fn validate_backup_root(&self, root: &str) -> AgentResult<PathBuf> {
+        // Check for the filesystem root before stripping: "/" would
+        // otherwise become "" and report the wrong reason.
+        if root == "/" {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: must not be the filesystem root".to_string(),
+            ));
+        }
+        // Strip a single trailing slash before any other check.
+        let root = root.strip_suffix('/').unwrap_or(root);
+        if root.is_empty() {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: empty path".to_string(),
+            ));
+        }
+        if root.len() > 512 {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: path too long (max 512 bytes)".to_string(),
+            ));
+        }
+        if root.contains('\0') || root.contains('\\') || root.chars().any(|c| c.is_control()) {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: contains NUL, backslash, or control characters".to_string(),
+            ));
+        }
+        let path = Path::new(root);
+        if !path.is_absolute() {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: must be an absolute path".to_string(),
+            ));
+        }
+        // Reject `.`/`..`/empty segments (which also rejects `//`).
+        // Split the raw string: `components()` normalizes `.` away and
+        // collapses `//`, hiding exactly what we need to reject.
+        // The path is absolute (leading `/`) and any trailing `/` is stripped,
+        // so every segment after the first must be non-empty and not `.`/`..`.
+        for segment in root.split('/').skip(1) {
+            if segment.is_empty() {
+                return Err(AgentError::InvalidRequest(
+                    "Invalid backup root: contains empty segment".to_string(),
+                ));
+            }
+            if segment == "." || segment == ".." {
+                return Err(AgentError::InvalidRequest(
+                    "Invalid backup root: contains '.' or '..' segment".to_string(),
+                ));
+            }
+        }
+        Self::deny_system_prefixes(root)?;
+        // Deny data_dir unless the root is under data_dir/backups.
+        let data_dir = self.config.server.data_dir.to_string_lossy();
+        let data_dir = data_dir.strip_suffix('/').unwrap_or(&data_dir);
+        let backups_dir = format!("{}/backups", data_dir);
+        let under_data_dir = root == data_dir || root.starts_with(&format!("{}/", data_dir));
+        let under_backups = root == backups_dir || root.starts_with(&format!("{}/", backups_dir));
+        if under_data_dir && !under_backups {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: must not be under the agent data directory (except data_dir/backups)"
+                    .to_string(),
+            ));
+        }
+        Ok(PathBuf::from(root))
+    }
+
+    /// Deny system directory prefixes for a backup root string.
+    fn deny_system_prefixes(root: &str) -> AgentResult<()> {
+        const DENIED_PREFIXES: &[&str] = &[
+            "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/root", "/run",
+            "/sbin", "/sys", "/usr",
+        ];
+        for prefix in DENIED_PREFIXES {
+            if root == *prefix || root.starts_with(&format!("{}/", prefix)) {
+                return Err(AgentError::InvalidRequest(format!(
+                    "Invalid backup root: must not be under {}",
+                    prefix
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Re-apply the system-directory deny list and the data_dir rule to a
+    /// resolved (canonicalized) root path, comparing against both the literal
+    /// and canonicalized data_dir / data_dir/backups. Used after resolving a
+    /// custom root to catch symlinked roots that lexical validation misses.
+    fn validate_resolved_backup_root(&self, resolved: &Path) -> AgentResult<()> {
+        let resolved_str = resolved.to_string_lossy();
+        // A root symlinked to `/` resolves here; the lexical `/` rule misses it.
+        if resolved.parent().is_none() || resolved_str == "/" {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: resolves to the filesystem root".to_string(),
+            ));
+        }
+        Self::deny_system_prefixes(&resolved_str)?;
+
+        // Check against both literal and canonicalized data_dir.
+        let data_dir_literal = self.config.server.data_dir.to_string_lossy();
+        let data_dir_literal = data_dir_literal
+            .strip_suffix('/')
+            .unwrap_or(&data_dir_literal);
+        let backups_literal = format!("{}/backups", data_dir_literal);
+
+        let data_dir_canon = self
+            .config
             .server
             .data_dir
-            .join("backups")
-            .join(server_uuid)
+            .canonicalize()
+            .unwrap_or_else(|_| self.config.server.data_dir.clone());
+        let data_dir_canon_str = data_dir_canon.to_string_lossy();
+        let backups_canon = data_dir_canon.join("backups");
+        let backups_canon_str = backups_canon.to_string_lossy();
+
+        let under_data_dir = resolved_str == data_dir_literal
+            || resolved_str.starts_with(&format!("{}/", data_dir_literal))
+            || resolved_str == data_dir_canon_str
+            || resolved_str.starts_with(&format!("{}/", data_dir_canon_str));
+        let under_backups = resolved_str == backups_literal
+            || resolved_str.starts_with(&format!("{}/", backups_literal))
+            || resolved_str == backups_canon_str
+            || resolved_str.starts_with(&format!("{}/", backups_canon_str));
+
+        if under_data_dir && !under_backups {
+            return Err(AgentError::InvalidRequest(
+                "Invalid backup root: resolves under the agent data directory (except data_dir/backups)"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn backup_base_dir(&self, server_uuid: &str, root: Option<&Path>) -> PathBuf {
+        match root {
+            Some(r) => r.join(server_uuid),
+            None => self
+                .config
+                .server
+                .data_dir
+                .join("backups")
+                .join(server_uuid),
+        }
     }
 
     pub(crate) async fn resolve_backup_path(
@@ -1581,20 +1863,93 @@ impl WebSocketHandler {
         server_uuid: &str,
         requested_path: &str,
         allow_create: bool,
+        root: Option<&Path>,
     ) -> AgentResult<PathBuf> {
         shell_utils::validate_safe_path_segment(server_uuid, "serverUuid")?;
-        let base_dir = self.backup_base_dir(server_uuid);
-        if allow_create {
-            // The `backups` root is a fixed, non-client-controlled path; the
-            // per-server dir beneath it is created through the validated
-            // resolver so a planted symlink at that name cannot make this
-            // mkdir escape the backups tree (create_dir_all would follow it).
-            let backups_root = self.config.server.data_dir.join("backups");
-            tokio::fs::create_dir_all(&backups_root)
-                .await
-                .map_err(|e| {
-                    AgentError::FileSystemError(format!("Failed to create backup directory: {}", e))
+
+        // Resolve a custom root canonically and re-validate BEFORE any mkdir:
+        // a symlinked root (e.g. /srv/backups -> /etc) passes the lexical
+        // checks but would redirect every subsequent operation.
+        let mut effective_root: Option<PathBuf> = match root {
+            Some(r) => {
+                let resolved = canonicalize_with_missing_tail(r).map_err(|e| {
+                    AgentError::InvalidRequest(format!(
+                        "Invalid backup root: cannot resolve: {}",
+                        e
+                    ))
                 })?;
+                self.validate_resolved_backup_root(&resolved)?;
+                Some(resolved)
+            }
+            None => None,
+        };
+
+        let mut base_dir = self.backup_base_dir(server_uuid, effective_root.as_deref());
+        // The root rule alone misses a root that is an ancestor of data_dir
+        // (e.g. root=/var/lib, uuid=catalyst gives base_dir == data_dir).
+        if effective_root.is_some() {
+            self.validate_resolved_backup_root(&base_dir)?;
+        }
+
+        // Reject a symlink at the per-server base dir BEFORE any mkdir beneath
+        // it — but only for a custom root. With the default root (None) an
+        // operator symlink at <data_dir>/backups/<uuid> must keep working.
+        if effective_root.is_some()
+            && base_dir
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(AgentError::PermissionDenied(
+                "Access denied: backup directory is a symbolic link".to_string(),
+            ));
+        }
+
+        if allow_create {
+            if let Some(r) = effective_root.clone() {
+                tokio::fs::create_dir_all(&r).await.map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Failed to create backup root directory: {}",
+                        e
+                    ))
+                })?;
+                // Re-canonicalize after mkdir and re-check (narrows TOCTOU):
+                // a component may have been swapped for a symlink between
+                // the first check and the mkdir.
+                let canon = tokio::fs::canonicalize(&r).await.map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Failed to resolve backup root directory: {}",
+                        e
+                    ))
+                })?;
+                self.validate_resolved_backup_root(&canon)?;
+                if canon != r {
+                    effective_root = Some(canon);
+                    base_dir = self.backup_base_dir(server_uuid, effective_root.as_deref());
+                    self.validate_resolved_backup_root(&base_dir)?;
+                    if base_dir
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.file_type().is_symlink())
+                    {
+                        return Err(AgentError::PermissionDenied(
+                            "Access denied: backup directory is a symbolic link".to_string(),
+                        ));
+                    }
+                }
+            } else {
+                // The `backups` root is a fixed, non-client-controlled path; the
+                // per-server dir beneath it is created through the validated
+                // resolver so a planted symlink at that name cannot make this
+                // mkdir escape the backups tree (create_dir_all would follow it).
+                let backups_root = self.config.server.data_dir.join("backups");
+                tokio::fs::create_dir_all(&backups_root)
+                    .await
+                    .map_err(|e| {
+                        AgentError::FileSystemError(format!(
+                            "Failed to create backup directory: {}",
+                            e
+                        ))
+                    })?;
+            }
             crate::file_manager::ensure_dir_beneath_async(&base_dir, "").await?;
         }
 
@@ -3052,5 +3407,447 @@ mod backup_link_restore_tests {
             .await
             .expect_err("fifo member must be refused");
         assert!(err.to_string().contains("unsafe entry type"), "{err}");
+    }
+}
+
+/// Tests for the configurable backup root: validation rules and path resolution.
+#[cfg(test)]
+mod backup_root_tests {
+    use super::*;
+    use crate::config::{
+        AgentConfig, AgentPathsConfig, ContainerdConfig, LoggingConfig, NetworkingConfig,
+        ServerConfig, SftpConfigSection,
+    };
+    use crate::storage_manager::StorageManager;
+    use std::sync::Arc;
+
+    fn make_handler(data_dir: &Path) -> WebSocketHandler {
+        let d = data_dir.to_path_buf();
+        let config = Arc::new(AgentConfig {
+            server: ServerConfig {
+                backend_url: "ws://127.0.0.1:1".into(),
+                node_id: "n".into(),
+                api_key: "k".into(),
+                hostname: "h".into(),
+                data_dir: d.clone(),
+                max_connections: 1,
+                console_log_dir: d.join("console"),
+            },
+            containerd: ContainerdConfig {
+                socket_path: d.join("c.sock"),
+                namespace: "catalyst".into(),
+                cni_dir: d.join("cni"),
+                cni_bin_dir: d.join("cni-bin"),
+                cni_data_dir: d.join("cni-data"),
+                cni_results_dir: d.join("cni-results"),
+                cni_bridge_name: "catalyst0".into(),
+                cni_bridge_subnet: "10.42.0.0/16".into(),
+                allow_host_network: false,
+                systemd_override_dir: d.join("systemd"),
+            },
+            networking: NetworkingConfig::default(),
+            logging: LoggingConfig {
+                level: "info".into(),
+                format: "text".into(),
+            },
+            agent: AgentPathsConfig::default(),
+            sftp: SftpConfigSection::default(),
+        });
+        let runtime = Arc::new(
+            crate::ContainerdRuntime::test_stub(crate::ContainerdRuntimeConfig {
+                socket_path: config.containerd.socket_path.clone(),
+                namespace: "catalyst".into(),
+                dns_servers: config.networking.dns_servers.clone(),
+                console_log_dir: config.server.console_log_dir.clone(),
+                cni_results_dir: config.containerd.cni_results_dir.clone(),
+                cni_data_dir: config.containerd.cni_data_dir.clone(),
+                cni_dir: config.containerd.cni_dir.clone(),
+                cni_bin_dir: config.containerd.cni_bin_dir.clone(),
+                cni_bridge_name: "catalyst0".into(),
+                cni_bridge_subnet: "10.42.0.0/16".into(),
+                allow_host_network: false,
+            })
+            .expect("stub"),
+        );
+        WebSocketHandler::new(
+            config,
+            runtime,
+            Arc::new(crate::FileManager::new(d.clone())),
+            Arc::new(StorageManager::new(d)),
+            Arc::new(tokio::sync::RwLock::new(false)),
+        )
+    }
+
+    #[tokio::test]
+    async fn validate_backup_root_accepts_valid_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_handler(dir.path());
+
+        // Absolute path outside data_dir is fine.
+        assert!(h.validate_backup_root("/mnt/backup/catalyst").is_ok());
+        // Trailing slash is stripped.
+        assert!(h.validate_backup_root("/mnt/backup/catalyst/").is_ok());
+        // Under data_dir/backups is allowed.
+        let backups = dir.path().join("backups");
+        assert!(h.validate_backup_root(&backups.to_string_lossy()).is_ok());
+        let backups_sub = backups.join("custom");
+        assert!(
+            h.validate_backup_root(&backups_sub.to_string_lossy())
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn validate_backup_root_trailing_slash_stripped_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_handler(dir.path());
+        let result = h.validate_backup_root("/mnt/backup/catalyst/").unwrap();
+        assert_eq!(result, PathBuf::from("/mnt/backup/catalyst"));
+    }
+
+    #[tokio::test]
+    async fn validate_backup_root_rejects_nul_and_control_chars() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_handler(dir.path());
+        assert!(h.validate_backup_root("/mnt/backup\0/catalyst").is_err());
+        assert!(h.validate_backup_root("/mnt/backup\x01/catalyst").is_err());
+        assert!(h.validate_backup_root("/mnt/backup\x7f/catalyst").is_err());
+    }
+
+    #[tokio::test]
+    async fn validate_backup_root_rejects_fs_root_with_root_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_handler(dir.path());
+        let err = h.validate_backup_root("/").unwrap_err();
+        assert!(
+            err.to_string().contains("filesystem root"),
+            "expected filesystem-root reason, got: {}",
+            err
+        );
+    }
+
+    #[tokio::test]
+    async fn backup_root_from_msg_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_handler(dir.path());
+
+        // Absent field -> None.
+        assert_eq!(h.backup_root_from_msg(&json!({})).unwrap(), None);
+        // Explicit null -> None.
+        assert_eq!(
+            h.backup_root_from_msg(&json!({"backupRoot": null}))
+                .unwrap(),
+            None
+        );
+        // Empty string -> None.
+        assert_eq!(
+            h.backup_root_from_msg(&json!({"backupRoot": ""})).unwrap(),
+            None
+        );
+        // Number -> error.
+        assert!(h.backup_root_from_msg(&json!({"backupRoot": 42})).is_err());
+        // Bool -> error.
+        assert!(
+            h.backup_root_from_msg(&json!({"backupRoot": true}))
+                .is_err()
+        );
+        // Array -> error.
+        assert!(
+            h.backup_root_from_msg(&json!({"backupRoot": ["/mnt/x"]}))
+                .is_err()
+        );
+        // Object -> error.
+        assert!(
+            h.backup_root_from_msg(&json!({"backupRoot": {"path": "/mnt/x"}}))
+                .is_err()
+        );
+        // Valid string -> Some.
+        let valid = h
+            .backup_root_from_msg(&json!({"backupRoot": "/mnt/backup/catalyst"}))
+            .unwrap();
+        assert_eq!(valid, Some(PathBuf::from("/mnt/backup/catalyst")));
+        // Invalid string (relative) -> error.
+        assert!(
+            h.backup_root_from_msg(&json!({"backupRoot": "relative"}))
+                .is_err()
+        );
+        // Non-string error message mentions "must be a string".
+        let err = h
+            .backup_root_from_msg(&json!({"backupRoot": 42}))
+            .unwrap_err();
+        assert!(err.to_string().contains("must be a string"), "got: {}", err);
+    }
+
+    #[tokio::test]
+    async fn validate_backup_root_rejects_invalid_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = make_handler(dir.path());
+        let data_dir = dir.path().to_string_lossy().to_string();
+
+        // Relative path.
+        assert!(h.validate_backup_root("relative/path").is_err());
+        // Contains `..`.
+        assert!(h.validate_backup_root("/mnt/../etc").is_err());
+        // Contains `.`.
+        assert!(h.validate_backup_root("/mnt/./backup").is_err());
+        // Double slash (empty segment).
+        assert!(h.validate_backup_root("/mnt//backup").is_err());
+        // Root itself.
+        assert!(h.validate_backup_root("/").is_err());
+        // System directories.
+        assert!(h.validate_backup_root("/etc").is_err());
+        assert!(h.validate_backup_root("/etc/x").is_err());
+        assert!(h.validate_backup_root("/usr").is_err());
+        assert!(h.validate_backup_root("/usr/local").is_err());
+        assert!(h.validate_backup_root("/bin").is_err());
+        assert!(h.validate_backup_root("/proc").is_err());
+        assert!(h.validate_backup_root("/sys").is_err());
+        assert!(h.validate_backup_root("/dev").is_err());
+        assert!(h.validate_backup_root("/root").is_err());
+        assert!(h.validate_backup_root("/run").is_err());
+        assert!(h.validate_backup_root("/boot").is_err());
+        assert!(h.validate_backup_root("/lib").is_err());
+        assert!(h.validate_backup_root("/lib32").is_err());
+        assert!(h.validate_backup_root("/lib64").is_err());
+        assert!(h.validate_backup_root("/sbin").is_err());
+        // Under data_dir but not under data_dir/backups.
+        assert!(h.validate_backup_root(&data_dir).is_err());
+        let uuid_sub = dir.path().join("some-uuid");
+        assert!(h.validate_backup_root(&uuid_sub.to_string_lossy()).is_err());
+        // Backslash.
+        assert!(h.validate_backup_root("/mnt\\backup").is_err());
+        // Too long (>512 bytes).
+        let long_path = format!("/{}", "a".repeat(600));
+        assert!(h.validate_backup_root(&long_path).is_err());
+        // Exactly 512 should pass (if it's otherwise valid).
+        let ok_512 = format!("/{}", "a".repeat(511));
+        assert!(h.validate_backup_root(&ok_512).is_ok());
+    }
+
+    #[tokio::test]
+    async fn resolve_backup_path_with_custom_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let custom_root = dir.path().join("backup-disk");
+        let uuid = "test-uuid-1234";
+        let root_path = h
+            .validate_backup_root(&custom_root.to_string_lossy())
+            .unwrap();
+
+        // Absolute panel path resolves to filename under custom root.
+        let result = h
+            .resolve_backup_path(
+                uuid,
+                "/some/absolute/path/file.tar.gz",
+                true,
+                Some(&root_path),
+            )
+            .await
+            .unwrap();
+        let expected = custom_root.join(uuid).join("file.tar.gz");
+        assert_eq!(result, expected);
+        assert!(result.parent().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn resolve_backup_path_none_uses_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let uuid = "test-uuid-5678";
+        let result = h
+            .resolve_backup_path(uuid, "file.tar.gz", true, None)
+            .await
+            .unwrap();
+        let expected = data_dir.join("backups").join(uuid).join("file.tar.gz");
+        assert_eq!(result, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolve_backup_path_rejects_symlinked_server_dir_under_custom_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let custom_root = dir.path().join("backup-disk");
+        std::fs::create_dir_all(&custom_root).unwrap();
+        let uuid = "test-uuid-symlink";
+
+        // Create a symlink at <root>/<uuid> pointing outside.
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, custom_root.join(uuid)).unwrap();
+
+        let root_path = h
+            .validate_backup_root(&custom_root.to_string_lossy())
+            .unwrap();
+
+        let result = h
+            .resolve_backup_path(uuid, "file.tar.gz", true, Some(&root_path))
+            .await;
+        assert!(result.is_err(), "symlinked server dir must be rejected");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolve_backup_path_rejects_root_symlinked_to_data_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        // Symlink at custom root pointing to data_dir.
+        let custom_root = dir.path().join("backup-link");
+        std::os::unix::fs::symlink(&data_dir, &custom_root).unwrap();
+
+        let root_path = h
+            .validate_backup_root(&custom_root.to_string_lossy())
+            .unwrap();
+
+        let uuid = "test-uuid-datadir";
+        let result = h
+            .resolve_backup_path(uuid, "file.tar.gz", true, Some(&root_path))
+            .await;
+        assert!(
+            result.is_err(),
+            "root symlinked to data_dir must be rejected"
+        );
+        // No directory should have been created at the target.
+        assert!(
+            !data_dir.join(uuid).exists(),
+            "no directory must be created at the symlink target"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolve_backup_path_rejects_root_symlinked_to_data_dir_uuid() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let uuid = "test-uuid-subdir";
+        let target = data_dir.join(uuid);
+        std::fs::create_dir_all(&target).unwrap();
+
+        // Symlink at custom root pointing to data_dir/<uuid>.
+        let custom_root = dir.path().join("backup-link-uuid");
+        std::os::unix::fs::symlink(&target, &custom_root).unwrap();
+
+        let root_path = h
+            .validate_backup_root(&custom_root.to_string_lossy())
+            .unwrap();
+
+        let result = h
+            .resolve_backup_path(uuid, "file.tar.gz", true, Some(&root_path))
+            .await;
+        assert!(
+            result.is_err(),
+            "root symlinked to data_dir/<uuid> must be rejected"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolve_backup_path_accepts_root_symlinked_to_data_dir_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let backups_dir = data_dir.join("backups");
+        std::fs::create_dir_all(&backups_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        // Symlink at custom root pointing to data_dir/backups (allowed).
+        let custom_root = dir.path().join("backup-link-ok");
+        std::os::unix::fs::symlink(&backups_dir, &custom_root).unwrap();
+
+        let root_path = h
+            .validate_backup_root(&custom_root.to_string_lossy())
+            .unwrap();
+
+        let uuid = "test-uuid-backups";
+        let result = h
+            .resolve_backup_path(uuid, "file.tar.gz", true, Some(&root_path))
+            .await;
+        assert!(
+            result.is_ok(),
+            "root symlinked to data_dir/backups must be accepted: {:?}",
+            result.err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolve_backup_path_none_allows_symlinked_uuid_dir() {
+        // Pre-diff behaviour: with root=None, an operator symlink at
+        // <data_dir>/backups/<uuid> must keep working (allow_create=false).
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let backups_dir = data_dir.join("backups");
+        std::fs::create_dir_all(&backups_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let uuid = "test-uuid-oplink";
+        let real_dir = dir.path().join("real-backup-dir");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::write(real_dir.join("file.tar.gz"), b"data").unwrap();
+
+        // Operator symlink at <data_dir>/backups/<uuid> -> real_dir.
+        std::os::unix::fs::symlink(&real_dir, backups_dir.join(uuid)).unwrap();
+
+        let result = h
+            .resolve_backup_path(uuid, "file.tar.gz", false, None)
+            .await;
+        assert!(
+            result.is_ok(),
+            "root=None with symlinked uuid dir must resolve for allow_create=false: {:?}",
+            result.err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn resolve_backup_path_rejects_root_symlinked_to_filesystem_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let link = dir.path().join("to-root");
+        std::os::unix::fs::symlink("/", &link).unwrap();
+        let root_path = h.validate_backup_root(&link.to_string_lossy()).unwrap();
+
+        let result = h
+            .resolve_backup_path("test-uuid-root", "file.tar.gz", false, Some(&root_path))
+            .await;
+        assert!(result.is_err(), "root resolving to / must be rejected");
+    }
+
+    #[tokio::test]
+    async fn resolve_backup_path_rejects_base_dir_equal_to_data_dir() {
+        // root is an ancestor of data_dir and the uuid equals data_dir's name,
+        // so <root>/<uuid> would be data_dir itself.
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let h = make_handler(&data_dir);
+
+        let root_path = h
+            .validate_backup_root(&dir.path().to_string_lossy())
+            .unwrap();
+        let result = h
+            .resolve_backup_path("data", "agent.db", false, Some(&root_path))
+            .await;
+        assert!(
+            result.is_err(),
+            "base dir equal to data_dir must be rejected"
+        );
     }
 }

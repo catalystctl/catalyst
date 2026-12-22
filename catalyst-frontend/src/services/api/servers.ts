@@ -267,6 +267,7 @@ export const serversApi = {
       retentionCount?: number;
       retentionDays?: number;
       backupAllocationMb?: number;
+      backupLocalDir?: string | null;
       s3Config?: Record<string, unknown>;
       sftpConfig?: Record<string, unknown>;
     },

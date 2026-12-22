@@ -61,9 +61,19 @@ export const serverListSelect = {
   primaryIp: true,
   portBindings: true,
   networkMode: true,
+  backupLocalDir: true,
   createdAt: true,
   updatedAt: true,
-  node: { select: { id: true, name: true, publicAddress: true, isOnline: true } },
+  node: {
+    select: {
+      id: true,
+      name: true,
+      publicAddress: true,
+      isOnline: true,
+      serverDataDir: true,
+      backupLocalDir: true,
+    },
+  },
   location: { select: { id: true, name: true } },
   template: { select: { id: true, name: true } },
 } as const;

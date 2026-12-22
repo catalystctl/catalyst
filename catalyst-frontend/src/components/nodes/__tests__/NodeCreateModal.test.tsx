@@ -158,6 +158,8 @@ describe('NodeCreateModal', () => {
           maxMemoryMb: 16384,
           maxCpuCores: 8,
           sftpPort: 2022,
+          // Empty backup directory means "no override".
+          backupLocalDir: null,
         }),
       ),
     );
@@ -170,6 +172,53 @@ describe('NodeCreateModal', () => {
     expect(screen.queryByRole('button', { name: 'Register node' })).toBeNull();
 
     await waitFor(() => expect(h.deploymentToken).toHaveBeenCalledWith('node-1'));
+  });
+
+  it('sends the backup directory when one is set', async () => {
+    openModal();
+    returnFromLocations();
+    fillRequiredTextFields();
+    fireEvent.change(screen.getByPlaceholderText('/mnt/backup/catalyst'), {
+      target: { value: '/mnt/backup/catalyst/' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Register node' }));
+
+    await waitFor(() =>
+      expect(h.create).toHaveBeenCalledWith(
+        expect.objectContaining({ backupLocalDir: '/mnt/backup/catalyst' }),
+      ),
+    );
+  });
+
+  it('blocks submit and shows the reason for an invalid backup directory', () => {
+    openModal();
+    returnFromLocations();
+    fillRequiredTextFields();
+
+    const register = screen.getByRole('button', { name: 'Register node' });
+    expect(register).toBeEnabled();
+
+    fireEvent.change(screen.getByPlaceholderText('/mnt/backup/catalyst'), {
+      target: { value: '/etc' },
+    });
+
+    expect(register).toBeDisabled();
+    expect(
+      screen.getByText('Cannot be a system directory (for example /etc or /usr)'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(register);
+    expect(h.create).not.toHaveBeenCalled();
+
+    // A valid path clears the error and re-enables submit.
+    fireEvent.change(screen.getByPlaceholderText('/mnt/backup/catalyst'), {
+      target: { value: '/mnt/backup/catalyst' },
+    });
+    expect(register).toBeEnabled();
+    expect(
+      screen.queryByText('Cannot be a system directory (for example /etc or /usr)'),
+    ).toBeNull();
   });
 
   it('resets the form after closing so reopening starts clean', () => {

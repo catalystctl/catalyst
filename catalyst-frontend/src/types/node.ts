@@ -11,6 +11,8 @@ export interface NodeInfo {
   hostname?: string;
   publicAddress?: string;
   serverDataDir?: string;
+  /** Node-level backup directory override; null/absent = `<serverDataDir>/backups/<uuid>`. */
+  backupLocalDir?: string | null;
   consoleLogDir?: string | null;
   cniDir?: string | null;
   cniBinDir?: string | null;

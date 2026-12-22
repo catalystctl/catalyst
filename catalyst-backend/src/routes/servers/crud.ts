@@ -18,6 +18,7 @@ import { resolveRequestPrincipal } from "../../lib/rbac/request.js";
 import { flatPrincipalPermission } from "../../lib/rbac/principal.js";
 import { effectiveServerPermissions, filterVisibleServers } from "../../lib/rbac/check.js";
 import { clearServerListCache, routeLifecycleToClients, serverListSelect } from './core-shared.js';
+import { backupRootField } from "../../lib/backup-local-dir.js";
 
 type LatestServerMetric = {
   serverId: string;
@@ -960,6 +961,25 @@ export async function crudRoutes(app: FastifyInstance) {
       if (server.nodeId) {
         const gateway = (app as any).wsGateway;
         if (gateway) {
+          // Archives under a custom backup root live outside the server data
+          // dir, so delete_server does not remove them and the Backup rows
+          // cascade away below. Delete them first; default-root archives keep
+          // the previous behaviour.
+          const customRootBackups = await prisma.backup.findMany({
+            where: { serverId, localRoot: { not: null } },
+            select: { agentPath: true, path: true, localRoot: true },
+          });
+          for (const backup of customRootBackups) {
+            const backupPath = backup.agentPath || backup.path;
+            if (!backupPath) continue;
+            await gateway.sendToAgent(server.nodeId, {
+              type: "delete_backup",
+              serverId: server.id,
+              serverUuid: server.uuid,
+              backupPath,
+              ...backupRootField(backup.localRoot),
+            });
+          }
           agentCleanupSent = await gateway.sendToAgent(server.nodeId, {
             type: "delete_server",
             serverId: server.id,

@@ -9,6 +9,10 @@ import { qk } from '../../lib/queryKeys';
 import { queryClient } from '../../lib/queryClient';
 import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
 import { notifyError, notifySuccess } from '../../utils/notify';
+import {
+  backupLocalDirReasonText,
+  validateBackupLocalDir,
+} from '../../lib/backupLocalDir';
 import { cn } from '../../lib/utils';
 import {
  Select,
@@ -79,6 +83,8 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  const [serverDataDir, setServerDataDir] = useState(
  node.serverDataDir ?? '/var/lib/catalyst/servers',
  );
+ const [backupLocalDir, setBackupLocalDir] = useState(node.backupLocalDir ?? '');
+ const [backupLocalDirError, setBackupLocalDirError] = useState<string | null>(null);
  const [consoleLogDir, setConsoleLogDir] = useState(node.consoleLogDir ?? '');
  const [cniDir, setCniDir] = useState(node.cniDir ?? '');
  const [cniBinDir, setCniBinDir] = useState(node.cniBinDir ?? '');
@@ -101,8 +107,11 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  });
 
  const mutation = useMutation({
- mutationFn: () =>
- nodesApi.update(node.id, {
+ mutationFn: () => {
+ // The save handler blocks invalid directories before mutating; the null
+ // fallback keeps a bad state from ever sending an unvalidated path.
+ const backupDir = validateBackupLocalDir(backupLocalDir, serverDataDir);
+ return nodesApi.update(node.id, {
  name: name || undefined,
  description: description || undefined,
  locationId: canReadLocation ? locationId || undefined : undefined,
@@ -115,6 +124,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  cpuOverallocatePercent:
  cpuOverallocate !== '' ? Number(cpuOverallocate) : undefined,
  serverDataDir: serverDataDir || undefined,
+ backupLocalDir: backupDir.ok && backupDir.value !== '' ? backupDir.value : null,
  consoleLogDir: consoleLogDir || undefined,
  cniDir: cniDir || undefined,
  cniBinDir: cniBinDir || undefined,
@@ -127,7 +137,8 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  agentReleaseRepo: agentReleaseRepo || undefined,
  sftpPort: Number(sftpPort) || undefined,
  sftpEnabled,
- }),
+ });
+ },
  onSuccess: () => {
  notifySuccess(t('update.success'));
  setOpen(false);
@@ -145,6 +156,18 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  });
 
  const locationName = locations.find((location) => location.id === locationId)?.name ?? '';
+
+ // Submit-time validation for the optional backup directory: block the
+ // mutation and show the translated reason next to the input.
+ const handleSave = () => {
+ const check = validateBackupLocalDir(backupLocalDir, serverDataDir);
+ if (!check.ok) {
+ setBackupLocalDirError(backupLocalDirReasonText(t, check.reason));
+ return;
+ }
+ setBackupLocalDirError(null);
+ mutation.mutate();
+ };
 
  return (
  <>
@@ -346,6 +369,22 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  />
  <p className="type-overline">{t('form.serverDataDirHint')}</p>
  </label>
+ <label className="mt-3 block space-y-1">
+ <span className="type-overline">{t('form.backupLocalDir')}</span>
+ <input
+ className={INPUT_MONO_CLASS}
+ value={backupLocalDir}
+ onChange={(event) => {
+ setBackupLocalDir(event.target.value);
+ setBackupLocalDirError(null);
+ }}
+ placeholder="/mnt/backup/catalyst"
+ />
+ <p className="type-overline">{t('form.backupLocalDirHint')}</p>
+ {backupLocalDirError ? (
+ <p className="text-micro text-danger">{backupLocalDirError}</p>
+ ) : null}
+ </label>
  </FormSection>
 
  {/* 4 — Advanced agent paths (collapsed by default) */}
@@ -493,7 +532,7 @@ function NodeUpdateModal({ node, open: controlledOpen, onOpenChange, createdLoca
  <Button
  size="sm"
  className="h-8 px-3 text-mini"
- onClick={() => mutation.mutate()}
+ onClick={handleSave}
  disabled={mutation.isPending}
  >
  {mutation.isPending ? t('update.saving') : t('update.save')}

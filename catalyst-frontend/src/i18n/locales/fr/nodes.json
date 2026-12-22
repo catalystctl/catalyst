@@ -192,6 +192,8 @@
     "advancedPathsHint": "Laissez vide pour utiliser les valeurs par défaut de l’agent. Ces chemins sont écrits dans le fichier config.toml du nœud lors du déploiement.",
     "agentConfigPath": "Chemin de configuration de l’agent",
     "agentReleaseRepo": "Dépôt de publication de l’agent",
+    "backupLocalDir": "Répertoire de sauvegarde",
+    "backupLocalDirHint": "Chemin absolu facultatif sur le nœud où sont stockées les sauvegardes des serveurs. Laissez vide pour utiliser la valeur par défaut : le sous-répertoire backups du répertoire de données du serveur.",
     "cniBinDir": "Répertoire des binaires CNI",
     "cniBridgeName": "Nom du pont CNI",
     "cniBridgeSubnet": "Sous-réseau du pont CNI",

@@ -34,6 +34,10 @@ import {
 } from '../services/backup-secondary.js';
 import { apiError } from "../lib/http-error.js";
 import { ErrorCodes } from "../shared-types.js";
+import {
+  backupRootField,
+  resolveRestoreBackupRoot,
+} from "../lib/backup-local-dir.js";
 
 export async function backupRoutes(app: FastifyInstance) {
   // Using shared prisma instance from db.ts
@@ -524,6 +528,10 @@ export async function backupRoutes(app: FastifyInstance) {
       }
 
       const serverDir = buildServerDir(server.uuid);
+      // S3/SFTP restores stage the archive on the agent under the current
+      // effective root (shared by the upload and the restore below); local
+      // and stream restores use the root captured on this backup row.
+      const restoreRoot = resolveRestoreBackupRoot(backup, server, server.node);
 
       const gateway = app.wsGateway;
       if (!gateway) {
@@ -547,7 +555,7 @@ export async function backupRoutes(app: FastifyInstance) {
              : stream;
            const fallbackExt = backup.compressed === false ? "tar" : "tar.gz";
            const targetPath = agentPath || `backups/${server.uuid}/${backup.name}.${fallbackExt}`;
-           await uploadStreamToAgent(gateway, server.nodeId, server.id, server.uuid, targetPath, uploadSource);
+           await uploadStreamToAgent(gateway, server.nodeId, server.id, server.uuid, targetPath, uploadSource, restoreRoot);
            restorePath = targetPath;
          } catch (dlError: any) {
            await revertToStopped();
@@ -592,6 +600,7 @@ export async function backupRoutes(app: FastifyInstance) {
         backupPath: restorePath,
         backupId: backup.id,
         serverDir,
+        ...backupRootField(restoreRoot),
         ...(encryptionKey ? { encryptionKey } : {}),
         ...(agentChecksum ? { checksum: agentChecksum } : {}),
         ...(restoreId ? { backupRestoreId: restoreId } : {}),
@@ -915,6 +924,7 @@ export async function backupRoutes(app: FastifyInstance) {
           serverId: server.id,
           serverUuid: server.uuid,
           backupPath: agentPath,
+          ...backupRootField(backup.localRoot),
         });
         const requestId = response?.requestId as string | undefined;
         if (!requestId) {
@@ -928,6 +938,7 @@ export async function backupRoutes(app: FastifyInstance) {
             serverUuid: server.uuid,
             backupPath: agentPath,
             requestId,
+            ...backupRootField(backup.localRoot),
           },
            async (chunk: Buffer) => {
              if (stream.destroyed || stream.writableEnded) {

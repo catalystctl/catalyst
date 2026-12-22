@@ -21,6 +21,10 @@ import { ServerState } from "../shared-types.js";
 import type { ErrorCode } from "../shared-types.js";
 import { getWsGateway } from "../websocket/gateway.js";
 import { BACKUP_ENCRYPTION_REQUESTED_KEY } from "../lib/backup-progress.js";
+import {
+  backupRootField,
+  resolveEffectiveBackupLocation,
+} from "../lib/backup-local-dir.js";
 
 export type BackupServer = Server & {
   node: Node;
@@ -144,6 +148,12 @@ export async function createServerBackup(
   }
 
   const mode = resolveBackupStorageMode(server);
+  // Every storage mode archives locally on the agent first (local keeps the
+  // archive, s3/sftp upload it, stream downloads it to the panel), so the
+  // effective local root applies to every create_backup. Capture it on the
+  // Backup row so later operations keep using the directory the archive was
+  // actually written to.
+  const backupRoot = resolveEffectiveBackupLocation(server, server.node).root;
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const cleanedName = sanitizeBackupName(name);
@@ -286,6 +296,7 @@ export async function createServerBackup(
         startAfterBackup: params.startAfterBackup === true,
         ...(storageKey ? { storageKey } : {}),
         agentPath,
+        localRoot: backupRoot ?? null,
         ...(secondaryPath ? { secondaryPath } : {}),
         metadata: {
           agentPath,
@@ -315,6 +326,7 @@ export async function createServerBackup(
       backupPath: agentPath,
       backupId: backupRecord.id,
       compressed: useCompression,
+      ...backupRootField(backupRoot),
       ...(encryptionKey ? { encryptionKey } : {}),
     });
 

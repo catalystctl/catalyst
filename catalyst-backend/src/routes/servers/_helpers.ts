@@ -14,6 +14,7 @@ import { getSecuritySettings } from "../../services/mailer.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
 import { config } from "../../config.js";
+import { resolveEffectiveBackupLocation } from "../../lib/backup-local-dir.js";
 import { resolvePrincipal } from "../../lib/rbac/resolver.js";
 import {
   canServer,
@@ -177,12 +178,34 @@ export const buildConnectionInfo = (
 };
 
 
-export const withConnectionInfo = (server: any, fallbackNode?: { publicAddress?: string }) => ({
+export const withConnectionInfo = (
+  server: any,
+  fallbackNode?: {
+    publicAddress?: string;
+    serverDataDir?: string | null;
+    backupLocalDir?: string | null;
+  },
+) => {
+  // The node relation is preferred (GET/list include it); callers that only
+  // pass the node separately (create/clone) still resolve the effective
+  // backup location from it.
+  const node = server?.node ?? fallbackNode ?? {};
+  const effectiveBackup = resolveEffectiveBackupLocation(
+    { uuid: server?.uuid ?? "", backupLocalDir: server?.backupLocalDir ?? null },
+    {
+      backupLocalDir: node?.backupLocalDir ?? null,
+      serverDataDir: node?.serverDataDir ?? null,
+    },
+  );
+  return {
     ...server,
     backupS3Config: redactBackupConfig(decryptBackupConfig(server.backupS3Config)),
     backupSftpConfig: redactBackupConfig(decryptBackupConfig(server.backupSftpConfig)),
+    backupLocalDir: server?.backupLocalDir ?? null,
+    effectiveBackupLocation: { path: effectiveBackup.path, source: effectiveBackup.source },
     connection: buildConnectionInfo(server, fallbackNode),
-  });
+  };
+};
 
 export const __filename = fileURLToPath(import.meta.url);
 export const __dirname = path.dirname(path.dirname(__filename));

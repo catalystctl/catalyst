@@ -14,6 +14,7 @@ import { apiError } from "../../lib/http-error.js";
 import { isCpuSubset } from "../../lib/cpu-affinity.js";
 import { parseSshHostKeyFingerprint } from "../../lib/ssh-host-key.js";
 import { ErrorCodes } from "../../shared-types.js";
+import { DEFAULT_SERVER_DATA_DIR, normalizeBackupLocalDirInput, validateBackupLocalDir } from "../../lib/backup-local-dir.js";
 
 export async function serverAdminopsRoutes(app: FastifyInstance) {
   /**
@@ -161,6 +162,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         retentionCount,
         retentionDays,
         backupAllocationMb,
+        backupLocalDir,
         s3Config,
         sftpConfig,
       } = request.body as {
@@ -168,6 +170,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         retentionCount?: number;
         retentionDays?: number;
         backupAllocationMb?: number;
+        backupLocalDir?: string | null;
         s3Config?: {
           bucket?: string | null;
           region?: string | null;
@@ -253,6 +256,32 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
           request.user,
         );
         if (!canChangeAllocation) return reply;
+      }
+
+      // The per-server backup directory override is validated against the
+      // node's serverDataDir. Absent leaves the stored value untouched;
+      // null/"" clears it; a string is normalized and validated.
+      const normalizedBackupLocalDir = normalizeBackupLocalDirInput(backupLocalDir);
+      const backupLocalDirProvided = normalizedBackupLocalDir !== undefined;
+      let resolvedBackupLocalDir: string | null = server.backupLocalDir ?? null;
+      if (typeof normalizedBackupLocalDir === "string") {
+        const node = await prisma.node.findUnique({
+          where: { id: server.nodeId },
+          select: { serverDataDir: true },
+        });
+        const validated = validateBackupLocalDir(
+          normalizedBackupLocalDir,
+          node?.serverDataDir || DEFAULT_SERVER_DATA_DIR,
+        );
+        if (!validated.ok) {
+          return apiError(reply, 400, ErrorCodes.BACKUP_LOCAL_DIR_INVALID, "Invalid backup directory", {
+            params: { reason: validated.reason },
+            details: [{ field: "backupLocalDir", code: "BACKUP_LOCAL_DIR_INVALID" }],
+          });
+        }
+        resolvedBackupLocalDir = validated.value;
+      } else if (normalizedBackupLocalDir === null) {
+        resolvedBackupLocalDir = null;
       }
 
       // The panel shows masked secrets ("********") and sends them back on the
@@ -343,7 +372,10 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         differsFromExisting(s3Config, existingS3Config) ||
         differsFromExisting(sftpConfig, existingSftpConfig) ||
         hasNewSecret(s3Config) ||
-        hasNewSecret(sftpConfig);
+        hasNewSecret(sftpConfig) ||
+        // Redirecting where local backups are written is a storage destination
+        // change, so it rides the same admin/node-manage privilege gate.
+        (backupLocalDirProvided && resolvedBackupLocalDir !== (server.backupLocalDir ?? null));
       if (credentialChange) {
         const credServer = await prisma.server.findUnique({
           where: { id },
@@ -396,6 +428,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
             backupAllocationMb !== undefined ? backupAllocationMb : server.backupAllocationMb,
           backupS3Config: (encryptedS3Config ?? server.backupS3Config) as any,
           backupSftpConfig: (encryptedSftpConfig ?? server.backupSftpConfig) as any,
+          backupLocalDir: resolvedBackupLocalDir,
         },
       });
 
@@ -409,6 +442,7 @@ export async function serverAdminopsRoutes(app: FastifyInstance) {
         backupRetentionDays: updated.backupRetentionDays,
         backupS3Config: redactBackupConfig(decryptBackupConfig(updated.backupS3Config as any)),
         backupSftpConfig: redactBackupConfig(decryptBackupConfig(updated.backupSftpConfig as any)),
+        backupLocalDir: updated.backupLocalDir ?? null,
       });
     }
   );

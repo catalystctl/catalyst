@@ -89,9 +89,17 @@
     },
     "settings": {
       "accessKeyId": "访问密钥 ID",
+      "backupDirOverride": "备份目录覆盖",
+      "backupDirOverrideHint": "可选的节点绝对路径，用于覆盖节点设置。留空则继承。",
       "basePath": "基础路径",
       "bucket": "存储桶",
       "description": "存储模式与保留规则。",
+      "effectiveLocation": "备份存储位置",
+      "effectiveLocationSource": {
+        "default": "默认值",
+        "node": "节点设置",
+        "server": "服务器覆盖"
+      },
       "endpoint": "端点（可选）",
       "errors": {
         "retentionCount": "保留数量必须大于或等于 0",

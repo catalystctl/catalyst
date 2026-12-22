@@ -220,6 +220,21 @@
       }
     },
     {
+      "name": "create_backup.custom_root",
+      "direction": "backend->agent",
+      "message": {
+        "type": "create_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "serverDir": "/var/lib/catalyst/servers/test-uuid",
+        "backupName": "backup-1.tar.gz",
+        "backupPath": "/mnt/backup/catalyst/srv_contract/backup-1.tar.gz",
+        "backupId": "backup_1",
+        "compressed": true,
+        "backupRoot": "/mnt/backup/catalyst"
+      }
+    },
+    {
       "name": "restore_backup.plain",
       "direction": "backend->agent",
       "message": {
@@ -232,6 +247,19 @@
       }
     },
     {
+      "name": "restore_backup.custom_root",
+      "direction": "backend->agent",
+      "message": {
+        "type": "restore_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/mnt/backup/catalyst/srv_contract/backup-1.tar.gz",
+        "backupId": "backup_1",
+        "serverDir": "/var/lib/catalyst/servers/test-uuid",
+        "backupRoot": "/mnt/backup/catalyst"
+      }
+    },
+    {
       "name": "delete_backup.cleanup",
       "direction": "backend->agent",
       "message": {
@@ -239,6 +267,17 @@
         "serverId": "srv_contract",
         "serverUuid": "11111111-2222-3333-4444-555555555555",
         "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz"
+      }
+    },
+    {
+      "name": "delete_backup.custom_root",
+      "direction": "backend->agent",
+      "message": {
+        "type": "delete_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/mnt/backup/catalyst/srv_contract/backup-1.tar.gz",
+        "backupRoot": "/mnt/backup/catalyst"
       }
     },
     {
@@ -400,6 +439,73 @@
         "timestamp": 1700000000000,
         "agentVersion": "1.95.4",
         "cpuPercent": 12.5
+      }
+    },
+    {
+      "name": "download_backup_start.custom_root",
+      "direction": "backend->agent",
+      "message": {
+        "type": "download_backup_start",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/mnt/backup/catalyst/srv_contract/backup-1.tar.gz",
+        "backupRoot": "/mnt/backup/catalyst"
+      }
+    },
+    {
+      "name": "download_backup_start.default",
+      "direction": "backend->agent",
+      "message": {
+        "type": "download_backup_start",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz"
+      }
+    },
+    {
+      "name": "download_backup.custom_root",
+      "direction": "backend->agent",
+      "message": {
+        "type": "download_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/mnt/backup/catalyst/srv_contract/backup-1.tar.gz",
+        "requestId": "req_download_1",
+        "backupRoot": "/mnt/backup/catalyst"
+      }
+    },
+    {
+      "name": "download_backup.default",
+      "direction": "backend->agent",
+      "message": {
+        "type": "download_backup",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "/var/lib/catalyst/backups/srv_contract/backup-1.tar.gz",
+        "requestId": "req_download_1"
+      }
+    },
+    {
+      "name": "upload_backup_start.custom_root",
+      "direction": "backend->agent",
+      "message": {
+        "type": "upload_backup_start",
+        "requestId": "req_upload_1",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "backups/srv_contract/backup-1.tar.gz",
+        "backupRoot": "/mnt/backup/catalyst"
+      }
+    },
+    {
+      "name": "upload_backup_start.default",
+      "direction": "backend->agent",
+      "message": {
+        "type": "upload_backup_start",
+        "requestId": "req_upload_1",
+        "serverId": "srv_contract",
+        "serverUuid": "11111111-2222-3333-4444-555555555555",
+        "backupPath": "backups/srv_contract/backup-1.tar.gz"
       }
     }
   ]

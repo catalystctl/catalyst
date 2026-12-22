@@ -77,6 +77,7 @@ export const nodesApi = {
     memoryOverallocatePercent?: number;
     cpuOverallocatePercent?: number;
     serverDataDir?: string;
+    backupLocalDir?: string | null;
     consoleLogDir?: string;
     cniDir?: string;
     cniBinDir?: string;
@@ -106,6 +107,7 @@ export const nodesApi = {
       memoryOverallocatePercent?: number;
       cpuOverallocatePercent?: number;
       serverDataDir?: string;
+      backupLocalDir?: string | null;
       consoleLogDir?: string;
       cniDir?: string;
       cniBinDir?: string;

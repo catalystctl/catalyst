@@ -51,6 +51,34 @@
       "reason": "Unit symbol rendered next to a number."
     },
     {
+      "file": "src/components/migration/migrationParts.tsx",
+      "type": "hardcoded",
+      "text": "://",
+      "count": 1,
+      "reason": "URL fragment: part of a placeholder around a user-typed URL."
+    },
+    {
+      "file": "src/components/migration/migrationParts.tsx",
+      "type": "hardcoded",
+      "text": "% CPU",
+      "count": 1,
+      "reason": "Unit symbol combined with a value in a compact stat."
+    },
+    {
+      "file": "src/components/migration/migrationParts.tsx",
+      "type": "hardcoded",
+      "text": "MB",
+      "count": 1,
+      "reason": "Unit symbol rendered next to a number."
+    },
+    {
+      "file": "src/components/migration/migrationParts.tsx",
+      "type": "hardcoded",
+      "text": "MB ·",
+      "count": 2,
+      "reason": "Unit symbol combined with a value in a compact stat."
+    },
+    {
       "file": "src/components/nodes/NodeCreateModal.tsx",
       "type": "concatenation",
       "text": "Avoid splitting text across multiple translations (<Trans> or t()). Use a single translation with placeholders instead.",
@@ -171,13 +199,6 @@
     },
     {
       "file": "src/components/templates/TemplateEditModal.tsx",
-      "type": "concatenation",
-      "text": "Avoid splitting text across multiple translations (<Trans> or t()). Use a single translation with placeholders instead.",
-      "count": 1,
-      "reason": "Concatenated translation segments: reviewed as translated text; listed here so the linter output stays actionable. Fix by using one key with placeholders."
-    },
-    {
-      "file": "src/components/templates/TemplateEditModal.tsx",
       "type": "hardcoded",
       "text": "SIGINT",
       "count": 1,
@@ -224,34 +245,6 @@
       "text": "PostgreSQL",
       "count": 1,
       "reason": "Database product name."
-    },
-    {
-      "file": "src/components/migration/migrationParts.tsx",
-      "type": "hardcoded",
-      "text": "://",
-      "count": 1,
-      "reason": "URL fragment: part of a placeholder around a user-typed URL."
-    },
-    {
-      "file": "src/components/migration/migrationParts.tsx",
-      "type": "hardcoded",
-      "text": "% CPU",
-      "count": 1,
-      "reason": "Unit symbol combined with a value in a compact stat."
-    },
-    {
-      "file": "src/components/migration/migrationParts.tsx",
-      "type": "hardcoded",
-      "text": "MB",
-      "count": 1,
-      "reason": "Unit symbol rendered next to a number."
-    },
-    {
-      "file": "src/components/migration/migrationParts.tsx",
-      "type": "hardcoded",
-      "text": "MB ·",
-      "count": 2,
-      "reason": "Unit symbol combined with a value in a compact stat."
     },
     {
       "file": "src/pages/admin/NodeAllocationsPage.tsx",

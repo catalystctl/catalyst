@@ -4,6 +4,7 @@ import type { StartMessageServerRow } from "../services/start-message.js";
 import { parseStoredPortBindings } from "../lib/template-runtime.js";
 import { captureSystemError } from "../services/error-logger.js";
 import { backupEncryptionContradicted, markBackupCompletedMetadata, mergeBackupMetadata } from "../lib/backup-progress.js";
+import { backupRootField } from "../lib/backup-local-dir.js";
 import { isSuspensionEnforced } from "../config.js";
 import { GatewayApi } from './gateway-api.js';
 import { DESIRED_RUNNING_STATES, type NodeReconcileContext, type ReconcileStateSyncEntry } from './gateway-shared.js';
@@ -225,6 +226,7 @@ export class GatewayMessageHandlers extends GatewayApi {
             agentPath,
             storageKey,
             server as any,
+            backupRecord.localRoot,
           );
           currentMetadata = mergeBackupMetadata(currentMetadata, {
             remoteUploadStatus: "completed",
@@ -270,6 +272,7 @@ export class GatewayMessageHandlers extends GatewayApi {
           serverId: server.id,
           serverUuid: server.uuid,
           backupPath: agentPath,
+          ...backupRootField(backupRecord.localRoot),
         }).catch(() => {});
       }
     } else if (mode === "sftp") {
@@ -285,6 +288,7 @@ export class GatewayMessageHandlers extends GatewayApi {
             agentPath,
             storageKey,
             server as any,
+            backupRecord.localRoot,
           );
           currentMetadata = mergeBackupMetadata(currentMetadata, {
             remoteUploadStatus: "completed",
@@ -330,6 +334,7 @@ export class GatewayMessageHandlers extends GatewayApi {
           serverId: server.id,
           serverUuid: server.uuid,
           backupPath: agentPath,
+          ...backupRootField(backupRecord.localRoot),
         }).catch(() => {});
       }
     } else if (mode === "stream") {
@@ -342,6 +347,7 @@ export class GatewayMessageHandlers extends GatewayApi {
           server.uuid,
           agentPath,
           backupRecord.path,
+          backupRecord.localRoot,
         );
       } catch (error) {
         captureSystemError({
@@ -389,6 +395,7 @@ export class GatewayMessageHandlers extends GatewayApi {
                   server.uuid,
                   agentPath,
                   destination,
+                  backupRecord.localRoot,
                 ),
             });
           } else {

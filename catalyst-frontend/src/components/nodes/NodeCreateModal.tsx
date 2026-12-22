@@ -9,6 +9,10 @@ import { locationsApi } from '../../services/api/locations';
 import { qk } from '../../lib/queryKeys';
 import { queryClient } from '../../lib/queryClient';
 import { buildDeployCommand } from '../../lib/deploy-command';
+import {
+  backupLocalDirReasonText,
+  validateBackupLocalDir,
+} from '../../lib/backupLocalDir';
 import { notifyError, notifySuccess } from '../../utils/notify';
 import { cn } from '@/lib/utils';
 import {
@@ -87,6 +91,7 @@ function NodeCreateModal(_props: Props) {
   const [memoryOverallocate, setMemoryOverallocate] = useState('0');
   const [cpuOverallocate, setCpuOverallocate] = useState('0');
   const [serverDataDir, setServerDataDir] = useState('/var/lib/catalyst/servers');
+  const [backupLocalDir, setBackupLocalDir] = useState('');
   const [consoleLogDir, setConsoleLogDir] = useState('');
   const [cniDir, setCniDir] = useState('');
   const [cniBinDir, setCniBinDir] = useState('');
@@ -141,6 +146,10 @@ function NodeCreateModal(_props: Props) {
 
   const createMutation = useMutation({
     mutationFn: async () => {
+      // Submit is blocked while the directory is invalid, so this only ever
+      // sees a valid value; the null fallback keeps a bad state from sending
+      // an unvalidated path.
+      const backupDir = validateBackupLocalDir(backupLocalDir, serverDataDir);
       const created = await nodesApi.create({
         name,
         description: description || undefined,
@@ -152,6 +161,7 @@ function NodeCreateModal(_props: Props) {
         memoryOverallocatePercent: Number(memoryOverallocate),
         cpuOverallocatePercent: Number(cpuOverallocate),
         serverDataDir: serverDataDir || undefined,
+        backupLocalDir: backupDir.ok && backupDir.value !== '' ? backupDir.value : null,
         consoleLogDir: consoleLogDir || undefined,
         cniDir: cniDir || undefined,
         cniBinDir: cniBinDir || undefined,
@@ -211,6 +221,7 @@ function NodeCreateModal(_props: Props) {
     setMemoryOverallocate('0');
     setCpuOverallocate('0');
     setServerDataDir('/var/lib/catalyst/servers');
+    setBackupLocalDir('');
     setConsoleLogDir('');
     setCniDir('');
     setCniBinDir('');
@@ -238,7 +249,14 @@ function NodeCreateModal(_props: Props) {
   if (!publicAddress) missing.push(t('form.publicAddress'));
   if (!Number(memory)) missing.push(t('form.memoryMb'));
   if (!Number(cpu)) missing.push(t('form.cpuCores'));
-  const disableSubmit = missing.length > 0 || createMutation.isPending;
+  // The backup directory is optional, but when set it must pass the same
+  // rules the backend enforces (mirrored in lib/backupLocalDir).
+  const backupLocalDirCheck = validateBackupLocalDir(backupLocalDir, serverDataDir);
+  const backupLocalDirError = backupLocalDirCheck.ok
+    ? null
+    : backupLocalDirReasonText(t, backupLocalDirCheck.reason);
+  const disableSubmit =
+    missing.length > 0 || backupLocalDirError !== null || createMutation.isPending;
 
   // After a successful registration the same dialog shows the deploy script.
   const isDeployPhase = createdNodeId !== null;
@@ -501,6 +519,19 @@ function NodeCreateModal(_props: Props) {
                       <p className="text-micro text-muted-foreground">
                         {t('form.serverDataDirHint')}
                       </p>
+                    </label>
+                    <label className="mt-3 block space-y-1">
+                      <span className="type-overline">{t('form.backupLocalDir')}</span>
+                      <input
+                        className="h-8 w-full rounded-sm border border-border/60 bg-background/40 px-2.5 font-mono text-mini tabular-nums text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-1 focus:ring-primary/40"
+                        value={backupLocalDir}
+                        onChange={(event) => setBackupLocalDir(event.target.value)}
+                        placeholder="/mnt/backup/catalyst"
+                      />
+                      <p className="text-micro text-muted-foreground">{t('form.backupLocalDirHint')}</p>
+                      {backupLocalDirError ? (
+                        <p className="text-micro text-danger">{backupLocalDirError}</p>
+                      ) : null}
                     </label>
                     <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
                       <label className="block space-y-1">

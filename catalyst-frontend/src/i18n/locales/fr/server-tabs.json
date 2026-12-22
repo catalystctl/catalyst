@@ -101,9 +101,17 @@
     },
     "settings": {
       "accessKeyId": "ID de clé d’accès",
+      "backupDirOverride": "Surcharge du répertoire de sauvegarde",
+      "backupDirOverrideHint": "Chemin absolu facultatif sur le nœud, remplaçant le paramètre du nœud. Laissez vide pour hériter.",
       "basePath": "Chemin de base",
       "bucket": "Compartiment",
       "description": "Mode de stockage et règles de rétention.",
+      "effectiveLocation": "Les sauvegardes sont stockées dans",
+      "effectiveLocationSource": {
+        "default": "valeur par défaut",
+        "node": "paramètre du nœud",
+        "server": "surcharge du serveur"
+      },
       "endpoint": "Point de terminaison (facultatif)",
       "errors": {
         "retentionCount": "Le nombre de sauvegardes à conserver doit être supérieur ou égal à 0",

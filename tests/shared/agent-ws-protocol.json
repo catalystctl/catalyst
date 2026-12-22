@@ -251,7 +251,8 @@
         "backupPath": "string",
         "backupId": "string",
         "compressed": "boolean",
-        "encryptionKey": "string"
+        "encryptionKey": "string",
+        "backupRoot": "string"
       }
     },
     "restore_backup": {
@@ -273,7 +274,8 @@
         "backupPath": "string",
         "backupId": "string",
         "serverDir": "string",
-        "encryptionKey": "string"
+        "encryptionKey": "string",
+        "backupRoot": "string"
       }
     },
     "delete_backup": {
@@ -290,7 +292,8 @@
         },
         "serverId": "string",
         "serverUuid": "string",
-        "backupPath": "string"
+        "backupPath": "string",
+        "backupRoot": "string"
       }
     },
     "server_control": {
@@ -561,6 +564,64 @@
         "networkRxBytes": "number",
         "networkTxBytes": "number",
         "hostCpuSet": "string"
+      }
+    },
+    "download_backup_start": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "backupPath"
+      ],
+      "properties": {
+        "type": {
+          "const": "download_backup_start"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "backupPath": "string",
+        "backupRoot": "string"
+      }
+    },
+    "download_backup": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "serverId",
+        "serverUuid",
+        "backupPath",
+        "requestId"
+      ],
+      "properties": {
+        "type": {
+          "const": "download_backup"
+        },
+        "serverId": "string",
+        "serverUuid": "string",
+        "backupPath": "string",
+        "requestId": "string",
+        "backupRoot": "string"
+      }
+    },
+    "upload_backup_start": {
+      "direction": "backend->agent",
+      "required": [
+        "type",
+        "requestId",
+        "serverId",
+        "serverUuid",
+        "backupPath"
+      ],
+      "properties": {
+        "type": {
+          "const": "upload_backup_start"
+        },
+        "requestId": "string",
+        "serverId": "string",
+        "serverUuid": "string",
+        "backupPath": "string",
+        "backupRoot": "string"
       }
     }
   }

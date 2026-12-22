@@ -23,7 +23,13 @@ import { useServer } from '../../hooks/useServer';
 import { useSeedOnIdentity } from '../../hooks/useSeedOnIdentity';
 import { notifySuccess } from '../../utils/notify';
 import { formatBytes, formatPercent } from '../../utils/formatters';
+import {
+  backupLocalDirReasonText,
+  validateBackupLocalDir,
+} from '../../lib/backupLocalDir';
 import { useBackupDownloadStore } from '../../stores/backupDownloadStore';
+import { useEffectiveAccess } from '../../hooks/useEffectiveAccess';
+import { useAuthStore } from '../../stores/authStore';
 import { Shield } from 'lucide-react';
 import { reportSystemError } from '../../services/api/systemErrors';
 
@@ -57,6 +63,10 @@ function BackupSection({
   const { t } = useTranslation('server-tabs');
   const { data: server } = useServer(serverId);
   const [storageMode, setStorageMode] = useState<BackupStorageMode>('local');
+  const [backupLocalDir, setBackupLocalDir] = useState('');
+  // Value the input was seeded from; a refetch must not make an untouched
+  // field look changed (and 403 or revert another admin's override).
+  const backupLocalDirSeed = useRef('');
   const [retentionCount, setRetentionCount] = useState('');
   const [retentionDays, setRetentionDays] = useState('');
   const [s3Bucket, setS3Bucket] = useState('');
@@ -77,6 +87,8 @@ function BackupSection({
   useSeedOnIdentity(server?.id, () => {
     if (!server) return;
     setStorageMode(server.backupStorageMode ?? 'local');
+    setBackupLocalDir(server.backupLocalDir ?? '');
+    backupLocalDirSeed.current = server.backupLocalDir ?? '';
     setRetentionCount(
       server.backupRetentionCount !== undefined && server.backupRetentionCount !== null
         ? String(server.backupRetentionCount)
@@ -127,6 +139,30 @@ function BackupSection({
  const canRead = hasPerm('backup.read');
  // Settings / create use create; list actions split restore vs delete
  const canWrite = canCreate;
+
+ // Changing the backup directory override is a narrower privilege than the
+ // other backup settings: the backend allows it only for the server owner,
+ // legacy admin write, or node.update + backup.create on the server's node.
+ const userId = useAuthStore((s) => s.user?.id);
+ const { check: hasAccess } = useEffectiveAccess();
+ const isOwner = server?.ownerId != null && server.ownerId === userId;
+ const canEditBackupDir =
+   canWrite &&
+   (isOwner ||
+     hasAccess(['node.update', 'admin.write'], { target: { nodeId: server?.nodeId } }));
+
+ // Literal keys, not a `t(`...${source}`)` template: the i18n extractor only
+ // sees literal keys and prunes everything else from the catalogs.
+ const effectiveLocationSourceLabel = (source: 'server' | 'node' | 'default'): string => {
+  switch (source) {
+    case 'server':
+      return t('backups.settings.effectiveLocationSource.server');
+    case 'node':
+      return t('backups.settings.effectiveLocationSource.node');
+    case 'default':
+      return t('backups.settings.effectiveLocationSource.default');
+  }
+ };
 
   const downloadControllers = useRef(new Map<string, AbortController>());
 
@@ -256,6 +292,36 @@ function BackupSection({
  />
  </div>
  </div>
+ {storageMode === 'local' ? (
+ <div className="space-y-2 text-mini text-muted-foreground">
+ {server?.effectiveBackupLocation ? (
+ <p className="flex flex-wrap items-baseline gap-x-2">
+ <span className="type-overline">{t('backups.settings.effectiveLocation')}</span>
+ <code className="break-all font-mono text-mini text-foreground">
+ {server.effectiveBackupLocation.path}
+ </code>
+ <span className="text-micro">
+ ({effectiveLocationSourceLabel(server.effectiveBackupLocation.source)})
+ </span>
+ </p>
+ ) : null}
+      {canEditBackupDir ? (
+        <label className="block">
+          <span className="type-overline">{t('backups.settings.backupDirOverride')}</span>
+          <input
+            className="mt-1 h-8 min-h-8 w-full rounded-sm border border-border/60 bg-background/40 px-2 font-mono text-mini text-foreground outline-none transition-colors focus:border-primary"
+            value={backupLocalDir}
+            onChange={(event) => setBackupLocalDir(event.target.value)}
+            placeholder="/mnt/backup/catalyst"
+            disabled={isSuspended}
+          />
+          <span className="mt-1 block text-micro text-muted-foreground">
+            {t('backups.settings.backupDirOverrideHint')}
+          </span>
+        </label>
+      ) : null}
+ </div>
+ ) : null}
  {storageMode === 's3' ? (
  <div className="grid grid-cols-1 gap-3 text-mini text-muted-foreground sm:grid-cols-2">
  <label className="block">
@@ -537,14 +603,37 @@ function BackupSection({
  throw new Error(t('backups.settings.errors.sftpHostKeyFingerprintFormat'));
  }
  }
- await serversApi.updateBackupSettings(serverId, {
- storageMode,
- retentionCount: parsedCount,
- retentionDays: parsedDays,
- s3Config,
- sftpConfig,
- });
- notifySuccess(t('backups.settings.updateSuccess'));
+      // Optional per-server backup directory override, sent only when it changed
+      // and only in local mode. The server payload does not expose the node's
+      // data dir, so the inside_server_data rule is skipped client-side and left
+      // to the backend; every other rule is mirrored here before saving.
+      let backupLocalDirPayload: string | null | undefined;
+      if (
+        storageMode === 'local' &&
+        canEditBackupDir &&
+        backupLocalDir !== backupLocalDirSeed.current
+      ) {
+        const check = validateBackupLocalDir(backupLocalDir, undefined);
+        if (!check.ok) {
+          reportSystemError({ level: 'error', component: 'BackupSection', message: 'Invalid backup directory', metadata: { context: 'save settings' } });
+          throw new Error(backupLocalDirReasonText(t, check.reason));
+        }
+        backupLocalDirPayload = check.value === '' ? null : check.value;
+      }
+      await serversApi.updateBackupSettings(serverId, {
+        storageMode,
+        retentionCount: parsedCount,
+        retentionDays: parsedDays,
+        s3Config,
+        sftpConfig,
+        ...(backupLocalDirPayload !== undefined ? { backupLocalDir: backupLocalDirPayload } : {}),
+      });
+      // Reseed the input from the normalized value the backend stored.
+      if (backupLocalDirPayload !== undefined) {
+        setBackupLocalDir(backupLocalDirPayload ?? '');
+        backupLocalDirSeed.current = backupLocalDirPayload ?? '';
+      }
+      notifySuccess(t('backups.settings.updateSuccess'));
  queryClient.invalidateQueries({ queryKey: qk.server(serverId) });
  } catch (error: unknown) {
  reportSystemError({
@@ -554,7 +643,7 @@ function BackupSection({
  stack: error instanceof Error ? error.stack : undefined,
  metadata: { context: 'update backup settings' },
  });
- notifyError(getErrorMessage(error, t('backups.settings.updateFailed')));
+ notifyError(error, t('backups.settings.updateFailed'));
  }
  }}
  disabled={isSuspended || !canWrite}

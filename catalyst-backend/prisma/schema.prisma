@@ -529,6 +529,10 @@ model Node {
   name          String    @unique
   description   String?
   serverDataDir String    @default("/var/lib/catalyst/servers")
+  // Admin-configured absolute directory on the node where local backups are
+  // written (`<backupLocalDir>/<serverUuid>`). Null = the default location
+  // under serverDataDir/backups.
+  backupLocalDir String?
   consoleLogDir      String?
   cniDir             String?
   cniBinDir          String?
@@ -756,6 +760,9 @@ model Server {
   databaseAllocation   Int    @default(0)
   backupS3Config       Json   @default("{}")
   backupSftpConfig     Json   @default("{}")
+  // Optional per-server override of the node's backupLocalDir. Null = inherit
+  // the node setting (or the default location when that is unset too).
+  backupLocalDir       String?
 
   // Crash detection & auto-restart
   restartPolicy String    @default("on-failure") // always, on-failure, never
@@ -898,6 +905,10 @@ model Backup {
   storageKey  String?
   agentPath   String?
   secondaryPath String?
+  // Effective local backup root (node or server override) captured when the
+  // backup was created, for every storage mode (the agent archives locally
+  // first); null for the default location.
+  localRoot   String?
   // Pinned backups are exempt from the retention job (count and age).
   pinned      Boolean   @default(false)
   checksum    String? // SHA256 checksum for integrity

@@ -248,7 +248,7 @@ Apply and rollback are checksummed and transactional. Rollback refuses after pos
 | Task Scheduling | ✅ Stable |
 | Alerting | ✅ Stable |
 | Agent (Rust, containerd) | ✅ Stable |
-| Testing | ✅ 310 backend and 210 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
+| Testing | ✅ 319 backend and 214 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
 | Container Deployment | ✅ Docker Compose, Podman Compose |
 | v2 (Scaling, CLI, Mobile) | 🔮 Planned |
 

@@ -190,6 +190,8 @@
     "advancedPathsHint": "留空则使用代理默认值。这些路径会在部署时写入节点的 config.toml。",
     "agentConfigPath": "代理配置路径",
     "agentReleaseRepo": "代理发布仓库",
+    "backupLocalDir": "备份目录",
+    "backupLocalDirHint": "可选的节点绝对路径，用于存储服务器备份。留空则使用默认值：服务器数据目录下的 backups 子目录。",
     "cniBinDir": "CNI 二进制目录",
     "cniBridgeName": "CNI 网桥名称",
     "cniBridgeSubnet": "CNI 网桥子网",

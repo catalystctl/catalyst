@@ -90,7 +90,7 @@ export function selectBackupsToPrune<
   return toDelete;
 }
 
-async function enforceRetention(prisma: PrismaClient, logger: pino.Logger, gateway?: WebSocketGateway) {
+export async function enforceRetention(prisma: PrismaClient, logger: pino.Logger, gateway?: WebSocketGateway) {
   const servers = await prisma.server.findMany({
     where: {
       AND: [
@@ -135,6 +135,7 @@ async function enforceRetention(prisma: PrismaClient, logger: pino.Logger, gatew
         name: true,
         path: true,
         storageMode: true,
+        localRoot: true,
         pinned: true,
         metadata: true,
         createdAt: true,

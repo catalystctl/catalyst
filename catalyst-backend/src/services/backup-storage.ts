@@ -8,6 +8,7 @@ import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } fro
 import type { WebSocketGateway } from "../websocket/gateway.js";
 import { decryptBackupConfig } from "./backup-credentials.js";
 import { deleteSecondaryBackupCopy } from "./backup-secondary.js";
+import { backupRootField } from "../lib/backup-local-dir.js";
 import {
   createSftpHostVerifier,
   formatSshHostKeyFingerprint,
@@ -299,13 +300,16 @@ export const streamAgentBackupToLocal = async (
   serverUuid: string,
   agentPath: string,
   destinationPath: string,
+  backupRoot?: string | null,
 ) => {
+  const rootField = backupRootField(backupRoot);
   await ensureLocalDir(destinationPath);
   const response = await gateway.requestFromAgent(nodeId, {
     type: "download_backup_start",
     serverId,
     serverUuid,
     backupPath: agentPath,
+    ...rootField,
   });
   const requestId = response?.requestId as string | undefined;
   if (!requestId) {
@@ -315,7 +319,7 @@ export const streamAgentBackupToLocal = async (
   try {
     await gateway.streamBinaryFromAgent(
       nodeId,
-      { type: "download_backup", serverId, serverUuid, backupPath: agentPath, requestId },
+      { type: "download_backup", serverId, serverUuid, backupPath: agentPath, requestId, ...rootField },
       (chunk) => {
         writeStream.write(chunk);
       },
@@ -340,10 +344,19 @@ export const streamAgentBackupToS3 = async (
   agentPath: string,
   storageKey: string,
   server?: { backupS3Config?: any },
+  backupRoot?: string | null,
 ) => {
   const { client, bucket } = resolveS3Config(server);
   const tmpPath = path.join(TRANSFER_DIR, serverUuid, path.basename(storageKey));
-  await streamAgentBackupToLocal(gateway, nodeId, serverId, serverUuid, agentPath, tmpPath);
+  await streamAgentBackupToLocal(
+    gateway,
+    nodeId,
+    serverId,
+    serverUuid,
+    agentPath,
+    tmpPath,
+    backupRoot,
+  );
   try {
     const stats = await fs.stat(tmpPath);
     await client.send(
@@ -369,10 +382,19 @@ export const streamAgentBackupToSftp = async (
   agentPath: string,
   storageKey: string,
   server?: { backupSftpConfig?: unknown },
+  backupRoot?: string | null,
 ) => {
   const config = resolveSftpConfig(server);
   const tmpPath = path.join(TRANSFER_DIR, serverUuid, path.basename(storageKey));
-  await streamAgentBackupToLocal(gateway, nodeId, serverId, serverUuid, agentPath, tmpPath);
+  await streamAgentBackupToLocal(
+    gateway,
+    nodeId,
+    serverId,
+    serverUuid,
+    agentPath,
+    tmpPath,
+    backupRoot,
+  );
   const sftp = await connectSftp(config);
   const sftpErrCode = (err: unknown): number | undefined => {
     if (err && typeof err === "object" && "code" in err && typeof err.code === "number") {
@@ -470,7 +492,7 @@ export const openStorageStream = async (
 
 export const deleteBackupFromStorage = async (
   gateway: WebSocketGateway,
-  backup: { id: string; path: string; storageMode?: string; metadata?: any },
+  backup: { id: string; path: string; storageMode?: string; localRoot?: string | null; metadata?: any },
   server: {
     id: string;
     uuid: string;
@@ -542,6 +564,7 @@ export const deleteBackupFromStorage = async (
         serverId: server.id,
         serverUuid: server.uuid,
         backupPath: agentPath,
+        ...backupRootField(backup.localRoot),
       });
     } catch {
       // Agent delete is best-effort — don't block the overall operation
@@ -592,6 +615,7 @@ export const uploadStreamToAgent = async (
   serverUuid: string,
   targetPath: string,
   source: Readable,
+  backupRoot?: string | null,
 ) => {
   const requestId = crypto.randomUUID();
   await gateway.requestFromAgent(nodeId, {
@@ -600,6 +624,7 @@ export const uploadStreamToAgent = async (
     serverId,
     serverUuid,
     backupPath: targetPath,
+    ...backupRootField(backupRoot),
   });
 
   // Length-prefixed full requestId header on every binary frame

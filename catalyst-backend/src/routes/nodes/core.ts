@@ -12,6 +12,7 @@ import { SERVER_CGROUP_MEMORY_SELECT, sumCgroupMemoryMb } from "../../utils/java
 import { parsePaginationParams, buildPaginationMeta } from "../../lib/pagination.js";
 import { apiError } from "../../lib/http-error.js";
 import { ErrorCodes } from "../../shared-types.js";
+import { DEFAULT_SERVER_DATA_DIR, normalizeBackupLocalDirInput, validateBackupLocalDir } from "../../lib/backup-local-dir.js";
 import { config } from "../../config.js";
 import { hasGrant, getUserAccessibleNodes, invalidateNodeAccessCache } from "../../lib/permissions.js";
 import { rbacGrantsOnly } from "../../lib/rbac/guards.js";
@@ -128,6 +129,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 				maxMemoryMb,
 				maxCpuCores,
 				serverDataDir,
+				backupLocalDir,
 				consoleLogDir,
 				cniDir,
 				cniBinDir,
@@ -151,6 +153,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 				maxMemoryMb: number;
 				maxCpuCores: number;
 				serverDataDir?: string;
+				backupLocalDir?: string | null;
 				consoleLogDir?: string;
 				cniDir?: string;
 				cniBinDir?: string;
@@ -206,6 +209,23 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 				validatedCpuOverallocatePercent = validated;
 			}
 
+			// Validate the configurable local backup directory against the
+			// serverDataDir this node is being created with (the model default
+			// when omitted).
+			const effectiveServerDataDir = serverDataDir || DEFAULT_SERVER_DATA_DIR;
+			const normalizedBackupLocalDir = normalizeBackupLocalDirInput(backupLocalDir);
+			let backupLocalDirValue: string | null | undefined = normalizedBackupLocalDir;
+			if (typeof normalizedBackupLocalDir === "string") {
+				const validated = validateBackupLocalDir(normalizedBackupLocalDir, effectiveServerDataDir);
+				if (!validated.ok) {
+					return apiError(reply, 400, ErrorCodes.BACKUP_LOCAL_DIR_INVALID, "Invalid backup directory", {
+						params: { reason: validated.reason },
+						details: [{ field: "backupLocalDir", code: "BACKUP_LOCAL_DIR_INVALID" }],
+					});
+				}
+				backupLocalDirValue = validated.value;
+			}
+
 			// Check for duplicate name
 			const existingNode = await prisma.node.findFirst({
 				where: { name },
@@ -238,6 +258,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 					sftpPort: sftpPort ?? 2022,
 					sftpEnabled: sftpEnabled ?? true,
 					serverDataDir: serverDataDir || undefined,
+					backupLocalDir: backupLocalDirValue,
 					consoleLogDir: consoleLogDir || undefined,
 					cniDir: cniDir || undefined,
 					cniBinDir: cniBinDir || undefined,
@@ -777,6 +798,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 				maxMemoryMb,
 				maxCpuCores,
 				serverDataDir,
+				backupLocalDir,
 				consoleLogDir,
 				cniDir,
 				cniBinDir,
@@ -801,6 +823,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 				maxMemoryMb?: number;
 				maxCpuCores?: number;
 				serverDataDir?: string;
+				backupLocalDir?: string | null;
 				consoleLogDir?: string;
 				cniDir?: string;
 				cniBinDir?: string;
@@ -847,6 +870,58 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 				}
 			}
 
+			// Validate the configurable local backup directory. An absent value
+			// leaves the stored one unchanged; null/"" clears it. On a
+			// serverDataDir change the stored backupLocalDir is re-checked too,
+			// so the node never ends up with a backup root inside its own server
+			// data tree.
+			const nextServerDataDir = serverDataDir !== undefined ? serverDataDir : node.serverDataDir;
+			const effectiveServerDataDir = nextServerDataDir || DEFAULT_SERVER_DATA_DIR;
+			const normalizedBackupLocalDir = normalizeBackupLocalDirInput(backupLocalDir);
+			let backupLocalDirValue: string | null | undefined = normalizedBackupLocalDir;
+			if (typeof normalizedBackupLocalDir === "string") {
+				const validated = validateBackupLocalDir(normalizedBackupLocalDir, effectiveServerDataDir);
+				if (!validated.ok) {
+					return apiError(reply, 400, ErrorCodes.BACKUP_LOCAL_DIR_INVALID, "Invalid backup directory", {
+						params: { reason: validated.reason },
+						details: [{ field: "backupLocalDir", code: "BACKUP_LOCAL_DIR_INVALID" }],
+					});
+				}
+				backupLocalDirValue = validated.value;
+			} else if (
+				normalizedBackupLocalDir === undefined &&
+				serverDataDir !== undefined &&
+				serverDataDir !== node.serverDataDir &&
+				node.backupLocalDir
+			) {
+				const validated = validateBackupLocalDir(node.backupLocalDir, effectiveServerDataDir);
+				if (!validated.ok) {
+					return apiError(reply, 400, ErrorCodes.BACKUP_LOCAL_DIR_INVALID, "Invalid backup directory", {
+						params: { reason: validated.reason },
+						details: [{ field: "backupLocalDir", code: "BACKUP_LOCAL_DIR_INVALID" }],
+					});
+				}
+			}
+
+			// A serverDataDir change must not leave a per-server override inside
+			// the new data tree either.
+			if (serverDataDir !== undefined && serverDataDir !== node.serverDataDir) {
+				const overrides = await prisma.server.findMany({
+					where: { nodeId, backupLocalDir: { not: null } },
+					select: { backupLocalDir: true },
+				});
+				for (const override of overrides) {
+					if (!override.backupLocalDir) continue;
+					const validated = validateBackupLocalDir(override.backupLocalDir, effectiveServerDataDir);
+					if (!validated.ok) {
+						return apiError(reply, 400, ErrorCodes.BACKUP_LOCAL_DIR_INVALID, "Invalid backup directory", {
+							params: { reason: validated.reason },
+							details: [{ field: "serverDataDir", code: "BACKUP_LOCAL_DIR_INVALID" }],
+						});
+					}
+				}
+			}
+
 			// Check for duplicate name
 			if (name && name !== node.name) {
 				const existing = await prisma.node.findFirst({
@@ -879,6 +954,7 @@ export async function registerNodeCoreRoutes(app: FastifyInstance) {
 						maxMemoryMb,
 						maxCpuCores,
 						serverDataDir,
+						...(backupLocalDirValue !== undefined ? { backupLocalDir: backupLocalDirValue } : {}),
 						consoleLogDir,
 						cniDir,
 						cniBinDir,
