@@ -19,7 +19,23 @@
  * that is the lock that makes this suite fail on FUTURE drift.
  */
 import 'dotenv/config';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+
+// The template import rows open the gate and would otherwise fetch GitHub
+// live, which can exceed the test timeout. A rejected fetch answers 502,
+// which still proves the gate opened.
+vi.mock('../lib/github-repo.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/github-repo.js')>();
+  return {
+    ...actual,
+    listRepositoryFiles: vi.fn(async () => {
+      throw new Error('network disabled in route-contract suite');
+    }),
+    fetchRepositoryText: vi.fn(async () => {
+      throw new Error('network disabled in route-contract suite');
+    }),
+  };
+});
 import type { FastifyInstance } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
