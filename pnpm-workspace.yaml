@@ -99,7 +99,7 @@ minimumReleaseAgeExclude:
   - "oxc-transform-react@0.163.0"
 
 catalog:
-  '@types/node': ~22.20.8
+  '@types/node': ~26.6.6
   '@typescript/native': npm:typescript@~7.0.2
   typescript: npm:@typescript/typescript6@~6.0.2
 peerDependencyRules:
