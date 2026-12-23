@@ -462,6 +462,19 @@ export const filesApi = {
     );
   },
 
+  copy: async (serverId: string, from: string, to: string) => {
+    const normalizedFrom = normalizePath(from);
+    const normalizedTo = normalizePath(to);
+    return fetchJson<ApiResponse<void>>(
+      `/api/servers/${serverId}/files/copy`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: normalizedFrom, to: normalizedTo }),
+      },
+    );
+  },
+
   listArchiveContents: async (serverId: string, archivePath: string) => {
     const data = await fetchJson<ApiResponse<Array<{ name: string; size: number; isDirectory: boolean; modified?: string }>>>(
       `/api/servers/${serverId}/files/archive-contents`,

@@ -822,7 +822,7 @@ export async function serverFilesRoutes(app: FastifyInstance) {
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { serverId } = request.params as { serverId: string };
       const userId = request.user.userId;
-      const { from: fromPath, to: toPath } = request.body as { from: string; to: string };
+      const { from: fromPath, to: toPath } = (request.body ?? {}) as { from?: string; to?: string };
 
       if (!fromPath || !toPath) {
         return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Missing from or to path");
@@ -874,6 +874,76 @@ export async function serverFilesRoutes(app: FastifyInstance) {
       });
 
       return reply.send({ success: true, message: "Renamed successfully" });
+    }
+  );
+
+  // Copy file or directory
+  app.post(
+    "/:serverId/files/copy",
+    { schema: { summary: "Copy a file or directory", description: "Copy a file or directory. Never overwrites an existing destination.", tags: ["Files"], params: { type: "object", required: ['serverId'], properties: { serverId: { type: "string" } } }, body: { type: "object", required: ["from", "to"], properties: { from: { type: "string", minLength: 1 }, to: { type: "string", minLength: 1 } } }, response: { 200: { type: "object", additionalProperties: true } } },
+      onRequest: [app.authenticate],
+      config: { rateLimit: { max: fileRateLimitMax, timeWindow: fileRateLimitWindowMs } },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { serverId } = request.params as { serverId: string };
+      const userId = request.user.userId;
+      const { from: fromPath, to: toPath } = (request.body ?? {}) as { from?: string; to?: string };
+
+      if (!fromPath || !toPath) {
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Missing from or to path");
+      }
+
+      const server = await requireFileAccess(serverId, userId, "file.write", reply, request.user);
+      if (!server) {
+        return reply;
+      }
+
+      if (!(await ensureNodeOnlineForFiles(server.nodeId, reply))) {
+        return reply;
+      }
+
+      let normalizedFrom: string;
+      let normalizedTo: string;
+      try {
+        normalizedFrom = validateAndNormalizePath(fromPath, server.uuid, userId);
+        normalizedTo = validateAndNormalizePath(toPath, server.uuid, userId);
+      } catch (pathErr) {
+        const message = pathErr instanceof Error ? pathErr.message : "Invalid path";
+        return apiError(reply, 400, ErrorCodes.FILE_INVALID_PATH, message);
+      }
+      if (normalizedFrom === "/" || normalizedTo === "/") {
+        return apiError(reply, 400, ErrorCodes.FILE_INVALID_PATH, "Invalid path");
+      }
+      if (normalizedTo === normalizedFrom || normalizedTo.startsWith(`${normalizedFrom}/`)) {
+        return apiError(reply, 400, ErrorCodes.VALIDATION_ERROR, "Cannot copy a file or directory into itself");
+      }
+
+      try {
+        const result = await tunnelFileOp(server.nodeId, "copy", server.uuid, normalizedFrom, {
+          to: normalizedTo,
+        });
+        if (!result.success) {
+          return apiError(reply, 400, ErrorCodes.FILE_OPERATION_FAILED, result.error || "Failed to copy");
+        }
+        notifyFileChange(server.id, server.status, 'copy', undefined, normalizedFrom, normalizedTo);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        // Prefer shared tunnel mapping; keep route-specific fallback message.
+        if (message.includes("timed out") || message.includes("Too many pending") || message.includes("queue full")) {
+          return replyTunnelError(reply, error);
+        }
+        return apiError(reply, 400, ErrorCodes.FILE_OPERATION_FAILED, message || "Failed to copy");
+      }
+
+      await createAuditLog(userId, {
+        action: "file.copy",
+        resource: "server",
+        resourceId: serverId,
+        request,
+        details: { from: normalizedFrom, to: normalizedTo },
+      });
+
+      return reply.send({ success: true, message: "Copied successfully" });
     }
   );
 

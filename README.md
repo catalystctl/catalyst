@@ -185,7 +185,7 @@ Web-based file editor, SFTP access, upload/download with path validation, and au
 
 ### 🤖 API-First Design
 
-747 REST operations with billing-panel integrations (WHMCS, Paymenter) and an OpenAPI reference.
+749 REST operations with billing-panel integrations (WHMCS, Paymenter) and an OpenAPI reference.
 
 ---
 
@@ -241,14 +241,14 @@ Apply and rollback are checksummed and transactional. Rollback refuses after pos
 |----------|--------|
 | Core Features (Servers, Nodes, Backups, SFTP) | ✅ Stable |
 | Security (RBAC, Audit, TLS, API Keys) | ✅ Stable |
-| REST API | ✅ 747 operations across 70 route files |
+| REST API | ✅ 749 operations across 70 route files |
 | Real-Time (WebSocket Console, Metrics) | ✅ Stable |
 | Frontend UI | ✅ 92 page components, full admin panel |
 | Plugin System | ✅ Stable (10 official plugins in the marketplace) |
 | Task Scheduling | ✅ Stable |
 | Alerting | ✅ Stable |
 | Agent (Rust, containerd) | ✅ Stable |
-| Testing | ✅ 319 backend and 214 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
+| Testing | ✅ 320 backend and 215 frontend Vitest files, 12 Playwright E2E specs, 29 bash E2E suites |
 | Container Deployment | ✅ Docker Compose, Podman Compose |
 | v2 (Scaling, CLI, Mobile) | 🔮 Planned |
 

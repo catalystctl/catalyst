@@ -293,6 +293,34 @@ fn unlink_at(dir: &OwnedFd, name: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `renameat2(RENAME_NOREPLACE)`: fails with EEXIST instead of replacing `to`.
+fn rename_noreplace_at(
+    from_dir: &OwnedFd,
+    from: &str,
+    to_dir: &OwnedFd,
+    to: &str,
+) -> std::io::Result<()> {
+    let from = std::ffi::CString::new(from)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    let to =
+        std::ffi::CString::new(to).map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: both names are NUL-terminated single path components and both
+    // descriptors are live directories.
+    let rc = unsafe {
+        libc::renameat2(
+            from_dir.as_raw_fd(),
+            from.as_ptr(),
+            to_dir.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn rename_at(from_dir: &OwnedFd, from: &str, to_dir: &OwnedFd, to: &str) -> std::io::Result<()> {
     let from = std::ffi::CString::new(from)
         .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
@@ -308,6 +336,105 @@ fn rename_at(from_dir: &OwnedFd, from: &str, to_dir: &OwnedFd, to: &str) -> std:
             to.as_ptr(),
         )
     };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Inspect `name` inside `dir` without following a final symlink, returning
+/// the raw `stat` (type, size, mode).
+fn entry_stat_at(dir: &OwnedFd, name: &str) -> std::io::Result<Option<libc::stat>> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component and `st` is a
+    // valid out-parameter for fstatat.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc != 0 {
+        let e = std::io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENOENT) {
+            Ok(None)
+        } else {
+            Err(e)
+        };
+    }
+    Ok(Some(st))
+}
+
+/// Exclusively create `name` inside `dir` (`O_CREAT|O_EXCL|O_NOFOLLOW`) with
+/// `mode`, returning the open write-only file.
+fn create_file_at(dir: &OwnedFd, name: &str, mode: u32) -> std::io::Result<std::fs::File> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            mode as libc::mode_t,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh descriptor we own.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+/// Read the target of the symlink `name` inside `dir` without following it.
+fn read_link_at(dir: &OwnedFd, name: &str) -> std::io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    loop {
+        // SAFETY: `c` is a NUL-terminated name and `buf` is writable.
+        let n = unsafe {
+            libc::readlinkat(
+                dir.as_raw_fd(),
+                c.as_ptr(),
+                buf.as_mut_ptr() as *mut libc::c_char,
+                buf.len(),
+            )
+        };
+        if n < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let n = n as usize;
+        if n < buf.len() {
+            buf.truncate(n);
+            return Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)));
+        }
+        if buf.len() >= 64 * 1024 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Symbolic link target too long",
+            ));
+        }
+        let next = buf.len() * 2;
+        buf.resize(next, 0);
+    }
+}
+
+/// Create the symlink `name` inside `dir` pointing at the verbatim `target`.
+fn symlink_at(dir: &OwnedFd, name: &str, target: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    let target = std::ffi::CString::new(target.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: both strings are NUL-terminated and `dir` is a live directory
+    // descriptor.
+    let rc = unsafe { libc::symlinkat(target.as_ptr(), dir.as_raw_fd(), name.as_ptr()) };
     if rc != 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -426,6 +553,518 @@ fn copy_regular_file_at(
             "Failed to publish merged file '{}': {}",
             dest_name, e
         )));
+    }
+    Ok(())
+}
+
+/// Deepest directory nesting a copy descends into. Each level keeps two
+/// descriptors open, so this also bounds descriptor use.
+const MAX_COPY_DEPTH: usize = 128;
+
+/// Hardening caps and running totals for a recursive copy. Mirrors the archive
+/// caps so a copy cannot be used to exhaust the agent's time or disk.
+#[derive(Default)]
+struct CopyBudget {
+    entries: usize,
+    total_bytes: u64,
+}
+
+impl CopyBudget {
+    fn count_entry(&mut self) -> AgentResult<()> {
+        self.entries += 1;
+        if self.entries > MAX_ARCHIVE_MEMBERS {
+            return Err(AgentError::InvalidRequest(format!(
+                "Copy source has too many entries ({} > {})",
+                self.entries, MAX_ARCHIVE_MEMBERS
+            )));
+        }
+        Ok(())
+    }
+
+    fn count_bytes(&mut self, bytes: u64) -> AgentResult<()> {
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        if self.total_bytes > MAX_ARCHIVE_TOTAL_BYTES {
+            return Err(AgentError::InvalidRequest(format!(
+                "Copy source too large ({} bytes > {} bytes)",
+                self.total_bytes, MAX_ARCHIVE_TOTAL_BYTES
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn copy_too_deep() -> AgentError {
+    AgentError::InvalidRequest(format!(
+        "Copy source is nested too deeply (more than {MAX_COPY_DEPTH} levels)"
+    ))
+}
+
+/// Permission bits a copied entry gets: the source's, minus setuid/setgid/sticky.
+fn copy_entry_mode(st: &libc::stat) -> u32 {
+    st.st_mode & 0o7777 & !FORBIDDEN_MODE_BITS
+}
+
+/// `(st_dev, st_ino)` of an open descriptor.
+fn fd_identity(fd: &impl AsRawFd) -> std::io::Result<(libc::dev_t, libc::ino_t)> {
+    // SAFETY: `st` is a valid out-parameter and the descriptor is live.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((st.st_dev, st.st_ino))
+}
+
+/// Names in the directory open as `dir` (without `.`/`..`), read through a
+/// duplicate of the pinned descriptor so no path is ever re-resolved.
+fn list_dir_names_at(dir: &OwnedFd) -> AgentResult<Vec<String>> {
+    let read_err =
+        |e: std::io::Error| AgentError::FileSystemError(format!("Failed to read directory: {e}"));
+    // SAFETY: F_DUPFD_CLOEXEC returns a fresh descriptor; fdopendir takes it over.
+    let dup = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if dup < 0 {
+        return Err(read_err(std::io::Error::last_os_error()));
+    }
+    // SAFETY: `dup` is a live descriptor we own.
+    let dirp = unsafe { libc::fdopendir(dup) };
+    if dirp.is_null() {
+        let e = std::io::Error::last_os_error();
+        // SAFETY: fdopendir failed, so `dup` is still ours to close.
+        unsafe { libc::close(dup) };
+        return Err(read_err(e));
+    }
+    // The duplicate shares its offset with `dir`; start from the beginning.
+    // SAFETY: `dirp` is a live directory stream.
+    unsafe { libc::rewinddir(dirp) };
+    let mut names = Vec::new();
+    let result = loop {
+        // SAFETY: errno is thread-local; clearing it tells end-of-stream from an error.
+        unsafe { *libc::__errno_location() = 0 };
+        // SAFETY: `dirp` is a live directory stream.
+        let ent = unsafe { libc::readdir(dirp) };
+        if ent.is_null() {
+            let e = std::io::Error::last_os_error();
+            break match e.raw_os_error() {
+                Some(0) | None => Ok(()),
+                Some(_) => Err(read_err(e)),
+            };
+        }
+        // SAFETY: `d_name` of a returned entry is NUL-terminated.
+        let name = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) };
+        let bytes = name.to_bytes();
+        if bytes == b"." || bytes == b".." {
+            continue;
+        }
+        match std::str::from_utf8(bytes) {
+            Ok(s) => names.push(s.to_owned()),
+            Err(_) => {
+                break Err(AgentError::FileSystemError(
+                    "Source contains a file name that is not valid UTF-8".to_string(),
+                ));
+            }
+        }
+    };
+    // SAFETY: `dirp` is live and closed exactly once (this also closes `dup`).
+    unsafe { libc::closedir(dirp) };
+    result.map(|()| names)
+}
+
+/// Stat `name` inside a source directory without following it. An entry that
+/// was listed but is gone now fails the copy rather than being skipped.
+fn stat_source_entry(dir: &OwnedFd, name: &str) -> AgentResult<libc::stat> {
+    match entry_stat_at(dir, name) {
+        Ok(Some(st)) => Ok(st),
+        Ok(None) => Err(AgentError::FileSystemError(format!(
+            "Source entry '{name}' changed during the copy"
+        ))),
+        Err(e) => Err(AgentError::FileSystemError(format!(
+            "Cannot inspect source entry '{name}': {e}"
+        ))),
+    }
+}
+
+/// Open the regular file `name` inside `dir` for reading, never following a
+/// symlink, and return it with its size. `O_NONBLOCK` keeps a FIFO swapped in
+/// after the stat from hanging the open; anything but a regular file is refused.
+fn open_regular_at(dir: &OwnedFd, name: &str) -> std::io::Result<(std::fs::File, u64)> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh descriptor we own.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not a regular file",
+        ));
+    }
+    Ok((file, meta.len()))
+}
+
+/// Remove the empty directory `name` inside `dir`.
+fn rmdir_at(dir: &OwnedFd, name: &str) -> std::io::Result<()> {
+    let c = std::ffi::CString::new(name)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // SAFETY: `c` is a NUL-terminated single path component.
+    let rc = unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), libc::AT_REMOVEDIR) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Copy at most `size` bytes (the size measured when `src` was opened, so a
+/// file growing mid-copy cannot exceed the budget) and set `mode`.
+fn fill_copy(
+    src: &mut std::fs::File,
+    dest: &mut std::fs::File,
+    size: u64,
+    mode: u32,
+    name: &str,
+) -> AgentResult<()> {
+    let mut limited = std::io::Read::take(src, size);
+    std::io::copy(&mut limited, dest)
+        .map_err(|e| AgentError::FileSystemError(format!("Failed to copy file '{name}': {e}")))?;
+    dest.set_permissions(std::fs::Permissions::from_mode(mode))
+        .map_err(|e| AgentError::FileSystemError(format!("Failed to set mode on '{name}': {e}")))?;
+    Ok(())
+}
+
+/// Count the entries and bytes under the pinned directory `root`, through
+/// descriptors only and without following symlinks.
+fn measure_tree_at(root: &OwnedFd, budget: &mut CopyBudget) -> AgentResult<()> {
+    let first = root
+        .try_clone()
+        .map_err(|e| AgentError::FileSystemError(format!("Cannot open source directory: {e}")))?;
+    let names = list_dir_names_at(&first)?;
+    let mut stack: Vec<(OwnedFd, Vec<String>, usize)> = vec![(first, names, 0)];
+    loop {
+        let depth = stack.len();
+        let Some((dir, names, next)) = stack.last_mut() else {
+            break;
+        };
+        let Some(name) = names.get(*next).cloned() else {
+            stack.pop();
+            continue;
+        };
+        *next += 1;
+        let st = stat_source_entry(dir, &name)?;
+        match st.st_mode & libc::S_IFMT {
+            libc::S_IFDIR => {
+                budget.count_entry()?;
+                if depth >= MAX_COPY_DEPTH {
+                    return Err(copy_too_deep());
+                }
+                let child = open_dir_at(dir, &name).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Cannot open source directory '{name}': {e}"
+                    ))
+                })?;
+                let child_names = list_dir_names_at(&child)?;
+                stack.push((child, child_names, 0));
+            }
+            libc::S_IFREG => {
+                budget.count_entry()?;
+                budget.count_bytes(st.st_size.max(0) as u64)?;
+            }
+            libc::S_IFLNK => budget.count_entry()?,
+            // Sockets, FIFOs and device nodes are skipped.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+struct CopyFrame {
+    src: OwnedFd,
+    dest: OwnedFd,
+    names: Vec<String>,
+    next: usize,
+    mode: u32,
+}
+
+/// Copy the contents of the pinned directory `src_root` into `dest_root`
+/// iteratively. Every read and every create is relative to a descriptor
+/// (`O_NOFOLLOW`, `O_EXCL`, `mkdirat`, `symlinkat`), so neither a symlink
+/// swapped into the source nor one planted in the destination can redirect the
+/// copy outside the jail. Directory modes are applied after their contents.
+fn copy_tree_at(
+    src_root: OwnedFd,
+    dest_root: OwnedFd,
+    root_mode: u32,
+    budget: &mut CopyBudget,
+) -> AgentResult<()> {
+    let names = list_dir_names_at(&src_root)?;
+    let mut stack = vec![CopyFrame {
+        src: src_root,
+        dest: dest_root,
+        names,
+        next: 0,
+        mode: root_mode,
+    }];
+    loop {
+        let depth = stack.len();
+        let Some(frame) = stack.last_mut() else {
+            break;
+        };
+        let Some(name) = frame.names.get(frame.next).cloned() else {
+            if let Some(done) = stack.pop() {
+                chmod_dir_fd(&done.dest, done.mode).map_err(|e| {
+                    AgentError::FileSystemError(format!("Failed to set directory mode: {e}"))
+                })?;
+            }
+            continue;
+        };
+        frame.next += 1;
+        let st = stat_source_entry(&frame.src, &name)?;
+        let mode = copy_entry_mode(&st);
+        match st.st_mode & libc::S_IFMT {
+            libc::S_IFDIR => {
+                budget.count_entry()?;
+                if depth >= MAX_COPY_DEPTH {
+                    return Err(copy_too_deep());
+                }
+                let child_src = open_dir_at(&frame.src, &name).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Cannot open source directory '{name}': {e}"
+                    ))
+                })?;
+                mkdir_at(&frame.dest, &name, 0o700).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Failed to create destination dir '{name}': {e}"
+                    ))
+                })?;
+                let child_dest = open_dir_at(&frame.dest, &name).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Cannot open destination dir '{name}': {e}"
+                    ))
+                })?;
+                let child_names = list_dir_names_at(&child_src)?;
+                stack.push(CopyFrame {
+                    src: child_src,
+                    dest: child_dest,
+                    names: child_names,
+                    next: 0,
+                    mode,
+                });
+            }
+            libc::S_IFREG => {
+                budget.count_entry()?;
+                let (mut src, size) = open_regular_at(&frame.src, &name).map_err(|e| {
+                    AgentError::FileSystemError(format!("Cannot open source file '{name}': {e}"))
+                })?;
+                budget.count_bytes(size)?;
+                let mut dest = create_file_at(&frame.dest, &name, 0o600).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Failed to create destination file '{name}': {e}"
+                    ))
+                })?;
+                fill_copy(&mut src, &mut dest, size, mode, &name)?;
+            }
+            libc::S_IFLNK => {
+                budget.count_entry()?;
+                let target = read_link_at(&frame.src, &name).map_err(|e| {
+                    AgentError::FileSystemError(format!("Cannot read source symlink '{name}': {e}"))
+                })?;
+                symlink_at(&frame.dest, &name, &target).map_err(|e| {
+                    AgentError::FileSystemError(format!(
+                        "Failed to create destination symlink '{name}': {e}"
+                    ))
+                })?;
+            }
+            // Sockets, FIFOs and device nodes are skipped.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Copy the pinned source entry into `dest_name` inside `dest_parent`,
+/// recording in `created` the identity of the destination root once this copy
+/// has created it.
+fn copy_root_at(
+    src_parent: &OwnedFd,
+    src_name: &str,
+    src_dir: Option<OwnedFd>,
+    st: &libc::stat,
+    dest_parent: &OwnedFd,
+    dest_name: &str,
+    created: &mut Option<(libc::dev_t, libc::ino_t)>,
+) -> AgentResult<()> {
+    let mode = copy_entry_mode(st);
+    let mut budget = CopyBudget::default();
+    budget.count_entry()?;
+    match st.st_mode & libc::S_IFMT {
+        libc::S_IFDIR => {
+            let src_dir = src_dir.ok_or_else(|| {
+                AgentError::InternalError("Source directory is not open".to_string())
+            })?;
+            mkdir_at(dest_parent, dest_name, 0o700).map_err(|e| {
+                AgentError::FileSystemError(format!("Failed to create destination directory: {e}"))
+            })?;
+            *created = entry_stat_at(dest_parent, dest_name)
+                .ok()
+                .flatten()
+                .map(|s| (s.st_dev, s.st_ino));
+            let dest_dir = open_dir_at(dest_parent, dest_name).map_err(|e| {
+                AgentError::FileSystemError(format!("Cannot open destination directory: {e}"))
+            })?;
+            copy_tree_at(src_dir, dest_dir, mode, &mut budget)
+        }
+        libc::S_IFREG => {
+            let (mut src, size) = open_regular_at(src_parent, src_name).map_err(|e| {
+                AgentError::FileSystemError(format!("Cannot open source file: {e}"))
+            })?;
+            budget.count_bytes(size)?;
+            let mut dest = create_file_at(dest_parent, dest_name, 0o600).map_err(|e| {
+                AgentError::FileSystemError(format!("Failed to create destination file: {e}"))
+            })?;
+            *created = fd_identity(&dest).ok();
+            fill_copy(&mut src, &mut dest, size, mode, src_name)
+        }
+        libc::S_IFLNK => {
+            // `resolve_beneath` follows a final symlink, so a top-level link
+            // only gets here if it was swapped in after resolution. It is still
+            // recreated verbatim, never followed.
+            let target = read_link_at(src_parent, src_name).map_err(|e| {
+                AgentError::FileSystemError(format!("Cannot read source symlink: {e}"))
+            })?;
+            symlink_at(dest_parent, dest_name, &target).map_err(|e| {
+                AgentError::FileSystemError(format!("Failed to create destination symlink: {e}"))
+            })?;
+            Ok(())
+        }
+        _ => Err(AgentError::InvalidRequest(
+            "Cannot copy a special file".to_string(),
+        )),
+    }
+}
+
+/// Best-effort removal of the contents of a partially copied directory,
+/// relative to descriptors only.
+fn remove_dir_contents_at(dir: &OwnedFd, depth: usize) {
+    if depth > MAX_COPY_DEPTH {
+        return;
+    }
+    let Ok(names) = list_dir_names_at(dir) else {
+        return;
+    };
+    for name in names {
+        match entry_stat_at(dir, &name) {
+            Ok(Some(st)) if st.st_mode & libc::S_IFMT == libc::S_IFDIR => {
+                if let Ok(child) = open_dir_at(dir, &name) {
+                    remove_dir_contents_at(&child, depth + 1);
+                }
+                let _ = rmdir_at(dir, &name);
+            }
+            Ok(Some(_)) => {
+                let _ = unlink_at(dir, &name);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Remove `name` inside `parent` after a failed copy, but only when it is
+/// still the entry this copy created (same device and inode): something put
+/// there by anyone else is left alone.
+fn remove_created_at(parent: &OwnedFd, name: &str, id: (libc::dev_t, libc::ino_t)) {
+    let Ok(Some(st)) = entry_stat_at(parent, name) else {
+        return;
+    };
+    if (st.st_dev, st.st_ino) != id {
+        return;
+    }
+    if st.st_mode & libc::S_IFMT == libc::S_IFDIR {
+        if let Ok(dir) = open_dir_at(parent, name) {
+            remove_dir_contents_at(&dir, 0);
+        }
+        let _ = rmdir_at(parent, name);
+    } else {
+        let _ = unlink_at(parent, name);
+    }
+}
+
+/// Blocking half of [`FileManager::copy_path`]. Pins the source by descriptor
+/// from the jail down (refusing a symlink at every component), measures it,
+/// checks free space, then copies relative to the pinned destination parent.
+fn copy_path_blocking(jail: &Path, from: &Path, to: &Path) -> AgentResult<()> {
+    let (src_parent, src_name) = open_parent_beneath(jail, from)?;
+    let st = match entry_stat_at(&src_parent, &src_name) {
+        Ok(Some(st)) => st,
+        Ok(None) => {
+            return Err(AgentError::FileSystemError(
+                "Source path does not exist".to_string(),
+            ));
+        }
+        Err(e) => {
+            return Err(AgentError::FileSystemError(format!(
+                "Cannot access source path: {e}"
+            )));
+        }
+    };
+    let kind = st.st_mode & libc::S_IFMT;
+    let src_dir = if kind == libc::S_IFDIR {
+        Some(open_dir_at(&src_parent, &src_name).map_err(|e| {
+            AgentError::FileSystemError(format!("Cannot open source directory: {e}"))
+        })?)
+    } else {
+        None
+    };
+
+    let mut measured = CopyBudget::default();
+    measured.count_entry()?;
+    match kind {
+        libc::S_IFDIR => {
+            if let Some(dir) = &src_dir {
+                measure_tree_at(dir, &mut measured)?;
+            }
+        }
+        libc::S_IFREG => measured.count_bytes(st.st_size.max(0) as u64)?,
+        libc::S_IFLNK => {}
+        _ => {
+            return Err(AgentError::InvalidRequest(
+                "Cannot copy a special file".to_string(),
+            ));
+        }
+    }
+
+    let dest_parent = to
+        .parent()
+        .ok_or_else(|| AgentError::InvalidRequest("Invalid destination path".to_string()))?;
+    let available = FileManager::available_bytes(dest_parent)?;
+    if measured.total_bytes > available {
+        return Err(AgentError::FileSystemError(format!(
+            "No space left on device: need {} more bytes, {available} available",
+            measured.total_bytes
+        )));
+    }
+
+    let (parent_fd, dest_name) = open_parent_beneath(jail, to)?;
+    let mut created = None;
+    if let Err(e) = copy_root_at(
+        &src_parent,
+        &src_name,
+        src_dir,
+        &st,
+        &parent_fd,
+        &dest_name,
+        &mut created,
+    ) {
+        if let Some(id) = created {
+            remove_created_at(&parent_fd, &dest_name, id);
+        }
+        return Err(e);
     }
     Ok(())
 }
@@ -1609,6 +2248,99 @@ impl FileManager {
         crate::ownership::ensure_container_owned(&self.data_dir, &to_path).await;
 
         info!("Renamed successfully: {:?} -> {:?}", from_path, to_path);
+
+        Ok(())
+    }
+
+    /// Rename like [`Self::rename_file`] but never replace an existing
+    /// destination (`renameat2` with `RENAME_NOREPLACE`, relative to pinned
+    /// parent descriptors). Used by the panel, whose cut/paste and rename must
+    /// not silently overwrite a file it may not have seen yet.
+    pub async fn rename_file_noreplace(
+        &self,
+        server_id: &str,
+        from: &str,
+        to: &str,
+    ) -> AgentResult<()> {
+        let from_path = self.resolve_path_async(server_id, from).await?;
+        let to_path = self.resolve_path_creating_async(server_id, to).await?;
+        let jail = jail_base_sync(&self.data_dir, server_id)?;
+
+        debug!("Renaming (no replace) {:?} -> {:?}", from_path, to_path);
+
+        let (from_task, to_task) = (from_path.clone(), to_path.clone());
+        tokio::task::spawn_blocking(move || -> AgentResult<()> {
+            let (from_dir, from_name) = open_parent_beneath(&jail, &from_task)?;
+            let (to_dir, to_name) = open_parent_beneath(&jail, &to_task)?;
+            match rename_noreplace_at(&from_dir, &from_name, &to_dir, &to_name) {
+                Ok(()) => Ok(()),
+                Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Err(
+                    AgentError::InvalidRequest("Destination already exists".to_string()),
+                ),
+                Err(e) => Err(AgentError::FileSystemError(format!(
+                    "Failed to rename: {e}"
+                ))),
+            }
+        })
+        .await
+        .map_err(|e| AgentError::InternalError(format!("Rename task failed: {e}")))??;
+
+        crate::ownership::ensure_container_owned(&self.data_dir, &to_path).await;
+
+        info!("Renamed successfully: {:?} -> {:?}", from_path, to_path);
+
+        Ok(())
+    }
+
+    /// Recursively copy `from` to `to` inside a server's data directory.
+    ///
+    /// The destination must not already exist, may not be the source itself or
+    /// a descendant of it, and is created relative to a pinned parent
+    /// descriptor so no symlink can redirect a write outside the jail. Symlinks
+    /// in the source are recreated verbatim, never followed.
+    pub async fn copy_path(&self, server_id: &str, from: &str, to: &str) -> AgentResult<()> {
+        let from_path = self.resolve_path_async(server_id, from).await?;
+        let to_path = self.resolve_path_creating_async(server_id, to).await?;
+
+        debug!("Copying {:?} -> {:?}", from_path, to_path);
+
+        if to_path == from_path || to_path.starts_with(&from_path) {
+            return Err(AgentError::InvalidRequest(
+                "Cannot copy a path into itself or a descendant of itself".to_string(),
+            ));
+        }
+
+        match std::fs::symlink_metadata(&to_path) {
+            Ok(_) => {
+                return Err(AgentError::InvalidRequest(
+                    "Destination already exists".to_string(),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(AgentError::FileSystemError(format!(
+                    "Cannot access destination: {e}"
+                )));
+            }
+        }
+
+        let jail = jail_base_sync(&self.data_dir, server_id)?;
+        let from_for_task = from_path.clone();
+        let to_for_task = to_path.clone();
+        tokio::task::spawn_blocking(move || {
+            copy_path_blocking(&jail, &from_for_task, &to_for_task)
+        })
+        .await
+        .map_err(|e| AgentError::InternalError(format!("Copy task failed: {}", e)))??;
+
+        // Hand the copied tree (and any parent directories created for it) to
+        // the container user (#237).
+        crate::ownership::ensure_container_owned(&self.data_dir, &to_path).await;
+        if let Err(e) = crate::ownership::chown_tree(&to_path).await {
+            warn!("Failed to hand copied tree to the container user: {}", e);
+        }
+
+        info!("Copied successfully: {:?} -> {:?}", from_path, to_path);
 
         Ok(())
     }
@@ -4246,6 +4978,238 @@ mod tests {
         assert_eq!(extracted_entry_mode(false, 0o2755), 0o755);
         assert_eq!(extracted_entry_mode(true, 0o1777), 0o777);
         assert_eq!(extracted_entry_mode(true, 0o4777), 0o777);
+    }
+
+    #[tokio::test]
+    async fn copy_path_copies_a_single_file_and_preserves_mode() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+        std::fs::write(srv.join("source.txt"), b"hello copy").unwrap();
+        std::fs::set_permissions(
+            srv.join("source.txt"),
+            std::fs::Permissions::from_mode(0o750),
+        )
+        .unwrap();
+
+        fm.copy_path("srv1", "source.txt", "copied.txt")
+            .await
+            .expect("file copy must succeed");
+
+        assert_eq!(
+            std::fs::read(srv.join("copied.txt")).unwrap(),
+            b"hello copy"
+        );
+        assert_eq!(
+            std::fs::read(srv.join("source.txt")).unwrap(),
+            b"hello copy",
+            "the source must stay intact"
+        );
+        assert_eq!(mode_of(&srv.join("copied.txt")), 0o750);
+    }
+
+    #[tokio::test]
+    async fn copy_path_copies_nested_directory_tree() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let src = srv.join("world");
+        std::fs::create_dir_all(src.join("region/r.0.0")).unwrap();
+        std::fs::write(src.join("level.dat"), b"level").unwrap();
+        std::fs::write(src.join("region/r.0.0/mca"), b"chunk-data").unwrap();
+        std::fs::set_permissions(src.join("region"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+
+        fm.copy_path("srv1", "world", "backups/world-copy")
+            .await
+            .expect("directory copy must succeed");
+
+        let dst = srv.join("backups/world-copy");
+        assert_eq!(std::fs::read(dst.join("level.dat")).unwrap(), b"level");
+        assert_eq!(
+            std::fs::read(dst.join("region/r.0.0/mca")).unwrap(),
+            b"chunk-data"
+        );
+        assert_eq!(mode_of(&dst.join("region")), 0o700);
+        // Source tree untouched.
+        assert_eq!(std::fs::read(src.join("level.dat")).unwrap(), b"level");
+        assert_eq!(
+            std::fs::read(src.join("region/r.0.0/mca")).unwrap(),
+            b"chunk-data"
+        );
+    }
+
+    #[tokio::test]
+    async fn copy_path_rejects_existing_destination_without_overwriting() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+        std::fs::write(srv.join("new.txt"), b"new-content").unwrap();
+        std::fs::write(srv.join("existing.txt"), b"original").unwrap();
+
+        let err = fm
+            .copy_path("srv1", "new.txt", "existing.txt")
+            .await
+            .expect_err("existing destination must be rejected");
+        assert!(matches!(&err, AgentError::InvalidRequest(_)), "{err}");
+        assert!(
+            err.to_string().contains("Destination already exists"),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read(srv.join("existing.txt")).unwrap(),
+            b"original",
+            "existing destination must not be overwritten"
+        );
+    }
+
+    #[tokio::test]
+    async fn copy_path_rejects_directory_into_itself_or_descendant() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(srv.join("dir/sub")).unwrap();
+        std::fs::write(srv.join("dir/sub/file.txt"), b"x").unwrap();
+
+        let err = fm
+            .copy_path("srv1", "dir", "dir")
+            .await
+            .expect_err("copying a directory onto itself must be rejected");
+        assert!(matches!(&err, AgentError::InvalidRequest(_)), "{err}");
+
+        let err = fm
+            .copy_path("srv1", "dir", "dir/sub/copy")
+            .await
+            .expect_err("copying a directory into its descendant must be rejected");
+        assert!(matches!(&err, AgentError::InvalidRequest(_)), "{err}");
+        assert!(!srv.join("dir/sub/copy").exists());
+    }
+
+    #[tokio::test]
+    async fn copy_path_rejects_parent_escape_in_destination() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+        std::fs::write(srv.join("a.txt"), b"a").unwrap();
+
+        let err = fm
+            .copy_path("srv1", "a.txt", "../escape.txt")
+            .await
+            .expect_err("'..' escape must be rejected");
+        assert!(matches!(&err, AgentError::PermissionDenied(_)), "{err}");
+        assert!(!fm.data_dir.join("escape.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn copy_path_preserves_symlinks_without_following_them() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let src = srv.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("real.txt"), b"target-bytes").unwrap();
+        std::os::unix::fs::symlink("real.txt", src.join("link.txt")).unwrap();
+        std::fs::write(fm.data_dir.join("outside.txt"), b"outside-secret").unwrap();
+        std::os::unix::fs::symlink("../outside.txt", src.join("escape")).unwrap();
+
+        fm.copy_path("srv1", "src", "dst")
+            .await
+            .expect("copy with symlinks must succeed");
+
+        let dst = srv.join("dst");
+        let link_meta = std::fs::symlink_metadata(dst.join("link.txt")).unwrap();
+        assert!(
+            link_meta.file_type().is_symlink(),
+            "symlink must be recreated as a symlink, not copied as a file"
+        );
+        assert_eq!(
+            std::fs::read_link(dst.join("link.txt")).unwrap(),
+            PathBuf::from("real.txt")
+        );
+        let escape_meta = std::fs::symlink_metadata(dst.join("escape")).unwrap();
+        assert!(escape_meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_link(dst.join("escape")).unwrap(),
+            PathBuf::from("../outside.txt"),
+            "symlink target must be copied verbatim without following it"
+        );
+        // The regular file next to the symlink is still copied.
+        assert_eq!(
+            std::fs::read(dst.join("real.txt")).unwrap(),
+            b"target-bytes"
+        );
+    }
+
+    #[tokio::test]
+    async fn copy_path_missing_source_errors() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(&srv).unwrap();
+
+        let err = fm
+            .copy_path("srv1", "missing.txt", "dest.txt")
+            .await
+            .expect_err("missing source must error");
+        assert!(matches!(&err, AgentError::FileSystemError(_)), "{err}");
+        assert!(!srv.join("dest.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn rename_noreplace_refuses_existing_destination() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(srv.join("sub")).unwrap();
+        std::fs::write(srv.join("a.txt"), b"moving").unwrap();
+        std::fs::write(srv.join("sub/a.txt"), b"keep-me").unwrap();
+
+        let err = fm
+            .rename_file_noreplace("srv1", "a.txt", "sub/a.txt")
+            .await
+            .expect_err("existing destination must be refused");
+        assert!(
+            err.to_string().contains("Destination already exists"),
+            "{err}"
+        );
+        assert_eq!(std::fs::read(srv.join("sub/a.txt")).unwrap(), b"keep-me");
+        assert_eq!(std::fs::read(srv.join("a.txt")).unwrap(), b"moving");
+
+        fm.rename_file_noreplace("srv1", "a.txt", "sub/b.txt")
+            .await
+            .expect("move to a free name must succeed");
+        assert!(!srv.join("a.txt").exists());
+        assert_eq!(std::fs::read(srv.join("sub/b.txt")).unwrap(), b"moving");
+    }
+
+    #[tokio::test]
+    async fn copy_path_rejects_too_deep_trees_and_leaves_nothing() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        let mut deep = srv.join("deep");
+        for _ in 0..(MAX_COPY_DEPTH + 2) {
+            deep.push("d");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+
+        let err = fm
+            .copy_path("srv1", "deep", "deep-copy")
+            .await
+            .expect_err("over-deep tree must be refused");
+        assert!(matches!(&err, AgentError::InvalidRequest(_)), "{err}");
+        assert!(!srv.join("deep-copy").exists());
+    }
+
+    #[tokio::test]
+    async fn copy_path_skips_fifos_inside_a_directory() {
+        let fm = make_fm();
+        let srv = fm.data_dir.join("srv1");
+        std::fs::create_dir_all(srv.join("src")).unwrap();
+        std::fs::write(srv.join("src/a.txt"), b"a").unwrap();
+        let fifo = std::ffi::CString::new(srv.join("src/pipe").to_str().unwrap()).unwrap();
+        // SAFETY: valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+
+        fm.copy_path("srv1", "src", "dst")
+            .await
+            .expect("copy with a fifo inside must succeed");
+        assert_eq!(std::fs::read(srv.join("dst/a.txt")).unwrap(), b"a");
+        assert!(std::fs::symlink_metadata(srv.join("dst/pipe")).is_err());
     }
 }
 

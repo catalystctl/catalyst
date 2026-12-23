@@ -60,3 +60,57 @@ export const parseSort = (raw: string | null): { field: SortField; direction: So
   return { field, direction: direction === 'desc' ? 'desc' : 'asc' };
 };
 
+/**
+ * One item in the file-manager clipboard. `path` is the server-relative source
+ * path; `name` and `isDirectory` travel with it so a paste into another folder
+ * can derive a copy name without re-listing the source directory.
+ */
+export type ClipboardEntry = {
+  path: string;
+  name: string;
+  isDirectory: boolean;
+};
+
+/**
+ * Copy/Cut clipboard. Lives in component state only (never persisted) and
+ * survives directory changes so a cut/copy can be pasted into another folder.
+ */
+export type FileClipboard = {
+  mode: 'copy' | 'cut';
+  paths: string[];
+  sourceDir: string;
+  entries: ClipboardEntry[];
+};
+
+const splitCopyName = (name: string, isDirectory: boolean): { base: string; ext: string } => {
+  // Directories and dotfiles never split on a dot: `.env` → `.env (copy)`,
+  // `configs` → `configs (copy)`.
+  if (isDirectory || name.startsWith('.')) return { base: name, ext: '' };
+  // Double extension: `archive.tar.gz` → `archive (copy).tar.gz`.
+  if (name.endsWith('.tar.gz') && name.length > '.tar.gz'.length) {
+    return { base: name.slice(0, -'.tar.gz'.length), ext: '.tar.gz' };
+  }
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) return { base: name, ext: '' };
+  return { base: name.slice(0, dot), ext: name.slice(dot) };
+};
+
+/**
+ * Next free name for a copy pasted into a folder that already contains
+ * `name`: `name (copy).ext`, then `name (copy 2).ext`, …
+ */
+export const getCopyName = (
+  name: string,
+  isDirectory: boolean,
+  existingNames: Set<string>,
+): string => {
+  const { base, ext } = splitCopyName(name, isDirectory);
+  let candidate = `${base} (copy)${ext}`;
+  let counter = 2;
+  while (existingNames.has(candidate)) {
+    candidate = `${base} (copy ${counter})${ext}`;
+    counter += 1;
+  }
+  return candidate;
+};
+

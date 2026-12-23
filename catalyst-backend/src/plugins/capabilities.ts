@@ -43,6 +43,7 @@ const FILE_WRITE_OPS: ReadonlySet<string> = new Set([
   'create',
   'delete',
   'rename',
+  'copy',
   'permissions',
   'compress',
   'decompress',

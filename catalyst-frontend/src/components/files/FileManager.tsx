@@ -4,7 +4,7 @@ import { useInRouterContext, useSearchParams } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { qk } from '@/lib/queryKeys';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowUp, ChevronRight, FilePlus, FolderPlus, RefreshCw, Upload, Archive, ArchiveRestore, Trash2, XCircle, Home, X, Loader2, AlertTriangle, Menu, Search, Download } from 'lucide-react';
+import { ArrowUp, ChevronRight, FilePlus, FolderPlus, RefreshCw, Upload, Archive, ArchiveRestore, Trash2, XCircle, Home, X, Loader2, AlertTriangle, Menu, Search, Download, Copy, Scissors, ClipboardPaste } from 'lucide-react';
 import FileEditor from './FileEditor';
 import { hasInlineTextPreview } from './fileTypes';
 import { describeError } from '../../utils/errors';
@@ -28,8 +28,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { reportSystemError } from '../../services/api/systemErrors';
-import { isArchive, isBufferError, parseSort, containerVariants, itemVariants } from './fileManagerHelpers.js';
-import type { CreatePayload, SortField, SortDirection, UrlState } from './fileManagerHelpers.js';
+import { isArchive, isBufferError, parseSort, containerVariants, itemVariants, getCopyName } from './fileManagerHelpers.js';
+import type { CreatePayload, SortField, SortDirection, UrlState, FileClipboard } from './fileManagerHelpers.js';
 import ArchiveListing from './ArchiveListing.js';
 
 
@@ -167,6 +167,9 @@ function FileManagerImpl({
   const queryClient = useQueryClient();
 
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  // Copy/Cut clipboard. Deliberately not reset when the directory changes, so
+  // items can be pasted into another folder.
+  const [clipboard, setClipboard] = useState<FileClipboard | null>(null);
   const [showUpload, setShowUpload] = useState(false);
   const [createMode, setCreateMode] = useState<'file' | 'directory' | null>(null);
   const [createName, setCreateName] = useState('');
@@ -317,6 +320,18 @@ function FileManagerImpl({
     isArchive(selectedEntries[0].name)
       ? selectedEntries[0]
       : undefined;
+
+  // Clipboard actions act on the full selection, including entries hidden by
+  // the current search filter.
+  const selectedClipboardEntries = useMemo(
+    () => files.filter((entry) => selectedPaths.has(entry.path)),
+    [files, selectedPaths],
+  );
+
+  const cutPaths = useMemo(
+    () => new Set(clipboard?.mode === 'cut' ? clipboard.paths : []),
+    [clipboard],
+  );
 
   const allSelected = sortedFiles.length > 0 && selectedPaths.size === sortedFiles.length;
 
@@ -603,6 +618,117 @@ function FileManagerImpl({
     },
   });
 
+  /**
+   * Paste runs sequentially (not Promise.all) so one failure stays attributable
+   * to its item and the rest still go through. Copy mode never overwrites — it
+   * picks the next `name (copy).ext` against the live listing plus everything
+   * produced during this paste. Cut mode skips items already in the target
+   * folder and reports a name collision as a failure instead of overwriting.
+   */
+  const pasteMutation = useMutation({
+    mutationFn: async ({
+      clip,
+      targetDir,
+      existingNames,
+    }: {
+      clip: FileClipboard;
+      targetDir: string;
+      existingNames: string[];
+    }) => {
+      const current = normalizePath(targetDir);
+      const names = new Set(existingNames);
+      let succeeded = 0;
+      const failedNames: string[] = [];
+      const failedEntries: FileClipboard['entries'] = [];
+      for (const item of clip.entries) {
+        if (clip.mode === 'cut') {
+          if (getParentPath(item.path) === current) continue;
+          if (names.has(item.name)) {
+            failedNames.push(item.name);
+            failedEntries.push(item);
+            continue;
+          }
+          try {
+            await filesApi.rename(serverId, item.path, joinPath(current, item.name));
+            names.add(item.name);
+            succeeded += 1;
+          } catch {
+            failedNames.push(item.name);
+            failedEntries.push(item);
+          }
+        } else {
+          // Keep the original name unless it clashes in the target folder.
+          const targetName = names.has(item.name)
+            ? getCopyName(item.name, item.isDirectory, names)
+            : item.name;
+          try {
+            await filesApi.copy(serverId, item.path, joinPath(current, targetName));
+            names.add(targetName);
+            succeeded += 1;
+          } catch {
+            failedNames.push(item.name);
+          }
+        }
+      }
+      return {
+        mode: clip.mode,
+        targetDir: current,
+        sourceDir: normalizePath(clip.sourceDir),
+        succeeded,
+        failedNames,
+        failedEntries,
+      };
+    },
+    onSuccess: (result, { clip }) => {
+      if (result.mode === 'cut') {
+        // Keep items that did not move so the paste can be retried.
+        setClipboard(
+          result.failedEntries.length > 0
+            ? {
+                ...clip,
+                entries: result.failedEntries,
+                paths: result.failedEntries.map((entry) => entry.path),
+              }
+            : null,
+        );
+      }
+      if (result.failedNames.length === 0) {
+        if (result.succeeded > 0) {
+          notifySuccess(t('files.manager.pasteSuccess', { count: result.succeeded }));
+        } else {
+          notifyInfo(t('files.manager.nothingToPaste'));
+        }
+      } else if (result.succeeded === 0) {
+        notifyError(
+          t('files.manager.pasteFailed', {
+            count: result.failedNames.length,
+            names: result.failedNames.join(', '),
+          }),
+        );
+      } else {
+        notifyError(
+          t('files.manager.pastePartial', {
+            count: result.failedNames.length,
+            succeeded: result.succeeded,
+            names: result.failedNames.join(', '),
+          }),
+        );
+      }
+      queryClient.invalidateQueries({ queryKey: qk.files(serverId, result.targetDir) });
+      if (result.mode === 'cut' && result.sourceDir !== result.targetDir) {
+        queryClient.invalidateQueries({ queryKey: qk.files(serverId, result.sourceDir) });
+      }
+    },
+    onError: (error: unknown) => {
+      notifyError(
+        (error as { message?: string } | null | undefined)?.message || t('files.manager.pasteError'),
+      );
+    },
+    onSettled: () => {
+      invalidateFiles();
+    },
+  });
+
   const resetFileDrop = useCallback(() => {
     fileDropDepthRef.current = 0;
     setIsFileDropActive(false);
@@ -876,6 +1002,117 @@ function FileManagerImpl({
     renameMutation.mutate({ from: entry.path, to: newPath });
   };
 
+  /** Write gate shared by the clipboard actions, matching rename/delete. */
+  const requireWritable = () => {
+    if (!canWrite) {
+      notifyError(t('files.manager.noPermission'));
+      return false;
+    }
+    if (isSuspended) {
+      notifyError(t('files.manager.serverSuspended'));
+      return false;
+    }
+    return true;
+  };
+
+  const copyEntriesToClipboard = (entries: FileEntry[]) => {
+    if (!requireWritable() || !entries.length) return;
+    const items = entries.map((entry) => ({
+      path: entry.path,
+      name: entry.name,
+      isDirectory: entry.isDirectory,
+    }));
+    setClipboard({
+      mode: 'copy',
+      paths: items.map((item) => item.path),
+      sourceDir: normalizePath(path),
+      entries: items,
+    });
+    notifyInfo(t('files.manager.clipboardCopied', { count: items.length }));
+  };
+
+  const cutEntriesToClipboard = (entries: FileEntry[]) => {
+    if (!requireWritable() || !entries.length) return;
+    const items = entries.map((entry) => ({
+      path: entry.path,
+      name: entry.name,
+      isDirectory: entry.isDirectory,
+    }));
+    setClipboard({
+      mode: 'cut',
+      paths: items.map((item) => item.path),
+      sourceDir: normalizePath(path),
+      entries: items,
+    });
+    notifyInfo(t('files.manager.clipboardCut', { count: items.length }));
+  };
+
+  // A row action acts on the whole selection when the row is part of it,
+  // otherwise on that row alone.
+  const handleCopyEntry = (entry: FileEntry) => {
+    copyEntriesToClipboard(selectedPaths.has(entry.path) ? selectedClipboardEntries : [entry]);
+  };
+
+  const handleCutEntry = (entry: FileEntry) => {
+    cutEntriesToClipboard(selectedPaths.has(entry.path) ? selectedClipboardEntries : [entry]);
+  };
+
+  const handleCopySelection = () => copyEntriesToClipboard(selectedClipboardEntries);
+  const handleCutSelection = () => cutEntriesToClipboard(selectedClipboardEntries);
+
+  const handlePaste = () => {
+    if (!requireWritable()) return;
+    if (!clipboard || !clipboard.entries.length) return;
+    const current = normalizePath(path);
+    // Pasting a folder into itself (or one of its descendants) would recurse
+    // or move it onto itself — reject before touching anything.
+    const blocked = clipboard.entries.find(
+      (item) => current === item.path || current.startsWith(`${item.path}/`),
+    );
+    if (blocked) {
+      notifyError(t('files.manager.pasteIntoSelf'));
+      return;
+    }
+    pasteMutation.mutate({
+      clip: clipboard,
+      targetDir: current,
+      existingNames: files.map((entry) => entry.name),
+    });
+  };
+
+  // Ctrl/Cmd+V must also work when focus is not inside the listing: opening a
+  // folder unmounts the focused row (focus drops to <body>), and an empty
+  // folder renders no listing at all.
+  const pasteShortcutRef = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    pasteShortcutRef.current =
+      writeDisabled || !clipboard || pasteMutation.isPending ? undefined : handlePaste;
+  });
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return; // the listing already handled it
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'v') return;
+      const target = event.target as HTMLElement | null;
+      const inside = target === document.body || (target && rootRef.current?.contains(target));
+      if (!inside) return;
+      if (
+        target?.closest(
+          'input, textarea, select, [contenteditable="true"], .cm-editor, .monaco-editor',
+        )
+      ) {
+        return;
+      }
+      const paste = pasteShortcutRef.current;
+      if (!paste) return;
+      event.preventDefault();
+      paste();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   /** Inline "New file / New folder" row: Enter creates, Esc cancels. */
   const handleCreateSubmit = (rawName?: string) => {
     if (!createMode) return;
@@ -968,6 +1205,7 @@ function FileManagerImpl({
 
   return (
     <motion.div
+      ref={rootRef}
       className="flex flex-1 flex-col gap-4 lg:flex-row"
       variants={containerVariants}
       initial="hidden"
@@ -1148,6 +1386,39 @@ function FileManagerImpl({
                 <RefreshCw className="h-3.5 w-3.5" />
               </button>
 
+              {/* Clipboard: paste into the current folder + clear the clipboard */}
+              {canWrite && clipboard && (
+                <>
+                  <div className="hidden sm:block h-4 w-px bg-border/60" />
+                  <button
+                    type="button"
+                    className={tbtn}
+                    onClick={guardSuspended(handlePaste)}
+                    disabled={writeDisabled || pasteMutation.isPending}
+                    title={t('files.actions.paste')}
+                    aria-label={t('files.manager.pasteCount', { count: clipboard.paths.length })}
+                  >
+                    {pasteMutation.isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ClipboardPaste className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {t('files.manager.pasteCount', { count: clipboard.paths.length })}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex h-8 min-h-8 w-8 min-w-8 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-surface-1/40 hover:text-foreground disabled:opacity-40"
+                    onClick={() => setClipboard(null)}
+                    title={t('files.manager.clearClipboard')}
+                    aria-label={t('files.manager.clearClipboard')}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+
               {/* Selection actions */}
               <AnimatePresence>
                 {selectedEntries.length > 0 && (
@@ -1161,6 +1432,32 @@ function FileManagerImpl({
                     <span className="font-mono text-micro tabular-nums text-foreground">
                       {selectedEntries.length}
                     </span>
+                    {canWrite && (
+                      <>
+                        <button
+                          type="button"
+                          className={tbtn}
+                          onClick={guardSuspended(handleCopySelection)}
+                          disabled={writeDisabled}
+                          title={t('files.actions.copy')}
+                          aria-label={t('files.actions.copy')}
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">{t('files.actions.copy')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={tbtn}
+                          onClick={guardSuspended(handleCutSelection)}
+                          disabled={writeDisabled}
+                          title={t('files.actions.cut')}
+                          aria-label={t('files.actions.cut')}
+                        >
+                          <Scissors className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">{t('files.actions.cut')}</span>
+                        </button>
+                      </>
+                    )}
                     {canWrite && (
                       <button
                         type="button"
@@ -1283,6 +1580,7 @@ function FileManagerImpl({
             sortDirection={sortDirection}
             renamingEntry={renamingEntry}
             renamePending={renameMutation.isPending}
+            cutPaths={cutPaths}
             createMode={createMode}
             createName={createName}
             createPending={createMutation.isPending}
@@ -1300,6 +1598,10 @@ function FileManagerImpl({
             onShiftSelect: handleShiftSelect,
             onDownload: handleDownload,
             onCopyPath: handleCopyPath,
+            onCopy: writeDisabled ? undefined : handleCopyEntry,
+            onCut: writeDisabled ? undefined : handleCutEntry,
+            onPaste:
+              writeDisabled || !clipboard || pasteMutation.isPending ? undefined : handlePaste,
             onRename: (entry) => {
               if (!canWrite) {
                 notifyError(t('files.manager.noPermission'));

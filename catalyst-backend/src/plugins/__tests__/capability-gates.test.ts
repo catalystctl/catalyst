@@ -105,7 +105,7 @@ describe('classifyFileTunnelOp', () => {
     }
   });
   it('classifies write ops', () => {
-    for (const op of ['upload', 'write', 'create', 'delete', 'rename', 'permissions', 'compress', 'decompress', 'install-url']) {
+    for (const op of ['upload', 'write', 'create', 'delete', 'rename', 'copy', 'permissions', 'compress', 'decompress', 'install-url']) {
       expect(classifyFileTunnelOp(op)).toBe('write');
     }
   });

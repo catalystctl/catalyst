@@ -304,6 +304,7 @@ async fn process_request(
         "create" => handle_create(&ctx, &file_manager, &request).await,
         "delete" => handle_delete(&ctx, &file_manager, &request).await,
         "rename" => handle_rename(&ctx, &file_manager, &request).await,
+        "copy" => handle_copy(&ctx, &file_manager, &request).await,
         "permissions" => handle_permissions(&ctx, &file_manager, &request).await,
         "compress" => handle_compress(&ctx, &file_manager, &request).await,
         "decompress" => handle_decompress(&ctx, &file_manager, &request).await,
@@ -747,7 +748,34 @@ async fn handle_rename(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelReques
         }
     };
 
-    match fm.rename_file(&req.server_uuid, &req.path, to).await {
+    match fm
+        .rename_file_noreplace(&req.server_uuid, &req.path, to)
+        .await
+    {
+        Ok(()) => {
+            send_json_response(ctx, true, None, None).await;
+        }
+        Err(e) => {
+            send_json_response(ctx, false, None, Some(e.to_string())).await;
+        }
+    }
+}
+
+async fn handle_copy(ctx: &TunnelCtx<'_>, fm: &FileManager, req: &TunnelRequest) {
+    let to = match req
+        .data
+        .as_ref()
+        .and_then(|d| d.get("to"))
+        .and_then(|v| v.as_str())
+    {
+        Some(to) => to,
+        None => {
+            send_json_response(ctx, false, None, Some("Missing 'to' path".to_string())).await;
+            return;
+        }
+    };
+
+    match fm.copy_path(&req.server_uuid, &req.path, to).await {
         Ok(()) => {
             send_json_response(ctx, true, None, None).await;
         }

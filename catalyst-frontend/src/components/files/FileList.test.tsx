@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { FileEntry } from '../../types/file';
 
 /**
@@ -36,6 +36,9 @@ const actions = {
   onShiftSelect: vi.fn(),
   onDownload: vi.fn(),
   onCopyPath: vi.fn(),
+  onCopy: vi.fn(),
+  onCut: vi.fn(),
+  onPaste: vi.fn(),
   onRename: vi.fn(),
   onRenameSubmit: vi.fn(),
   onRenameCancel: vi.fn(),
@@ -166,6 +169,67 @@ describe('FileList inline create row', () => {
   it('labels a folder row as the new folder', () => {
     render(<FileList {...createProps} createMode="directory" createName="" />);
     expect(screen.getByRole('textbox', { name: 'files.manager.newFolder' })).toBeTruthy();
+  });
+});
+
+describe('FileList clipboard actions', () => {
+  it('offers Copy and Cut in the row context menu and calls the actions', () => {
+    render(<FileList {...baseProps} />);
+    const row = rowFor('server.properties');
+
+    fireEvent.contextMenu(row, { clientX: 12, clientY: 24 });
+    const copyMenu = document.querySelector('[data-file-context-menu="true"]');
+    expect(copyMenu).not.toBeNull();
+    fireEvent.click(within(copyMenu as HTMLElement).getByText('files.contextMenu.copy'));
+    expect(actions.onCopy).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'server.properties' }),
+    );
+    expect(actions.onCut).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(row, { clientX: 12, clientY: 24 });
+    const cutMenu = document.querySelector('[data-file-context-menu="true"]');
+    expect(cutMenu).not.toBeNull();
+    fireEvent.click(within(cutMenu as HTMLElement).getByText('files.contextMenu.cut'));
+    expect(actions.onCut).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'server.properties' }),
+    );
+  });
+
+  it('Ctrl/Cmd+C, Ctrl/Cmd+X and Ctrl/Cmd+V work on the focused row', () => {
+    render(<FileList {...baseProps} />);
+    const row = rowFor('server.properties');
+    fireEvent.focus(row);
+
+    fireEvent.keyDown(row, { key: 'c', ctrlKey: true });
+    expect(actions.onCopy).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'server.properties' }),
+    );
+
+    fireEvent.keyDown(row, { key: 'x', metaKey: true });
+    expect(actions.onCut).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'server.properties' }),
+    );
+
+    fireEvent.keyDown(row, { key: 'v', ctrlKey: true });
+    expect(actions.onPaste).toHaveBeenCalled();
+  });
+
+  it('leaves clipboard shortcuts from inline inputs to the browser', () => {
+    render(<FileList {...baseProps} renamingEntry={entry('server.properties')} />);
+    const input = screen.getByRole('textbox');
+    fireEvent.keyDown(input, { key: 'c', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'x', ctrlKey: true });
+    fireEvent.keyDown(input, { key: 'v', ctrlKey: true });
+    expect(actions.onCopy).not.toHaveBeenCalled();
+    expect(actions.onCut).not.toHaveBeenCalled();
+    expect(actions.onPaste).not.toHaveBeenCalled();
+  });
+
+  it('dims rows whose paths are in the cut clipboard', () => {
+    render(<FileList {...baseProps} cutPaths={new Set(['/server.properties'])} />);
+    const row = rowFor('server.properties');
+    expect(row).toHaveAttribute('data-cut', 'true');
+    expect(row.className).toContain('opacity-50');
   });
 });
 

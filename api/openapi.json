@@ -17007,6 +17007,92 @@
         "deprecated": true
       }
     },
+    "/api/servers/{serverId}/files/copy": {
+      "post": {
+        "operationId": "post_api_servers_by_serverId_files_copy",
+        "summary": "Copy a file or directory",
+        "description": "Deprecated alias of /api/v1/servers/{serverId}/files/copy. Copy a file or directory. Never overwrites an existing destination.",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "serverId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "7f3c1a90-2b64-4d8e-9c15-8a0b6e4f2d31"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [],
+            "cookieAuth": []
+          }
+        ],
+        "x-catalyst": {
+          "source": "src/routes/servers/files.ts:881",
+          "errorCodes": [
+            "VALIDATION_ERROR",
+            "FILE_INVALID_PATH",
+            "FILE_OPERATION_FAILED",
+            "NOT_FOUND"
+          ],
+          "aliasOf": "/api/v1/servers/{serverId}/files/copy"
+        },
+        "deprecated": true
+      }
+    },
     "/api/servers/{serverId}/files/create": {
       "post": {
         "operationId": "post_api_servers_by_serverId_files_create",
@@ -39438,6 +39524,91 @@
             "NOT_FOUND"
           ],
           "bodyUndocumented": true,
+          "canonical": true
+        }
+      }
+    },
+    "/api/v1/servers/{serverId}/files/copy": {
+      "post": {
+        "operationId": "v1_post_api_servers_by_serverId_files_copy",
+        "summary": "Copy a file or directory",
+        "description": "Copy a file or directory. Never overwrites an existing destination.",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "serverId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "7f3c1a90-2b64-4d8e-9c15-8a0b6e4f2d31"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "HTTP 200 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": [],
+            "cookieAuth": []
+          }
+        ],
+        "x-catalyst": {
+          "source": "src/routes/servers/files.ts:881",
+          "errorCodes": [
+            "VALIDATION_ERROR",
+            "FILE_INVALID_PATH",
+            "FILE_OPERATION_FAILED",
+            "NOT_FOUND"
+          ],
           "canonical": true
         }
       }

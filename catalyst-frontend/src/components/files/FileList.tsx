@@ -26,6 +26,8 @@ type Props = {
  renamingEntry: FileEntry | null;
  /** Disables the inline rename input while the rename request is in flight. */
  renamePending?: boolean;
+ /** Paths currently cut to the clipboard; rendered dimmed until pasted. */
+ cutPaths?: Set<string>;
  createMode?: 'file' | 'directory' | null;
  createName?: string;
  createPending?: boolean;
@@ -44,6 +46,9 @@ export type FileListActions = {
  onShiftSelect: (entry: FileEntry) => void;
  onDownload: (entry: FileEntry) => void;
  onCopyPath: (entry: FileEntry) => void;
+ onCopy?: (entry: FileEntry) => void;
+ onCut?: (entry: FileEntry) => void;
+ onPaste?: () => void;
  onRename: (entry: FileEntry) => void;
  onRenameSubmit: (entry: FileEntry, newName: string) => void;
  onRenameCancel: () => void;
@@ -57,6 +62,7 @@ const isArchive = (name: string) =>
  name.endsWith('.tar.gz') || name.endsWith('.tgz') || name.endsWith('.zip');
 
 const ROW_HEIGHT = 44;
+const EMPTY_PATHS = new Set<string>();
 
 /**
  * One grid template shared by the column header and every row, so columns line
@@ -227,6 +233,7 @@ function FileList({
  sortDirection,
  renamingEntry,
  renamePending = false,
+ cutPaths = EMPTY_PATHS,
  createMode = null,
  createName = '',
  createPending = false,
@@ -243,6 +250,9 @@ function FileList({
  onShiftSelect,
  onDownload,
  onCopyPath,
+ onCopy,
+ onCut,
+ onPaste,
  onRename,
  onRenameSubmit,
  onRenameCancel,
@@ -287,6 +297,39 @@ function FileList({
    } else if (event.key === 'Delete' || event.key === 'Del') {
      event.preventDefault();
      onDelete(entry);
+   }
+ };
+
+ /**
+  * Clipboard shortcuts live on the listing itself (not window/document) so a
+  * Ctrl+C/X/V in the editor, an input or elsewhere on the page keeps its normal
+  * browser meaning. Ctrl+C/X act on the focused row, or on the first selected
+  * row when no row has focus — FileManager resolves that row to the whole
+  * selection when it belongs to it.
+  */
+ const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+   const target = event.target as HTMLElement;
+   if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+   const key = event.key.toLowerCase();
+   if (key === 'c' || key === 'x') {
+     // A highlighted piece of text keeps the browser's own copy/cut.
+     const selection = window.getSelection();
+     if (selection && !selection.isCollapsed && selection.toString().trim()) return;
+     const handler = key === 'c' ? onCopy : onCut;
+     if (!handler) return;
+     const focusedEntry = focusedPath
+       ? files.find((entry) => entry.path === focusedPath)
+       : undefined;
+     const selectedEntry = files.find((entry) => selectedPaths.has(entry.path));
+     const entry = focusedEntry ?? selectedEntry;
+     if (!entry) return;
+     event.preventDefault();
+     handler(entry);
+   } else if (key === 'v') {
+     if (!onPaste) return;
+     event.preventDefault();
+     onPaste();
    }
  };
 
@@ -387,7 +430,7 @@ function FileList({
  }`;
 
  return (
- <div className="flex flex-col h-full">
+ <div className="flex flex-col h-full" onKeyDown={handleListKeyDown}>
  {/* Column header — same grid template as the rows */}
  <div className={`${GRID} flex-none border-b border-border/50 bg-surface-1 px-3 py-1.5 text-muted-foreground/70`}>
  <div className="flex items-center">
@@ -445,6 +488,7 @@ function FileList({
  role="listitem"
  aria-selected={selected}
  data-focused={focusedPath === entry.path ? 'true' : undefined}
+ data-cut={cutPaths.has(entry.path) ? 'true' : undefined}
  onFocus={() => setFocusedPath(entry.path)}
  // Focus moving between the row's own buttons must not clear the row focus.
  onBlur={(event) => {
@@ -478,7 +522,9 @@ function FileList({
  selected
  ? 'bg-primary/25 shadow-[inset_2px_0_0_hsl(var(--primary))] hover:bg-primary/30'
  : 'hover:bg-surface-3/80'
- } ${focusedPath === entry.path ? 'ring-1 ring-inset ring-primary/50' : ''}`}
+ } ${focusedPath === entry.path ? 'ring-1 ring-inset ring-primary/50' : ''} ${
+ cutPaths.has(entry.path) ? 'opacity-50' : ''
+ }`}
  style={{
  height: ROW_HEIGHT,
  transform: `translateY(${virtualRow.start}px)`,
@@ -595,6 +641,8 @@ function FileList({
  onOpen={() => onOpen(entry)}
  onDownload={!entry.isDirectory ? () => onDownload(entry) : undefined}
  onCopyPath={() => onCopyPath(entry)}
+ onCopy={onCopy ? () => onCopy(entry) : undefined}
+ onCut={onCut ? () => onCut(entry) : undefined}
  onRename={() => onRename(entry)}
  onCompress={() => onCompress(entry)}
  onDecompress={
@@ -638,6 +686,8 @@ function FileList({
  !contextMenuEntry.isDirectory ? () => onDownload(contextMenuEntry) : undefined
  }
  onCopyPath={() => onCopyPath(contextMenuEntry)}
+ onCopy={onCopy ? () => onCopy(contextMenuEntry) : undefined}
+ onCut={onCut ? () => onCut(contextMenuEntry) : undefined}
  onRename={() => onRename(contextMenuEntry)}
  onCompress={() => onCompress(contextMenuEntry)}
  onDecompress={

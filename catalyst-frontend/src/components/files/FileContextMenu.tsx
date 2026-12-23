@@ -5,6 +5,8 @@ import {
  Archive,
  ArchiveRestore,
  ClipboardCopy,
+ Copy,
+ Scissors,
  Download,
  FolderOpen,
  FileText,
@@ -27,6 +29,8 @@ type Props = {
  onOpen: () => void;
  onDownload?: () => void;
  onCopyPath?: () => void;
+ onCopy?: () => void;
+ onCut?: () => void;
  onRename?: () => void;
  onDelete: () => void;
  onCompress?: () => void;
@@ -41,6 +45,8 @@ function FileContextMenu({
  onOpen,
  onDownload,
  onCopyPath,
+ onCopy,
+ onCut,
  onRename,
  onDelete,
  onCompress,
@@ -142,6 +148,20 @@ function FileContextMenu({
  <span className="flex-1 text-left">{t('files.contextMenu.copyPath')}</span>
  </button>
  )}
+ {onCopy && (
+ <button type="button" className={itemClass} onClick={wrap(onCopy)}>
+ <Copy className={itemIconClass} />
+ <span className="flex-1 text-left">{t('files.contextMenu.copy')}</span>
+ <kbd className="hidden font-mono text-micro text-muted-foreground/50 sm:inline">Ctrl+C</kbd>
+ </button>
+ )}
+ {onCut && (
+ <button type="button" className={itemClass} onClick={wrap(onCut)}>
+ <Scissors className={itemIconClass} />
+ <span className="flex-1 text-left">{t('files.contextMenu.cut')}</span>
+ <kbd className="hidden font-mono text-micro text-muted-foreground/50 sm:inline">Ctrl+X</kbd>
+ </button>
+ )}
  {onRename && (
  <button type="button" className={itemClass} onClick={wrap(onRename)}>
  <Pencil className={itemIconClass} />
@@ -218,12 +238,26 @@ function FileContextMenu({
  </DropdownMenuItem>
  )}
 
- {(onCopyPath || onRename) && <DropdownMenuSeparator />}
+ {(onCopyPath || onRename || onCopy || onCut) && <DropdownMenuSeparator />}
 
  {onCopyPath && (
  <DropdownMenuItem className="gap-2 text-mini" onClick={wrap(onCopyPath)}>
  <ClipboardCopy className={itemIconClass} />
  <span className="flex-1 text-left">{t('files.contextMenu.copyPath')}</span>
+ </DropdownMenuItem>
+ )}
+ {onCopy && (
+ <DropdownMenuItem className="gap-2 text-mini" onClick={wrap(onCopy)}>
+ <Copy className={itemIconClass} />
+ <span className="flex-1 text-left">{t('files.contextMenu.copy')}</span>
+ <kbd className="hidden font-mono text-micro text-muted-foreground/50 sm:inline">Ctrl+C</kbd>
+ </DropdownMenuItem>
+ )}
+ {onCut && (
+ <DropdownMenuItem className="gap-2 text-mini" onClick={wrap(onCut)}>
+ <Scissors className={itemIconClass} />
+ <span className="flex-1 text-left">{t('files.contextMenu.cut')}</span>
+ <kbd className="hidden font-mono text-micro text-muted-foreground/50 sm:inline">Ctrl+X</kbd>
  </DropdownMenuItem>
  )}
  {onRename && (

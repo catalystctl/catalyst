@@ -397,6 +397,8 @@ export const CONTRACT_ROWS: readonly ContractRow[] = [
     payload: {"path": "/a.txt", "mode": "644"},},
   { op: 'POST /api/servers/{serverId}/files/rename', method: 'POST', path: '/api/servers/{serverId}/files/rename', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     payload: {"from": "/a.txt", "to": "/b.txt"},},
+  { op: 'POST /api/servers/{serverId}/files/copy', method: 'POST', path: '/api/servers/{serverId}/files/copy', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
+    payload: {"from": "/a.txt", "to": "/b.txt"},},
   { op: 'POST /api/servers/{serverId}/files/upload', method: 'POST', path: '/api/servers/{serverId}/files/upload', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T3', keyScope: 'Y', denySideOnly: true },
   { op: 'POST /api/servers/{serverId}/files/write', method: 'POST', path: '/api/servers/{serverId}/files/write', klass: 'write', ar: 'deny', aw: 'allow', pu: 'masked', star: 'allow', tier: 'T1', keyScope: 'Y',
     payload: {"path": "/contract.txt", "content": "x"},},

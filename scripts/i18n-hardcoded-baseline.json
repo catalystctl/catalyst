@@ -25,6 +25,20 @@
     {
       "file": "src/components/files/FileContextMenu.tsx",
       "type": "hardcoded",
+      "text": "Ctrl+C",
+      "count": 2,
+      "reason": "Keyboard shortcut hint."
+    },
+    {
+      "file": "src/components/files/FileContextMenu.tsx",
+      "type": "hardcoded",
+      "text": "Ctrl+X",
+      "count": 2,
+      "reason": "Keyboard shortcut hint."
+    },
+    {
+      "file": "src/components/files/FileContextMenu.tsx",
+      "type": "hardcoded",
       "text": "Del",
       "count": 2,
       "reason": "Keyboard shortcut hint."
