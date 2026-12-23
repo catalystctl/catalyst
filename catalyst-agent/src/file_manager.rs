@@ -304,10 +304,13 @@ fn rename_noreplace_at(
         .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
     let to =
         std::ffi::CString::new(to).map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+    // Raw syscall: musl has no `renameat2` wrapper, so the libc symbol does
+    // not link for the musl release targets.
     // SAFETY: both names are NUL-terminated single path components and both
     // descriptors are live directories.
     let rc = unsafe {
-        libc::renameat2(
+        libc::syscall(
+            libc::SYS_renameat2,
             from_dir.as_raw_fd(),
             from.as_ptr(),
             to_dir.as_raw_fd(),
