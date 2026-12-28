@@ -87,7 +87,7 @@
 		"@typescript/native": "catalog:",
 		"@vitest/coverage-v8": "~5.1.2",
 		"eslint": "~10.17.0",
-		"globals": "~17.15.0",
+		"globals": "~17.15.1",
 		"tsx": "~4.23.16",
 		"typescript": "catalog:",
 		"vitest": "~5.1.2"

@@ -39,7 +39,7 @@
 		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "catalog:",
 		"eslint": "~10.17.0",
-		"globals": "~17.15.0",
+		"globals": "~17.15.1",
 		"typescript": "catalog:",
 		"vitest": "~5.1.2",
 		"yauzl": "^3.4.0"

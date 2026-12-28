@@ -46,14 +46,14 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "~10.0.1",
-		"@modelcontextprotocol/client": "^2.5.0",
+		"@modelcontextprotocol/client": "^2.6.0",
 		"@types/node": "catalog:",
 		"@typescript-eslint/eslint-plugin": "~8.76.0",
 		"@typescript-eslint/parser": "~8.76.0",
 		"@typescript/native": "catalog:",
 		"esbuild": "~0.28.2",
 		"eslint": "~10.17.0",
-		"globals": "~17.15.0",
+		"globals": "~17.15.1",
 		"tsx": "~4.23.16",
 		"typescript": "catalog:",
 		"vitest": "~5.1.2"
